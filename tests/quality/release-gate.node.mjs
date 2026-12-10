@@ -39,7 +39,7 @@ import {
 } from "../../scripts/release-gate.mjs"
 import { SUPPORTED_NODE_MAJORS } from "../../scripts/supported-node.mjs"
 import { releaseTarballIn } from "../e2e/release-tarball.mjs"
-import { assertNoFailureTurnedGreen, assertReleasePacksWithScript } from "./ci-workflow.mjs"
+import { assertNoFailureTurnedGreen, assertReleaseWorkflow } from "./ci-workflow.mjs"
 
 const read = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8")
 const passed = (id) => ({ id, title: id, status: "passed", reason: "ok" })
@@ -757,7 +757,7 @@ test("the release workflow and the gate pack with the one script, never with pnp
   // The public tree has the release workflow; the development tree checks its overlay copy in
   // its own workflow test.
   const workflow = await read(".github/workflows/release.yml").catch(() => undefined)
-  if (workflow !== undefined) assertReleasePacksWithScript(workflow)
+  if (workflow !== undefined) assertReleaseWorkflow(workflow)
   // Only the pack script packs: no script or packaged test runs a package manager's pack itself,
   // with an argument array or in a command string. Comment lines may name the commands.
   const direct = [

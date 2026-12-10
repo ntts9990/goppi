@@ -121,11 +121,11 @@ umask를 022로 두고 `pnpm run build`를 돌린 뒤 실행 중인 Node.js 옆�
 게시될 수 있습니다. 관문은 스크립트가 `npm pack --ignore-scripts`로 만들었다고 보고한 tarball만 받고,
 SHA-256을 직접 다시 계산합니다. Docker 단계에는 그 tarball을 `GOPPI_ACCEPTANCE_TARBALL`로, SHA-256을
 `GOPPI_ACCEPTANCE_TARBALL_SHA256`으로 넘기며, 이 SHA-256이 설정된 패키지 시험은 자기 tarball을 만들지
-않고 실패합니다. 릴리스 워크플로는 합친 결과의 `package.sha256`을 `sha256` 입력으로 받아, 자신이 만든
-tarball의 SHA-256이 그 값과 다르면 아무것도 게시하지 않습니다. [릴리스 절차](../RELEASING.ko.md)를
-참고하세요. 이 입력값은 합친 `result.json`의 `package.sha256`에서만 가져오고, 실패한 실행의 오류
-메시지나 step summary에 찍힌 SHA-256을 쓰지 마세요. `npm` environment 승인자는 입력값을 그
-`result.json`과 대조합니다.
+않고 실패합니다. 릴리스 태그 메시지는 `Tarball SHA-256:` 줄에 합친 결과의 `package.sha256`을 적고,
+릴리스 워크플로는 자신이 만든 tarball의 SHA-256이 그 값과 다르면 아무것도 게시하지 않습니다.
+[릴리스 절차](../RELEASING.ko.md#태그-메시지)를 참고하세요. 이 값은 합친 `result.json`의
+`package.sha256`에서만 가져오고, 실패한 실행의 오류 메시지나 step summary에 찍힌 SHA-256을 쓰지
+마세요.
 
 ## 기준을 이렇게 둔 이유
 

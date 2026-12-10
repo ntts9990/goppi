@@ -334,10 +334,21 @@ test("public workflows must use hosted runners, read-only tokens and safe trigge
     [],
   )
   assert.deepEqual(check(job("    permissions:\n      id-token: write\n")), [
-    "write permission id-token: write is allowed only as id-token: write in a job with an environment",
+    "write permission id-token: write is allowed only as id-token: write or contents: write in a job with an environment",
   ])
-  assert.deepEqual(check(job("    environment: npm\n    permissions: { contents: write }\n")), [
-    "write permission contents: write is allowed only as id-token: write in a job with an environment",
+  // The release job: npm OIDC and the GitHub Release, behind the approval environment.
+  assert.deepEqual(
+    check(
+      job("    environment: npm\n    permissions:\n      contents: write\n      id-token: write\n"),
+    ),
+    [],
+  )
+  assert.deepEqual(check(job("    environment: npm\n    permissions: { contents: write }\n")), [])
+  assert.deepEqual(check(job("    permissions:\n      contents: write\n")), [
+    "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
+  ])
+  assert.deepEqual(check(job("    environment: npm\n    permissions:\n      packages: write\n")), [
+    "write permission packages: write is allowed only as id-token: write or contents: write in a job with an environment",
   ])
   assert.ok(
     check(job("    permissions: write-all\n")).includes("forbidden in public workflows: write-all"),
@@ -354,10 +365,10 @@ test("workflow checks cannot be bypassed by quoting, flow mappings, anchors or s
   const check = (text) =>
     checkWorkflow({ path: ".github/workflows/x.yml", text }).map((finding) => finding.detail)
   const job = (lines) => `${hostedWorkflow}  publish:\n    runs-on: ubuntu-latest\n${lines}`
-  const onlyIdToken =
-    "write permission id-token: write is allowed only as id-token: write in a job with an environment"
+  const outsideEnvironment =
+    "write permission id-token: write is allowed only as id-token: write or contents: write in a job with an environment"
   assert.deepEqual(check(job('    "permissions":\n      contents: write\n')), [
-    "write permission contents: write is allowed only as id-token: write in a job with an environment",
+    "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
   ])
   assert.deepEqual(
     check(
@@ -365,7 +376,7 @@ test("workflow checks cannot be bypassed by quoting, flow mappings, anchors or s
         "    permissions:\n      id-token: write\n    steps:\n      - uses: a/b@c\n        with:\n          environment: prod\n",
       ),
     ),
-    [onlyIdToken],
+    [outsideEnvironment],
   )
   assert.deepEqual(
     check(job("    'environment': npm\n    permissions:\n      id-token: write\n")),
@@ -377,7 +388,7 @@ test("workflow checks cannot be bypassed by quoting, flow mappings, anchors or s
   )
   assert.deepEqual(check(job("    permissions: *writable\n")), [
     "YAML anchors, aliases and merge keys are not allowed in public workflows",
-    "write permission *writable is allowed only as id-token: write in a job with an environment",
+    "write permission *writable is allowed only as id-token: write or contents: write in a job with an environment",
   ])
   assert.deepEqual(
     check(

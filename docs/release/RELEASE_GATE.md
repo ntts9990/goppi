@@ -130,11 +130,11 @@ pack 0600 files, and a file a test left in a packed directory would be published
 only a tarball the script reports as packed with `npm pack --ignore-scripts` and recomputes its
 SHA-256. The Docker steps receive it as `GOPPI_ACCEPTANCE_TARBALL` with its SHA-256 as
 `GOPPI_ACCEPTANCE_TARBALL_SHA256`, and a packaged lane with that SHA-256 set fails instead of
-packing its own tarball. The release workflow takes the merged result's `package.sha256` as its
-`sha256` input and publishes nothing unless the tarball it packs has that SHA-256; see
-[the release process](../RELEASING.md). Take that input only from `package.sha256` in the merged
-`result.json`, never from the error message or step summary of a failed run; the `npm`
-environment's approver compares the input with that `result.json`.
+packing its own tarball. The release tag's message names the merged result's `package.sha256` on
+its `Tarball SHA-256:` line, and the release workflow publishes nothing unless the tarball it packs
+has that SHA-256; see [the release process](../RELEASING.md#tag-message). Take that value only from
+`package.sha256` in the merged `result.json`, never from the error message or step summary of a
+failed run.
 
 ## Why these criteria
 

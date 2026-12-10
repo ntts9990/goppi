@@ -1,0 +1,643 @@
+#!/usr/bin/env node
+// The decisions of the public release workflow (.github/workflows/release.yml). They live here,
+// tested, so that every workflow step is one plain command (docs/LOCAL_CI.md, "Commands in CI
+// steps"), and every step can run again on the same tag without publishing anything twice.
+//
+//   node scripts/release-workflow.mjs tag --tag <vX.Y.Z> --notes <file>
+//   node scripts/release-workflow.mjs pack --event <push|workflow_dispatch> --destination <dir> [--expected-sha256 <hex>]
+//   node scripts/release-workflow.mjs acceptance
+//   node scripts/release-workflow.mjs publish --tarball <file> --expected-sha256 <hex> [--tag <vX.Y.Z>] [--dry-run]
+//   node scripts/release-workflow.mjs github-release --tarball <file> --expected-sha256 <hex> (--tag <vX.Y.Z> --title <text> --notes <file> | --dry-run)
+//   node scripts/release-workflow.mjs summary --job <name> --status <job.status> --steps <toJSON(steps)>
+//
+// Each command prints one JSON line on stdout, writes its outputs to $GITHUB_OUTPUT when that is
+// set, and exits non-zero with the reason on stderr when the release must stop. With
+// $GITHUB_STEP_SUMMARY set, the run summary starts with what the maintainer who pushed the tag
+// hands over (repository, tag, commit, expected SHA-256, run link, how to re-run), then one line
+// per result, and a failure names the step and the reason.
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { realpathSync } from "node:fs"
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { delimiter, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { packRelease, tarEntries } from "./pack-release.mjs"
+import { getAcceptanceCiStages } from "./quality.mjs"
+
+export const REGISTRY = "https://registry.npmjs.org"
+const QUALITY_SCRIPT = fileURLToPath(new URL("./quality.mjs", import.meta.url))
+/** The tag message line that names the tarball the release may publish. */
+export const SHA256_LINE = /^Tarball SHA-256: ([0-9a-f]{64})$/
+/** Any line that tries to name it, so a misspelled or misformatted one stops the release. */
+const SHA256_LABEL = /^\s*tarball\s*sha-?256\b/i
+const SHA256 = /^[0-9a-f]{64}$/
+const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
+// Trusted publishing needs npm 11.5.1 or newer (https://docs.npmjs.com/trusted-publishers/).
+const TRUSTED_PUBLISHING_NPM = [11, 5, 1]
+
+export class ReleaseError extends Error {}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
+
+/**
+ * The release title, tarball SHA-256 and notes of an annotated tag's message. The format:
+ *
+ *   goppi 0.0.3                  first line: the GitHub Release title
+ *   <free text>                  the release notes; the whole message is the Release body
+ *   Tarball SHA-256: <64 hex>    exactly once, on its own line, lowercase hex
+ *
+ * A trailing PGP or SSH signature is not part of the message. A message without that line, with
+ * it more than once, or with a line that names the tarball SHA-256 in another form is refused.
+ */
+export function parseTagMessage(message) {
+  const signature = message.search(/^-----BEGIN (?:PGP|SSH) SIGNATURE-----$/m)
+  const text = (signature === -1 ? message : message.slice(0, signature)).replace(/\n+$/, "")
+  const lines = text.split("\n")
+  const title = lines[0].trim()
+  if (title === "") throw new ReleaseError("the tag message has no title on its first line")
+  const named = lines
+    .map((line, index) => ({ line, number: index + 1 }))
+    .filter(({ line }) => SHA256_LABEL.test(line))
+  if (named.length === 0)
+    throw new ReleaseError(
+      "the tag message has no `Tarball SHA-256: <64 lowercase hex digits>` line",
+    )
+  if (named.length > 1)
+    throw new ReleaseError(
+      `the tag message names the tarball SHA-256 on ${named.length} lines (${named.map(({ number }) => number).join(", ")}); write it once`,
+    )
+  const match = SHA256_LINE.exec(named[0].line)
+  if (match === null)
+    throw new ReleaseError(
+      `line ${named[0].number} of the tag message is not \`Tarball SHA-256: \` followed by 64 lowercase hex digits: ${JSON.stringify(named[0].line)}`,
+    )
+  return { title, sha256: match[1], notes: `${text}\n` }
+}
+
+function run(argv, { cwd, env, input, capture = true } = {}) {
+  const result = spawnSync(argv[0], argv.slice(1), {
+    cwd,
+    env,
+    input,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: [input === undefined ? "ignore" : "pipe", capture ? "pipe" : 2, capture ? "pipe" : 2],
+  })
+  return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" }
+}
+
+function git(cwd, args) {
+  const result = run(["git", ...args], { cwd })
+  if (result.status !== 0)
+    throw new ReleaseError(`git ${args.join(" ")} failed: ${result.stderr.trim()}`)
+  return result.stdout
+}
+
+/**
+ * The annotated tag `tag` in the checkout `cwd`: it must name a release version that equals
+ * package.json's and point at the checked-out commit. Returns the parsed message.
+ */
+export async function readReleaseTag(tag, cwd = process.cwd()) {
+  if (!TAG.test(tag)) throw new ReleaseError(`${tag} is not a release tag such as v1.2.3`)
+  const version = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")).version
+  if (tag !== `v${version}`)
+    throw new ReleaseError(`tag ${tag} does not match package.json version ${version}`)
+  const ref = `refs/tags/${tag}`
+  const type = git(cwd, ["cat-file", "-t", ref]).trim()
+  if (type !== "tag")
+    throw new ReleaseError(
+      `${tag} is a lightweight tag; a release tag must be annotated and carry the tarball SHA-256`,
+    )
+  const raw = git(cwd, ["cat-file", "tag", ref])
+  const split = raw.indexOf("\n\n")
+  const header = split === -1 ? raw : raw.slice(0, split)
+  const fields = new Map(
+    header
+      .split("\n")
+      .map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1)]),
+  )
+  if (fields.get("tag") !== tag || fields.get("type") !== "commit")
+    throw new ReleaseError(`${tag} is not an annotated tag of a commit named ${tag}`)
+  const head = git(cwd, ["rev-parse", "HEAD"]).trim()
+  if (fields.get("object") !== head)
+    throw new ReleaseError(`${tag} names ${fields.get("object")}, but the checkout is ${head}`)
+  return { tag, commit: head, ...parseTagMessage(split === -1 ? "" : raw.slice(split + 2)) }
+}
+
+/** The SHA-256 the pack must equal: required for a tag push, optional for a dry run. */
+export function expectedPackSha256(event, value = "") {
+  if (event !== "push" && event !== "workflow_dispatch")
+    throw new ReleaseError(`the release workflow does not run on ${JSON.stringify(event)}`)
+  if (value === "" && event === "workflow_dispatch") return undefined
+  if (!SHA256.test(value))
+    throw new ReleaseError(
+      event === "push"
+        ? "a tag push needs the tag message's tarball SHA-256, and none was given"
+        : `the sha256 input ${JSON.stringify(value)} is not 64 lowercase hex digits`,
+    )
+  return value
+}
+
+/** Pack once from the clean checkout and compare with the expected SHA-256 when there is one. */
+export async function pack({
+  event,
+  destination,
+  expectedSha256,
+  cwd = process.cwd(),
+  packer = packRelease,
+}) {
+  const expected = expectedPackSha256(event, expectedSha256)
+  const status = git(cwd, ["status", "--porcelain", "--untracked-files=all"])
+  if (status !== "") throw new ReleaseError(`the checkout is not clean before packing:\n${status}`)
+  await mkdir(destination, { recursive: true })
+  const packed = await packer({ cwd, destination })
+  if (expected !== undefined && packed.sha256 !== expected)
+    throw new ReleaseError(
+      `packed ${packed.name} with SHA-256 ${packed.sha256}, but the tag names ${expected}`,
+    )
+  return { ...packed, package: packed.name }
+}
+
+/** Run the acceptance stages after the full gate one at a time, each under its own limit. */
+export function acceptance({ stages = getAcceptanceCiStages(), runStage }) {
+  const labels = stages.map(({ label }) => label)
+  if (labels.length === 0 || !labels.every((label) => /^\S+$/.test(label)))
+    throw new ReleaseError("scripts/quality.mjs lists no acceptance stages after the full gate")
+  for (const label of labels) {
+    const status = runStage(label)
+    if (status !== 0) throw new ReleaseError(`acceptance stage ${label} exited ${status}`)
+  }
+  return { stages: labels }
+}
+
+/** Whether `version` of npm supports trusted publishing. */
+export function supportsTrustedPublishing(version) {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number)
+  if (parts === undefined) return false
+  for (let index = 0; index < 3; index += 1)
+    if (parts[index] !== TRUSTED_PUBLISHING_NPM[index])
+      return parts[index] > TRUSTED_PUBLISHING_NPM[index]
+  return true
+}
+
+/** The npm channel: a version with a hyphen is a prerelease and goes to `next`. */
+export const channelOf = (version) => (version.includes("-") ? "next" : "latest")
+
+/**
+ * What to do with npm, given the SHA-256 of the registry's tarball for this version (undefined
+ * when the registry has no such version): publish, skip a publication that already happened with
+ * the same bytes, or stop because npm holds different bytes that can never be replaced.
+ */
+export function publicationAction(expectedSha256, registrySha256) {
+  if (registrySha256 === undefined) return "publish"
+  if (registrySha256 === expectedSha256) return "skip"
+  throw new ReleaseError(
+    `npm already has this version with SHA-256 ${registrySha256}, not ${expectedSha256}; npm never replaces a version, so release a new one`,
+  )
+}
+
+/**
+ * The SHA-256 of the tarball npm serves for `name@version`, or undefined when npm has no such
+ * version. A version npm recorded and then removed can never be published again, so it stops.
+ */
+export async function registrySha256(
+  name,
+  version,
+  { fetch = globalThis.fetch, registry = REGISTRY } = {},
+) {
+  const url = `${registry}/${name.replace("/", "%2f")}`
+  const response = await fetch(url, {
+    headers: { accept: "application/json", "cache-control": "no-cache" },
+  })
+  if (response.status === 404) return undefined
+  if (!response.ok) throw new ReleaseError(`GET ${url} answered ${response.status}`)
+  const document = await response.json()
+  const dist = document.versions?.[version]?.dist
+  if (dist === undefined) {
+    if (document.time?.[version] !== undefined)
+      throw new ReleaseError(
+        `npm recorded ${name}@${version} and it was removed; npm never accepts that version again`,
+      )
+    return undefined
+  }
+  const tarball = await fetch(dist.tarball, { headers: { "cache-control": "no-cache" } })
+  if (!tarball.ok) throw new ReleaseError(`GET ${dist.tarball} answered ${tarball.status}`)
+  return sha256(Buffer.from(await tarball.arrayBuffer()))
+}
+
+/** The name and version in a tarball's own package.json. */
+export function tarballPackage(bytes) {
+  const entry = tarEntries(bytes).find(({ path }) => path === "package/package.json")
+  if (entry === undefined) throw new ReleaseError("the tarball has no package/package.json")
+  const { name, version } = JSON.parse(entry.data.toString("utf8"))
+  return { name, version }
+}
+
+async function verifiedTarball(tarball, expectedSha256) {
+  if (!SHA256.test(expectedSha256 ?? ""))
+    throw new ReleaseError(
+      `the expected SHA-256 ${JSON.stringify(expectedSha256)} is not 64 lowercase hex digits`,
+    )
+  const bytes = await readFile(tarball)
+  const actual = sha256(bytes)
+  if (actual !== expectedSha256)
+    throw new ReleaseError(`${tarball} has SHA-256 ${actual}, not the verified ${expectedSha256}`)
+  return bytes
+}
+
+/** The npm beside this Node.js, as pack-release.mjs uses, not another one earlier on PATH. */
+const npmEnvironment = () => ({
+  ...process.env,
+  PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`,
+})
+
+/**
+ * Publish the verified tarball unless npm already has those exact bytes, then read the registry's
+ * tarball back until it appears and require the same SHA-256. With `dryRun`, read npm only and run
+ * `npm publish --dry-run` when a real run would publish.
+ */
+export async function publish({
+  tarball,
+  expectedSha256,
+  tag,
+  dryRun = false,
+  npm = (args) => run(["npm", ...args], { env: npmEnvironment(), capture: false }),
+  npmVersion = () => run(["npm", "--version"], { env: npmEnvironment() }).stdout.trim(),
+  readRegistry = registrySha256,
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+  readBackAttempts = 30,
+  readBackDelayMs = 10_000,
+}) {
+  const bytes = await verifiedTarball(tarball, expectedSha256)
+  const { name, version } = tarballPackage(bytes)
+  const releaseTag = tag ?? `v${version}`
+  if (releaseTag !== `v${version}`)
+    throw new ReleaseError(`tarball version ${version} does not match tag ${releaseTag}`)
+  const npmAt = npmVersion()
+  if (!supportsTrustedPublishing(npmAt))
+    throw new ReleaseError(`npm ${npmAt} is older than ${TRUSTED_PUBLISHING_NPM.join(".")}`)
+  const channel = channelOf(version)
+  const action = publicationAction(expectedSha256, await readRegistry(name, version))
+  if (action === "publish") {
+    const args = ["publish", resolve(tarball), "--access", "public", "--tag", channel]
+    const { status } = npm(dryRun ? [...args, "--dry-run"] : args)
+    if (status !== 0)
+      throw new ReleaseError(`npm ${args.join(" ")}${dryRun ? " --dry-run" : ""} exited ${status}`)
+  }
+  const result = { name, version, channel, sha256: expectedSha256, npm: action, dry_run: dryRun }
+  if (dryRun) return result
+  // The registry can answer before the new version reaches every reader, so wait for it.
+  for (let attempt = 1; ; attempt += 1) {
+    const published = await readRegistry(name, version)
+    if (published !== undefined) {
+      if (published !== expectedSha256)
+        throw new ReleaseError(
+          `npm serves ${name}@${version} with SHA-256 ${published}, not the verified ${expectedSha256}`,
+        )
+      return { ...result, registry_sha256: published }
+    }
+    if (attempt >= readBackAttempts)
+      throw new ReleaseError(`npm did not serve ${name}@${version} after ${attempt} reads`)
+    await sleep(readBackDelayMs)
+  }
+}
+
+/**
+ * What a GitHub Release needs, given the existing release (undefined when there is none): create
+ * it with the tarball, upload a missing tarball, check the attached tarball's SHA-256, and publish
+ * a draft that an earlier, interrupted run left behind.
+ */
+export function releaseActions(release, asset) {
+  if (release === undefined) return ["create", "verify"]
+  const actions = release.assets.some(({ name }) => name === asset) ? [] : ["upload"]
+  actions.push("verify")
+  if (release.isDraft) actions.push("undraft")
+  return actions
+}
+
+function ghCommand(args) {
+  return run(["gh", ...args])
+}
+
+/** The existing release for `tag`, or undefined when GitHub has none. */
+export function viewRelease(tag, gh = ghCommand) {
+  const result = gh(["release", "view", tag, "--json", "isDraft,isPrerelease,assets"])
+  if (result.status === 0) return JSON.parse(result.stdout)
+  if (/release not found/i.test(result.stderr)) return undefined
+  throw new ReleaseError(`gh release view ${tag} failed: ${result.stderr.trim()}`)
+}
+
+/**
+ * Make the GitHub Release for `tag` public with the verified tarball attached, or with `dryRun`
+ * only report what a real run would do. Safe to run again: an existing release is checked, not
+ * replaced, and a tarball attached with other bytes stops the run.
+ */
+export async function githubRelease({
+  tarball,
+  expectedSha256,
+  tag,
+  title,
+  notes,
+  dryRun = false,
+  gh = ghCommand,
+}) {
+  const bytes = await verifiedTarball(tarball, expectedSha256)
+  const { version } = tarballPackage(bytes)
+  const releaseTag = tag ?? `v${version}`
+  if (releaseTag !== `v${version}`)
+    throw new ReleaseError(`tarball version ${version} does not match tag ${releaseTag}`)
+  if (!dryRun && (!title || !notes))
+    throw new ReleaseError("a release needs the title and notes from the tag message")
+  const asset = tarball.split(/[\\/]/).at(-1)
+  const prerelease = channelOf(version) === "next"
+  const latest = prerelease ? ["--prerelease", "--latest=false"] : ["--latest"]
+  const call = (args) => {
+    const result = gh(args)
+    if (result.status !== 0)
+      throw new ReleaseError(`gh ${args.slice(0, 2).join(" ")} failed: ${result.stderr.trim()}`)
+    return result
+  }
+  const actions = releaseActions(viewRelease(releaseTag, gh), asset)
+  const done = []
+  for (const action of actions) {
+    if (action === "verify") {
+      // A dry run checks an attached tarball; one a real run would create or upload is not there.
+      if (dryRun && actions.some((step) => step === "create" || step === "upload")) continue
+      const dir = await mkdtemp(join(tmpdir(), "goppi-release-asset-"))
+      try {
+        call(["release", "download", releaseTag, "--pattern", asset, "--dir", dir])
+        const attached = sha256(await readFile(join(dir, asset)))
+        if (attached !== expectedSha256)
+          throw new ReleaseError(
+            `the GitHub Release ${releaseTag} has ${asset} with SHA-256 ${attached}, not the verified ${expectedSha256}`,
+          )
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    } else if (!dryRun) {
+      if (action === "create")
+        call([
+          "release",
+          "create",
+          releaseTag,
+          tarball,
+          "--verify-tag",
+          "--title",
+          title,
+          "--notes-file",
+          notes,
+          ...latest,
+        ])
+      if (action === "upload") call(["release", "upload", releaseTag, tarball])
+      if (action === "undraft") call(["release", "edit", releaseTag, "--draft=false", ...latest])
+    }
+    done.push(action)
+  }
+  return { tag: releaseTag, asset, sha256: expectedSha256, actions: done, dry_run: dryRun }
+}
+
+/** The run this process belongs to, from the variables GitHub Actions sets. */
+export function runContext(env = process.env) {
+  const server = env.GITHUB_SERVER_URL || "https://github.com"
+  const repository = env.GITHUB_REPOSITORY || "<owner>/<repository>"
+  const runId = env.GITHUB_RUN_ID || "<run-id>"
+  return {
+    server,
+    repository,
+    runId,
+    runUrl: `${server}/${repository}/actions/runs/${runId}`,
+    ref: env.GITHUB_REF_NAME ?? "",
+    commit: env.GITHUB_SHA ?? "",
+  }
+}
+
+const code = (text) => `\`${text}\``
+const rerun = (context) =>
+  code(`gh run rerun ${context.runId} --failed --repo ${context.repository}`)
+
+/**
+ * The top of the run summary: everything the maintainer who pushed the tag hands to the one who
+ * approves the publication, and how to re-run a failed job.
+ */
+export function summaryHeader({ title, rows, context }) {
+  return [
+    `## ${title}`,
+    "",
+    "| | |",
+    "| --- | --- |",
+    ...rows.map(([key, value]) => `| ${key} | ${value} |`),
+    `| Run | ${context.runUrl} |`,
+    "",
+    `If a job fails, re-run only the failed jobs with ${rerun(context)}; a re-run publish job asks for the \`npm\` approval again.`,
+    "",
+    "",
+  ].join("\n")
+}
+
+/** The summary line of a finished job: passed, or the first step that failed. */
+export function jobSummaryLine({ job, status, steps, context }) {
+  // A blank line first, so Markdown does not continue the result list into this line.
+  if (status === "success") return `\n**${job}: passed.**\n`
+  const failed = Object.entries(steps ?? {}).find(([, step]) => step?.outcome === "failure")?.[0]
+  return `\n**${job} ${status === "cancelled" ? "was cancelled" : "failed"}${failed === undefined ? "" : ` at step ${code(failed)}`}.** Re-run only the failed jobs with ${rerun(context)}.\n`
+}
+
+/** One result line of the run summary for each command's outcome. */
+export function resultLine(command, result, context = runContext()) {
+  if (command === "pack")
+    return `- Packed ${code(result.package)} with SHA-256 ${code(result.sha256)}: ${result.expected ? "equals the expected SHA-256" : "no expected SHA-256 was given to compare"}.\n`
+  if (command === "publish") {
+    const id = code(`${result.name}@${result.version}`)
+    if (result.dry_run)
+      return result.npm === "publish"
+        ? `- npm (dry run): a tag push would publish ${id} to ${code(result.channel)}; \`npm publish --dry-run\` passed.\n`
+        : `- npm (dry run): a tag push would skip the publication; npm already has ${id} with these bytes.\n`
+    return `${
+      result.npm === "publish"
+        ? `- npm: published ${id} to ${code(result.channel)}.`
+        : `- npm: skipped the publication; npm already had ${id} with these bytes.`
+    }\n- npm read-back: the registry tarball's SHA-256 ${code(result.registry_sha256)} equals the expected SHA-256.\n`
+  }
+  if (command === "github-release") {
+    const url = `${context.server}/${context.repository}/releases/tag/${result.tag}`
+    if (result.dry_run)
+      return result.actions.length === 1 && result.actions[0] === "verify"
+        ? `- GitHub Release (dry run): ${url} already has ${code(result.asset)} with these bytes; a tag push would change nothing.\n`
+        : `- GitHub Release (dry run): a tag push would ${result.actions.join(", ")} ${url}.\n`
+    const changed = result.actions.filter((action) => action !== "verify")
+    return `- GitHub Release: ${changed.length === 0 ? "already published; checked" : `${changed.join(", ")}, then checked`} ${code(result.asset)} (SHA-256 equals the expected one): ${url}\n`
+  }
+  return ""
+}
+
+export function parseArguments(args) {
+  const [command, ...rest] = args
+  const flags = { "dry-run": false }
+  const values = new Set([
+    "tag",
+    "notes",
+    "event",
+    "destination",
+    "expected-sha256",
+    "tarball",
+    "title",
+    "job",
+    "status",
+    "steps",
+  ])
+  for (let index = 0; index < rest.length; index += 1) {
+    const key = /^--([\w-]+)$/.exec(rest[index])?.[1]
+    if (key === "dry-run") flags[key] = true
+    else if (values.has(key) && index + 1 < rest.length) flags[key] = rest[++index]
+    else throw new ReleaseError(`unknown or incomplete argument ${JSON.stringify(rest[index])}`)
+  }
+  const required = {
+    tag: ["tag", "notes"],
+    pack: ["event", "destination"],
+    acceptance: [],
+    summary: ["job", "status", "steps"],
+    publish: ["tarball", "expected-sha256"],
+    "github-release": flags["dry-run"]
+      ? ["tarball", "expected-sha256"]
+      : ["tarball", "expected-sha256", "tag", "title", "notes"],
+  }[command]
+  if (required === undefined) throw new ReleaseError(`unknown command ${JSON.stringify(command)}`)
+  for (const key of required)
+    if (flags[key] === undefined) throw new ReleaseError(`${command} needs --${key}`)
+  return { command, ...flags }
+}
+
+async function writeOutputs(outputs) {
+  const file = process.env.GITHUB_OUTPUT
+  if (!file) return
+  const lines = Object.entries(outputs).map(([key, value]) => {
+    if (/[\r\n]/.test(String(value))) throw new ReleaseError(`output ${key} spans several lines`)
+    return `${key}=${value}\n`
+  })
+  await appendFile(file, lines.join(""))
+}
+
+async function appendSummary(text) {
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, text)
+}
+
+export async function main(args) {
+  const options = parseArguments(args)
+  const context = runContext()
+  if (options.command === "summary") {
+    await appendSummary(
+      jobSummaryLine({
+        job: options.job,
+        status: options.status,
+        steps: JSON.parse(options.steps),
+        context,
+      }),
+    )
+    return { job: options.job, status: options.status }
+  }
+  if (options.command === "tag") {
+    // The header comes first even when the tag is refused, so the summary shows what was pushed.
+    const commit = git(process.cwd(), ["rev-parse", "HEAD"]).trim()
+    const header = (expected) =>
+      appendSummary(
+        summaryHeader({
+          title: `Release ${options.tag}`,
+          rows: [
+            ["Repository", context.repository],
+            ["Tag", code(options.tag)],
+            ["Commit", code(commit)],
+            ["Expected tarball SHA-256 (tag message)", expected],
+          ],
+          context,
+        }),
+      )
+    let tag
+    try {
+      tag = await readReleaseTag(options.tag)
+    } catch (error) {
+      await header("not read: the tag was refused")
+      throw error
+    }
+    await header(code(tag.sha256))
+    await writeFile(options.notes, tag.notes)
+    await writeOutputs({ sha256: tag.sha256, title: tag.title })
+    return { tag: tag.tag, commit: tag.commit, title: tag.title, sha256: tag.sha256 }
+  }
+  if (options.command === "pack") {
+    if (options.event === "workflow_dispatch")
+      await appendSummary(
+        summaryHeader({
+          title: `Release dry run on ${context.ref}`,
+          rows: [
+            ["Repository", context.repository],
+            ["Branch", code(context.ref)],
+            ["Commit", code(context.commit)],
+            [
+              "Expected tarball SHA-256",
+              options["expected-sha256"] ? code(options["expected-sha256"]) : "none given",
+            ],
+          ],
+          context,
+        }),
+      )
+    const packed = await pack({
+      event: options.event,
+      destination: options.destination,
+      expectedSha256: options["expected-sha256"],
+    })
+    await writeOutputs({ package: packed.package, sha256: packed.sha256 })
+    await appendSummary(
+      resultLine("pack", { ...packed, expected: Boolean(options["expected-sha256"]) }, context),
+    )
+    return packed
+  }
+  if (options.command === "acceptance")
+    return acceptance({
+      runStage: (label) =>
+        run([process.execPath, QUALITY_SCRIPT, "acceptance", `--ci-stage=${label}`], {
+          capture: false,
+        }).status,
+    })
+  if (options.command === "publish") {
+    const result = await publish({
+      tarball: options.tarball,
+      expectedSha256: options["expected-sha256"],
+      tag: options.tag,
+      dryRun: options["dry-run"],
+    })
+    await writeOutputs({ channel: result.channel, npm: result.npm })
+    await appendSummary(resultLine("publish", result, context))
+    return result
+  }
+  const result = await githubRelease({
+    tarball: options.tarball,
+    expectedSha256: options["expected-sha256"],
+    tag: options.tag,
+    title: options.title,
+    notes: options.notes,
+    dryRun: options["dry-run"],
+  })
+  await appendSummary(resultLine("github-release", result, context))
+  return result
+}
+
+/** Whether Node started this file, not another module that imports it. */
+function isEntryPoint() {
+  try {
+    return fileURLToPath(import.meta.url) === realpathSync(process.argv[1] ?? "")
+  } catch {
+    return false
+  }
+}
+
+if (isEntryPoint()) {
+  try {
+    process.stdout.write(`${JSON.stringify(await main(process.argv.slice(2)))}\n`)
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`)
+    process.exitCode = error instanceof ReleaseError ? 1 : 2
+    await appendSummary(`- **Stopped:** ${error.message.split("\n")[0]}\n`).catch(() => {})
+  }
+}

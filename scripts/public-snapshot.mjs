@@ -21,6 +21,8 @@ const TEXT_PROBE_BYTES = 8192
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const MARKDOWN_FILE = /\.md$/
 const WORKFLOW_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/
+/** The write scopes a public workflow job may hold, and only behind an environment. */
+const ENVIRONMENT_WRITE_SCOPES = new Set(["id-token", "contents"])
 const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g
 
 export class SnapshotError extends Error {}
@@ -386,7 +388,8 @@ function yamlStructure(text) {
 
 /**
  * Public workflows: GitHub-hosted runners, a read-only top-level token, and no write scope
- * except `id-token: write` in a job that runs behind an environment. Triggers that run with
+ * except `id-token: write` (npm trusted publishing) and `contents: write` (the GitHub Release) in
+ * a job that runs behind an environment, whose reviewers approve each run. Triggers that run with
  * the base repository's secrets for untrusted code are forbidden. The check reads block-style
  * YAML; flow mappings, anchors, aliases and merge keys could hide keys from it, so they fail.
  */
@@ -443,12 +446,13 @@ export function checkWorkflow(file) {
       if (grant === "" || grant === "read-all") continue
       const [scope, level] = grant.split(":").map((part) => part.trim())
       if (level === "read" || level === "none") continue
-      if (indent > 0 && environment && scope === "id-token" && level === "write") continue
+      if (indent > 0 && environment && ENVIRONMENT_WRITE_SCOPES.has(scope) && level === "write")
+        continue
       report(
         offsets[index],
         indent === 0
           ? "top-level permissions must be read-only"
-          : `write permission ${grant} is allowed only as id-token: write in a job with an environment`,
+          : `write permission ${grant} is allowed only as id-token: write or contents: write in a job with an environment`,
       )
     }
   })
