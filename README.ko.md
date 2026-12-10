@@ -116,16 +116,16 @@ node ../dist/cli.mjs report --run try-1 --human
 
 알려진 제약:
 
-- Homebrew의 `node`는 libnode를 자기 옆에서 불러오므로 native 실행은 아무것도 쓰기 전에 이를
-  거부합니다. nodejs.org·nvm·fnm에서 Node.js를 설치하면 `goppi doctor --human`이
+- Homebrew의 `node`는 libnode를 자기 옆에서 불러오므로 goppi는 native 실행에서 이를 거부하고,
+  `goppi try`는 아무것도 쓰기 전에 멈춥니다. nodejs.org·nvm·fnm에서 Node.js를 설치하면 `goppi doctor --human`이
   `PASS NODE_EXECUTABLE_SELF_CONTAINED`를 보고합니다.
 
   ```text
   goppi try: refused (NODE_EXECUTABLE_LOCATION_DEPENDENT)
   ```
 
-- native 실행에서는 평가받는 모델의 프로세스가 provider 키를 받고 네트워크를 쓸 수 있습니다.
-  goppi는 자신이 저장하는 출력에서만 그 키를 찾습니다.
+- 평가받는 모델이 실행되면 native든 Docker든 그 프로세스가 provider 키를 받고 네트워크를 쓸 수
+  있습니다. goppi는 자신이 저장하는 출력에서만 그 키를 찾습니다.
 - 단일 사례 검증기는 일반 파일시스템과 네트워크에 접근할 수 있는 신뢰하는 로컬 코드이며,
   reviewer ID는 인증되지 않은 선언입니다.
 - 합성 fixture는 워크플로 동작을 확인할 뿐 모델 품질, 도입 효과, 통계 보정을 증명하지 않습니다.

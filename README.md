@@ -117,16 +117,16 @@ node ../dist/cli.mjs report --run try-1 --human
 
 Known limits:
 
-- Homebrew's `node` loads libnode from beside itself, so native execution refuses it before writing
-  anything. Install Node.js from nodejs.org, nvm or fnm; `goppi doctor --human` then reports
-  `PASS NODE_EXECUTABLE_SELF_CONTAINED`.
+- Homebrew's `node` loads libnode from beside itself, so goppi refuses it for native execution, and
+  `goppi try` stops before writing anything. Install Node.js from nodejs.org, nvm or fnm;
+  `goppi doctor --human` then reports `PASS NODE_EXECUTABLE_SELF_CONTAINED`.
 
   ```text
   goppi try: refused (NODE_EXECUTABLE_LOCATION_DEPENDENT)
   ```
 
-- In native runs the evaluated model's process gets your provider key and can use the network.
-  goppi checks only the output it stores for that key.
+- When an evaluated model runs, natively or in Docker, its process gets your provider key and can
+  use the network. goppi checks only the output it stores for that key.
 - A one-case verifier is trusted local code with ordinary filesystem and network access, and the
   reviewer ID is declared, not authenticated.
 - Synthetic fixtures check workflow mechanics, not model quality, adoption or statistical
