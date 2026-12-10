@@ -1369,15 +1369,15 @@ The prior alpha entry remains historical; these notes describe the reviewed cand
   a reviewed source snapshot without earlier development history, following a maintainer
   decision (2026-12-08). npm already holds the `0.0.1` preview, so the first public version is `0.0.2`.
   The earlier `0.1.0` candidate number was never published and is withdrawn.
-- goppi and its companion analysis tool eosa, formerly named underwrite, are released together
+- goppi and its companion analysis tool eosa are released together
   with the same version number: goppi `0.0.2` works with eosa `0.0.2` (maintainer decision
   (2026-12-08)). The READMEs, policy and documentation links use the eosa name.
 - The operator-answer and reviewed-answer exchanges now pin eosa's common evidence schema at eosa commit
   `36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a`, whose identifier is
   `urn:eosa:contract:evidence_result.v1` (maintainer decision (2026-12-08)). The profile changed in
   place because no release carried the exchange commands, and the reviewed-answer `schemas.json`
-  digest moved with it: an exchange exported with an earlier pin, such as the underwrite-era
-  commit `048daf268b63ba67c8c0ad54e3c29c01b14b11fe` (`urn:underwrite:contract:evidence_result.v1`),
+  digest moved with it: an exchange exported with an earlier pin, such as
+  commit `048daf268b63ba67c8c0ad54e3c29c01b14b11fe` with its earlier schema identifier,
   is refused; export it again from the stored assessment.
 - Security reports go through GitHub private vulnerability reporting instead of a personal e-mail
   address.
