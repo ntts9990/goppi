@@ -341,7 +341,8 @@ grant, command arguments, or captured shell output:
 The evaluated model's process receives this key in its environment and can use the network: it is
 a trusted local process that can read the key and send it elsewhere. Goppi's leak check reads only
 the output Goppi stores. A run whose stored output holds the key, as written or in the encodings
-the README lists, stops with `CREDENTIAL_LEAK_DETECTED` before that output is kept.
+the [execution boundaries guide](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.md#native-and-docker-trust)
+lists, stops with `CREDENTIAL_LEAK_DETECTED` before that output is kept.
 
 Use the full key the provider issued. Goppi cannot look for a value shorter than 16 characters
 without matching ordinary text, so such a key is refused before any model is called:
