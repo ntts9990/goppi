@@ -1,0 +1,90 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.10/schema.json",
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!!**/node_modules",
+      "!!**/dist",
+      "!!fixtures/conformance/operator-answer-exchange/assessment.json",
+      "!!fixtures/conformance/operator-answer-exchange/evidence-result.json",
+      "!!fixtures/conformance/operator-answer-exchange/schema.json",
+      "!!fixtures/conformance/operator-answer-exchange/ume1-schema.json",
+      "!!fixtures/conformance/operator-answer-exchange/manifest.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/assessment.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/evidence-result.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/identities.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/manifest.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/schemas.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/source-salt.json",
+      "!!fixtures/conformance/reviewed-answer-exchange/ume1-schema.json",
+      "!!fixtures/conformance/reviewed-answer-exchange-rejections/**/*.json",
+      "!!fixtures/conformance/build-dir-hash/**/*.json",
+      "!!fixtures/conformance/paired-exchange-v2/**/*.json",
+      "!!fixtures/conformance/paired-exchange-v2-rejections/**/*.json",
+      "!!resources/operator-answer-exchange/evidence_result.v1.schema.json",
+      "!!src/security/credential-leak-scan-source.generated.ts",
+      "!!tests/fixtures/paired-cycle-baseline/project",
+      "!!tests/fixtures/**/00-reserved.json",
+      "!!**/coverage",
+      "!!**/.goppi",
+      "!!**/qa-evidence",
+      "!!output"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "overrides": [
+    {
+      "includes": [
+        "tests/architecture/identifier-grammar-copies.json",
+        "tests/architecture/source-pattern-allowlist.json",
+        "tests/architecture/source-reachability.json",
+        "tests/architecture/target-module-frozen-edges.json",
+        "tests/architecture/test-temporary-root.json"
+      ],
+      "json": { "formatter": { "lineWidth": 320 } }
+    }
+  ],
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "asNeeded"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error"
+      },
+      "style": {
+        "noDefaultExport": "error",
+        "noNonNullAssertion": "error",
+        "noParameterAssign": "error",
+        "useImportType": "error"
+      },
+      "suspicious": {
+        "noExplicitAny": "error",
+        "noFallthroughSwitchClause": "error"
+      }
+    }
+  }
+}

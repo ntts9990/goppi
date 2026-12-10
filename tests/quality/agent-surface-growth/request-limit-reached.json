@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "read_only",
+  "bytes": 24,
+  "reason": "A live attempt stopped at its request-count limit gets the distinct `request_limit_reached` reason, so the public result identifies a gateway budget stop separately from an answer or other refusal. It reaches the read-only output schemas through the attempt verdict's reason vocabulary. The actual read-only tools/list measured 57,235 UTF-8 bytes before and 57,259 after, a 24-byte increase. Maintainer decision (2026-11-24)."
+}

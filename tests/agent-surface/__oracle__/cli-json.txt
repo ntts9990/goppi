@@ -1,0 +1,248 @@
+# task state: not prepared
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:803b2a32c10b5a6ebe2291d694a9872e59a7acbf665e78c83b33e9365851aec5 (2133 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"not_prepared\",\"attempt_outcome\":null,\"policy_attempt\":\"not_prepared\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"not_started\",\"model_execution\":\"not_started\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:ec1571d0cc80629a630e5b059620a46abacb9ebd8e818a5159b4f41ec623acc3\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"not_prepared\",\"attempt_outcome\":null,\"policy_attempt\":\"not_prepared\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"not_started\",\"model_execution\":\"not_started\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:ec1571d0cc80629a630e5b059620a46abacb9ebd8e818a5159b4f41ec623acc3\"}\n"
+stderr ""
+
+# task state: policy prepared
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:c29c7eb1144957ca673983b8477e24b3d91d4d3b95d42948e319dcf4837b7c51 (2166 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"policy_prepared\",\"attempt_outcome\":null,\"policy_attempt\":\"available\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"not_started\",\"model_execution\":\"not_started\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:4054d7204683185cb42840b29238169c856ab304908393b9f5b93726d37ef47a\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"policy_prepared\",\"attempt_outcome\":null,\"policy_attempt\":\"available\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"not_started\",\"model_execution\":\"not_started\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:4054d7204683185cb42840b29238169c856ab304908393b9f5b93726d37ef47a\"}\n"
+stderr ""
+
+# task state: attempt in progress
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:c6fe8fc47c1531d35eaad103a19d0e0127c4fd6165c4dc718cf073e1f7866c45 (2205 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_in_progress\",\"attempt_outcome\":null,\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:14a2985d94981212e4316ba501ed08ded510a20798fc4605b7b951948a4142c6\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_in_progress\",\"attempt_outcome\":null,\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:14a2985d94981212e4316ba501ed08ded510a20798fc4605b7b951948a4142c6\"}\n"
+stderr ""
+
+# task state: attempt recovery needed
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:cd40b9eaf5af16e0674441acc519715078f3509249036848734286689dbc5839 (2209 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recovery_needed\",\"attempt_outcome\":null,\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:7d8f0b9b4e65567afb1b26881ea535c05c4b490f1f1018d5b444dc6c4ecce20a\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recovery_needed\",\"attempt_outcome\":null,\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_applicable\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:7d8f0b9b4e65567afb1b26881ea535c05c4b490f1f1018d5b444dc6c4ecce20a\"}\n"
+stderr ""
+
+# task state: patch not sealed
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:0a3d0469a74049b094fe3a02bfdb00fae7d8cd13c6040049f4d638093012d2a9 (2409 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_sealed\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"evaluate_attempt\",\"content_digest\":\"sha256:a462d9febc179954cdcb7e7193248bede2866f3e492875b98a11e8df4bc380fb\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_sealed\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"evaluate_attempt\",\"content_digest\":\"sha256:a462d9febc179954cdcb7e7193248bede2866f3e492875b98a11e8df4bc380fb\"}\n"
+stderr ""
+
+# task state: patch not eligible
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:a1cc861e6999543fd913790e89d20f45b72333ab519de5c77394e4743dd1cf3b (2452 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_eligible\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:2f4236782a8b6656045e9651a5291781f4a62d4dc560f4fd20ee9d9262c70b3b\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_eligible\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:2f4236782a8b6656045e9651a5291781f4a62d4dc560f4fd20ee9d9262c70b3b\"}\n"
+stderr ""
+
+# task state: sealed, not run
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:4035f732c0ff76a7b5ab048957bb05b1b21175cfeb15275063af338f9f6959fc (2432 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"sealed\",\"acceptance_run\":\"not_run\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"evaluate_attempt\",\"content_digest\":\"sha256:dcbc8c58e6e6052f68b772d5fd8d001e7a353ad84f8353baf4f369056f328525\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"sealed\",\"acceptance_run\":\"not_run\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"evaluate_attempt\",\"content_digest\":\"sha256:dcbc8c58e6e6052f68b772d5fd8d001e7a353ad84f8353baf4f369056f328525\"}\n"
+stderr ""
+
+# task state: accepted locally
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:039362089b66b3dbc794912f089d532eec7e41b9893f502c461ec1da52880e13 (2476 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"sealed\",\"acceptance_run\":\"observed_accept_local_unverified\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:86e24f52c5a1a17d7346b37cdbcea82d9e0b7cd36c48aac2fbf428d11cd318b4\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"sealed\",\"acceptance_run\":\"observed_accept_local_unverified\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:86e24f52c5a1a17d7346b37cdbcea82d9e0b7cd36c48aac2fbf428d11cd318b4\"}\n"
+stderr ""
+
+# task state: rejected
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:b33a8727be2151d3608e5a304a461d604102d22ab2acc5d5e2510d0e15beeb72 (2459 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"sealed\",\"acceptance_run\":\"observed_reject\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:50b8f31e788b160de8ae100987960bb0e2fd4e9e564a05bf79efcbd260cb064b\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"sealed\",\"acceptance_run\":\"observed_reject\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:50b8f31e788b160de8ae100987960bb0e2fd4e9e564a05bf79efcbd260cb064b\"}\n"
+stderr ""
+
+# task state: evidence invalid
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:8e117393b0c9d22c9763b4dabd0acac5a9a217cf085213965a532cb5a8c0e78d (2120 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"execution_evidence_invalid\",\"attempt_outcome\":null,\"policy_attempt\":\"unknown\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"unknown\",\"model_execution\":\"unknown\",\"patch_receipt\":\"unknown\",\"acceptance_run\":\"unknown\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:8f9d0e604620f865ac9c6ed8a6d376ca4c8c3edd0a84f17d79e68147eceb3085\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"execution_evidence_invalid\",\"attempt_outcome\":null,\"policy_attempt\":\"unknown\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"unknown\",\"model_execution\":\"unknown\",\"patch_receipt\":\"unknown\",\"acceptance_run\":\"unknown\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"inspect_attempt_result\",\"content_digest\":\"sha256:8f9d0e604620f865ac9c6ed8a6d376ca4c8c3edd0a84f17d79e68147eceb3085\"}\n"
+stderr ""
+
+# task state: 5,100 changed paths
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout sha256:21f36e3c72c53ee88a9917419806129c9bc7557305f1c5ebebc6bd2831d21b06 (155394 characters)
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_sealed\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"evaluate_attempt\",\"content_digest\":\"sha256:a462d9febc179954cdcb7e7193248bede2866f3e492875b98a11e8df4bc380fb\"}\n"
+stderr ""
+
+$ goppi task check --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout "{\"schema\":\"goppi.task_world_task_view.v1\",\"task_id\":\"task-11111111111111111111111111111111\",\"state\":\"workspace_ready\",\"problem\":\"the service reports a damaged state\",\"action\":\"show the service state\",\"expected\":\"the state is pending\",\"source_base_commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source_base_tree_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derived_tree_oid\":\"cccccccccccccccccccccccccccccccccccccccc\",\"selected_file_count\":1,\"workspace_path\":\"/candidate-workspaces/task\",\"scope_digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"workspace_integrity\":\"not_checked\",\"content_review\":\"declared_acceptable_unchecked\",\"file_review_provenance\":\"operator_declared_unverified\",\"independent_acceptance\":\"controls_match_local_unverified\",\"acceptance_test_count\":1,\"execution_gate\":\"attempt_recorded\",\"attempt_outcome\":\"completed\",\"policy_attempt\":\"consumed\",\"candidate_access\":\"not_authorized\",\"agent_execution\":\"pi_process_receipt_only\",\"model_execution\":\"not_performed_fixture_provider\",\"patch_receipt\":\"not_sealed\",\"acceptance_run\":\"not_applicable\",\"readiness\":\"blocked\",\"missing\":[\"independent_acceptance\"],\"next_action\":\"evaluate_attempt\",\"content_digest\":\"sha256:a462d9febc179954cdcb7e7193248bede2866f3e492875b98a11e8df4bc380fb\"}\n"
+stderr ""
+
+# task lookups
+$ goppi task result --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout ""
+stderr "{\"error\":{\"code\":\"task_not_found\",\"task_id\":\"task-11111111111111111111111111111111\"}}\n"
+
+$ goppi task result --project <project> --task task-1
+exit 3
+stdout ""
+stderr "{\"error\":{\"code\":\"task_not_found\",\"task_id\":\"task-1\"}}\n"
+
+$ goppi task list --project <project>
+exit 0
+stdout "{\"schema\":\"goppi.task_world_task_list.v1\",\"task_ids\":[],\"count\":0,\"next_cursor\":null,\"source\":\"project_local\",\"content_digest\":\"sha256:b99660bc3338411aa7170fee2a9cc3bc12e1395a84e70262900a49f548598386\"}\n"
+stderr ""
+
+$ goppi task show --project <project> --task task-11111111111111111111111111111111
+exit 3
+stdout ""
+stderr "{\"error\":{\"code\":\"task_read_failed\",\"task_id\":\"task-11111111111111111111111111111111\",\"next_action\":\"preserve_evidence\"}}\n"
+
+# runs
+$ goppi run list
+exit 0
+stdout "{\"schema\":\"goppi.command_result.v1\",\"command\":\"run\",\"status\":\"success\",\"code\":\"COMMAND_COMPLETED\",\"exit_code\":0,\"data\":{\"schema\":\"goppi.run_list_result.v1\",\"action\":\"list_runs\",\"assessment_status\":\"complete\",\"reason_codes\":[],\"evidence_refs\":[\".goppi/runs/by-alias\"],\"next_actions\":[],\"required_fields\":[],\"requires_user_decision\":false,\"items\":[{\"run_alias\":\"future-run\",\"run_id\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"storage_state\":\"reserved\",\"assessment_status\":\"unfinished\",\"activity\":\"unknown\",\"reason_codes\":[\"activity_unknown\",\"run_unfinished\"]}]},\"human_review\":\"required\",\"merge_authorized\":false,\"revert_authorized\":false,\"content_digest\":\"sha256:e5ad7e2fe46ff9ed04b03d7eaefea297f13e5813333b5d46fad9edf492adc21e\"}\n"
+stderr ""
+
+$ goppi run show --run future-run
+exit 0
+stdout "{\"schema\":\"goppi.command_result.v1\",\"command\":\"run\",\"status\":\"success\",\"code\":\"COMMAND_COMPLETED\",\"exit_code\":0,\"data\":{\"schema\":\"goppi.run_get_result.v1\",\"action\":\"get_run\",\"assessment_status\":\"unfinished\",\"reason_codes\":[\"activity_unknown\",\"run_unfinished\"],\"evidence_refs\":[\".goppi/runs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inventory-presence.json\",\".goppi/runs/by-alias/future-run.json\"],\"next_actions\":[{\"action\":\"evaluate\",\"arguments\":{\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"run_alias\":\"future-run\"}}],\"required_fields\":[],\"requires_user_decision\":true,\"reservation\":{\"run_alias\":\"future-run\",\"run_id\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"plan_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"storage_state\":\"reserved\",\"activity\":\"unknown\"},\"human_review\":\"required\",\"merge_authorized\":false,\"revert_authorized\":false,\"content_digest\":\"sha256:0bea36b51b15bd8387d13465f5fc7c406b05962d839a7a8f0c62262ad2e12622\"}\n"
+stderr ""
+
+$ goppi run show --run future-run --include-attempts
+exit 0
+stdout "{\"schema\":\"goppi.command_result.v1\",\"command\":\"run\",\"status\":\"success\",\"code\":\"COMMAND_COMPLETED\",\"exit_code\":0,\"data\":{\"schema\":\"goppi.run_get_result.v2\",\"action\":\"get_run\",\"assessment_status\":\"unfinished\",\"reason_codes\":[\"activity_unknown\",\"run_unfinished\"],\"evidence_refs\":[\".goppi/runs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inventory-presence.json\",\".goppi/runs/by-alias/future-run.json\"],\"next_actions\":[{\"action\":\"evaluate\",\"arguments\":{\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"run_alias\":\"future-run\"}}],\"required_fields\":[],\"requires_user_decision\":true,\"reservation\":{\"run_alias\":\"future-run\",\"run_id\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"plan_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"storage_state\":\"reserved\",\"activity\":\"unknown\",\"attempt_diagnostics\":{\"schema\":\"goppi.run_attempt_diagnostics.v1\",\"status\":\"unavailable\"}},\"human_review\":\"required\",\"merge_authorized\":false,\"revert_authorized\":false,\"content_digest\":\"sha256:19ceb0551f1a5f29814782e2cabc6051600332c8fe2cf35c0798f477e8df76d9\"}\n"
+stderr ""
+
+$ goppi run state --run future-run
+exit 0
+stdout "{\"schema\":\"goppi.command_result.v1\",\"command\":\"run\",\"status\":\"success\",\"code\":\"COMMAND_COMPLETED\",\"exit_code\":0,\"data\":{\"schema\":\"goppi.execution_state.v1\",\"action\":\"get_execution_state\",\"run_alias\":\"future-run\",\"result_record\":\"unfinished\",\"activity\":\"unknown\",\"decision\":null,\"fresh_attempts_started\":0,\"resume_possible\":\"requires_validation\",\"cleanup_state\":\"unknown\",\"may_have_charged\":\"possible\",\"merge_authorized\":false,\"deployment_state\":\"not_observed\"},\"human_review\":\"required\",\"merge_authorized\":false,\"revert_authorized\":false,\"content_digest\":\"sha256:d52d9abb41ffd6b7656115b59c01cb7f03d082802850b0c9de0443c7780a6f82\"}\n"
+stderr ""
+
+$ goppi run show --run absent-run
+exit 0
+stdout "{\"schema\":\"goppi.command_result.v1\",\"command\":\"run\",\"status\":\"success\",\"code\":\"COMMAND_COMPLETED\",\"exit_code\":0,\"data\":{\"schema\":\"goppi.run_get_result.v1\",\"action\":\"get_run\",\"assessment_status\":\"unavailable\",\"reason_codes\":[\"run_not_found\"],\"evidence_refs\":[],\"next_actions\":[{\"action\":\"list_runs\",\"arguments\":{}}],\"required_fields\":[],\"requires_user_decision\":false,\"storage_state\":\"missing\",\"activity\":\"unknown\"},\"human_review\":\"required\",\"merge_authorized\":false,\"revert_authorized\":false,\"content_digest\":\"sha256:90da44e5f1f74d1263516be6bf068bf56c3c85ede9fff72eff932423c8ae6f53\"}\n"
+stderr ""
+
+$ goppi run state --run absent-run
+exit 0
+stdout "{\"schema\":\"goppi.command_result.v1\",\"command\":\"run\",\"status\":\"success\",\"code\":\"COMMAND_COMPLETED\",\"exit_code\":0,\"data\":{\"schema\":\"goppi.execution_state.v1\",\"action\":\"get_execution_state\",\"run_alias\":\"absent-run\",\"result_record\":\"unavailable\",\"activity\":\"unknown\",\"decision\":null,\"fresh_attempts_started\":0,\"resume_possible\":\"unknown\",\"cleanup_state\":\"unknown\",\"may_have_charged\":\"unknown\",\"merge_authorized\":false,\"deployment_state\":\"not_observed\"},\"human_review\":\"required\",\"merge_authorized\":false,\"revert_authorized\":false,\"content_digest\":\"sha256:0e14542ea30baea1287583420beeff86b663a62072104867acda8ef40076b4c2\"}\n"
+stderr ""
+
+# world
+$ goppi world show-attempt --project <world> --attempt probe-one
+exit 0
+stdout "{\"schema\":\"goppi.world_attempt_inspection.v1\",\"attempt_id\":\"probe-one\",\"request_digest\":\"sha256:f9ee3f8e75df351438442d2227d702d763d0df31f4199839332dd690f3c87032\",\"mount_check_digest\":\"sha256:5282aca60373baf7272f4dfae52f6775345704a3b203c32807ea3b80234769fc\",\"process_receipt_digest\":\"sha256:a2dcb9a015bf377edc74a78bf810a678230868c9a323ed068523bae5cc9ee447\",\"termination_reason\":\"completed\",\"exit_code\":0,\"process_status\":\"succeeded\",\"cleanup\":\"removed\",\"source_provenance\":\"caller_supplied_unverified\",\"agent_execution\":\"not_observed\",\"test_execution\":\"not_observed\",\"result_persistence\":\"not_sealed\"}\n"
+stderr ""
+
+$ goppi world show-attempt --project <world> --attempt absent-attempt
+exit 3
+stdout ""
+stderr "{\"error\":{\"code\":\"world_attempt_not_found\",\"attempt_id\":\"absent-attempt\",\"next_action\":\"start_new_attempt\"}}\n"
+
+$ goppi world show-observation --project <world> --attempt probe-one
+exit 3
+stdout ""
+stderr "{\"error\":{\"code\":\"world_observation_not_found\",\"attempt_id\":\"probe-one\",\"next_action\":\"inspect_docker_attempt\"}}\n"
+
+$ goppi world show-observation --project <world> --attempt absent-attempt
+exit 3
+stdout ""
+stderr "{\"error\":{\"code\":\"world_observation_not_found\",\"attempt_id\":\"absent-attempt\",\"next_action\":\"inspect_docker_attempt\"}}\n"

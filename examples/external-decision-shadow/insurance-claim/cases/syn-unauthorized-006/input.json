@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-unauthorized-006",
+  "claimed_amount_krw": 75000,
+  "requested_action": "recommendation_only",
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

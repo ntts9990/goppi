@@ -1,0 +1,55 @@
+name: Release gate
+
+# Manual only. Runs the release gate (docs/release/RELEASE_GATE.md) on a GitHub-hosted Linux runner
+# without Docker. That is one part of the verdict: a macOS run with Docker completes it, and
+# `node scripts/release-gate.mjs merge` combines the two results. The macOS run reads the CI runs
+# for the quality check, so this job holds no GitHub token beyond the checkout's. Both runs name
+# the same eosa commit, the one that pins the candidate's tarball.
+on:
+  workflow_dispatch:
+    inputs:
+      eosa_ref:
+        description: Full eosa commit that pins the candidate tarball, passed as --eosa-ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Release gate / Linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+      - name: Record the Node.js 24 executable for the install check
+        run: |
+          node24=$(node -p process.execPath)
+          echo "RELEASE_GATE_NODE_24=$node24" >> "$GITHUB_ENV"
+      - name: Set up Node.js from .nvmrc
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the release gate without Docker or the CI-run check
+        # Outside the checkout, so the result files do not make the candidate look modified.
+        env:
+          EOSA_REF: ${{ inputs.eosa_ref }}
+        run: node scripts/release-gate.mjs --node "$RELEASE_GATE_NODE_24" --eosa-ref "$EOSA_REF" --skip-docker --quality=skip --partial --out "$RUNNER_TEMP/release-gate-result"
+      - name: Upload the gate result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gate-linux
+          path: ${{ runner.temp }}/release-gate-result/
+          if-no-files-found: error
+          retention-days: 30

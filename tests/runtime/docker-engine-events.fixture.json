@@ -1,0 +1,15 @@
+{
+  "provenance": {
+    "captured_at": "2026-11-14",
+    "docker_engine": "29.9.2 linux/arm64 (Docker Desktop 4.96.3, API 1.56)",
+    "capture": "docker events --format {{json .}} lines for one E4a-0d measurement container without bind mounts, as the CLI printed them (scratchpad r13/e4a0d-measure raw/recorder-main.jsonl; the harness fields timeNanoStr and cid removed and timeNano restored from its digits)"
+  },
+  "container_id": "f7464ea8df43c93e0009e93cb9734a9c0a76c9a3e2fa4cf5aba1613b2e0f389f",
+  "lines": [
+    "{\"Type\":\"container\",\"Action\":\"create\",\"Actor\":{\"ID\":\"f7464ea8df43c93e0009e93cb9734a9c0a76c9a3e2fa4cf5aba1613b2e0f389f\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-e4a0d-measure\":\"\",\"goppi-e4a0d-measure.session\":\"main\",\"image\":\"node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e\",\"name\":\"goppi-e4a0d-nobind-00-xl0ueq\"}},\"scope\":\"local\",\"time\":1794661047,\"timeNano\":1794661047748858967}",
+    "{\"Type\":\"container\",\"Action\":\"attach\",\"Actor\":{\"ID\":\"f7464ea8df43c93e0009e93cb9734a9c0a76c9a3e2fa4cf5aba1613b2e0f389f\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-e4a0d-measure\":\"\",\"goppi-e4a0d-measure.session\":\"main\",\"image\":\"node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e\",\"name\":\"goppi-e4a0d-nobind-00-xl0ueq\"}},\"scope\":\"local\",\"time\":1794661047,\"timeNano\":1794661047817565426}",
+    "{\"Type\":\"container\",\"Action\":\"start\",\"Actor\":{\"ID\":\"f7464ea8df43c93e0009e93cb9734a9c0a76c9a3e2fa4cf5aba1613b2e0f389f\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-e4a0d-measure\":\"\",\"goppi-e4a0d-measure.session\":\"main\",\"image\":\"node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e\",\"name\":\"goppi-e4a0d-nobind-00-xl0ueq\"}},\"scope\":\"local\",\"time\":1794661047,\"timeNano\":1794661047873338426}",
+    "{\"Type\":\"container\",\"Action\":\"die\",\"Actor\":{\"ID\":\"f7464ea8df43c93e0009e93cb9734a9c0a76c9a3e2fa4cf5aba1613b2e0f389f\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"execDuration\":\"0\",\"exitCode\":\"0\",\"goppi-e4a0d-measure\":\"\",\"goppi-e4a0d-measure.session\":\"main\",\"image\":\"node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e\",\"name\":\"goppi-e4a0d-nobind-00-xl0ueq\"}},\"scope\":\"local\",\"time\":1794661047,\"timeNano\":1794661047900872051}",
+    "{\"Type\":\"container\",\"Action\":\"destroy\",\"Actor\":{\"ID\":\"f7464ea8df43c93e0009e93cb9734a9c0a76c9a3e2fa4cf5aba1613b2e0f389f\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-e4a0d-measure\":\"\",\"goppi-e4a0d-measure.session\":\"main\",\"image\":\"node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e\",\"name\":\"goppi-e4a0d-nobind-00-xl0ueq\"}},\"scope\":\"local\",\"time\":1794661047,\"timeNano\":1794661047968123759}"
+  ]
+}

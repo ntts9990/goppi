@@ -1,0 +1,12 @@
+# Review ownership. The maintainer is requested on every pull request; the explicit
+# entries below exist so the security, contract and release surfaces stay visible in
+# the review list even when a future contributor owns other areas.
+
+* @ntts9990
+
+/src/security/ @ntts9990
+/src/project/ @ntts9990
+/.github/workflows/ @ntts9990
+/.github/actions/ @ntts9990
+/docs/SUPPORT_MATRIX.md @ntts9990
+/SECURITY.md @ntts9990

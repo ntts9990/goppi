@@ -1,0 +1,1499 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Entries describe what was verified. Capabilities that were not measured are written as
+limitations rather than omitted.
+
+## [Unreleased]
+
+This section describes source changes that have not been published as a GitHub Release or npm
+package. The `0.0.2` entry below is the first public release candidate, not a dated or approved
+publication; changes in this section are part of that candidate until it is released.
+Assign a release date only after explicit authority and the manual same-byte evidence in
+[the release guide](docs/RELEASING.md); a passing test run does not publish or approve a release.
+
+### Added
+
+- `pnpm run release:gate` decides whether a commit is a public release candidate (maintainer
+  decision (2026-12-09)): a committed tree and pinned tools, documents that agree with the package,
+  a public snapshot without internal or secret markers, the full quality gate for that commit, the
+  packed tarball's install and Quickstart on Node.js 24 and 26, eosa `0.0.2` auditing both paired
+  export formats, the Homebrew Node.js limitation against behavior, and the real Docker gate. A
+  skipped check stays not checked and is never a pass. The manual `Release gate` workflow runs it on
+  Linux without Docker, and `merge` combines that result with a macOS run that has Docker. See
+  [the release gate](docs/release/RELEASE_GATE.md).
+- The release gate checks the tarball the release publishes (maintainer decision (2026-12-10)):
+  the public `release.yml` and the gate both run `scripts/pack-release.mjs`, which builds, runs
+  `npm pack --ignore-scripts` and fails unless the tarball's `package.json` and executable bits
+  equal the source. Before, the gate installed a `pnpm pack` tarball, whose `package.json` and
+  file modes differ from the published one. The script sets umask 022 and also requires every
+  packed file to have mode 0644 or 0755 and to be tracked by Git or under `dist/`. The result
+  records the tarball's SHA-256, pack command and npm version, and the packaged Docker lanes
+  install that same tarball and fail instead of packing their own when it is missing. Every
+  packaged test packs with the same script. The release workflow packs before the tests from the
+  clean checkout and takes the release gate's `package.sha256` as a required `sha256` input,
+  publishing nothing unless the bytes match; the local release process checks the same SHA-256.
+- The release gate's `eosa` check now fails unless the eosa commit it uses pins the gate's tarball
+  in `goppi_tarball_sha256` of its `fixtures/conformance/goppi-execution-v2/pins.json`
+  (maintainer decision (2026-12-10)); before, an eosa commit that pinned an older tarball passed.
+  `--eosa-ref <commit>` names that eosa commit for one run, the result records it, and `merge`
+  refuses runs checked against different eosa commits. `result.json` now records the Node.js
+  version used for each supported major in `options.nodes`, which was always `null`. The local
+  release commands stop before `npm publish`, or before taking the GitHub draft public, when the
+  release gate's SHA-256 is empty or differs, also in a shell without `set -e`, and the release
+  workflow test pins its pack and publish steps whole.
+- A v1/v2 Docker attempt that ends `start_failed`, its container never reported started, now
+  journals why before its terminal record (an attempt that may have started, `transport_failed`,
+  does not): `27-unstarted-cause.json` (`goppi.docker_unstarted_cause.v1`) names the step
+  that stopped it (`look`, `event_watch` or `attached_start`), the reason, and only codes for the
+  failing call (the watcher's event, the Docker CLI's end and exit code, an unavailable or spawn
+  error code), never Docker's stderr or message text. Its receipt is unchanged (`start_failed`
+  without a start time, so the run's Docker-observed duration stays not measured); the record lets
+  one such attempt be explained from the journal alone. A failure to write it no longer loses the
+  observed end: the terminal record and receipt are still journaled with the same verdict, and
+  `28-unstarted-cause-unrecorded.json` (`goppi.docker_unstarted_cause_unrecorded.v1`) marks the
+  step, reason and write failure code when it can be written.
+- `goppi run export-paired --exchange-format v2 --assignment-salt-output <dir>` writes the paired
+  exchange v2 (`goppi.paired_run_exchange.row.v2`, `goppi.paired_run_exchange.execution.v2`,
+  companion `goppi.paired_trajectory_exchange.document.v2`; the manifest stays
+  `goppi.paired_run_exchange.manifest.v1`). Its `assignment_digest` is a salted commitment, one value
+  in the execution source, every row and every trajectory case context, marked by
+  `assignment_binding.commitment_profile: "salted_length_prefixed_sha256_v1"`; the 32-byte salt is
+  written first to a private `assignment-salt.json` outside the exchange. Its stage inventory lists
+  every planned stage with the producer stage classification and, for a stage never run, a closed
+  `not_run_reason` and its planned case count only. `source.runner_declaration` declares the model
+  and thinking level from the sealed plan (`max` when the plan omits the level) with provider `zai`,
+  which every Pi profile selects, or no model for the deterministic runner; export and verification
+  refuse a trajectory case context whose runner differs from it. v1 stays the default with
+  unchanged bytes and can be pinned with `--exchange-format v1`; `run verify-paired` reads both,
+  and for v2 input only `data.format` and `data.trajectory.format` gain the value `"v2"`. Verified
+  locally with controlled synthetic native cycles, a v2 golden and refusal vectors under
+  `fixtures/conformance/`; no provider was contacted and no consumer reads v2 yet.
+- `goppi task run` runs a task's one live attempt in the live model under its sealed grant v2 file, and
+  `goppi task recover`, `task evaluate`, `task result`, `task show`, `task check` and MCP
+  `goppi_get_task` read and continue that live attempt. New versioned records: the live attempt
+  observation `goppi.task_world_pi_live_attempt_observation.v1`, the live patch seal
+  `goppi.task_world_patch_seal.v2` and refusal `goppi.task_world_patch_refusal.v2`. Run and
+  recovery reports print `grant_consumption` (`consumed`, `not_consumed`, `unknown`) with
+  `grant_consumed` true, false or null. Verified locally with a fake TLS upstream and a synthetic
+  key; no real provider was contacted, and the full installed sequence with a provider is left to
+  the separately authorized live rehearsal.
+- Additive contract changes a strict consumer must accept: `goppi.task_world_task_view.v1` gains
+  the execution gate `grant_consumed_claim_unrecorded` and the model execution value
+  `live_provider_dimensions`; `goppi.task_world_task_result.v1` gains the optional
+  `attempt.live` object and the gateway exchange reasons `response_missing` and
+  `ledger_unavailable`; the patch ineligibility and evaluation reasons gain
+  `provider_turn_incomplete`, `workspace_not_collected`, `workspace_quota_exceeded`,
+  `test_profile_not_live_evidence` and `collected_workspace_changed`. A fixture attempt's view
+  and result bytes are unchanged, and `goppi task grant` no longer prints `task_run`.
+  The view's policy attempt also gains `decided_on_policy_host` (a live attempt the project has not
+  claimed, read under another account, host or host key than its policy's) and its next action
+  `run_on_policy_host`, which `goppi.agent_result.v1` names too; `goppi task policy` run again
+  gains the attempt values `grant_consumed_claim_unrecorded` and `unknown`.
+- Add a CLI-only private five-file exchange for terminal reviewed answer assessments. The new
+  `assessment export --source-salt-output` authenticates the local record before publication and
+  writes, outside the exchange, a private salt directory; the exchange carries only a salted
+  commitment to the retained answer, never its digest or length. `assessment verify-exchange`
+  checks content closure and, given both `--source` and `--source-salt`, the commitment; either
+  alone is refused. An answer whose review reused an earlier authenticated case review exports
+  too. The portable result does not establish independent provenance, answer quality or
+  operational authority. Historical operator-answer exchange commands remain separate.
+- Exchange output directories for paired, historical operator-answer and reviewed exports refuse a
+  destination whose parent chain reaches the source project by directory identity, so a macOS
+  firmlink alias (`/System/Volumes/Data/...`) is refused like the canonical path, and the new
+  directory's mode is set through its own no-follow handle. Exported bytes are unchanged.
+
+- Add evaluator-only `goppi task result --private`, which binds exact base64 candidate output and
+  its stdout arrival index to the same verified public task-result snapshot while keeping raw bytes
+  out of MCP, agent envelopes, public JSON, human output, and result pages.
+
+- `goppi task evaluate --project <evidence-directory> --task <id> --workspace-root
+  <evaluator-only-directory> [--docker <executable>]` seals a recorded fixture attempt's patch and
+  runs its sealed acceptance test once in local read-only Docker without network, a model, a
+  provider or a grant, and prints the existing `goppi.task_world_attempt_evaluation_result.v1`.
+  Exit 0 means the run is recorded, not accepted; a pending or blocked call exits 3. SIGINT or
+  SIGTERM stops a started run through the executor's own end, which records it, or leaves it for
+  the next `goppi task evaluate` to recover when Docker cannot confirm its end; a started run is
+  never rerun. The result is printed and the command exits 130 or 143; a signal before the call
+  seals and runs nothing.
+- `goppi task result --project <evidence-directory> --task <id>` prints the new
+  `goppi.task_world_task_result.v1` read model without Docker or writes, even after the source and
+  workspaces are gone: the task view, the single attempt's evidence and changed paths, the patch
+  seal and sealed acceptance run with its reason code, `world_prediction: not_bound`, one `limits`
+  object (`merge_authorized: false`) and raw trace slots: the candidate output's state, raw size
+  and record digest, and the gateway exchange, which no build records yet (`not_recorded`). A
+  delta of more than 5,100 changed paths is now recorded as unavailable with a known scope
+  violation, so `task show`, `check`, `result` and `goppi_get_task` remain readable with a bounded
+  path projection and no patch eligibility.
+- Keep a v5 Pi attempt's candidate output, whose receipt digests named bytes nothing kept. Before
+  its terminal record `30`, the owner seals the candidate's stdout and stderr as the bytes it wrote
+  in `25-candidate-output.json` (`goppi.task_world_pi_candidate_output.v1`), with when each of the
+  first 65,536 stdout chunks arrived. One store reader returns them only as the receipt vouches for
+  them (`recorded`), or says why not: `withheld`, `not_recorded` (an older journal),
+  `not_available`, `not_vouched` (a record no receipt vouches for, as between `25` and `30`) or
+  `invalid`. The record is local private evidence: the task result's
+  `attempt_trace.candidate_output` shows that reader's state with only the raw size and the
+  record's digest, the result enum widening without a new schema version. The task result reads
+  `25`: a damaged record changes only its slot, while a read that may clear on retry, such as
+  `EACCES` or `EIO`, fails the whole read (`read_failed` in `task show`, `check`, `result` and
+  `goppi_get_task`) like any journal record's, and a `25` write interrupted midway leaves a
+  temporary file that closes the whole journal, as for every journal record. The receipt binds
+  only the two stream digests, so the `withheld` mark and the arrival index rest on the record's own
+  digest until profile v2 cites it. When the output holds a provider credential the attempt's
+  gateway was given, in a form the leak scan finds (see Security), or the scan cannot complete,
+  both streams are kept as digests only; a fixture attempt's gateway in this build is given none.
+  Other values, such as a
+  secret the repository holds, are not filtered, so treat the evidence directory as privately as
+  the repository, and output an executor held when it stopped before `25` is lost. A refusal
+  before the start, an unobserved end and a recovery write no `25`. A v5 request now asks for at
+  most 48,362,492 bytes of candidate output, the largest whose `25` one project file read admits;
+  the product asks for 8 MiB.
+
+### Changed
+
+- Support Node.js 24 and 26, following a maintainer decision (2026-12-08) to support the newest
+  LTS line. `package.json` engines are `^24.0.0 || ^26.0.0`, matching the runtime gate; `goppi
+  doctor`, `init`, `try` and the local example still refuse other majors, such as 25 or a 27
+  pre-release, with `NODE_VERSION_UNSUPPORTED`. Building from source needs Node 26, or 24.11.0 or
+  newer on Node 24, because the build chain (`tsdown`) requires it; `pnpm run build` and the quality
+  gates refuse an older Node. Builds use exact versions: `.nvmrc` pins Node 26.14.0 for development,
+  the required CI checks and the release workflow, and the Node 24 CI job uses 24.20.0. The
+  `pnpm.executionEnv.nodeVersion` setting is removed: it made pnpm 9 download and run Node 24.20.0
+  for every script, so a Node 26 build was never exercised and a Node 24 check could not be
+  selected.
+- `goppi task result` and MCP `goppi_get_task` name the reported cost a live policy declares the
+  way `goppi task policy` and `task grant` do. Wherever a live policy is stored and the attempt's
+  records verify (every execution gate of such a task but `execution_evidence_invalid`),
+  `goppi.task_world_task_result.v1` carries the optional `attempt.declared_reported_cost`
+  (`max_reported_cost_usd`, `measurement: "not_measured"`,
+  `reported_cost_is_not_provider_billing_cap: true`), the policy's declaration, which one contract
+  owner (`taskWorldDeclaredReportedCost`) builds for the policy and grant output and the task
+  result. No live attempt measures reported cost, so it bounds nothing. Additive contract change a
+  strict consumer must accept; a result without a live policy keeps its bytes. The MCP tool list is
+  unchanged in size, since a result envelope's subject is plain JSON in its output schema.
+- `goppi task policy` and `goppi task grant` keep the declared reported cost apart from the limits
+  a live attempt enforces. The policy printed `max_reported_cost_usd` on its `Limits:` line and in
+  its JSON `limits`, and the grant on its `Bound policy:` line and at its JSON top level, yet no
+  live attempt measures reported cost or stops on it; a grant only checks that its value is at most
+  the policy's. The policy's `Limits:` line and JSON `limits` now hold only what the attempt
+  enforces: the request count, the request size, the output tokens each request may ask for, the
+  workload time and, on the `Workspace:` line and in `limits.workspace`, the workspace. Both
+  commands carry the declaration in a separate `Declared reported cost: …` sentence and a
+  `declared_reported_cost` object (`max_reported_cost_usd`, `measurement: "not_measured"`,
+  `reported_cost_is_not_provider_billing_cap: true`), which replaces the grant JSON's top-level
+  `max_reported_cost_usd`. `goppi task run`, `task show`, `task check` and `task result` say that
+  the attempt measures no cost instead of "reported cost is not a provider billing cap", and the run
+  JSON's `limits` replaces `reported_cost_is_not_provider_billing_cap` with `cost: "not_measured"`.
+  These JSON changes remove fields, so a strict consumer of the old output must change; no consumer
+  in this repository reads them. The sealed policy and grant records and their digests are
+  unchanged. Measuring the provider's usage and stopping on it is not implemented.
+- A conformance runner that fails once the candidate's code has started is the candidate's own
+  failure (decision 판-14): `endpoint_failure`/`agent_answer` with the new detail
+  `candidate_code_failed`, scored `false` against its arm, where it was `missing`/`infra`. The
+  runner's version 3 marker, the first bytes of its stderr, shows that the code started. It first
+  reads the instruction and opens the runner file; a missing or unreadable runner stays `infra`.
+  Natively only a non-zero exit counts: the runner runs as the same user as goppi and the other arm, so any
+  signal, a fault's included, may come from outside and stays `infra`, and a genuine native crash,
+  such as V8's abort when its heap is exhausted, is missing too. In Docker, where the runner is the
+  container's PID 1 and the kernel drops every signal but SIGKILL it has no handler for, the exit
+  status 128 + n of a synchronous fault (SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV or
+  SIGSYS) counts as well; any other status from 129 to 192, 137 above all, and Docker's 137 without
+  an OOM report (`killed_cause_unknown`) stay `infra`. So does an end before the marker, or one
+  whose stderr does not begin with it, as when Node, a native supervisor or a Docker CLI warning
+  wrote first; goppi reports no diagnostic for that. Docker's OOM report after the marker is
+  `agent_budget`, and the runner span keeps the new attribute `goppi.observation.process_cause`
+  (`candidate_code_oom`) for it. goppi judges this when the runner first runs; a resumed unit that
+  only its receipt rebuilds stays `infra` with `resume_replays`, and the local A/A projection, which
+  reads receipts only, keeps `infra`. The paired exchange carries such a unit as its existing
+  `agent_answer`: the detail stays in goppi's records and the runner span's
+  `goppi.observation.answer_detail`, so the exchange schema is unchanged, while the row moves from
+  missing to an observed failure. The native study experiment takes such a unit by the same rule,
+  and the run summary table names the new detail. The isolated JSON producer's failures are
+  attributed next.
+- The `incomplete` example scenario's candidate runner now ends its own process for its one case
+  instead of throwing an error: with SIGKILL natively, and with SIGKILL's exit status 137 in a
+  container, where the runner is PID 1 and the kernel drops a SIGKILL it sends itself
+  (pid_namespaces(7)); Docker then reports no OOM kill, so the end is `killed_cause_unknown`. A
+  runner that is not PID 1 and whose kill was refused ends with `abort()`'s signal instead of an exit
+  status, which natively would be the candidate's own end. The
+  case stays missing (`infra`), as before: goppi cannot tell either end from a kill sent from
+  outside, so it never counts it against the candidate. An error the runner throws once the
+  candidate's code has started is the candidate's own failure (the entry above), so a throwing
+  runner would show no missing evidence. Its generated proposal, and so the candidate's snapshot
+  digest, change. A directory that already holds the earlier example keeps its files, and `goppi
+  try` refuses it there as a changed template: try the new example in a new `--dir`, or create it in
+  a new empty project. `goppi try` now also warns when an `incomplete` run has nothing missing.
+- New runs record fixed-program version 3 (decision 판-14). The producer keeps version 2's bytes;
+  both versions 2 and 3 add the marker's 27 bytes to their request output limit. The conformance
+  runner's version 3, in Docker and natively, reads the instruction and opens the harness runner
+  file before writing `goppi:candidate-code:start` as the first bytes of stderr, then imports it.
+  A missing or unreadable runner stays `infra`; a later non-zero exit can be attributed to candidate
+  code (the entry above). A producer that exits non-zero is still `infra`. Version 2 wrote the marker
+  before import, so its saved `candidate_code_failed` detail cannot establish that the runner loaded:
+  cycle replay refuses that attribution with `LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED`, and
+  offline source inspection marks it unavailable. Missing or unreadable version evidence is also
+  unverified. Both keep the original sealed bytes unchanged.
+  - The producer no longer refuses a return value over the 64 KiB candidate output cap itself, which
+    made it exit 1 like a goppi failure, and writes nothing for a value JSON cannot write, such as
+    `undefined`. It writes the JSON as it is, and the output admission scores the bytes as the
+    candidate's invalid output (`agent_answer`/`candidate_output_invalid`), or `agent_budget` past
+    the plan's output limit, where it was `missing`/`infra`. The unit is a Docker one, so the paired
+    exchange, which takes native runs only, never carries it; `local-result.json` keeps its form and
+    counts it as an endpoint failure instead of missing infrastructure.
+  - Versions 2 and 3 requests' output limits add the marker's 27 bytes (stderr on native, the combined
+    limit in Docker, within each executor's ceiling), so the plan's limit still bounds what the
+    candidate's code writes.
+  - A producer that writes nothing and exits 0 is now the candidate's invalid output as well
+    (`agent_answer`/`candidate_output_invalid`): a return value JSON cannot write, a candidate that
+    ends the process with status 0 before the producer writes, or a promise that never settles while
+    nothing else keeps the process alive (a handle that keeps it alive, such as an interval, makes
+    it a timeout instead; a non-zero exit before the write stays `infra`). Recording its evidence
+    stopped the stage with a schema error, since the record of raw stdout holds at least one byte;
+    empty output now keeps none, and the receipt's stdout digest binds the empty bytes.
+  - New runs' request digests change with the programs' bytes. Versions 1 and 2 remain available to
+    reconstruct finished run evidence except for the v2 candidate-failure attribution above,
+    chosen by the version its marker records; an unfinished run that began under either earlier
+    version is refused on resume, as the entry below says.
+- A run that starts goppi's fixed programs (the conformance runner, or the isolated JSON producer
+  of a Docker run with candidate calls) resumes only under the fixed program version it began
+  with. A resumed run rebuilds its requests with the current programs, so resuming across versions
+  would compare two programs as one; `goppi cycle` now refuses such an alias with
+  `LOCAL_RUN_FIXED_PROGRAM_CHANGED` before it rebuilds any attempt or reuses any stage, and asks
+  to finish the run with the goppi that started it or to evaluate the same plan under a new
+  alias. `goppi run show` and `goppi run state` say the same: the reason
+  `run_fixed_program_changed`, the next action of a new alias, and `resume_possible: "no"`. Their
+  MCP tools send an agent to the run's execution state first, for its possible charges, and then to
+  a new alias, and a refused `goppi_evaluate_plan` ends in the error
+  `EVALUATION_RUN_PROGRAM_CHANGED` with the same two actions.
+  - The version is recorded in the run's inventory-presence marker
+    (`goppi.local_run_inventory_presence.v2`), not in the reservation, so the sealed
+    `local-result.json` keeps its form. The fixed programs are now version 3 (entry above), so an
+    unfinished cycle run of version 1 or 2 that starts them is refused.
+  - A marker written before versions were recorded is read from the reservation alone: a native
+    Pi run starts no fixed program and resumes; every other such run is taken to be version 1,
+    without reading its plan or evalset. This simplification refuses some runs that start no fixed
+    program, such as a Docker Pi run without candidate calls, once the version changes; no
+    unfinished run of that age was known when it was chosen.
+  - A local A/A pair compares its recorded runner argv with the one it would now build and refuses
+    a resume that differs with `LOCAL_AA_RUNNER_PROGRAM_CHANGED`, before it takes the pair's owner
+    and while it still has cases to run. The argv differs under another goppi's runner program and,
+    for a native pair, whose runner argv names the harness by its absolute path, at another project
+    location: a native pair moved before it finished is refused already now. The pair is finished
+    with the goppi and project location that began it, or started again under a new alias.
+- Results now say where an evaluation set's split salt came from. `evalset approve` (JSON and
+  `--human`), the fixture pilot's approval, `run export-paired` (v1 and v2) and `run export-baseline`
+  return `split_salt: {origin, limitations}`; `origin` is `csprng_generated`, `human_supplied` or
+  `synthetic_fixture_fixed`, and every origin but the first carries `split_salt_guessable`.
+  `export-baseline` puts it beside `manifest`, which stays the exchange file's own object. Human
+  output, the fixture pilot's approval included, prints a `Split salt:` or
+  `Evaluation-set split salt:` line and, for a guessable salt, a `Limitation:` line. `evalset draft`
+  returns `split_salt_record` (`created`, `reused` or
+  `not_used`). `run archive-terminal` and `run export-terminal` return `private_contents` and
+  `handling` and print a `Private:` line; the stored closure manifest and its digests are unchanged.
+  Exchange bytes and `run verify-paired` output are unchanged.
+- The raw `draftEvalset` API drafts only synthetic fixtures (`CURATED_DRAFT_REQUIRES_AUTHORING`); a
+  curated evaluation set goes through `goppi evalset draft`, which generates its split salt. The
+  32-byte salt checks of the paired v2 assignment salt and the reviewed exchange source salt now
+  share one schema, with unchanged refusal codes. The self-development pilot takes the drafted
+  explore task as a required `--case`.
+- `goppi evalset draft` refuses a split that would leave explore or confirm empty as
+  `COMMAND_FAILED` with `failure_code: "PARTITION_INCOMPLETE"` and guidance on cases and
+  `confirm_fraction`; it was `COMMAND_INPUT_INVALID` with `LOCAL_COMMAND_INPUT_INVALID`. It checks
+  `evalset_id` against the local alias grammar (1 to 128 portable characters) before writing
+  anything and names it in `invalid_fields`; before, such a name failed only when the draft alias
+  was stored, after the draft and its private files were written. A split salt record that is not
+  a private regular file of at most 4 KiB keeps the file's own refusal code, such as
+  `PATH_INVALID`, `PATH_SYMLINK_REJECTED` or `ARTIFACT_TOO_LARGE`, and its guidance now names the
+  record and its repair.
+- Compatibility: `goppi.evalset_draft.v1` and `goppi.evalset_approval_receipt.v1` gained the optional
+  `split_salt_origin` without a version change; a record without it keeps its bytes and digests. A
+  build from before this change refuses a draft or approved evaluation set that has the field, so
+  it cannot approve, prepare, run, export or resume that work, and a mixed-build cycle fails at that
+  read. After a downgrade, draft a new `evalset_id`. See
+  [schema versions](docs/OPERATIONS_RUNBOOK.md#schema-versions).
+- The live model is `glm-5.3-flash`: on 2026-11-23 the Z.ai Coding Plan answered every `glm-5.3`
+  request with HTTP 400 code 1210. `goppi task policy` now seals the new
+  `goppi.task_world_execution_policy.v3`, whose model is one of the live models, an append-only
+  list that `src/contracts/task-world-execution-v2.ts` alone keeps (a listed model must also be in
+  the pinned Pi image's catalog); the v6 request, the gateway program, the candidate's `--model`
+  argument and its model controls take it from the policy. Its policy file keeps the schema
+  `goppi.task_world_execution_policy_input.v2` but must name `glm-5.3-flash`, and another model is
+  refused as `policy_input_invalid` with the cause `model_retired` or `model_unsupported`. A stored
+  `goppi.task_world_execution_policy.v2` (which names `glm-5.3`) and its grant, claim, v6 journal
+  and results stay readable and verifiable (regression tests pin the policy, grant, v6 request and
+  program bytes), but its attempt never runs: `task policy` and `task grant` refuse it as
+  `policy_model_retired` before any host probe, and so does the live claim decision behind
+  `task run` while no claim is recorded, before any credential read or claim, so the refusal
+  consumes no grant. Every `policy_model_retired` refusal, like every `task run` refusal once its
+  grant is consumed, names the task view's own next action and sentence, read after the refusal,
+  so `task policy`, `task grant`, `task run` and the views name the same step whatever its attempt
+  already holds (an input file or readiness refusal comes first with its own fix). A v6 journal now
+  reads as its policy's attempt only when its model and program digests are that policy's. Additive
+  contract changes a strict consumer must accept: `goppi.task_world_task_view.v1` gains the policy
+  attempt `model_retired`, whose next action is the existing `create_new_task`; the live policy,
+  grant and claim refusals gain `policy_model_retired`; and the `next_action` of a
+  `policy_model_retired` policy or grant refusal is any task view next action.
+- A Pi stream line whose event goppi's canonical JSON cannot hold, once the event schema and its
+  lifecycle accept it, is now refused on its line as `event_schema` by both readers, including the
+  system-message lines Pi 1.3 and 1.5 project: a number past a double's range, or values nested
+  more than 256 deep, a limit far below canonical JSON's own because goppi digests events inside
+  further containers. Such a line no longer reaches the parse, where a digest of it ended the run
+  with an exception; the parse refuses such captures as malformed too, while any other canonical
+  JSON refusal, of a value only goppi builds, still throws. Canonical JSON names why it refuses a
+  value (`CanonicalJsonError`, still a `TypeError` by name and message) and defines its form only
+  up to 1,000 nested levels: a deeper value, which before failed only once the call stack ran out,
+  is now refused when serialization reaches the limit, so the stack a value needs is bounded by
+  the limit's depth.
+- A candidate's output-format violation on the paired evaluation path now counts against the
+  candidate's arm instead of leaving the comparison as missing `infra` (decision 판-14):
+  - An isolated JSON producer's stdout over the 64 KiB candidate output cap is
+    `agent_answer` / `candidate_output_invalid`, recorded in the new failure checkpoint
+    `goppi.isolated_json_producer_failure.v3`, which keeps the output's size and digest past the
+    cap and its bytes within it. New failures within the cap are written as v3 too; v1 and v2
+    still read.
+  - A conformance runner's answer that is not UTF-8 is `agent_answer` with the new detail
+    `answer_not_utf8`.
+  - For such units the paired exchange row changes from `missing` / `infra` to
+    `endpoint_failure` / `agent_answer`; the exchange schema is unchanged.
+  - The native study experiment and the run summary table read `answer_not_utf8` as the runner
+    answer failure it is.
+  - Still open (판-14 partly closed): a fixed producer that exits non-zero stays `infra`; historical
+    version 2 conformance failure details cannot prove the runner loaded and are unavailable on
+    replay. Version 3 preflights the runner before its marker, as above. A returned value over the cap
+    no longer exits non-zero; see the producer behavior above. A native run also does not yet stop an
+    extension's accidental write to Pi's stdout, such as a stray `console.log` (launcher v4 backlog,
+    outside 판-14).
+  - Documented as an inherent limit: a Pi stream goppi's reader refused because of a line the
+    candidate harness's extension wrote on purpose stays `infra`. The extension shares Pi's
+    process, so no reader can tell its lines from Pi's, and from there it can also forge the usage
+    and steps the cost and step limits read on the paired path; the evaluator attack suite
+    records forged usage and turns as accepted attacks. The task run live path reads neither: its
+    gateway counts the provider requests (`docs/LOCAL_NATIVE_EVALUATION.md`,
+    `docs/LOCAL_DOCKER_EVALUATION.md`, `docs/OPERATIONS_RUNBOOK.md`).
+  - Covered by the evaluator attack suite's native cases, which run the fixed producer program
+    itself, and by focused regressions.
+- When goppi's reader refuses a Pi stream, the attempt stays `infra`, and its trace span now says
+  why: `goppi.observation.output_rejection` (`not_utf8`, `not_json`, `event_schema`,
+  `event_sequence`, or at the stream's end `stream_unfinished` and `empty_trace`), the 1-based
+  stdout line (the lines read, for a reason found at the end) and, only for a field the event schema
+  refused, its path. Of the stream's own text only that path's identifiers of at most 64 characters
+  can be kept, never a value or a key that starts like a secret's value. Pi stdout is now split at
+  LF before each line is decoded exactly, so the line that holds bytes that are not UTF-8 is named.
+  Such a line now stops the run when it ends, not at its first invalid byte; the executor's output
+  limit still bounds it. The lines of a chunk before such a line are now read (other refusals
+  already read them), so such a failed attempt can keep more captured events and a larger
+  completed-usage lower bound than before. The public `PiTraceAdapterError` gains an optional
+  `field`: for `event_shape`, the event field refused, by the name goppi's schema gives it.
+- Contract changes of the isolated-judge profile, which a strict consumer of an older build
+  refuses: `task test create` takes `goppi.task_world_acceptance_input.v2` (`exercise_script`,
+  `judge_script`) and refuses a v1 input with `test_profile_retired`; `task test review` takes
+  `goppi.task_world_acceptance_review_input.v2`, whose reviewer declares
+  `exercise_reports_observations_only: true`. New records: the candidate
+  `goppi.task_world_acceptance_candidate.v2`, the review `goppi.task_world_acceptance_review.v2`,
+  the calibration intent, control and result `goppi.task_world_calibration_{intent,control,result}.v2`
+  and the acceptance record `goppi.task_world_attempt_acceptance.v2`, each naming its exercise and
+  judge runs. `goppi.task_world_attempt_evaluation_result.v1` and the task result's
+  `limits.verdict_integrity` widen to `candidate_code_shares_test_process` or
+  `candidate_code_outside_judge_container`; the evaluation reason and refusal enums gain
+  `exercise_receipt_not_completed`, `exercise_input_unverified`, `exercise_output_unavailable` and
+  `test_profile_retired`; `goppi.task_world_task_view.v1`'s `independent_acceptance` gains
+  `profile_retired`. A test of the retired profile is never reviewed, sealed, calibrated or run
+  again; a task with a sealed one is `profile_retired` with the next action `create_new_task`,
+  and only a run journaled under it is resumed. `task test create` refuses an exercise and a judge
+  that are one script (`test_scripts_identical`), and calibration refuses a known-wrong commit
+  that changes more than 32 selected files (`known_wrong_too_broad`), more than its hostile
+  controls can name. Records written under the retired profile stay
+  readable and keep their bytes and digests.
+- Recheck a v5 Pi recovery's reservation envelope, original owner and pinned Docker Engine under
+  its recovery lock before mutation. Emergency stop now re-inspects candidate and gateway
+  ownership by attempt labels, role and journaled ID, and leaves unverified or foreign resources
+  pending instead of sending them a Docker mutation. If creation may have happened before its ID
+  was journaled, a missing or foreign reserved name no longer proves that the container never ran:
+  recovery leaves `STOP_UNCONFIRMED` without a receipt or cleanup claim. A renamed container that
+  lost its journaled locator may still run until its owner is identified and stopped. Recovery now
+  searches only after lock-held admission, with six exact labels and a bounded full-ID list, to
+  stop a unique renamed candidate or gateway. Zero, multiple or malformed matches remain unknown;
+  discovery never creates a journaled locator, terminal, receipt or cleanup claim.
+
+- New local Docker attempts open their journal store only after request-only refusal checks, then
+  bind one captured Docker context and Engine ID into the atomic `00-reserved.json`. Every daemon
+  read and mutation in that attempt is pinned to the recorded context and verifies the Engine ID
+  before and after the call; a mismatch leaves terminal and cleanup evidence pending instead of
+  treating another daemon's missing resource as this attempt's result. Historical unbound journals
+  remain readable but cannot use Docker to settle an unfinished attempt. New Pi gateway terminal
+  and cleanup v2 records distinguish an observed stop, removal by this cleanup and an already
+  missing container, so cleanup no longer inherits ownership from an earlier observation.
+
+- Curate the SDK root before the first release by removing the approved 18 names
+  `evaluateHistoricalCalibration`, `createHistoricalCalibrationPlan`,
+  `createHistoricalCalibrationReceipt`, `DecisionSchema`, `EvidenceBundleSchema`, `PatchState`,
+  `PatchManifestSchema`, `SealedReportStageSchema`, `authorGitTaskEvalsetSpec`,
+  `getAuthoringCases`, `EvidenceAssemblyInput`, `GateClaimRequirement`,
+  `calculateGateClaimPolicyDigest`, `assessRegression`, `AcceptanceReasonCodeSchema`,
+  `parseAcceptanceDecision`, `RegressionAssessmentSchema`, and `parseRegressionAssessment`.
+  This change is limited to the `goppi` root facade; the retained domain implementations and
+  internal barrels continue to serve Goppi itself, and the packed-package checks enforce the
+  curated runtime and type-only root export sets.
+- The Pi workspace observation keeps v1 bytes and digests for historical records, including
+  over-limit ones. New stable deltas with at most 5,100 changes still use v1; larger ones use a
+  bounded v2 observation with `change_limit_exceeded`, total counts and one full file-change
+  witness for a known scope violation. The reader verifies that witness against the reserved base
+  and write policy; it cannot independently reconstruct the writer's totals or firstness from
+  the bounded record. Identity loss and scan failure retain their earlier uncertainty reasons.
+- The read-only MCP world attempt and observation tools are one `goppi_get_world_check` read,
+  with `goppi world show-check` as its CLI twin. It distinguishes a failed attempt with no
+  observation from a successful attempt whose observation has not been published, and preserves
+  verified attempt evidence when the observation cannot be read. The old MCP names are removed;
+  `world show-attempt` and `world show-observation` still provide their raw JSON and human reads,
+  but their short-lived `--json-envelope` variants are removed before the first release. The
+  execution MCP tool is named `goppi_evaluate_plan` instead of `goppi_evaluate`; its effects and
+  input remain the same. The published tool table is generated from the application registry.
+  Read-only `tools/list` is back within its 57,000-byte target: each `outputSchema` defines the
+  JSON value once, where it held a copy of one definition for each field that holds a JSON value.
+- A checked `goppi_get_task` result page now carries `check_workspace:true` into its next-page
+  action and CLI twin (`goppi task check --json-envelope --paths-offset <n>`). Following the
+  action preserves the workspace-check state and whole-result digest across pages.
+- Every MCP tool result is one agent result, `goppi.agent_result.v1`: `status` says whether the
+  call did its job, `verdict` what the evidence shows (`run_classification`, `plan_validity` or
+  `task_acceptance`, with its authority and the reason codes that explain it), `limits` what it
+  does not establish (the constants `merge_authorized: false` and `human_review: "required"` and
+  registry codes such as `not_merge_approval`), `next_actions` who may act next, by which tool or
+  CLI command and with which effects, and `error` a registry code with its category and retry
+  rule. The previous result, such as the sealed `goppi.command_result.v1` or the task result read
+  model, is its `subject`, byte for byte; `summary` is the first line `--human` prints. The one
+  text block is the envelope as JSON with every control, formatting and line separator character
+  escaped, so a candidate-chosen path or a task description reaches a text-only reader as
+  neither a line nor bidi formatting. A tool error (`isError`, now also an unknown run alias,
+  task or attempt, a run, task or attempt record that cannot be read or verified, invalid
+  arguments and a busy or overloaded server) is the same envelope with its code and at least one
+  next action. A refused evaluation's error names its failure's family:
+  `EVALUATION_BUDGET_EXCEEDED`, `EVALUATION_TIME_LIMIT`, `EVALUATION_CANCELLED`,
+  `EVALUATION_INFRASTRUCTURE_UNAVAILABLE` or `EVALUATION_EVIDENCE_UNVERIFIABLE`, each with its own
+  retry rule and next steps, or `COMMAND_FAILED`. A busy server's retry is the same call with that
+  call's own effects, and an unfinished Pi attempt's outcome is a second reason code
+  (`attempt_outcome_timeout`, ...). Every tool's `outputSchema` is the envelope narrowed to its
+  operation's verdict and errors. In the read-only profile an evaluation step names
+  `goppi_evaluate_plan` as unavailable and gives its `goppi cycle` command, which runs in the project
+  directory its `cwd` names. The `goppi.world_attempt_lookup.v1`,
+  `goppi.world_observation_lookup.v1` and `goppi.task_world_task_list_failure.v1` results and the
+  `task_result_too_large` tool error are gone.
+- `goppi run list`, `run show` and `run state` with `--json-envelope` print the agent result their
+  MCP tools return for the same arguments, refusals included (the command result is its subject
+  and is still what `--json` prints), and `goppi task list`, `task show`, `task check`,
+  `task result` and `world show-check` accept `--json-envelope` for
+  the same. Malformed flags stay usage errors, and every other command keeps its
+  `--json-envelope` output.
+- `goppi_get_task` pages a delta whose changed paths exceed 100 or 16,000 escaped characters: the
+  subject is then a `goppi.task_world_task_result_page.v1` page with the totals, the digest of
+  both whole lists and its own digest, and the next page as the next action, read with the new
+  `paths_offset` argument or `goppi task result --json-envelope --paths-offset <n>`; an offset
+  past the last path is invalid input. The task result text starts with
+  `evaluation=… verdict=… merge_authorized=false` instead of `status=…`, puts the candidate-chosen
+  path lists last, labelled as chosen by the candidate and unverified, with at most 20 names in
+  1,000 characters each, and a lookup that cannot read its task now says `status=unavailable`. A
+  malformed task ID in a sentence is cut to 64 characters after escaping.
+- Every MCP tool description follows one slot template: what the tool is for, when to use it,
+  when not to, its effects and what it returns, with the limits a result does not state yet. The
+  server instructions say what Goppi judges, when to search its tools and the authority boundary
+  (a verdict is never merge, deploy or approval authority, and execution follows only an explicit
+  user decision) within their first 512 characters, then that every tool works on the one project
+  the server was started with and that no result is permission to run anything, by tool or CLI.
+  The server advertises `tools.listChanged: false`, since its tool list is fixed at startup, and
+  its input schemas no longer carry `readOnly`. With the agent result, the descriptions leave
+  each limit to the result's `limits` and keep one limit phrase each, and the instructions say how
+  to read the envelope.
+- MCP `goppi_get_task` returns that task result read model, as its agent result's subject, instead
+  of the bare view (the view is its `view`), and its summary is the first line of the one rendering
+  `goppi task show --human`, `check --human` and `result --human` print. Paths the candidate chose
+  appear in that text only inside escaped path blocks. An unknown or unreadable task is now a tool
+  error (`isError`) with its code and next action, replacing the
+  `goppi.task_world_task_lookup.v1` result. Its description follows the slot template, and the
+  server instructions name the task and world tools by category instead of by name.
+- The task sentences that said no command shows a result or evaluates an attempt now name
+  `goppi task result` and `goppi task evaluate`, and the not-found sentence of every task command
+  names its code and next action. A `--task` value that is not a task ID is reported as an unknown
+  task and shown only escaped, in the human sentences and the JSON errors alike.
+  `goppi task test calibrate` and `goppi task recover` hold SIGINT and SIGTERM like
+  `task evaluate`: a signal before the call runs nothing, a control run that calibration started
+  is stopped and recorded and no further control starts, and a recovery that started runs to its
+  end.
+
+- Tell why a v5 Pi attempt could not conclude instead of answering `DOCKER_UNAVAILABLE`. A run and
+  a recovery each answer such an attempt once, at their boundary, from its journal: after a start
+  intent (the gateway's `09` or the candidate's `20`) a retryable failure is `STOP_UNCONFIRMED`
+  while the pod's stop is not recorded (`30` and `45`) or the journal cannot be read, so provider
+  spending may continue until the gateway deadline, and `CONCLUSION_PENDING` once that stop is
+  recorded, or when the conclusion began with nothing started, while the ledger (`46`), the receipt
+  or the delta (`60`) is not recorded or readable yet. Both are retryable and keep the cause as their
+  `detail`; a refusal before the start keeps its own code there when its conclusion fails
+  retryably, and a deterministic failure keeps its code and detail. While the stop is unconfirmed,
+  the run, or a recovery holding its lock, kills the pod's containers to stop spending and keeps
+  them as evidence. A recovery whose lock cannot be released still answers its code, with
+  `RECOVERY_RELEASE_FAILED` as the detail. A `60` that cannot be published, or an existing one that
+  cannot be read, is no longer silent: the attempt answers `CONCLUSION_PENDING` (`OBSERVATION_*`) and
+  a later recovery publishes the same delta, while an existing `60` whose bytes fail verification is
+  a `STORAGE_FAILED` that is not retried. Recovery of a journal whose receipt is not settled (a
+  pending cleanup, or a delta recovery could still derive) now changes it only on the recorded host,
+  for a v5 pod only while no process holds the recorded owner PID and only under the recovery lock;
+  otherwise it answers `recorded` from the journal without calling Docker or writing a file. A v1-v4
+  recovery on another host likewise answers `recorded` with its pending cleanup, and on the recorded
+  host still converges. The view and recovery judge settlement with one rule, and the recorded
+  owner with one rule too: the same host by the host name this process read once, so a host renamed
+  while it runs can no longer make a live owner look gone, and alive while a process holds the
+  recorded PID; recovery, its lock and the view share it.
+- Conclude a Docker attempt only after its container is observed stopped or Docker confirms its
+  removal, by one rule the v1-v4 workload, the v5 candidate and gateway, and every recovery share.
+  A container still running after its kill, one Docker cannot inspect, and one that never started
+  although its start was requested are removed, because Docker can still process the start it was
+  sent (an installed `test:e2e:docker` once caught such a late start running for 0.07 s); a start
+  seen at a later look is recorded with the stop that followed, and a container this rule killed
+  while it ran after its attach completed is a `transport_failed` run. When only the removal
+  confirms the end, no container state Docker did not report is recorded: a container last seen
+  running gets no exit code (Docker's 0 was recorded before), and one that could not be inspected
+  after its attach is recorded as `timeout` or `transport_failed` without a container state; the
+  receipt's finish time, which its schema requires, is then the time Goppi confirmed the end.
+  When neither an inspection nor a removal confirms the end, nothing is recorded: the container
+  gets one last kill
+  to stop spending, a v1-v4 run answers `DOCKER_UNAVAILABLE` with the detail
+  `WORKLOAD_END_UNCONFIRMED`, and a v5 pod `STOP_UNCONFIRMED`; recovery concludes it later. A v1-v4
+  run whose journal write fails after its container exists now only kills that container and leaves
+  it to recovery, instead of removing it without confirmation. Docker's answer that a container or
+  volume is absent is judged by one rule: only its not-found errors count, never a permission
+  error, an unreachable daemon, an API version mismatch or a removal already in progress. A v5
+  gateway that this rule already removed keeps, in its cleanup record, the ownership its stop
+  record observed. `goppi task recover` now checks only that the task exists, so an unrelated
+  invalid acceptance or calibration record no longer blocks it, and its `--human` text explains both
+  new codes. The formats and digests of requests, reservations, journal and recovery records and
+  receipts are unchanged, and so are their bytes wherever Docker reports the same states; the view
+  and result JSON keys and enums are unchanged too, and `executor_code` can now carry the two new
+  codes, which belong to the v5 pod's answers only: the codes of v1-v4 runs and v4 evaluator tests
+  and the stored evaluation reason codes are unchanged. Known limits: a start Docker processes
+  between the last look and the removal of a never-started container runs until that removal (5 of
+  12 such starts landed 8-1,084 ms after their start CLI was killed). A v1-v4 run records it from
+  its start event as `transport_failed`, so a v4 acceptance run that started this way is final
+  instead of retried; its receipt has no start time, which Docker never reported, so the local A/A
+  assurance, which counts started runs by that time, counts it as not started; a v5 candidate still
+  records it as `start_failed`. A container whose kill and removal both fail can spend until
+  recovery; an attempt uses the daemon its Docker context names at each call, so switching the
+  context during a run or before its recovery can make another daemon's not-found answer look like
+  an end, which concludes the attempt while its container on the first daemon keeps running until it
+  is stopped by hand; a v5 gateway caught by the same late-start race is recorded as
+  `never_started`; a process started after the host name changed only reads attempts recorded under
+  the old name; and the owner's own process still counts as alive, so an attempt it could not
+  conclude waits for that process to exit before recovery.
+- Keep Docker process output as the bytes the process wrote. POSIX and Docker deliver stdout and
+  stderr as byte streams and the Docker CLI's output cap counts bytes, but Goppi decoded them to
+  UTF-8 text first, turning each invalid sequence into U+FFFD, and that text became the evidence:
+  output within the cap could decode past it, fail to store and leave a run without its receipt, and
+  a verdict line with an invalid byte inside a JSON string parsed once that byte became U+FFFD. A
+  Docker run now hands its caller how the process ended and its two captured streams, a value that
+  gives text only as exact UTF-8 (WHATWG Encoding, `fatal`, the BOM kept) and refuses every implicit
+  conversion to text or JSON; no text view is handed on, and a native run hands on the same
+  captured bytes. Goppi's canonical JSON, which never calls `toJSON`, now serializes only JSON
+  values (RFC 8259, 3) and refuses an object that is not plain, such as a Date, a Buffer or a
+  captured stream, instead of writing its enumerable properties. Every v1-v5 receipt's
+  `stdout_digest` and `stderr_digest` hash those bytes, framed as before, so a digest of UTF-8
+  output keeps its value and its receipt verifies as before.
+  A v4 calibration or acceptance run stores its streams in `25-calibration-output.json` as schema
+  `goppi.task_world_calibration_output.v2`, their base64 under the same two digests; a v1 record,
+  which holds their text, is still read as that text's UTF-8 bytes, a text that is not well formed
+  (a lone surrogate, which WHATWG's UTF-8 encode would make U+FFFD's bytes) is refused, and either
+  is read only within the run's raw cap, the request's `output_bytes`. A v4 request now keeps that
+  cap within the 4 MiB a stored output holds, so output past it ends as the Docker CLI's
+  `output_limit` with its bytes kept, where a larger cap let it pass the CLI and fail to store. One
+  store reader returns a run's streams only when its receipt vouches for them and their digests
+  match it, and only a judgment that needs a run's output reads it: a generation's state and the
+  task view read it only for a run whose start was never observed, and a record that keeps no text
+  never does. Stored bytes that fail that vouching are no input to retry: the run's input check
+  records it `input_unverified` once, its verdict stays unknown and keeps no text, and it never
+  counts as a run whose start was unobserved. One rule names a storage failure that may clear: a
+  read or write that failed at a system call, also when the storage layer wrapped it as a failed
+  write, and a bounded scan that another process's publication outlasted, whose code says the
+  caller may run it again. Only such a failure is retried where a v4 run's input check reads the
+  stored output or writes its record `60`, where a verdict reads the stored output, and where a
+  v5 pod reads its stored delta `60`. Elsewhere a storage failure stays retryable whatever its
+  cause, an integrity failure too: where the v4 executor opens its store or reads its journal,
+  and where a v5 pod publishes its delta or writes its journal. A verdict whose
+  stdout is not UTF-8 is no JSON text (RFC 8259, 8.1) and is `invalid_output`; stderr must be text
+  too, because a record of an observed verdict keeps both streams' exact text bound to
+  the receipt, so a calibration control or attempt acceptance record keeps a stream's text and
+  SHA-256 only when the stream is text, and otherwise both are null and the bytes stay in `25`,
+  which the receipt's digests name. Output that is not UTF-8 now ends each other role's run as that
+  role's failure, the same on a first run and on a resume: an isolated JSON scorer's or a local
+  verifier's response and a baseline verifier control's response as `verifier_process_failure`, and
+  a conformance runner's answer as `infra`; the scorer's settlement binds the captured bytes to its
+  receipt. The credential scan searches the bytes a process wrote, so a credential between bytes
+  that are not UTF-8 is still found. The isolated JSON producer reads its candidate output from the
+  run itself, and its failure evidence is checked against its receipt by those bytes. Workspace Git
+  output is exact text or the call fails, so a path that is not UTF-8 is refused, never renamed.
+  A v4 run recovered without its terminal observation (`outcome_unknown_after_start`) can never get
+  an input check, so one rule that calibration, the attempt evaluation and the executor share now
+  concludes it without one, as `operational_unknown` (`input_check_incomplete`, no longer
+  retryable): a calibration control in that state no longer waits forever, and the attempt
+  evaluation records what it recorded before, without its PID check. One function records the input
+  check of a first owner and of a resumed run alike, from the receipt, the marker and the sources it
+  checks: a resumed run whose copy or test changed records `workspace_changed` or `test_changed`
+  and concludes, where it stayed in progress, and a journaled calibration control resumes from its
+  own request, once its record's binding rule shows it is that control's, as an attempt evaluation
+  does, rather than from a copy published again, which its journal refused as another request. A
+  resumed run is answered and judged from its journal as its first owner's run is: one rule maps a
+  recorded input check to the executor's answer for both, and a run without a verdict is named by
+  the first verdict condition its journal fails, whichever of the two observed it; an executor
+  answer that may change on the next call concludes nothing, so a passing storage failure never
+  names a run, and only a refusal its journal does not record, such as a mount policy mismatch, is
+  named by its first owner alone. A resumed run
+  whose input check is `input_unverified` is therefore recorded with the reason its journal gives,
+  as its first owner records it, such as `receipt_not_completed` for a start failure, no longer
+  `input_check_incomplete`, and a resumed run never started is `operational_unknown` with
+  `receipt_not_completed`, no longer `recorded_without_output` with `process_unavailable`, which
+  remain only to read older records. The input check now tells a completed exit-0 run from any
+  other by its receipt alone, so a run Docker reports OOM-killed while its process exited 0 records
+  `input_unverified` and is judged `receipt_not_completed`, where its first owner recorded
+  `marker_missing` and refused it as an input binding mismatch. A source check keeps text
+  decoding, child process `encoding` options and output caps with their owners, and lists each
+  read still outside them as an exception or as deferred to a named slice.
+  Known limits: a receipt sealed before this change hashed the replacement text of output that was
+  not UTF-8, so an isolated JSON producer failure recorded from such output no longer verifies
+  against it, and a resume or view of it is refused; a v1 record that earlier unreleased code wrote
+  from such output, whose replacement text outgrew the raw cap, fails its receipt's vouching, so
+  its run concludes unverified; a v4 reservation journaled with an `output_bytes` over 4 MiB, which
+  no product path requested, is refused; and the offline assessment verifier still reads a native
+  run's text view with U+FFFD in place of invalid bytes.
+- Make Goppi's runtime create every container with `--pull never`, so a v1-v4 run, like a v5 pod
+  already, uses only the local image its executor inspected; one owner now builds the start of every
+  create. Docker's default `--pull missing` pulls an image the daemon lacks, with the registry
+  credentials of the Docker CLI's configuration, so an image removed between the executor's
+  inspection and its create was fetched over the network and the run went on (Docker CLI reference
+  for `docker container create` and docker/cli `createContainer`, checked 2026-11-15). Such a create
+  now fails without a pull: the attempt is recorded without a container or output, v1/v2 as
+  `transport_failed` and v3/v4 as `interrupted_before_start`, and recovery records its cleanup.
+  `--pull` needs Docker CLI 20.10 or later; an older CLI rejects the flag, so its creates fail and
+  its attempts are recorded as not started. Requests, reservations, receipts, journals and request
+  digests are unchanged.
+- Count a Docker v1-v4 workload's `workload_timeout_ms` from the container's start rather than
+  from the `docker start --attach` call, so Docker's attach-to-start gap (over 4 s in 13 of 154
+  local runs, at most 7.9 s) no longer uses the workload's time. Docker's start CLI reports neither
+  the start nor the process's end, so the executor follows the container's own events from its
+  creation (`docker events --since`) and both enforces the limit and judges it, as systemd's
+  `RuntimeMaxSec=` and Podman's conmon do: it sends the start only after Docker has replayed the
+  container's `create` event within `docker_cli_timeout_ms`, arms the limit when the `start` event
+  arrives, counts it on its own monotonic clock alone, and clears it at the `die` event. A run is a
+  `timeout` only when the limit fired before the `die` event and before the caller or the output
+  consumer stopped it, so a workload that ends just inside its limit while its attach is still
+  returning completes, and a `timeout` can be shorter than the limit by the events' few milliseconds
+  of delivery. In 120 measured Docker Desktop starts the `start` event reached the executor a median
+  2.2 ms and at most 18.3 ms after the workload's first output, never before it; a run the limit
+  stopped can run past it by that delay and its kill: at most `docker_cli_timeout_ms` when the kill
+  works, and otherwise until the removal or last kill of the end rule above. The start wait is the
+  larger of `docker_cli_timeout_ms` and `workload_timeout_ms`, so every start the old deadline
+  allowed is still allowed, and Docker Desktop's hold of a bind-mounted container's start falls
+  within it, never within the limit: it was measured at up to 4.2 s in 120 starts, 6.85 s and 7.9 s
+  in earlier measurements, 30.10 s in an installed end-to-end run, and 17.1 s behind another start
+  held 50.8 s. A run whose start event does not come within the wait, or whose watcher ends before
+  it, is stopped at once, and is `start_failed` only on proof that Docker never started it (no start
+  was sent, the watcher saw the removal without a start, or Docker reported the start failed);
+  otherwise it is `transport_failed` (v1/v2 `infra`), because a workload that may have started never
+  had its limit; a v4 acceptance run recorded so is final, not retried. A created container is
+  started only while Docker still reports it as the attempt's, by name, image and labels, and not
+  yet started. v1/v2 never checked this after creation: a container Docker reports as another's or
+  as already started now answers `CONTAINER_IDENTITY_MISMATCH` and is not started, and the attempt's
+  own container, if it runs, is killed and left to recovery. v3/v4 checked only the ownership, at
+  the mount check, which now also refuses a container already started and, as before, answers
+  `MOUNT_POLICY_MISMATCH`, removes the attempt's own container and records the attempt
+  `interrupted_before_start`. A malformed answer is `CONTAINER_IDENTITY_MISMATCH` in every version,
+  and a v1/v2 look that fails or finds no container sends no start and is recorded as
+  `start_failed`. The start intent `20` is now journaled right before the start, after that check
+  and the event subscription, and a v4 run's streams `25` after its end only when `20` was
+  journaled; a run that sent no start vouches for no output. The attached start call is capped at
+  the start wait plus `workload_timeout_ms`; every other Docker call keeps its own
+  `docker_cli_timeout_ms`, and the watcher ends at its `--until`, Docker's clock at the
+  creation plus the start wait, `workload_timeout_ms` and the `docker_cli_timeout_ms` of the Docker
+  calls around them, so it does not outlive an executor that died. Docker's own start time is not
+  used to judge a run: since moby 27.0 it precedes task creation, so its meaning depends on the
+  engine version. In v5 a deadline that passes before Docker reports any start is now recorded as
+  `start_failed` instead of `timeout`, so a v5 `timeout` follows a reported start unless Docker
+  cannot be inspected afterwards (`completed` always needs an inspection); in v1-v4 the proof rule
+  above decides. An attach that ends without a start, formerly `completed` with exit 0, is also
+  `start_failed`, in v1-v4 on the same proof: v1/v2 count it as `infra`, and the Pi version probe
+  retries it as inconclusive instead of recording a permanent mismatch. A container Docker never
+  started reports `exit_code: null` instead of Docker's creation default `0`, while a Docker start
+  error keeps its code (such as `128`). In a v1/v2 Pi run a start slower than the start wait leaves
+  no output, so that attempt's cost is unknown and the run starts no further paid attempt. The v5 Pi
+  candidate still counts from its start call, which bounds the gateway's spending window.
+  The attempt evaluation still reads a `timeout` without a start time as a run that never started,
+  for receipts sealed before this change; a later `timeout` whose end only Docker's removal
+  confirmed has no start time either, and counts so only without the input marker and with empty
+  output, which the fixed loader prints before it imports the test, so its test never ran. Recording
+  the start event in the journal (E4a-1b) will tell the two apart.
+  Requests, reservations, journals, the receipt schema, and request digests are unchanged, so
+  receipts sealed before this change carry the old deadline meaning under the same request digest;
+  no byte marks the boundary, which is the commit introducing this change, and a paired run resumed
+  across it can hold receipts of both meanings. Calibration and its resumed input check now read a
+  run's stored output only when its receipt vouches for it, as the attempt evaluation already did: a
+  control that never started is recorded as `operational_unknown` (`receipt_not_completed`, also
+  when its input check had to be resumed) instead of stopping on the output
+  reader's error, and an owner lost before the input check no longer makes every retry
+  `STORAGE_FAILED`.
+- Seal a coding task's completed fixture-provider attempt and run its sealed acceptance test, in the
+  application API used by tests; no CLI or MCP command seals or evaluates an attempt yet. The
+  attempt's one sealing outcome (`50-patch-seal.json`) is either the seal
+  (`goppi.task_world_patch_seal.v1`), holding the exact after bytes of each added or modified file
+  in the `60` observation's order and states, or a recorded refusal
+  (`goppi.task_world_patch_refusal.v1`) when the stopped attempt copy, its empty `.git` placeholder,
+  or the Pi controls changed after the run; both bind the policy, claim, Docker request, receipt,
+  and observation, and one can never replace the other. A change made and reverted while the
+  candidate ran is not detected (L12). Only an observed change is recorded: a copy that lost,
+  replaced, or linked an entry, or grew past a size or count cap; a placeholder that is not the
+  evaluator's own empty directory, including one the evaluator can no longer open, since the
+  candidate controls it and `60` never reads it; or controls that differ. A changed task workspace,
+  or an input that could not be read now (an access or I/O failure, the reread's time cap, or a file
+  that changed while it was read), is refused without a record and can be retried. A sealing outcome
+  or acceptance record stored before the attempt is recorded makes the execution evidence
+  unverifiable, and no attempt starts beside one. A total above 16 MiB is not eligible, judged from
+  `60` before any byte is read; a single file above 8 MiB already makes the `60` delta unavailable.
+  The evaluator-only record (`goppi.task_world_attempt_acceptance.v1`, `60-attempt-acceptance.json`
+  beside the calibration records) keeps the test ID, generation, loader digest, receipt, raw output,
+  verdict, and apply status, and its verdict, evidence state, and reason code must agree. The run
+  uses the Docker v4 owner calibration uses through a new `task_world_attempt_acceptance` operation,
+  paired only with `evaluator_attempt_workspace`, `attempt_patch`, and an `acc-` attempt ID;
+  calibration requests, their digests, and calibration control records are unchanged, and both share
+  one set of verdict rules. A journaled generation or record counts only with the A2 candidate's
+  image, test script, timeout, and limits. Each sealed patch has at most three deterministic `acc-`
+  generations: a run proven never started is not a verdict, one call starts at most one new
+  generation, and three such runs are recorded as `evaluation_attempts_exhausted`. Every other run
+  is final, including one recorded as `transport_failed` because its event watcher failed, and one
+  whose evaluator died while it ran is recorded as unknown once its owner is gone. A record a
+  concurrent evaluation wrote first for the same run and verdict is the same result even when it
+  names another reason; another verdict is a conflict. A journaled generation is always resumed from
+  its own request. The evaluation takes no grant as input and consumes or extends none (it reads the
+  stored grant record only to check the claim's binding), starts neither Pi nor the gateway, calls
+  no provider, and writes neither the task workspace nor the attempt copy. An accept is only
+  `observed_accept_local_unverified` with `verdict_integrity: candidate_code_shares_test_process`:
+  the candidate's code runs in the hidden test's own process, where it can forge the verdict and
+  read the hidden test, so the record's raw output stays evaluator-only; the accept grants no merge
+  authority. Known limits: a receipt sealed before the start event watcher judged a start by
+  Docker's last report alone, so a container that ran briefly without output while Docker reported
+  no start would be run again; owner liveness is a PID
+  check, so a reused PID keeps a run in progress and a run whose owner was recorded on another host
+  never finishes on this one; a candidate that leaves enough empty directories to push the copy's
+  reread past its time cap keeps sealing retryable, never sealed (E4a reviews the eligibility
+  headroom); after a build changes its templates the view and the evaluation may disagree until
+  N-a is resolved (E4).
+- Widen `patch_receipt` and `acceptance_run` in the derived v1 task view and the v1 run/recover
+  result from the `not_implemented` literal to enums that one classification computes for the
+  view, the run/recover result, and the new evaluation result; the schema names are unchanged, and
+  run/recover results now refuse a combination their execution gate cannot show. `next_action`
+  gains `evaluate_attempt`, which a sealable or unrecorded sealed patch now shows instead of
+  `inspect_attempt_result`; before the seal, a known changed task workspace shows
+  `repair_workspace` first, and a sealed patch, which is tested on the task's base blobs, never
+  does. Public outputs carry no test source, test output, or verdict reason.
+- Report the execution gate of a coding task's single Pi attempt in `goppi task show`/`check` and
+  MCP `goppi_get_task`, from the stored policy, one-use grant claim, and Docker attempt journal.
+  This changes the derived v1 task view: the `execution_policy: "not_sealed"` literal is replaced
+  by `execution_gate`, `attempt_outcome`, `policy_attempt`, `model_execution`, `patch_receipt`, and
+  `acceptance_run`; the existing `agent_execution` field gains values; once a policy is stored,
+  `missing` no longer lists `execution_policy`; and `next_action` gains `run_attempt`,
+  `wait_for_attempt`, `recover_attempt`, `recover_on_owner_host`, `inspect_attempt_result`,
+  `resolve_unstarted_claim`, `create_new_task`, and `preserve_evidence`. A locally matched
+  calibration without a policy keeps `review_calibration`, as `goppi task test result` does,
+  because no CLI or MCP command prepares a policy in this build. Stored task, acceptance,
+  calibration, and execution records and their digests are unchanged. Records that cannot be
+  verified against the task or this build show `execution_evidence_invalid` instead of failing
+  the read.
+- Add `goppi task recover`. It stops, records, collects the gateway ledger for, and cleans up the
+  task's attempt when its recorded owner process is gone from this host; it never restarts Pi or
+  the gateway and calls no provider. It reads only the policy record's attempt ID, and refuses
+  while a process with the recorded owner PID exists on this host or when the owner was recorded
+  on another host. No CLI or MCP command starts a Pi attempt yet: the preclaim check and the
+  fixture-provider run exist only in the application API used by tests. A fixture rehearsal calls
+  no model, consumes the policy's single attempt, and its delta is unattributed.
+- Route cycle run aliases, baseline-discovery aliases, and submitted-answer assessment IDs
+  separately in installed CLI help and in complete empty/missing run human views. A missing run
+  still means only that no cycle run matched; machine result schemas, reason codes, and storage
+  reads are unchanged.
+- After a read-only offline assessment inspection, return `next_command: null` with a typed
+  `next_action` for human review of terminal evidence or investigation of unresolved activity.
+  Human output no longer recommends repeating the same inspection. This changes the derived v1
+  inspection output; authenticated stored `assess_answers` records and their digests are unchanged.
+- Separate an offline answer assessment's authenticated stored findings from this invocation's
+  new-assessment, completed-replay, or read-only-inspection activity. The CLI command result now
+  nests the unchanged stored view at `data.assessment` and reports observed local verifier process
+  starts with explicit unresolved coverage in `data.invocation`. Consumers of the old flat
+  `data.cases` path must use `data.assessment.cases`; the generic command envelope and historical
+  assessment artifacts remain unchanged. A refusal without a returned assessment does not invent
+  a zero-start claim.
+- Fix new native and Docker cycles at reservation v3 and result v4 without a user-selectable
+  generation. Keep sealed historical v1/v2/v3 results readable without live inventories while
+  retaining fail-closed checks for result-bound evidence such as a paused run's fixed scope.
+- Refuse unfinished historical v1/v2 reservations. Offer a human-gated resume for an unfinished v3
+  reservation only when its authenticated presence marker and all three private inventory
+  directories are valid. Missing or invalid coverage reports `inventory_coverage_unavailable` with
+  no evaluate action; operators retain `.goppi/` and its integrity key and inspect possible prior
+  charges before choosing a new alias.
+- Treat the presence marker as proof of bound directory presence only, not record-roster
+  completeness, provenance, truth, liveness, cleanup, or billing settlement. Results and resume
+  guidance grant no automatic approval, merge, revert, publication, or deployment authority.
+
+### Removed
+
+- Remove the public companion-test evalset authoring function and its input types. The package did
+  not ship the verifier program needed to run evalsets produced through that path. Historical
+  companion-test verifier bodies, their exact serialized bytes and the readers of existing
+  records remain supported.
+- Remove the internal adversarial review code and its tests. No build entry reached it in the
+  public history, and the built `dist` files are byte-identical. The product contract, the native
+  evaluation guide and the support matrix no longer describe the review.
+- Remove the internal repeat activation, rollout coordinator, old Git history importer, experimental
+  estimators, unused barrel modules, orphan contracts and superseded single files with their tests,
+  and the inert automation templates and GitHub workflow example. No build entry reached them, and
+  the built `dist` files are byte-identical. The product contract, the measurement profiles, the
+  report schema and the support matrix drop sentences about the removed code.
+- Remove the internal execution-attempt kernel, the controlled submission bridge and the two older
+  native Pi launchers (v1 for Pi 0.84.4, v2 for Pi 1.3.0) with their tests. No build entry reached
+  the kernel or the bridge in the public history, the launchers left the build when v2 and v3
+  replaced them, and the built `dist` files are byte-identical. The product contract, the native
+  evaluation guide and the support matrix no longer describe the kernel or controlled submission.
+  The product contract and the native evaluation guide drop compare from the disconnected features,
+  since `goppi evalset compare-assessments` ships, and say, as `goppi doctor` does, that scheduler
+  activation is not available in this CLI release.
+
+### Fixed
+
+- Name a Node.js that loads libnode from beside itself instead of letting native execution fail
+  silently. Native execution runs a private copy of the requested executable, so that the bytes that
+  run are the bytes whose digest was checked, and every native goppi process runs the Node.js that
+  runs goppi. Homebrew's `node` 26.7.0 on macOS loads `@rpath/libnode.147.dylib` through the run paths
+  `@loader_path` and `@loader_path/../lib`, which name the copy's directory, so dyld aborted the copy:
+  `goppi try` ended `0 paired / 24 missing` with only `unsupported_profile` as a reason, and the
+  native runtime tests failed three cases. A Mach-O executable that loads a library through
+  `@executable_path` or `@loader_path`, directly or through an `@rpath` with such a run path, is now
+  refused as `EXECUTABLE_LOCATION_DEPENDENT` before anything is copied, reserved or started, in every
+  slice of a universal binary. `goppi try` on the native backend refuses such a Node.js with
+  `NODE_EXECUTABLE_LOCATION_DEPENDENT`, exit 3, before claiming a directory, in human and JSON output,
+  and `goppi doctor` reports `NODE_EXECUTABLE_LOCATION_DEPENDENT` as a failed system check, exit 2,
+  `NODE_EXECUTABLE_SELF_CONTAINED` when a Mach-O executable passes inspection, or
+  `NODE_EXECUTABLE_LINKAGE_UNCHECKED` as an advisory check when the executable is not Mach-O (such
+  as ELF on Linux), cannot be read, or fails to read with another operating-system error, whose code
+  (such as `EIO`) the check names; the refusal and failed check say to use a self-contained
+  Node.js 24 or 26 from nodejs.org, nvm or fnm. When reading the Node.js executable fails with such
+  an error, `goppi try` on the native backend refuses with that code as `failure_code`, exit 3,
+  before claiming a directory. Of the 515 executables in one Apple silicon Mac's
+  `/opt/homebrew/bin`, 96 load a library this way; copies of `node`, `brotli`, `adig` and `cjpeg`
+  exited 134, and a copy of `ffmpeg`, which is not refused, ran. ELF executables are not checked.
+  Records, request digests and receipts are unchanged.
+- Two goppi processes minting this account's first host key or consuming the same grant together no
+  longer refuse with `authorization_state_unknown` (`publication_residue` or `record_invalid`) when
+  a peer's publication outlasts the other's publication scan, whether before the hard link (one
+  link) or between the hard link and temporary unlink (two links paired with its own target while
+  the writer's PID is live), as on a slow disk. A live writer's post-link two-link pair now
+  exhausts the scan with `PUBLICATION_SCAN_BUDGET_EXHAUSTED` rather than `PATH_INVALID` (while a
+  temporary linked elsewhere or a second hard link outside any live publication temporary still
+  refuses as `PATH_INVALID`), and a read racing a peer's hard link between scan and open rescans
+  once instead of refusing as `PATH_INVALID`. Because an exhausted scan says only that a writer has
+  not finished, reads of the host key and of host records now retry with backoff for about 10
+  seconds between scan attempts (a single attempt can itself take up to its own 30-second scan time
+  limit, and reading the host key can run more than one read) and then share the one key minted or observe
+  the settled record state (`already_consumed`, `record_partial`, or `record_conflict`). Past that
+  retry window `task policy`, `task grant` and `task run` refuse with the new cause
+  `publication_unsettled`, saying the state could not be confirmed within the wait limit (about 10
+  seconds) rather than that another run took place, instead of naming residue or invalid records; a
+  temporary in neither crash shape is still `publication_residue`. `task policy` and `task grant`
+  consume no grant and name the same command again (`prepare_policy_again`, `seal_grant`).
+  `task run` names `run_again` only when this account's host records then show the grant unused,
+  and `preserve_evidence` while its consumption is unknown; the operations runbook lists what to
+  preserve and how `goppi task show` confirms the grant unused before a retry. Verified with
+  regressions that hold a key or record publication open at one link or two links under a fake
+  clock and with real child processes, plus repeated multi-process store races.
+- `goppi setup codex` installs on a default Ubuntu account, whose umask 002 leaves the repository
+  and `.agents` directories group-writable. Group write is accepted only for the account's user
+  private group as login.defs `USERGROUPS_ENAB` defines it: not root, UID equal to GID, a line for
+  that GID in `/etc/group`, named after the account and with no other member. When that cannot be
+  read or decided, and for other users' write, the refusal stays. POSIX ACL entries are not read:
+  a named or inherited default ACL entry can still grant write that the mode does not show. A
+  refusal now names the project-relative directory, its mode and the `chmod go-w` that fixes it,
+  and a host authorization state refusal (`host_state_unsafe`) prints the `chmod go-w` for its
+  directory on a line of its own; that store still accepts no group write. `goppi --help` names
+  Node.js 24 or 26 instead of Node 24.
+- A `pi_socket_v2` attempt's task result reads its candidate output as the receipt and the ledger
+  vouch for it. The evidence read now hands the ledger citation check the receipt it judges by, so
+  a completed attempt whose receipt vouches for `25-candidate-output.json` shows `recorded` or
+  `withheld` again instead of `not_vouched`. Before the ledger exists the result answers as it did
+  before the evidence read: a `25` that no receipt vouches for yet is `not_vouched`, and none kept
+  is `not_available`, as while its owner runs. Where the result and the store's direct reader
+  differ the result stays the stricter answer, since a `25` that fails verification reads `invalid`
+  there; a vouched or rewritten `25` that no ledger cites stays `invalid`.
+- A v1/v2 Docker create that the daemon may have accepted is no longer folded into an ordinary
+  `unavailable` at the paired execution boundary, which a local Docker cycle's runner and verifier
+  attempts pass through. When the runtime answers `DOCKER_UNAVAILABLE` with detail
+  `DOCKER_CREATE_UNRESOLVED`, the boundary stops with `EXECUTION_RECOVERY_REQUIRED` instead of
+  stopping the arm as partial and sealing the run incomplete. Its remediation says to keep the
+  `.goppi` journal and the reserved Docker name, to rerun the same alias for a run that is not a
+  final evaluation, and to inspect the reserved name by hand for a final evaluation, which never
+  recovers an attempt; a new alias is not started either way.
+- An attempt acceptance run keeps the start-record rule on the new attempt journal profile
+  (`task_world_attempt_run_observation.v2`). As on profile v1, a generation whose durable start
+  record (`22-run-observed.json`) says `started` or `unknown` is final whatever its receipt says,
+  and only `closed_without_start` counts as never started. The reader had kept that rule for v1
+  alone, so on the new profile a generation whose receipt named a start failure or a start-less
+  timeout, with no input marker and no output, was run again although its record showed a start or
+  left the start unresolved; it is now concluded and judged from its journal. An acceptance record
+  written under the earlier reading for the new profile is refused after this change, as
+  `evaluation_evidence_invalid`. Profile v2 is itself new in this section, introduced with the
+  bound-v2 attempt profiles in the next entry.
+- New daemon-bound v4 journals use sealed bound-v2 calibration and attempt profiles from their
+  reservation. An owned container externally started before the mount check is ended and removed;
+  the new profile records `outcome_unknown_after_start`, its observed start time, and unavailable
+  output. Fully evidenced unstarted refusals remain `interrupted_before_start`. Historical
+  reservations remain readable without rewriting. An unfinished historical journal whose
+  pre-mount start is observed remains unsettled without a false terminal receipt. Predecessor
+  binaries reject the new profiles at `00` and cannot recover them; deployment needs an owner
+  decision about existing historical journals, predecessor access, and rollback.
+- An isolated calibration that observes the nonretryable historical pre-mount refusal now stores a
+  verified `repair_required` outcome in that pending control's immutable slot. Restarted reads and
+  task views direct the operator to repair evidence without counting a control or verdict. A crash
+  after Docker ends but before the slot is written can leave a temporary retry view until recovery
+  re-evaluates the journal; predecessor access must still be quarantined.
+- The `goppi task run` that loses the claim to another run, of the same grant or of another grant
+  for the same policy, now answers as a run started then would be answered: `grant_already_claimed`
+  with the grant consumed, or `grant_conflict` for another grant, and the task view's next step. It
+  used to read the winner between its two host records, its project claim and its journal: it
+  refused as `authorization_state_unknown` (`record_partial`, or `record_conflict` for another
+  grant) with `inspect_host_state`, or as `grant_already_claimed` with the view's passing step
+  (`resolve_unstarted_claim` or `preserve_evidence`), though nothing was wrong. A run whose own claim decision admitted the grant, and whose claim then finds the grant
+  or the policy's attempt taken, now waits without printing, up to 15 seconds, for an attempt to show
+  itself in a journal, stopping early on a signal. It then rereads the claim decision and this
+  account's host records as a run started then would. The decision does not read the host records,
+  so host records that a stopped acquisition left are answered the same way, after the whole wait. A
+  refusal's `provider_contact` is that of the attempt it names, the winner's, so it reads `pending`
+  while that attempt runs.
+- Two `goppi task run` processes started together on one grant no longer refuse one of them as
+  `pi_version_unavailable` with `fix_host_prerequisite`, a host fault that was never there. The Pi
+  version check runs under a deterministic ID per policy, so the run that found the other's check in
+  progress refused there; it now waits for that check, at most a fixed 150 seconds, reuses its
+  record and meets the other run at the claim, where one of them is refused as
+  `grant_already_claimed` (see the entry above). A signal during that wait stops the run as
+  `interrupted` before any claim; a version refusal the check itself reached still takes precedence
+  over a later signal. A check held by a dead run is still sealed
+  without starting anything, and one held by another host or never settled within the bound is
+  still `pi_version_unavailable`.
+- A sealed patch whose `goppi task evaluate` the executor refused before any run now says why in
+  the stored result. A refusal before the acceptance generation's journal concludes nothing,
+  retryable or not, so no record followed: no Docker executable or a daemon that does not answer, no
+  calibrated image or another image, an invalid source, a stop signal. `goppi task result` and MCP
+  `goppi_get_task` showed `acceptance_run: not_run` with no reason, the same as an evaluation stopped
+  after sealing, and only that call's own output named its `executor_code`. The refusal is now
+  recorded beside the seal in `52-evaluation-not-run.json` (`goppi.task_world_evaluation_not_run.v1`,
+  bound to the seal, the policy attempt, the acceptance candidate and the generation's exercise
+  `acc-` attempt), which the next refused call replaces. While the first generation is not reserved,
+  the result carries the refusal's lower-cased executor code as `reason_code` beside `not_run`,
+  unless the test's profile is retired, which names itself; the next action stays
+  `evaluate_attempt`, and a reserved generation's own record speaks after it.
+  A failed write is returned as `evaluation_record_unavailable`; an unreadable or invalid record is
+  `evaluation_evidence_invalid` with `preserve_evidence`.
+- A live `goppi task run` whose agent ran out of a gateway budget is no longer evaluated as a
+  finished attempt. The gateway refuses a request past the policy's request limit, over its byte
+  limit or past the attempt's exchange budget without forwarding it (past the request limit it
+  records `rejected_request_limit`), but the ledger reader read only forwarded requests: if Pi then
+  exited 0, every forwarded turn had completed, so the patch was sealed and evaluated, and a reject
+  read as an ordinary wrong answer; a non-zero exit read as any other Pi failure. The live ledger
+  record is now `goppi.task_world_pi_live_gateway_ledger.v2`: once every forwarded turn completed,
+  or before any was forwarded, a request the gateway refused for good ends the agent's session, so
+  its model completion is `incomplete` with the refusal as its reason (`request_limit_reached`,
+  `deadline`, or the reason of a refusal before forwarding; a refused concurrent request is
+  transient and does not count). A v1 record an earlier build sealed is read as it was sealed. The
+  patch is then not sealable, and an attempt that ran out of a budget names it whatever exit Pi
+  took, as a timeout names `attempt_not_completed`: `request_limit_reached` past the request limit,
+  `request_bytes_exceeded` for one request over the byte limit (as received or once normalized) and
+  `exchange_budget_exceeded` past the fixed 524,288-byte exchange, which a response over it names
+  too, so an attempt an earlier build recorded with one, read before as an incomplete provider turn,
+  now names it as well. `task run` exits 3, and with `--human`, `task run`, `task recover` and
+  `task result` add a `Budget:` line: the policy field a new task raises and its maximum, or that no
+  field raises the exchange and the change is split into smaller tasks; every request and response
+  still share that exchange. An agent result adds `create_new_task` after the view's own
+  `inspect_attempt_result`, and the policy's `Limits:` line names the exchange budget. Additive
+  contract change a strict consumer must accept: the three are new reason codes of
+  `goppi.task_world_task_result.v1` (`attempt.reason_code`), of
+  `goppi.task_world_attempt_evaluation_result.v1` and of the `goppi.agent_result.v1` verdict
+  vocabulary, and `attempt.live.model_completion.reason` can name a gateway refusal
+  (`request_limit_reached`, `deadline`, or a refusal before forwarding such as `request_bytes`). The
+  human output now names an incomplete model turn's reason, as in
+  `Model completion: incomplete(request_limit_reached).`
+- The v2 live ledger now treats a truncated final line as unknown model completion when the preceding
+  events otherwise look complete; historical v1 records keep their sealed reading. Policy JSON reports
+  the fixed `exchange_budget_bytes` beside the matching human limit without adding it to the sealed
+  policy. A live ledger `deadline` is explained separately from gateway request budgets through
+  `workload_timeout_ms` and a `create_new_task` follow-up; an attempt outcome `timeout` alone does
+  not identify an exhausted workload limit.
+- A Docker run killed by the kernel's OOM killer is no longer recorded as `completed`. Docker
+  reports an OOM kill only when it handles containerd's OOM event, apart from the exit and sometimes
+  after it (Docker 24 and later then set `State.OOMKilled` and write an `oom` event; earlier
+  versions write only the event for a kill handled after the exit), while Goppi took the first
+  inspection after the exit and then removed the container, which discards a late report: CI run
+  45161293865 (attempt 1, an AWS-hosted runner) recorded a real memory kill as `completed` with
+  exit code 137 and `oom_killed: false`. Goppi now also subscribes to Docker's `oom` event and keeps
+  a container that exited 137 without an OOM report and without its own kill for up to 2 s. Docker's
+  `oom` event for the container ends the wait and is the report; without it (or without an event
+  watcher, as in a task's Pi attempt) one more inspection takes `State.OOMKilled` of the same run.
+  A kill still unexplained is recorded as the new terminal reason `killed_cause_unknown`, whose
+  receipt keeps exit code 137 and the streams. Additive contract change a strict consumer must
+  accept: `goppi.docker_process_receipt.v1`, `goppi.task_world_task_view.v1`'s `attempt_outcome`,
+  `goppi.task_world_pi_attempt_result.v1`'s `outcome` and `goppi.task_world_attempt_acceptance.v1`'s
+  `termination_reason` gain `killed_cause_unknown`, and `goppi.agent_result.v1` gains
+  `attempt_outcome_killed_cause_unknown`. A receipt's `oom_killed` is true when Docker reported the
+  kill either way. Stored receipts and their digests are unchanged and keep their reasons, so a
+  stored `completed` receipt with exit code 137 and `oom_killed: false` may record such a kill.
+  Paired cycles now count such an attempt as `infra` missing evidence and never as an agent's
+  transport or answer failure; a Pi version probe that ends this way is inconclusive. A process
+  that exits with another status is not waited for, so an OOM report after the first inspection
+  still leaves it recorded by its own exit. Verified with scripted and fake Docker CLI tests (a late
+  `oom` event, an event without `State.OOMKilled` as from Docker 23, no report, an ended watcher and
+  second looks that fail or show another run); the real-daemon test requires `oom` exactly when
+  Docker's log holds an `oom` event for the container and `killed_cause_unknown` otherwise.
+- `goppi propose import` now names the spec fields behind a `SENSITIVE_CONTENT` refusal: up to
+  eight `invalid_fields` paths, such as `prediction.regressions[0].risk`, in the JSON and human
+  output, without their text. Its remediation states the rule (a proposal author neither sees nor
+  mentions confirm or held-out cases, their solutions or evaluation-set paths, even to say they were
+  not used) instead of generic artifact advice. The failure code, `COMMAND_FAILED`, exit 3 and the
+  text that is refused are unchanged.
+- The documentation no longer says that a derived paired plan needs a Pi 1.3 baseline or that new
+  native Pi 1.3 reservations embed trajectory capture admission; both now name Pi 1.5.0. Pi 0.84.4
+  and 1.3.0 records remain readable.
+- Read real Pi 1.5.0 usage reports instead of ending the attempt as `infra`. Pi 1.5.0 adds
+  `cost.totalFromProvider` to each usage report it prices (`false` for its catalog estimate, `true`
+  for a provider-billed total). Goppi's strict Pi usage schema refused the key, so the first model
+  response that reported usage aborted Pi, the attempt was recorded as `infra` without its usage,
+  and the run stopped because that paid attempt's usage was unavailable. The Pi runner adapter,
+  shared by the native and Docker backends, and the public `PiUsageSchema` and `adaptPiJson` now
+  accept the key as an optional boolean; another value or an unknown cost key is still refused. The
+  flag is not stored: `pi_reported_cost_usd` stays the Pi-reported total, and record schemas and
+  digests are unchanged.
+- Adopt a task attempt copy that another process published first instead of failing. When the
+  copy's path is taken before its rename, or POSIX `rename(2)` refuses it with `EEXIST` or
+  `ENOTEMPTY` because the other copy is already there, the losing copy now discards its staging
+  copy. A calibration control or an attempt-acceptance copy then verifies the copy in place and
+  adopts it when its files match; a copy with other content is still refused. So a
+  `goppi task test calibrate` that loses this race to a concurrent one of the same test no longer
+  stops with `calibration_preparation_incomplete`. A one-use Pi attempt never adopts a copy and ends
+  as `attempt_conflict`, now also when the other copy appears just before its rename. A copy
+  already in place is still rechecked without staging another, and an lstat failure other than
+  absence now fails the publication instead of counting as a copy in place. Known limits: Node
+  offers no no-replace rename, so an empty directory that a malicious concurrent process with the
+  same user identity creates at the path between Goppi's check and its rename is replaced, as local
+  integrity checks do not protect against such a process. Only macOS, whose `rename(2)` answers
+  `ENOTEMPTY`, was measured; the `EEXIST` that Linux file systems such as XFS answer is covered by
+  an injected error, not a Linux run.
+- Run a native executable under the name it was requested by. The native executor runs a private
+  copy of the executable (always on Linux, and on macOS unless it is a protected system command),
+  and that copy was always named `executable`; a protected system command on macOS ran from its
+  resolved path. Multi-call executables pick their function by the name they run under, so they
+  failed or changed: on Ubuntu 26.04 `/bin/echo` exited 1 with `unknown program 'executable'`,
+  because its Rust coreutils reads the kernel's `AT_EXECFN`; on Alpine BusyBox, which reads
+  `argv[0]`, answered `applet not found` with exit 127 for `/bin/echo` and `/bin/sh`; and on macOS
+  `/usr/bin/bzcmp` answered as the `bzdiff` it links to. The copy now keeps the last component of
+  the requested path, so `/bin/echo` runs as `echo` although it links to `busybox`. The cache keeps
+  one copy per content digest and name, alone in its own directory, so a name such as
+  `manifest.json` cannot meet the cache's own files; a name that is not one POSIX filename (empty,
+  `.`, `..`, containing `/` or NUL, or over 255 bytes) is refused as `INVALID_REQUEST` before
+  anything is written. On macOS a protected system command now runs in place from its requested
+  path, so `/usr/bin/bzcmp` answers as `bzcmp`, but only when `exec` resolves the path through no
+  directory other than protected ones and their ancestors `/` and `/usr`, and every link it follows
+  and the file it reaches sit in a protected directory: `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin` or
+  `/System`, without the mount points of the writable volumes under `/System/Volumes` and the trees
+  that `/usr/share/firmlinks` joins from the writable Data volume, such as `/System/Library/Speech`.
+  Directories are compared in their on-disk spelling, because APFS matches names case-insensitively
+  (`/System/volumes` is `/System/Volumes`), and when the firmlinks file cannot be read or parsed, or
+  writes a tree otherwise than its on-disk spelling, nothing runs in place. Everything else runs as
+  the private copy, recorded as `private_content_snapshot`; before, only the resolved file was
+  checked, so a link that its directory's owner can retarget, a path spelled through
+  `/System/Volumes/Data` and a file in a firmlinked tree were recorded as
+  `verified_host_system_path`. A file run in place is refused as `EXECUTABLE_IDENTITY_MISMATCH` when
+  its reread just before the spawn would no longer run it in place. A requested path that `exec`
+  cannot resolve to the file read, such as a file followed by `/`, `/.`, `/..` or a name, is refused
+  as `EXECUTABLE_IDENTITY_MISMATCH` on both systems, and on macOS `/..` already was; before, macOS
+  ran a path ending in `/` or `/.` as a copy and answered a retryable `STORAGE_FAILED` for a name,
+  and Linux answered a retryable `STORAGE_FAILED` for all four. Request and receipt schemas and
+  digests are unchanged; copies under `.goppi/native-runtime/executables/<digest>/executable` are no
+  longer read and can be deleted.
+  Measured in arm64 containers of `ubuntu:26.04`, `node:24.20.0-alpine` and
+  `node:24.20.0-trixie-slim` and on macOS 26.6.2 with System Integrity Protection on, not on amd64.
+  Known limits: macOS kills a copy of an Apple platform binary (copies of `/bin/echo` and
+  `/bin/bash` exited 137), so such a binary reached through any other path now fails instead of
+  running under its target's name; of the 92 links in `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`,
+  80 run in place under their own names and `/usr/bin/safaridriver`, which reaches Safari's cryptex
+  under `/System/Volumes/Preboot`, is the one that now fails this way. A copy whose path would pass
+  `PATH_MAX` (1024 bytes on macOS), from a deep project root or a long name, is not published: the
+  run answers `STORAGE_FAILED`, and when only the copy's own path is too long, later runs answer
+  `EXECUTABLE_IDENTITY_MISMATCH` until `.goppi/native-runtime` is removed (measured on macOS only).
+
+### Security
+
+- Separate the acceptance verdict from the candidate's code (IV1). A task test is now two Node ESM
+  scripts under the runtime profile `node_esm_isolated_judge.v1`: an exercise, which runs the
+  candidate's code in a read-only, network-free container and prints what it observes, and a
+  hidden judge, which runs afterwards in a separate container created once the exercise's is
+  removed and reads only that observation (`/work/stdout`, `/work/stderr` and
+  `/work/observation.json`, protocol `goppi.task_world_exercise_observation.v1`). The verdict is
+  the judge's output, so candidate code can no longer forge the verdict line, patch the judge's
+  `stdout` or `JSON.stringify`, read the hidden test, or find the hidden test's path, all of which
+  the previous profile `node_esm_json_verdict.v1` allowed because its hidden test imported the
+  candidate's code into its own process. A timeout, an OOM kill or an exercise whose start or end
+  was not observed establishes no observation and so no verdict; an exercise that ended by itself
+  or at its output limit is an observation the judge decides. Calibration adds three controls:
+  the known-wrong files with the first file the known-wrong commit changed that the exercise
+  imports as an ES module slowed by the test's whole timeout or made to exit 0 while it is
+  imported, which must still be rejected, and a fixed forged observation holding an accept
+  verdict line, which the judge must reject; a control's exercise that prints the verdict
+  protocol's name fails calibration. The two known-wrong controls change only that one load, so
+  a test that is gamed by a delay or an exit elsewhere passes them; the README lists those cases
+  for the test review. The candidate's code still controls the observation: a candidate that
+  knows the expected observation can print it, so an accept stays
+  `observed_accept_local_unverified` and the public documents state this limit.
+- Generate the split salt of a curated evaluation set instead of taking one from its spec. Exports
+  publish a plain `split_policy_digest`, from which a salt a person chose can be guessed, revealing
+  the split of any guessed case ID. `goppi evalset draft` now draws 32 bytes from a CSPRNG, discards
+  a draw that would leave explore or confirm empty (up to 64 draws), and keeps the salt for its
+  `evalset_id` in one private record under `.goppi/authoring/private/split-salts/`, which a later
+  draft of that `evalset_id` reuses. A curated spec that writes `split_policy.salt`, even `""` or
+  `null`, is refused as `SPLIT_SALT_SUPPLIED`; drafting an `evalset_id` whose draft exists but whose
+  generated salt is not kept is refused as `SPLIT_SALT_RECORD_MISSING` rather than re-splitting its
+  cases; a damaged record is `SPLIT_SALT_RECORD_INVALID`, and a split left empty, an exhausted draw
+  included, is `PARTITION_INCOMPLETE`. These refusals come before drafting writes anything, with one
+  exception: when another draft of the same `evalset_id` keeps its salt first and that salt leaves
+  this case set's explore or confirm empty, or its record cannot be read, the refusal comes after
+  any candidate-call commitment nonces were stored, and those stay unused. Synthetic fixtures keep
+  their fixed, public salts. Evaluation sets drafted before this change keep their salts and are
+  reported as `human_supplied` and guessable.
+- Terminal closures now say that they are private material. They hold the split salt, both harness
+  snapshots and the raw execution records, and hold no answer text. Canary tests cover every
+  command that writes outside the project.
+- Find a provider credential in a run's stored output in the forms it takes on the way there,
+  before the first real provider call. The one leak scan (`src/security/credential-leak-scan.ts`),
+  which keeps a v5 Pi candidate's output as digests only (`withheld`) and stops a live run with
+  `CREDENTIAL_LEAK_DETECTED`, found a key only as written, as base64 starting where the key starts,
+  or URL-encoded by `encodeURIComponent`. It now takes every credential of a run at once and reads
+  each output in six views, each built by one pass over its bytes, so no view loses a character
+  another keeps: as written; decoded, with two layers of JSON string escapes and percent-encoding
+  undone, the second for a tool's escaped output inside Pi's JSON lines; decoded without line
+  breaks; decoded without line breaks and terminal escape sequences; its letters and digits; and
+  the data columns of hex and character dumps. Letters match in any case. It looks for the key and
+  for each part of it between dots that is 16 characters or longer (an `id.secret` key's halves),
+  each as written, as base64 from each of the three offsets in a 3-byte group (standard and
+  URL-safe, without the characters the bytes around it also encode), as hex and as UTF-16 in
+  either byte order, and for the key cut short by up to three characters at either end; the last
+  two views get the letters and digits of those forms, so a key split by spaces, punctuation,
+  zero-width or soft-hyphen characters, spaced hex, `xxd`, `hexdump -C` and `od -c` output are
+  found. A key split where one output ends and the next begins, either way round, is found too;
+  only neighbouring outputs are joined, so many outputs scan in linear time. A key cut shorter,
+  split by other text or across more than two outputs, or encoded another way (base32,
+  gzip, `\x` escapes, HTML entities, `hexdump`'s or `od -x`'s 16-bit words) or encrypted is still
+  not found. The scan never throws, however long a run of escapes or an escape sequence is, and
+  distinguishes an internal `scan_failed` from `credential_detected`; both withhold or stop the
+  affected output without exposing the key or failure input. On the measuring host (Apple M5 Pro,
+  load 7 to 8) 1
+  MiB of Pi-shaped output scans in about 20 ms instead of 0.23 ms. A 46 MiB output, the largest
+  a v5 record keeps, takes about 0.95 s and 93 MiB more resident memory when Pi-shaped, and at
+  most 0.79 s and 72 MiB when made only of escapes (`%41` 0.35 s and 63 MiB, `\n` 0.79 s and 72
+  MiB). A fresh process scanning two 64 MiB escape-only streams takes 0.90 s and adds 172 MiB RSS
+  for `%41`, and 1.74 s and 172 MiB for `\n`. At their boundary the scanner joins the bounded ends
+  of every transformed view and keeps a raw tail/head large enough for the 36-fold worst expansion
+  of two JSON escape layers, rather than joining both full streams. A terminal sequence has no
+  finite maximum length: if its introducer fell before that raw tail and it is still open at the
+  boundary, the scan returns `scan_failed` instead of guessing clean. Detection keeps its meaning,
+  while a scanner failure has its own fail-closed state.
+- Derive the copy of that scan a gateway program will embed from the same owner rather than
+  writing a second scanner. The scan core, `src/security/credential-leak-scan-core.ts`, imports
+  nothing and needs no host global but `Buffer`; `pnpm run generate:leak-scan-source` transpiles
+  it without type checking into one ES2022 script that binds `goppiScanForCredentialLeak`, kept
+  with its sha256 in `src/security/credential-leak-scan-source.generated.ts`. The generator
+  refuses a core that names any global outside ES2022 but `Buffer`, checked with only those
+  declared. A test fails while that file differs from the generator's output; another runs the
+  copy in a fresh `node:vm` context holding only `Buffer` and in a child `node -e` process, gets
+  the TypeScript scan's result on a synthetic corpus of every form, view, boundary and failure
+  case, and shows that removing a form, a view, the boundary handling or the fail-closed result
+  changes a result. No gateway embeds the copy in this build.
+- Scan everything a candidate controls that a live run stores with the same scan and the run's
+  one resolved credential: the isolated JSON producer runs the candidate's code on the runner's
+  answer, so its output text and the raw stdout a failed one keeps are now scanned before
+  anything about them is recorded, and a hit stops the run with `CREDENTIAL_LEAK_DETECTED` as
+  for the runner. On the task path, a patch seal and the acceptance test's output are stored
+  without a scan, so an attempt whose profile's gateway held a provider credential never reaches
+  them: `goppi task evaluate` refuses it (`provider_profile_not_enabled`) before it reads either;
+  no profile in this build holds one. Scanning those two and a public reason for a hit
+  (`credential_detected`) are left to TR-2.
+- Refuse a provider key too short to scan for before any model is called, instead of leaving it
+  out of the scan: a GLM key under 16 characters is `GLM_CREDENTIAL_TOO_SHORT` (task-world
+  readiness `credential_invalid`), a Claude key `CLAUDE_CREDENTIAL_TOO_SHORT`
+  (`BASELINE_DISCOVERY_CREDENTIAL_INVALID` in a baseline), each with the remediation to use the
+  full key. The v5 pod refuses its own with a detail naming the cause:
+  `GATEWAY_CREDENTIAL_TOO_SHORT`, or `GATEWAY_ENVIRONMENT_INVALID` for another name or a value no
+  environment carries as given (a NUL, a line break or surrounding space).
+- Scan a v5 Pi candidate's output for the credentials its gateway was actually given. The pod took
+  the values to scan for as a separate `credentials` list, which nothing bound to what the gateway
+  held, and decided whether a profile's gateway holds a key in two places, one of which passed a
+  profile it did not describe. It now takes one `gatewayEnvironment` and keeps a frozen copy,
+  creates the gateway with exactly it (each name in argv, each value in the Docker CLI's
+  environment) and scans for its values; one descriptor (`taskWorldPiGatewayCredentialNames`) says
+  which credentials a profile's gateway holds, and its names may not be ones the Docker CLI reads
+  itself (`DOCKER_*`, `HOME`, `PATH`, `*_PROXY`, Go's `GO*` and `SSL_CERT_*` and the rest). The pod
+  requires exactly those; the gateway check finds each held name with exactly the value the pod
+  handed and no provider credential it does not hold, across every name a gateway can hold; and
+  the pod, the gateway check and the evaluation all refuse a profile the descriptor does not
+  describe. A withheld output is no longer returned to the pod's caller either. The fixture
+  profile's gateway holds none, so nothing changes for this build's attempts.
+- Generate the commitment nonce of each Docker isolated JSON candidate call in `goppi evalset draft`
+  instead of reading it from the authoring spec. A person-written nonce, such as 64 zeros, let anyone
+  holding the public evalset test guessed `module_path` and `export_name` pairs against a case's
+  `candidate_call_digest` and so learn which code a held-out case calls. Each `cases[].candidate_call`
+  now names only `schema`, `module_path`, `export_name` and empty `arguments`; draft refuses a
+  `commitment_nonce` there, lists up to eight such calls in `invalid_fields` and writes nothing. A case
+  with a call also needs a well-formed Unicode instruction. For every call, draft draws 256 bits from
+  Node's CSPRNG, as it already did for the expected-value body, and keeps the draw once per case
+  material (instruction, expected-value body and call) under
+  `.goppi/authoring/private/candidate-call-commitments/`. While that record is kept, drafting the same
+  material again reuses it, so a redraft keeps its digests and a renamed copy of held-out material
+  keeps its exposure identity. Losing the record, or drafting again material whose nonce a person
+  wrote, gives a new nonce, and the held-out exposure history no longer matches that material: keep
+  the directory with `.goppi/local-integrity/`, and do not create, edit or copy its records from
+  another project, since a record the same user put there is used as is. Two cases that call the same
+  export with a different instruction or expected value get different nonces, so their public call
+  digests do not show that they call the same code; cases whose material is all the same still share
+  a call digest, and cases with the same expected-value body share a `verifier_digest`. The nonce
+  stays out of the public evalset and the command output. Evalsets drafted with a person-written
+  nonce stay readable and runnable, but Goppi claims no secrecy for that nonce; draft again without it
+  and approve again to get the protection. Whoever can read `.goppi/authoring/private/` or the private
+  case material can still read the nonce.
+- Stop task workspace inspection from running a command named by the workspace's own Git metadata.
+  Git treats a repository's config, hooks and attributes as places that name commands, and refuses
+  them only for a repository another user owns; a task workspace belongs to the same user. So a
+  process that could write its `.git` (an agent allowed only file writes, or a prompt steering one)
+  could set `core.fsmonitor`, put a hook in `$GIT_DIR/hooks` or behind `core.hooksPath`, or name a
+  clean filter in `$GIT_DIR/info/attributes`, and Goppi then ran that command with its own
+  permissions, outside that agent's sandbox and before any approval, whenever it checked the
+  workspace: the read-only MCP tool `goppi_get_task` with `check_workspace: true`, `goppi task
+  check`, `files` and `review`, `goppi task resume` and a create retry, and the preparation of
+  acceptance and calibration. A source repository's config could likewise turn on
+  `log.showSignature` with its own `gpg.program`, which ran when `goppi task create`, a draft,
+  calibration or `goppi evalset inventory` read a signed-looking fix commit. Every Git process Goppi
+  starts now takes one environment whose `GIT_CONFIG_COUNT` pairs override the repository's config
+  and anything it includes: `core.fsmonitor=false`, `core.hooksPath=/dev/null`, `diff.external=`,
+  `log.showSignature=false`, `commit.gpgSign=false`, and `hook.<event>.enabled=false` for every hook
+  event githooks(5) lists, aimed at configured hooks (`hook.<name>.command`, Git 2.54), which
+  `core.hooksPath` does not cover; ubuntu-26.04 ships Git 2.56. On 2.56.1 a repository that also
+  names a hook after its event narrows that switch to the named hook, but no Goppi read writes the
+  index or a ref, so no read reaches a hook. The commit header reader also passes
+  `--no-show-signature`. Workspace checks no longer run `git status`, which rehashes worktree files
+  through whatever filter the attributes name; Goppi's own scan already compares those bytes, and
+  recovery now compares HEAD with the index through `git diff-index --cached
+  --ita-invisible-in-index`, so an intent-to-add entry cannot hide a change. Advice to set
+  `core.fsmonitor` globally does not apply here, because Goppi reads no global Git config. The
+  tested plants no longer run on macOS (Apple Git 2.50.1), Linux (Git 2.47) or a built Git 2.56.1;
+  configured hooks were checked on 2.56.1 only, because older Git cannot arm them. Known limits: the
+  overrides are a deny list of known execution keys and hook events, so a key or event a later Git
+  adds needs its own entry, and filters stay safe only while no inspection asks Git to reread
+  worktree content. An allow list, which would compare `.git`'s config, hooks and info files with
+  digests recorded at creation and change the workspace receipt, is deferred until a candidate may
+  access a task workspace natively. The agent host that runs Goppi is not protected by this change,
+  and a same-user process that edits the workspace files is still only detected, not prevented.
+- Stop a process that knows a task workspace's path from naming a command for Goppi to run while it
+  creates that workspace. Goppi built the workspace's base-only history in the workspace's own
+  `.git` (`git init`, `add`, `write-tree`, `commit`), so a same-user process that wrote that `.git`
+  between the init and the commit could name a command those writes ran with Goppi's permissions:
+  on Git 2.56.1 configured hooks named after their events (six ran in one creation), and on every
+  Git a clean filter named in `$GIT_DIR/info/attributes`, which no environment setting turns off.
+  Every creation path, `goppi world materialize`, `goppi world make-workspace` and `goppi task
+  create`, now builds that history in an owner-only staging directory beside the workspace
+  (`.<16 hex>.<pid>.<uuid>.git.tmp`, the hex from the SHA-256 of the workspace's name so that any
+  name fits; on the same file system, named by no public path), checks its tree, remote,
+  alternates, reference fix and unreachable objects there, and only then renames its `.git` into
+  the workspace. A `.git` already in the workspace by then, of any kind, is left as it is, and
+  creation fails as `materialization_failed`; a failed creation leaves the written files and no
+  `.git`, which a retry or `goppi task resume` reports as `workspace_invalid` rather than a partial
+  history, and a process that dies while building leaves its staging directory behind. The init
+  names the object format, SHA-1 included, and `--ref-format=files`, and the commit passes
+  `maintenance.auto=false`, so a Git whose defaults change (Git 3.0 makes them SHA-256 and reftable)
+  builds the same workspace; none of them changes a byte the workspace receipt or its `.git` config
+  records. The tested plants (configured hooks, a clean
+  filter, `core.fsmonitor` directly or through `include.path`, a hooks-directory hook, commit
+  signing) run nothing during creation on Apple Git 2.50.1 and a built Git 2.56.1, even without
+  the read-only environment's execution overrides. A process that can write the workspace root
+  could still find the staging directory while Goppi builds in it; there the read-only environment
+  remains the second layer, which the named-hook and filter paths get past.
+- Check a task workspace's Git only through a Git directory Goppi writes. Every check ran Git with
+  the workspace's own `.git` as its Git directory, so it stayed safe only while the read-only
+  environment named every execution key a Git release reads and no check reread worktree content:
+  without those overrides, `core.fsmonitor`, directly or through `include.path` or `commondir`, ran
+  on all four inspection entry points, and a promisor remote ran its transport when the check read
+  HEAD's tree. Each check (`goppi_get_task` with `check_workspace: true`, `goppi task check`,
+  `files`, `review` and `resume`, a create retry, acceptance and calibration preparation, and the
+  check before `goppi task evaluate` seals an attempt, as before the application API prepares a
+  policy or starts an attempt) now copies the workspace's HEAD, refs and index as bytes into a new
+  owner-only bare Git directory beside the workspace (`.<16 hex>.<pid>.<uuid>.git-inspect.tmp`, as
+  the creation staging is named), gives it Goppi's own config, borrows the workspace's objects
+  read-only through one C-quoted `objects/info/alternates` line, runs the same reads there and
+  removes it; a process that dies first leaves it behind. Git reads no config, hook or attribute
+  the workspace wrote and has no work tree, so `git status` and `git diff HEAD` cannot run there;
+  the tested plants run nothing on Apple Git 2.50.1 and a built Git 2.56.1 even without the
+  overrides. A workspace whose object store lists alternates is refused before anything is copied.
+  The workspace's config is read only as data (`git config --file <copy> --no-includes -z --list`,
+  which runs nothing) and judged by Goppi, and creation judges its staging config the same way: a
+  remote as `git remote` lists it, an include, a repository format version other than 0 or 1, or an
+  `extensions.*` key other than the recorded object format and the files ref storage makes a
+  workspace differ from its record. Goppi-made workspaces, receipts and task views keep their
+  bytes. Stricter than before, for states Goppi never makes: an include without a remote, a linked
+  worktree and alternates in the workspace's object store now read as changed; a symbolic-link or
+  hard-linked HEAD, ref, index or config, a link or non-directory where `.git`, its `objects` or a
+  directory under `refs` should be, a config that is not UTF-8 or over 1 MiB, another metadata file
+  over 1 MiB, an index over 32 MiB, more than 4,096 entries under `refs`, a directory that changes
+  while it is read, and a workspace root Goppi cannot write now read as unavailable; and a format
+  Git refuses reads as changed rather than unavailable. A `branch.<name>.remote` that names a path
+  is still not a remote, as before. Limits: Node offers no `openat`, so the copy resolves each path
+  again; it checks every directory before and after it lists it and after each file it reads, but a
+  same-user process that swaps one for a link and back between two checks can still make it copy
+  bytes from outside the workspace into the inspection directory, which only a process that can
+  read the workspace root can open; as before, a check observes one moment and a same-user writer
+  can change the workspace before or after it. The evalset's source reads still use the source
+  repository's `.git` under the overrides, and Git still parses the workspace's index, packs and
+  commit-graph.
+
+## [0.0.2] - candidate (unpublished)
+
+The source declares `0.0.2` for review. No matching GitHub Release or npm package is claimed.
+The prior alpha entry remains historical; these notes describe the reviewed candidate tree.
+
+### Release identity
+
+- `0.0.2` is the first public version, published from a new public repository that starts from
+  a reviewed source snapshot without earlier development history, following a maintainer
+  decision (2026-12-08). npm already holds the `0.0.1` preview, so the first public version is `0.0.2`.
+  The earlier `0.1.0` candidate number was never published and is withdrawn.
+- goppi and its companion analysis tool eosa, formerly named underwrite, are released together
+  with the same version number: goppi `0.0.2` works with eosa `0.0.2` (maintainer decision
+  (2026-12-08)). The READMEs, policy and documentation links use the eosa name.
+- The operator-answer and reviewed-answer exchanges now pin eosa's common evidence schema at eosa commit
+  `36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a`, whose identifier is
+  `urn:eosa:contract:evidence_result.v1` (maintainer decision (2026-12-08)). The profile changed in
+  place because no release carried the exchange commands, and the reviewed-answer `schemas.json`
+  digest moved with it: an exchange exported with an earlier pin, such as the underwrite-era
+  commit `048daf268b63ba67c8c0ad54e3c29c01b14b11fe` (`urn:underwrite:contract:evidence_result.v1`),
+  is refused; export it again from the stored assessment.
+- Security reports go through GitHub private vulnerability reporting instead of a personal e-mail
+  address.
+- Correct the third-party notice for the MCP server: its package manifests declare Apache-2.0, and
+  its LICENSE file describes the MIT-to-Apache-2.0 transition.
+
+### Changed
+
+- Use the current scoped baseline export and comprehensive observation storage inspection by default.
+  Retire `--format v1/v2` from these commands; existing serialized schema IDs remain unchanged.
+  Baseline exports include private scope metadata by default and omit answer bodies unless requested.
+- Present execution-bound evaluation evidence through bilingual first-use guidance, a local CLI,
+  and read-only-by-default agent access. Submitted answers, baseline observations and paired runs
+  retain separate meanings; no result grants merge or revert authority.
+- Select Pi `1.5.0` for new baseline and paired execution, while keeping Pi `0.84.4` and `1.3.0` records
+  readable but not executable. Claude remains an opt-in baseline preview; Docker is explicit.
+- Generate a private pending review worksheet when drafting an evalset, including ordered case IDs
+  and a digest-bound next command. Repeated drafting preserves user edits; actual review remains required.
+- Generate one private, source-bound, unfinished proposal template from an authenticated binary-false
+  baseline case. Case discovery and template creation start no model run and confer no approval or
+  import readiness; repeated drafting preserves reviewed author edits.
+- Retain bounded native Pi execution traces beside their bound paired outcomes and automatically
+  export one directory containing paired results and trajectory coverage. Historical missing capture
+  remains explicit, and the verifier recognizes both the new handoff and old bare paired files.
+  Portable integrity checks do not authenticate the producer or prove the private projection.
+
+### Fixed
+
+- Align doctor readiness with native execution's macOS/Linux admission policy while preserving
+  historical receipt schemas. Mark WSL2 compatibility as unverified and clarify CLI-client authority.
+- Reconcile native verifier policy and concurrent completion, preserve fresh-checkout local
+  preflight, and bound supported evidence and authoring reads without changing sealed bytes.
+- Refuse oversized native reservation/receipt envelopes before publishing records the normal
+  reader cannot reopen; report deterministic `STATE_TOO_LARGE` as non-retryable.
+- Project only required Docker container identity and terminal fields so large accepted argv
+  cannot make post-execution inspection discard successfully captured output.
+- Limit the package to runtime files and user-facing documents, add an English first-use guide,
+  and validate the exact Pi `1.5.0` installed closure before execution.
+- Keep manual Docker CI and active transport/resume tests aligned with the selected Pi runtime.
+- Include the private security-reporting policy in the installed package and link both READMEs
+  to it.
+
+### Verification and limits
+
+- Final `0.0.2` evidence must identify the exact source commit, retained tarball and verification
+  scope; results for earlier candidate bytes do not establish verification of changed bytes.
+  Synthetic tests establish workflow mechanics, not real-user adoption, model improvement or
+  independent producer provenance.
+- Run-wide storage and memory are not pre-reserved; normal queries retain their documented
+  per-artifact and total-read limits. Private security reporting uses the route named in the
+  packaged policy; naming it does not claim that the route was tested by an outside reporter.
+
+### Known limitations
+
+These are planned for `0.0.3`:
+
+- Task views (`task show`, `task check`, `task result` and MCP `goppi_get_task`) read a task's
+  calibration and run records more than once, so they slow down as calibration runs accumulate.
+- Task, calibration, attempt and Docker evidence checks do not yet tie a positive answer to the
+  exact files read in that one call. If another process replaces an evidence directory at the same
+  path while goppi reads it, goppi may answer from a mix of old and new files instead of refusing.
+  Do not change a project's `.goppi/` directory while a goppi command is using it.
+- Two goppi processes running `goppi cycle` with the same `--run` alias at the same time are not
+  kept apart: the second does not refuse while the first is still running. Run one cycle per alias
+  at a time.
+- When stored runs are graded again without running the agent again, with missing grades filled in
+  or a different grader, criterion, judge model or prompt version, or a changed human review
+  decision, goppi does not yet record which of these changed. A score that moves this way can look
+  like an agent improvement; compare only runs graded the same way.
+- Native execution does not run with a Node.js that loads libnode from a path relative to its own
+  location, such as Homebrew's `node` on macOS; use a self-contained Node.js 24 or 26 from
+  nodejs.org, nvm or fnm. This defect has been in every source version with native execution, from
+  the first public source (`0.1.0-alpha.1`) on; the npm `0.0.1` preview held only a README, LICENSE
+  and `package.json`. `0.0.2` names the cause in `goppi try` and `goppi doctor`, while `goppi cycle`
+  still records the refused attempts as missing without naming it. Copying such a Node.js's engine
+  library beside the private copy and pinning its digest is planned for `0.0.3` (maintainer decision
+  (2026-12-09)).
+
+## [0.1.0-alpha.1] - OSS alpha
+
+`0.1.0-alpha.1` was the version declared by the earlier Apache-2.0 OSS alpha source candidate.
+This historical entry does not claim that a matching GitHub Release or npm package existed. For
+unpublished candidates, retain the exact tarball described in
+[the contribution guide](CONTRIBUTING.md) and record its source commit and SHA-256. The hash
+identifies bytes; it is not publisher provenance.
+
+### Added
+
+- Native evaluation cycles by default, running baseline and candidate harnesses in supervised
+  trusted local processes with an independent verifier and the existing measure, gate and report
+  commands.
+- Explicit optional Docker evaluation for isolation in separate unprivileged Linux containers.
+- A CLI covering project init, doctor, config migration, safe Git inventory authoring,
+  `cycle -> measure -> gate -> report`, stored-run lookup, and `goppi try` synthetic onboarding.
+- A Pi `0.84.4` extension with evaluation, report, cancellation and stored-run commands.
+- A local MCP server for protocol `2026-07-28`, with read-only tools by default and attached
+  evaluation enabled only at startup.
+- Durable execution-attempt records with content-addressed artifacts, HMAC-bound terminal results,
+  tamper rejection, offline replay and interrupted-attempt recovery.
+- Per-case Docker image mapping for isolated case execution, plus explicit limits explaining that
+  image mapping is not a proof of model behavior or remote attestation.
+- Synthetic measurement profiles, design diagnostics, local A/A execution and package first-run
+  checks for the retained alpha surface.
+
+### Supported Limits
+
+- Node `24.x` is supported; repository verification pins Node `24.20.0` and pnpm `9.15.9`.
+- macOS and Linux are supported. Native Windows is unsupported; use WSL2.
+- Native execution does not contain hostile code. Optional Docker isolation requires a local
+  Docker engine.
+- Pi `0.84.4` is an installed dependency; native Pi execution needs no separate Pi installation.
+  Docker Pi execution uses the pinned Pi container runtime.
+- The `compare` user command is not wired in this alpha.
+- No result authorizes merge, revert, publication or automatic adoption. Reported decisions retain
+  `human_review: "required"` and `merge_authorized: false`.
+- The evidence to date is synthetic conformance and local runtime verification. It is not an
+  efficacy, cost-saving, customer-outcome or support-SLA claim.
+- Local integrity checks prove content consistency only. They do not authenticate the producer, the
+  approver or the execution environment.

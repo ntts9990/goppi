@@ -1,0 +1,8 @@
+{
+  "allowed_edi_code": "SYN-E02",
+  "case_id": "syn-edi-002",
+  "effective_from": "2026-01-01",
+  "policy_id": "synthetic-edi-policy-v1",
+  "schema": "synthetic.insurance_claim_policy.v1",
+  "synthetic_only": true
+}

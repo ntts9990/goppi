@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+# Quality tests create independent Git fixtures; do not bind their Git subprocesses
+# to the repository that invoked this hook.
+for name in $(git rev-parse --local-env-vars); do
+  unset "$name"
+done
+# Git prepends its helper directory to PATH and sets GIT_EXEC_PATH for hooks.
+# Remove only that injected leading component so the quick gate uses the
+# same tool search path as a manual invocation.
+if [ -n "${GIT_EXEC_PATH:-}" ]; then
+  case "$PATH" in
+    "$GIT_EXEC_PATH":*) PATH=${PATH#"$GIT_EXEC_PATH":}; export PATH ;;
+  esac
+fi
+unset GIT_EXEC_PATH
+printf '%s\n' 'goppi: running quick local checks before push'
+exec pnpm run quality:quick

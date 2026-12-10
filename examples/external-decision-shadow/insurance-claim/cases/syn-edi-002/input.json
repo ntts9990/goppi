@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-edi-002",
+  "claimed_amount_krw": 120000,
+  "mapped_edi_code": "SYN-E01",
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

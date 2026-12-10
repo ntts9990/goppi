@@ -1,0 +1,75 @@
+{
+  "schema": "goppi.legacy_offline_assessment_fixture_manifest.v1",
+  "files": [
+    {
+      "path": ".goppi/identity/data.json",
+      "bytes": 184,
+      "sha256": "ec62ebe1ee212408a261b994067161e214f056d6753fef7ad49d1c2bae068c9b"
+    },
+    {
+      "path": ".goppi/local-integrity/identity.json",
+      "bytes": 134,
+      "sha256": "c19a63fb693681cf6bc48663e244ea11399c7704dd973332b10c154b635e360c"
+    },
+    {
+      "path": ".goppi/local-integrity/key.json",
+      "bytes": 119,
+      "sha256": "cd2271f146d28128cdce37879341128c1cb4b5880a07574428451124de41c23e"
+    },
+    {
+      "path": ".goppi/offline-assessments/.admissions/0000.json",
+      "bytes": 296,
+      "sha256": "5cdc32081a9f3a613bbb25692f0ea7a9646c7c3caf69e9d5ff6ffd8e5071a99f"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/completion.json",
+      "bytes": 664,
+      "sha256": "9cffd3a278fca4fe37319891f305f545be2c0874c8bd6412275c60759c9ccfaa"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/intent.json",
+      "bytes": 3746,
+      "sha256": "44ea734b825df263a94b740e8319a479a97b628870ae249739652ade33bbed76"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/lease.json",
+      "bytes": 473,
+      "sha256": "9fc0bb220145aa0d25e8d15e51151181c0225053ed674179999317061a916257"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/release.json",
+      "bytes": 613,
+      "sha256": "ae72d1e6076816cc4d8b0f5b9e133237ff57f2038017a7ddf65227d2c1d9c9dc"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/result.json",
+      "bytes": 2694,
+      "sha256": "78a2b1dfca219686398b1769953b935d3073ff0906a6ab7dd0ea9cd5dcf92d9b"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/rows/0000.json",
+      "bytes": 926,
+      "sha256": "d14e1f5a2fb5f3997b44c196720cfb54b66cf2577e5717d24051bb8a946c0700"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/rows/0001.json",
+      "bytes": 930,
+      "sha256": "eaf1a012ef16b9e3f299d490c28a55d1d7a8b9f80403c87f16ec1ec8887ef7c9"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/rows/0002.json",
+      "bytes": 932,
+      "sha256": "0de8ef215dae21ec10f0bfc2b061040d560f1a95da4f6c38c11e73e51760ac26"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/rows/0003.json",
+      "bytes": 934,
+      "sha256": "731dacdbf69904f51272723c4715587bedd8cca9d05f6f57effedcac27f3d962"
+    },
+    {
+      "path": ".goppi/offline-assessments/legacy-v1-writer-capture/rows/0004.json",
+      "bytes": 651,
+      "sha256": "47a5ffc43a270a54095f3078e40c45fb6f5b30c48aab278d750c1594e225fd7b"
+    }
+  ]
+}

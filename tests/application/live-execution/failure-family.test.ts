@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest"
+
+import { localFailureFamily } from "../../../src/application/live-execution/failure-family.js"
+
+describe("local failure families", () => {
+  it.each([
+    ["LOCAL_REPEAT_RUN_BUDGET_INSUFFICIENT", "budget"],
+    ["ISOLATED_EVIDENCE_READ_BUDGET_UNSUPPORTED", "budget"],
+    ["LOCAL_OBSERVATION_TIME_LIMIT", "time_limit"],
+    ["LOCAL_TRANSPORT_WAIT_TIME_LIMIT", "time_limit"],
+    ["LOCAL_EXECUTION_CANCELLED", "cancelled"],
+    ["LOCAL_CANCELLATION_CLEANUP_PENDING", "cancelled"],
+    ["DOCKER_EXECUTABLE_UNAVAILABLE", "infrastructure"],
+    ["NODE_VERSION_UNSUPPORTED", "infrastructure"],
+    ["LOCAL_RUN_INVENTORY_PRESENCE_INVALID", "integrity"],
+    ["LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED", "integrity"],
+    ["LOCAL_OBSERVATION_ENTRY_LIMIT", "integrity"],
+  ] as const)("puts %s in the %s family", (code, family) => {
+    expect(localFailureFamily(code)).toBe(family)
+  })
+
+  it("names an integrity key, evidence or authentication failure as integrity by its words", () => {
+    for (const code of [
+      "LOCAL_INTEGRITY_RUN_STATE_UNAVAILABLE",
+      "LOCAL_INTEGRITY_SOME_FUTURE_STATE",
+      "LOCAL_EVIDENCE_SUBJECT_MISMATCH",
+      "LOCAL_STAGE_AUTHENTICATION_FAILED",
+      "LOCAL_STAGE_AUTHENTICATION_MISSING",
+      "PREPARED_CASE_AUTHENTICATION_FAILED",
+      "WORKSPACE_AUTHORITY_AUTHENTICATION_INVALID",
+    ])
+      expect(localFailureFamily(code)).toBe("integrity")
+  })
+
+  it("leaves any other failure a precondition a change can meet", () => {
+    for (const code of ["GLM_CREDENTIAL_MISSING", "PROJECT_CONFIG_MISSING", "LOCAL_COMMAND_FAILED"])
+      expect(localFailureFamily(code)).toBeNull()
+  })
+})

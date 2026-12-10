@@ -1,0 +1,36 @@
+{
+  "schema": "goppi.ratchet_ledger.v1",
+  "ledger": "source_patterns",
+  "reasons": {
+    "native_runner_jsonl": "Streaming strict decoder of a native runner's JSON lines, exact or failing; it strips a leading BOM as RFC 8259 allows."
+  },
+  "entries": [
+    ["application/config.ts", "lossy_utf8_decoding", 1, "design", "Reads Goppi's own project configuration text, not process output or stored evidence."],
+    ["application/doctor.ts", "lossy_utf8_decoding", 1, "design", "Reads project configuration text for the readiness report, not process output or stored evidence."],
+    ["application/live-execution/candidate-output-script.ts", "output_cap_from_text_length", 1, "design", "Admits text only after strict decoding or from a checkpoint bound to its raw bytes, so its UTF-8 length is its byte count."],
+    ["application/live-execution/example.ts", "lossy_utf8_decoding", 1, "design", "Reads a bundled example harness file the example writes itself, not process output."],
+    ["application/live-execution/native-pi-identity.ts", "lossy_utf8_decoding", 1, "design", "Parses an installed package.json whose name and version must equal fixed ASCII literals, so a replaced byte only fails them."],
+    ["application/live-execution/private-env.ts", "text_decoder", 1, "design", "Parses the private .env configuration file, not process output; it strips a leading BOM."],
+    ["application/observations/legacy-terminal-closure.ts", "lossy_utf8_decoding", 1, "C3 증거 판독 exact-or-absent", "Parses a legacy stored result object, evidence Goppi wrote as base64; bytes that are not UTF-8 are read lossily, not refused."],
+    ["application/offline-assessment/exchange-export.ts", "lossy_utf8_decoding", 1, "design", "Writes exchange members whose bytes Goppi serialized from text just before, so it decodes no foreign bytes."],
+    ["application/offline-assessment/exchange-profile.ts", "text_decoder", 2, "design", "Strictly parses an operator-supplied exchange JSON file; RFC 8259 lets a JSON parser ignore a leading BOM, which it strips."],
+    ["application/paired-run-handoff.ts", "lossy_utf8_decoding", 1, "design", "Writes handoff files from bytes Goppi serialized just before, so it decodes no foreign bytes."],
+    ["application/paired-run-verify.ts", "lossy_utf8_decoding", 2, "C3 증거 판독 exact-or-absent", "Parses the imported paired exchange files, which are evidence, as JSON and JSON lines; bytes that are not UTF-8 are read lossily."],
+    ["application/run-query.ts", "lossy_utf8_decoding", 1, "design", "Decodes a base64url query cursor Goppi issued; a forged cursor fails its JSON and schema checks."],
+    ["application/task-world/state-prediction.ts", "lossy_utf8_decoding", 1, "design", "Reads one line of a source file its strict TextDecoder check has already proved UTF-8."],
+    ["application/task-world/state-prediction.ts", "text_decoder", 1, "design", "Checks a selected source file is UTF-8 before reading one line of it, not process output."],
+    ["cli/private-json-input.ts", "text_decoder", 1, "design", "Parses an operator-supplied private JSON input file; RFC 8259 lets a JSON parser ignore a leading BOM, which this decoder strips."],
+    ["cli/try-directory.ts", "lossy_utf8_decoding", 1, "design", "Reads Goppi's own try-directory state text, not process output."],
+    ["cli/try-lock.ts", "lossy_utf8_decoding", 1, "design", "Reads Goppi's own lock file JSON, not process output."],
+    ["evalset/git-read-process.ts", "text_decoder", 1, "design", "Strict decoding of Git's own output for repository reads, not an evaluated process's output; it strips a leading BOM."],
+    ["project/artifacts.ts", "lossy_utf8_decoding", 1, "design", "Decodes project file bytes only after isUtf8 has proved them UTF-8, so its text is exact."],
+    ["project/source-capture.ts", "lossy_utf8_decoding", 1, "design", "Round-trips a path string through UTF-8 to find lone surrogates; it decodes no foreign bytes."],
+    ["runner/claude-agent-runner.ts", "text_decoder", 1, "design", "#native_runner_jsonl"],
+    ["runner/pi-live.ts", "output_cap_from_text_length", 1, "design", "Limits the assistant answer, text read from strictly decoded JSON events, by its UTF-8 bytes; it is not a captured stream."],
+    ["runtime/docker-store.ts", "output_cap_from_text_length", 1, "design", "Checks a stored v5 gateway ledger's text, which the owner decoded exactly, so its UTF-8 length is its byte count."],
+    ["runtime/native-kernel.ts", "lossy_utf8_decoding", 4, "C3 증거 판독 exact-or-absent", "The native ProcessResult text view the offline assessment verifier reads; receipts hash the bytes, other readers take output."],
+    ["runtime/native-pi-launcher-v3.ts", "lossy_utf8_decoding", 1, "design", "The launcher reads its approved UTF-8 instruction from stdin inside the child process; it is input, not captured output."],
+    ["runtime/task-world-pi-socket-fixture-v1.ts", "lossy_utf8_decoding", 3, "design", "Program text the v5 gateway container runs; the host decodes nothing here."],
+    ["verifier/assessment-protocol.ts", "output_cap_from_text_length", 1, "C3 증거 판독 exact-or-absent", "Measures native verifier stdout, the lossy native ProcessResult text the offline assessment reads, against its byte cap."]
+  ]
+}

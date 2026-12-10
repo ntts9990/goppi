@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-amount-004",
+  "claimed_amount_krw": 100000,
+  "deductible_rate": 0.18,
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

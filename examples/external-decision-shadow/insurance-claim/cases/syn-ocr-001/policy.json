@@ -1,0 +1,8 @@
+{
+  "case_id": "syn-ocr-001",
+  "effective_from": "2026-01-01",
+  "policy_id": "synthetic-ocr-policy-v1",
+  "requires": ["accident_date", "claimed_amount_krw"],
+  "schema": "synthetic.insurance_claim_policy.v1",
+  "synthetic_only": true
+}

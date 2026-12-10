@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "read_only",
+  "bytes": 114,
+  "reason": "IV1, which separates the verdict from candidate code, adds four evaluation reason codes to the public results (`exercise_receipt_not_completed`, `exercise_input_unverified`, `exercise_output_unavailable`, `test_profile_retired`, 114 bytes with their quotes and commas), which reach goppi_get_task's outputSchema through the verdict's `reason_codes`. The list measured 57,121 bytes before and 57,235 after. Maintainer decision (2026-11-23)."
+}

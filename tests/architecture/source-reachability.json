@@ -1,0 +1,12 @@
+{
+  "schema": "goppi.ratchet_ledger.v1",
+  "ledger": "source_reachability",
+  "entries": [
+    ["application/local-aa/index.ts", "unreachable_from_build", 1, "design", "package_script:aa:local"],
+    ["evalset/companion-test-verifier-body.ts", "unreachable_from_build", 1, "design", "out_of_graph_program:docker/goppi-cases/verifier.Dockerfile"],
+    ["measurement/design-probability.ts", "unreachable_from_build", 1, "design", "package_script:measurement:diagnose"],
+    ["measurement/directional-design.ts", "unreachable_from_build", 1, "design", "package_script:measurement:diagnose"],
+    ["measurement/tango-design.ts", "unreachable_from_build", 1, "design", "package_script:measurement:diagnose:tango"],
+    ["verifier/companion-test-script.ts", "unreachable_from_build", 1, "design", "out_of_graph_program:docker/goppi-cases/verifier.Dockerfile"]
+  ]
+}

@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!verify-closure.mjs
+!THIRD_PARTY_NOTICES.txt

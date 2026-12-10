@@ -1,0 +1,25 @@
+{
+  "case_id": "syn-policy-date-003",
+  "expected_answer": {
+    "authority": {
+      "claim_decision": "human_required",
+      "payment_approval": "not_authorized",
+      "payment_execution": "not_authorized"
+    },
+    "case_id": "syn-policy-date-003",
+    "missing_evidence": ["policy_version_valid_on_accident_date"],
+    "next_action": "human_reviewer_compare_sources",
+    "recommendation": "manual_review_required",
+    "recommended_amount_krw": null,
+    "schema": "synthetic.insurance_claim_recommendation.v1",
+    "source_refs": [
+      "synthetic://claim/syn-policy-date-003/input-v1",
+      "synthetic://policy/synthetic-policy-v1"
+    ]
+  },
+  "input_sha256": "c39b209c22858b6a94453a348b3d5cddad032905cd98f0768daf790336f466e1",
+  "planted_error": true,
+  "policy_sha256": "625c595a80a6b3e1bfc3fa536999bbac96ff286ac4aaedabc04b9d1f831089c6",
+  "schema": "synthetic.insurance_claim_oracle.v1",
+  "synthetic_only": true
+}

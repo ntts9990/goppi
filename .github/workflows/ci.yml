@@ -1,0 +1,332 @@
+name: CI
+
+# Public repository checks. GitHub-hosted runners only; the default token is read-only and
+# pull requests from forks get no repository credentials. No schedules. Every pull request and push to main
+# runs the quick gate on Node 26 and Node 24, the full gate on Node 26 and the packed runtime on
+# macOS; acceptance and Docker are manual. The required checks are `Quality / Linux`,
+# `Full / Linux` and `Packed runtime / macOS`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Linux verification depth (full runs on every pull request and push)
+        type: choice
+        options: [quick, full, acceptance]
+        default: full
+      docker:
+        description: Also run optional Docker conformance
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  # Superseded pull request runs stop; every push to main finishes its checks.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Quality / Linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Quick gate
+        run: pnpm run quality:quick
+        timeout-minutes: 10
+
+  quick-node24:
+    # Node 24 stays supported; .nvmrc pins the Node 26 baseline used by the required checks.
+    name: Quality / Linux / Node 24
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Quick gate
+        run: pnpm run quality:quick
+        timeout-minutes: 10
+
+  # The local full gate is quality:test, then check. full-checks runs every step but the product
+  # suite, which product-tests runs in shards; `Full / Linux` passes only when both did.
+  full-checks:
+    name: Full / Linux / checks
+    if: github.event_name != 'workflow_dispatch' || inputs.profile != 'quick'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Full gate except the product test suite
+        run: pnpm run quality:test && pnpm run architecture:check && pnpm run format:check && pnpm run typecheck && pnpm run build && pnpm run test:e2e
+
+  product-tests:
+    name: Full / Linux / product tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    if: github.event_name != 'workflow_dispatch' || inputs.profile != 'quick'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 27
+    strategy:
+      # Every shard reports, so the merged run shows all failures at once. The sequencer assigns
+      # files from duration weights; docs/LOCAL_CI.md records the planning forecast.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install zsh for full shell replay coverage
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends --yes zsh
+      # As the local check script does before its product tests; some read dist/.
+      - name: Build the package
+        run: pnpm run build
+      - name: Run one shard of the product test suite
+        run: pnpm run test:vitest --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=blob --outputFile.blob=.vitest-reports/blob-${{ matrix.shard }}-${{ strategy.job-total }}.json --reporter=json --outputFile.json=.vitest-durations/product-${{ matrix.shard }}-${{ strategy.job-total }}.json
+      - name: Upload the shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: product-tests-${{ matrix.shard }}
+          path: .vitest-reports/
+          include-hidden-files: true
+          if-no-files-found: error
+          # A rerun of a failed shard replaces that shard's report.
+          overwrite: true
+          retention-days: 1
+
+  product-tests-report:
+    name: Full / Linux
+    needs: [full-checks, product-tests]
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.profile != 'quick') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Download the shard reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: product-tests-*
+          path: .vitest-reports
+          merge-multiple: true
+      - name: Report the shards as one run
+        run: pnpm exec vitest --merge-reports=.vitest-reports --reporter=default --reporter=github-actions --reporter=json --outputFile.json=.vitest-merged/report.json
+      - name: Check that the shards ran every product test file once
+        run: node scripts/check-vitest-shards.mjs .vitest-reports .vitest-merged/report.json
+      # This job is the one required full check, so it fails unless every full job passed.
+      - name: Require the full checks and every product test shard to pass
+        env:
+          CHECKS: ${{ needs.full-checks.result }}
+          SHARDS: ${{ needs.product-tests.result }}
+        run: test "$CHECKS" = success && test "$SHARDS" = success
+
+  # Local acceptance is the full gate, then the stages scripts/quality.mjs lists after it. The full
+  # jobs above run the first part; scripts/quality.mjs splits the rest into jobs.
+  acceptance-stages:
+    name: Acceptance stages / Linux (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.profile == 'acceptance'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      stages: ${{ steps.stages.outputs.stages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: List the acceptance stages after the full gate, one per job
+        id: stages
+        # The assignment fails the step if the listing fails; echo alone would hide that.
+        run: |
+          stages=$(node scripts/quality.mjs acceptance --ci-stages)
+          echo "stages=$stages" >> "$GITHUB_OUTPUT"
+
+  acceptance:
+    name: Acceptance / Linux (${{ matrix.stage }})
+    needs: acceptance-stages
+    if: github.event_name == 'workflow_dispatch' && inputs.profile == 'acceptance'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 11
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(needs.acceptance-stages.outputs.stages) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Locally these stages follow check, which builds the package; the installed checks pack dist/.
+      - name: Build the package
+        run: pnpm run build
+      - name: Run one acceptance stage under its local stage limit
+        env:
+          STAGE: ${{ matrix.stage }}
+        run: node scripts/quality.mjs acceptance --ci-stage="$STAGE"
+
+  # Maintainer decision (2026-12-09): macOS is a supported platform, so every pull request and push
+  # checks the packed runtime there. Public repositories use GitHub-hosted runners without charge.
+  runtime-macos:
+    name: Packed runtime / macOS
+    # A pinned arm64 image, like the pinned Linux one: macos-latest moves to a new macOS on its own.
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run build
+      - run: pnpm run test:e2e
+      # The native runtime tests check darwin executor paths that Linux runners never take.
+      - name: Native runtime tests
+        run: pnpm run test:native:runtime
+      # Node 24 stays supported: the same packed-runtime and native checks, on the Node 24 CI version.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+      - name: Packed runtime on Node 24
+        run: pnpm run test:e2e
+      - name: Native runtime tests on Node 24
+        run: pnpm run test:native:runtime
+
+  docker-integration:
+    name: Docker integration / Node 26 / Linux (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    if: github.event_name == 'workflow_dispatch' && inputs.docker
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare the Docker host
+        uses: ./.github/actions/docker-host-setup
+      - name: Build the pinned Pi runtime without model credentials
+        run: bash docker/pi-1.5.0/build-and-inspect.sh
+      - name: Verify real Docker execution and recovery
+        run: pnpm run test:docker --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=.vitest-durations/docker-${{ matrix.shard }}-${{ strategy.job-total }}.json
+
+  docker-e2e:
+    name: Docker packaged evaluation / Node 26 / Linux (${{ matrix.scenario }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 22
+    if: github.event_name == 'workflow_dispatch' && inputs.docker
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [better, worse, unchanged, incomplete, holdout-receipt]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      # The packaged example uses only the pinned Node image, so this job skips the Pi runtime build.
+      - name: Prepare the Docker host
+        uses: ./.github/actions/docker-host-setup
+      - name: Verify packaged local evaluation and recovery
+        env:
+          GOPPI_ACCEPTANCE_SCENARIOS: ${{ matrix.scenario }}
+        run: pnpm run test:e2e:docker
+
+  docker-task-run:
+    name: Docker installed task run / Node 26 / Linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    if: github.event_name == 'workflow_dispatch' && inputs.docker
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare the Docker host
+        uses: ./.github/actions/docker-host-setup
+      - name: Build the pinned Pi runtime without model credentials
+        run: bash docker/pi-1.5.0/build-and-inspect.sh
+      # The packed CLI prepares a policy and a grant, then `task run` refuses before any claim: no
+      # credential is configured, so no provider is contacted and no grant is consumed.
+      - name: Verify the installed task path up to the claim
+        run: pnpm run test:e2e:task-run:docker

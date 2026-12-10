@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 64 64"
+  role="img"
+  aria-labelledby="goppi-mark-title goppi-mark-description"
+>
+  <title id="goppi-mark-title">Goppi</title>
+  <desc id="goppi-mark-description">
+    Two distinct evaluation rails pass through an evidence gate.
+  </desc>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path
+      d="M8 17h17c9 0 14 6 14 15v11c0 7 5 12 12 12h5"
+      stroke="#3157E5"
+      stroke-width="7"
+    />
+    <path
+      d="M8 39h12c8 0 13-5 13-13v-4c0-7 5-12 12-12h11"
+      stroke="#20BFA9"
+      stroke-width="7"
+    />
+  </g>
+  <rect
+    x="29.25"
+    y="27.25"
+    width="7.5"
+    height="7.5"
+    rx="1.5"
+    fill="#111827"
+    transform="rotate(45 33 31)"
+  />
+</svg>

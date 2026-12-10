@@ -1,0 +1,8 @@
+{
+  "accident_date": "2026-02-28",
+  "case_id": "syn-policy-date-003",
+  "claimed_amount_krw": 90000,
+  "selected_policy_version": "synthetic-policy-v2",
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

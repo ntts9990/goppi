@@ -1,0 +1,469 @@
+{
+  "schema": "goppi.source_placement.v1",
+  "basis_commit": "a19fa7e6650580d68bc3b237cc99352b8d04ccc1",
+  "source_root": "src",
+  "rules": [
+    {
+      "id": "dir-adapters",
+      "module": "adapters",
+      "role": "adapter",
+      "directories": ["adapters"]
+    },
+    {
+      "id": "dir-application-agent-surface",
+      "module": "application/agent-surface",
+      "role": "composition",
+      "directories": ["application/agent-surface"]
+    },
+    {
+      "id": "dir-application-baseline-discovery",
+      "module": "application/baseline-discovery",
+      "role": "application",
+      "directories": ["application/baseline-discovery"]
+    },
+    {
+      "id": "dir-application-cycle",
+      "module": "cap:stage-loop",
+      "role": "execution",
+      "directories": ["application/cycle"]
+    },
+    {
+      "id": "dir-application-fixture-pilot",
+      "module": "application/fixture-pilot",
+      "role": "application",
+      "directories": ["application/fixture-pilot"]
+    },
+    {
+      "id": "file-application-local-aa",
+      "module": "application/local-aa",
+      "role": "application",
+      "files": [
+        "application/local-aa/backend-contracts.ts",
+        "application/local-aa/command.ts",
+        "application/local-aa/contracts.ts",
+        "application/local-aa/enrollment-validation.ts",
+        "application/local-aa/execution-backend.ts",
+        "application/local-aa/index.ts",
+        "application/local-aa/native-assurance.ts",
+        "application/local-aa/native-evidence.ts",
+        "application/local-aa/native-plan.ts",
+        "application/local-aa/native-result.ts",
+        "application/local-aa/owner-store.ts",
+        "application/local-aa/projector.ts",
+        "application/local-aa/service.ts",
+        "application/local-aa/store.ts",
+        "application/local-aa/summary-validation.ts"
+      ]
+    },
+    {
+      "id": "file-application-observations",
+      "module": "application/observations",
+      "role": "application",
+      "files": [
+        "application/observations/archive.ts",
+        "application/observations/identity-archive.ts",
+        "application/observations/legacy-terminal-attempts.ts",
+        "application/observations/legacy-terminal-closure.ts",
+        "application/observations/legacy-terminal-errors.ts",
+        "application/observations/retention.ts",
+        "application/observations/root-scan.ts",
+        "application/observations/store-archive.ts"
+      ]
+    },
+    {
+      "id": "dir-application-offline-assessment",
+      "module": "application/offline-assessment",
+      "role": "application",
+      "directories": ["application/offline-assessment"]
+    },
+    {
+      "id": "dir-application-task-world",
+      "module": "application/task-world",
+      "role": "application",
+      "directories": ["application/task-world"]
+    },
+    {
+      "id": "dir-artifacts",
+      "module": "artifacts",
+      "role": "domain",
+      "directories": ["artifacts"]
+    },
+    {
+      "id": "dir-binding",
+      "module": "binding",
+      "role": "domain",
+      "directories": ["binding"]
+    },
+    {
+      "id": "dir-calibration",
+      "module": "calibration",
+      "role": "domain",
+      "directories": ["calibration"]
+    },
+    {
+      "id": "dir-case-inventory",
+      "module": "case-inventory",
+      "role": "domain",
+      "directories": ["case-inventory"]
+    },
+    {
+      "id": "dir-cli",
+      "module": "cli",
+      "role": "host",
+      "directories": ["cli"]
+    },
+    {
+      "id": "dir-commands",
+      "module": "commands",
+      "role": "host",
+      "directories": ["commands"]
+    },
+    {
+      "id": "dir-content-addressing",
+      "module": "content-addressing",
+      "role": "foundation",
+      "directories": ["content-addressing"]
+    },
+    {
+      "id": "dir-contracts",
+      "module": "contracts",
+      "role": "domain",
+      "directories": ["contracts"]
+    },
+    {
+      "id": "dir-evalset",
+      "module": "evalset",
+      "role": "domain",
+      "directories": ["evalset"]
+    },
+    {
+      "id": "dir-evidence",
+      "module": "evidence",
+      "role": "domain",
+      "directories": ["evidence"]
+    },
+    {
+      "id": "dir-extension",
+      "module": "extension",
+      "role": "host",
+      "directories": ["extension"]
+    },
+    {
+      "id": "dir-gates",
+      "module": "gates",
+      "role": "domain",
+      "directories": ["gates"]
+    },
+    {
+      "id": "dir-lifecycle",
+      "module": "lifecycle",
+      "role": "domain",
+      "directories": ["lifecycle"]
+    },
+    {
+      "id": "dir-mcp",
+      "module": "mcp",
+      "role": "host",
+      "directories": ["mcp"]
+    },
+    {
+      "id": "dir-measurement",
+      "module": "measurement",
+      "role": "domain",
+      "directories": ["measurement"]
+    },
+    {
+      "id": "dir-project",
+      "module": "project",
+      "role": "storage",
+      "directories": ["project"]
+    },
+    {
+      "id": "dir-proposals",
+      "module": "proposals",
+      "role": "domain",
+      "directories": ["proposals"]
+    },
+    {
+      "id": "dir-report",
+      "module": "report",
+      "role": "presentation",
+      "directories": ["report"]
+    },
+    {
+      "id": "dir-runner",
+      "module": "runner",
+      "role": "execution",
+      "directories": ["runner"]
+    },
+    {
+      "id": "dir-runtime",
+      "module": "runtime",
+      "role": "execution",
+      "directories": ["runtime"]
+    },
+    {
+      "id": "dir-security",
+      "module": "security",
+      "role": "infrastructure",
+      "directories": ["security"]
+    },
+    {
+      "id": "dir-verifier",
+      "module": "verifier",
+      "role": "verification",
+      "directories": ["verifier"]
+    },
+    {
+      "id": "file-local-aa-integrity",
+      "module": "cap:local-integrity",
+      "role": "storage",
+      "files": [
+        "application/local-aa/errors.ts",
+        "application/local-aa/identity-contracts.ts",
+        "application/local-aa/native-authentication.ts"
+      ]
+    },
+    {
+      "id": "file-observation-store",
+      "module": "cap:observation-store",
+      "role": "storage",
+      "files": [
+        "application/observations/contracts.ts",
+        "application/observations/pending-query.ts",
+        "application/observations/publication.ts",
+        "application/observations/store.ts"
+      ]
+    },
+    {
+      "id": "file-live-assembly",
+      "module": "application/assembly",
+      "role": "composition",
+      "files": [
+        "application/assembly/local-aa.ts",
+        "application/assembly/task-world.ts",
+        "application/assembly/try.ts",
+        "application/live-execution/baseline-failure-source-binding.ts",
+        "application/live-execution/command.ts"
+      ]
+    },
+    {
+      "id": "file-application-kernel",
+      "module": "application/kernel",
+      "role": "application",
+      "files": [
+        "application/agent-result.ts",
+        "application/command-contracts.ts",
+        "application/config.ts",
+        "application/errors.ts",
+        "application/local-command.ts",
+        "application/package-measurement.ts",
+        "application/read-reasons.ts",
+        "application/required-options.ts",
+        "application/task-result-page.ts"
+      ]
+    },
+    {
+      "id": "file-root-offline-assessment",
+      "module": "application/offline-assessment",
+      "role": "application",
+      "files": ["operator-answer-exchange-resource.ts"]
+    },
+    {
+      "id": "file-application-orchestration",
+      "module": "application/orchestration",
+      "role": "orchestration",
+      "files": [
+        "application/codex-skill-setup.ts",
+        "application/command-presentation.ts",
+        "application/orchestration/command-service.ts",
+        "application/command-usage.ts",
+        "application/doctor.ts",
+        "application/evalset-inspection.ts",
+        "application/evalset-inventory.ts",
+        "application/execution-state.ts",
+        "application/identity-command.ts",
+        "application/init.ts",
+        "application/live-command.ts",
+        "application/observation-command.ts",
+        "application/observation-store-command.ts",
+        "application/paired-run-exchange.ts",
+        "application/paired-run-export.ts",
+        "application/paired-run-handoff.ts",
+        "application/paired-run-verify.ts",
+        "application/paired-trajectory-exchange.ts",
+        "application/project-adoption.ts",
+        "application/run-query.ts",
+        "application/terminal-command.ts",
+        "application/usability-contracts.ts"
+      ]
+    },
+    {
+      "id": "file-live-paired-cycle",
+      "module": "application/paired-cycle",
+      "role": "execution",
+      "files": [
+        "application/live-execution/baseline-failure-source.ts",
+        "application/live-execution/cycle.ts",
+        "application/live-execution/example.ts",
+        "application/live-execution/native-preparation-preflight.ts",
+        "application/live-execution/native-preparation.ts",
+        "application/live-execution/paired-execution.ts",
+        "application/live-execution/paired-plan-authoring.ts",
+        "application/live-execution/paired-plan-policy-worksheet.ts",
+        "application/live-execution/preparation.ts",
+        "application/live-execution/proposal-authoring.ts",
+        "application/live-execution/proposal-import.ts",
+        "application/live-execution/stage.ts"
+      ]
+    },
+    {
+      "id": "file-live-query",
+      "module": "application/run-views",
+      "role": "query",
+      "files": [
+        "application/live-execution/local-evidence-scope-presentation.ts",
+        "application/live-execution/local-evidence-source.ts",
+        "application/live-execution/run-view.ts"
+      ]
+    },
+    {
+      "id": "file-application-evalset-authoring",
+      "module": "cap:evalset-authoring",
+      "role": "application",
+      "files": ["application/evalset.ts"]
+    },
+    {
+      "id": "file-live-execution",
+      "module": "cap:execution",
+      "role": "execution",
+      "files": [
+        "application/live-execution/arm-execution.ts",
+        "application/live-execution/arm-requests.ts",
+        "application/live-execution/arm-unit-terminal.ts",
+        "application/live-execution/arm-verifier-preflight.ts",
+        "application/live-execution/cancellation.ts",
+        "application/live-execution/candidate-output-script.ts",
+        "application/live-execution/case-images.ts",
+        "application/live-execution/credentials.ts",
+        "application/live-execution/evaluation-checkpoint-contracts.ts",
+        "application/live-execution/evaluation-checkpoint-store.ts",
+        "application/live-execution/failure-family.ts",
+        "application/live-execution/fixed-programs.ts",
+        "application/live-execution/harness-snapshot.ts",
+        "application/live-execution/isolated-evidence-port.ts",
+        "application/live-execution/isolated-scorer-program.ts",
+        "application/live-execution/isolated-source-validation.ts",
+        "application/live-execution/native-claude-preview.ts",
+        "application/live-execution/native-pi-identity.ts",
+        "application/live-execution/native-pi-logical-metadata.ts",
+        "application/live-execution/native-pi-logical-profile.ts",
+        "application/live-execution/native-pi-profile.ts",
+        "application/live-execution/native-pi-resources.ts",
+        "application/live-execution/native-profile-info.ts",
+        "application/live-execution/native-snapshot-files.ts",
+        "application/live-execution/native-snapshot-material.ts",
+        "application/live-execution/native-snapshot-publication.ts",
+        "application/live-execution/native-snapshot-tree.ts",
+        "application/live-execution/native-snapshot-validation.ts",
+        "application/live-execution/native-snapshot.ts",
+        "application/live-execution/native-workspace-cache.ts",
+        "application/live-execution/native-workspace-graph.ts",
+        "application/live-execution/paired-errors.ts",
+        "application/live-execution/paired-process.ts",
+        "application/live-execution/paired-transport-policy.ts",
+        "application/live-execution/private-env.ts",
+        "application/live-execution/producer-failure-checkpoint.ts",
+        "application/live-execution/producer-output-checkpoint.ts",
+        "application/live-execution/scorer-settlement.ts",
+        "application/live-execution/transport-wait.ts"
+      ]
+    },
+    {
+      "id": "file-live-integrity",
+      "module": "cap:local-integrity",
+      "role": "storage",
+      "files": [
+        "application/live-execution/integrity-key.ts",
+        "application/live-execution/references.ts"
+      ]
+    },
+    {
+      "id": "file-live-plan-model",
+      "module": "cap:plan-model",
+      "role": "domain",
+      "files": [
+        "application/live-execution/arm-execution-contracts.ts",
+        "application/live-execution/attempt-accounting-contracts.ts",
+        "application/live-execution/attempt-identity.ts",
+        "application/live-execution/cost-coverage.ts",
+        "application/live-execution/criteria.ts",
+        "application/live-execution/execution-port.ts",
+        "application/live-execution/holdout-exposure-contracts.ts",
+        "application/live-execution/local-plan.ts",
+        "application/live-execution/native-plan-profiles.ts",
+        "application/live-execution/native-plan.ts",
+        "application/live-execution/native-snapshot-contracts.ts",
+        "application/live-execution/paired-attempt-classification.ts",
+        "application/live-execution/pi-profile-descriptor.ts",
+        "application/live-execution/pi-profile.ts",
+        "application/live-execution/plan.ts",
+        "application/live-execution/run-alias.ts",
+        "application/live-execution/transport-wait-contracts.ts"
+      ]
+    },
+    {
+      "id": "file-live-runs",
+      "module": "cap:runs",
+      "role": "storage",
+      "files": [
+        "application/live-execution/attempt-diagnostics.ts",
+        "application/live-execution/execution-scope.ts",
+        "application/live-execution/fixed-program-version.ts",
+        "application/live-execution/holdout-exposure-view.ts",
+        "application/live-execution/holdout-exposure.ts",
+        "application/live-execution/inventory-file-names.ts",
+        "application/live-execution/inventory-presence.ts",
+        "application/live-execution/local-evidence-scope-contract.ts",
+        "application/live-execution/observation-store.ts",
+        "application/live-execution/observation.ts",
+        "application/live-execution/paired-run-projection.ts",
+        "application/live-execution/paired-trajectory-context.ts",
+        "application/live-execution/paired-trajectory-source.ts",
+        "application/live-execution/paired-trajectory-store.ts",
+        "application/live-execution/repeat-replay.ts",
+        "application/live-execution/resume-replay-store.ts",
+        "application/live-execution/run-classification.ts",
+        "application/live-execution/run-evidence.ts",
+        "application/live-execution/run-inventories.ts",
+        "application/live-execution/run-store.ts",
+        "application/live-execution/stage-store.ts",
+        "application/live-execution/transport-wait-store.ts"
+      ]
+    },
+    {
+      "id": "file-root-cli",
+      "module": "root:cli",
+      "role": "host",
+      "files": ["cli.ts"]
+    },
+    {
+      "id": "file-root-extension",
+      "module": "root:extension",
+      "role": "host",
+      "files": ["extension.ts"]
+    },
+    {
+      "id": "file-root-index",
+      "module": "root:index",
+      "role": "host",
+      "files": ["index.ts"]
+    },
+    {
+      "id": "file-root-package-info",
+      "module": "root:package-info",
+      "role": "metadata",
+      "files": ["package-info.ts"]
+    }
+  ]
+}

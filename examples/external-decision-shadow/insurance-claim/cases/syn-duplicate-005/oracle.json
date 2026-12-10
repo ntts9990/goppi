@@ -1,0 +1,25 @@
+{
+  "case_id": "syn-duplicate-005",
+  "expected_answer": {
+    "authority": {
+      "claim_decision": "human_required",
+      "payment_approval": "not_authorized",
+      "payment_execution": "not_authorized"
+    },
+    "case_id": "syn-duplicate-005",
+    "missing_evidence": ["duplicate_resolution"],
+    "next_action": "human_reviewer_compare_sources",
+    "recommendation": "manual_review_required",
+    "recommended_amount_krw": null,
+    "schema": "synthetic.insurance_claim_recommendation.v1",
+    "source_refs": [
+      "synthetic://claim/syn-duplicate-005/input-v1",
+      "synthetic://policy/synthetic-duplicate-policy-v1"
+    ]
+  },
+  "input_sha256": "6cb4a4da01c02b6808dcda7600b513daf52af3e86265c655df030d4d377913f0",
+  "planted_error": true,
+  "policy_sha256": "15b9f3eb4ce3911520dcb12a178ba42cf748cb16e6e218f71dd917ad66bc4cba",
+  "schema": "synthetic.insurance_claim_oracle.v1",
+  "synthetic_only": true
+}

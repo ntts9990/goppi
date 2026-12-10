@@ -1,0 +1,64 @@
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
+import { materializeNativePiProfileForDescriptor } from "../../src/application/live-execution/native-pi-profile.js"
+import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+
+const launcherPath = fileURLToPath(
+  new URL("../../src/runtime/native-pi-launcher-v3.ts", import.meta.url),
+)
+describe("native Pi material integrity", () => {
+  it("rejects changed profile material before provider access", async () => {
+    // Given
+    const profile = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+      harnessRoot: "/tmp/harness",
+      model: "glm-5.3-flash",
+      maxTokens: 100,
+      systemPromptPaths: [],
+      extensionPaths: [],
+      skillPaths: [],
+      launcherPath,
+    })
+    const material = JSON.parse(profile.argv[1] ?? "")
+    material.settingsContent = "{}"
+    // When
+    const result = spawnSync(process.execPath, [launcherPath, JSON.stringify(material)], {
+      input: "task",
+      encoding: "utf8",
+      env: { PATH: process.env["PATH"] ?? "" },
+      timeout: 5000,
+    })
+    // Then
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("NATIVE_PI_CONTROL_DIGEST_MISMATCH")
+    expect(result.stdout).toBe("")
+  })
+  it("binds changed controls into identity when token budget changes", async () => {
+    // Given
+    const input = {
+      harnessRoot: "/tmp/harness",
+      model: "glm-5.3-flash" as const,
+      systemPromptPaths: [],
+      extensionPaths: [],
+      skillPaths: [],
+      launcherPath,
+    }
+    const before = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+      ...input,
+      maxTokens: 100,
+    })
+    // When
+    const after = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+      ...input,
+      maxTokens: 101,
+    })
+    // Then
+    expect(after.base_profile_identity_digest).toBe(before.base_profile_identity_digest)
+    expect(after.profile_identity_digest).not.toBe(before.profile_identity_digest)
+    const material = JSON.parse(after.argv[1] ?? "")
+    expect(material.modelsDigest).toBe(
+      `sha256:${createHash("sha256").update(material.modelsContent).digest("hex")}`,
+    )
+  })
+})

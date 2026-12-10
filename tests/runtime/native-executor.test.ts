@@ -1,0 +1,676 @@
+import { createHash } from "node:crypto"
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  calculateAnyNativeRequestDigest,
+  type NativeErrorCode,
+  type NativeProcessRequest,
+  type NativeProcessRequestV2,
+  sealNativeProcessReceipt,
+  verifyNativeProcessReceipt,
+} from "../../src/runtime/native-contracts.js"
+import {
+  classifyNativeInvocationStart,
+  createLocalNativeExecutor,
+  type NativeInvocationStart,
+} from "../../src/runtime/native-executor.js"
+import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import {
+  HOMEBREW_NODE_COMMANDS,
+  machOExecutable,
+  OFFICIAL_NODE_COMMANDS,
+} from "../support/mach-o-fixture.js"
+
+const digest = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`
+async function fixture(onValidate?: () => void) {
+  const root = await mkdtemp(join(tmpdir(), "goppi-native-executor-"))
+  const relative = `.goppi/workspaces/${"a".repeat(64)}/baseline`
+  const sourcePath = join(root, relative)
+  await mkdir(sourcePath, { recursive: true })
+  for (const part of [".goppi", ".goppi/workspaces", `.goppi/workspaces/${"a".repeat(64)}`])
+    await chmod(join(root, part), 0o700)
+  const executable = process.execPath
+  const request: NativeProcessRequest = {
+    schema: "goppi.native_process_request.v1",
+    attempt_id: "attempt",
+    operation: "runner",
+    profile_identity_digest: digest(Buffer.from("profile")),
+    executable: { path: executable, content_digest: digest(await readFile(executable)) },
+    argv: [
+      "-e",
+      "process.stdin.on('data',b=>process.stdout.write(b));process.stderr.write(process.env.PRIVATE_TOKEN||'missing')",
+    ],
+    harness_snapshot: {
+      source_leaf_relative: relative,
+      source_digest: digest(Buffer.from("snapshot")),
+    },
+    working_directory_relative: ".",
+    stdin: { content: "secret-stdin", max_bytes: 1024 },
+    environment: {},
+    private_environment_names: ["PRIVATE_TOKEN"],
+    limits: {
+      workload_timeout_ms: 10000,
+      termination_grace_ms: 20,
+      stdout_bytes: 1024,
+      stderr_bytes: 1024,
+    },
+  }
+  const executor = createLocalNativeExecutor({
+    projectRoot: root,
+    snapshotValidator: async () => {
+      onValidate?.()
+      return { sourcePath }
+    },
+  })
+  return { root, request, executor }
+}
+describe("durable native executor", () => {
+  afterEach(() => {
+    vi.doUnmock("node:os")
+    vi.doUnmock("../../src/runtime/native-material.js")
+    vi.resetModules()
+  })
+  it.each<readonly [NativeErrorCode, NativeInvocationStart]>([
+    ["INVALID_REQUEST", "observed_not_started"],
+    ["INPUT_LIMIT", "observed_not_started"],
+    ["NATIVE_PLATFORM_UNSUPPORTED", "observed_not_started"],
+    ["EXECUTABLE_IDENTITY_MISMATCH", "observed_not_started"],
+    ["ATTEMPT_CONFLICT", "observed_not_started"],
+    ["ATTEMPT_IN_PROGRESS", "observed_not_started"],
+    ["ABORTED", "observed_not_started"],
+    ["PRIVATE_ENVIRONMENT_INVALID", "observed_not_started"],
+    ["EXECUTABLE_LOCATION_DEPENDENT", "observed_not_started"],
+    ["STATE_TOO_LARGE", "unresolved"],
+    ["STORAGE_FAILED", "unresolved"],
+  ])("classifies unavailable %s for this call", (code, expected) => {
+    expect(classifyNativeInvocationStart({ kind: "unavailable", code, retryable: true })).toBe(
+      expected,
+    )
+  })
+  it("classifies this call's start without confusing stored or contradictory receipts", async () => {
+    const { root, request, executor } = await fixture()
+    try {
+      const observed = await executor.execute(request, {
+        privateEnvironment: () => ({ PRIVATE_TOKEN: "fixture" }),
+      })
+      expect(observed.kind).toBe("observed")
+      if (observed.kind !== "observed") return
+      expect(classifyNativeInvocationStart(observed)).toBe("observed")
+
+      const recorded = await executor.execute(request)
+      expect(recorded.kind).toBe("recorded")
+      expect(classifyNativeInvocationStart(recorded)).toBe("observed_not_started")
+      expect(
+        classifyNativeInvocationStart({ kind: "unavailable", code: "ABORTED", retryable: false }),
+      ).toBe("observed_not_started")
+      expect(
+        classifyNativeInvocationStart({
+          kind: "unavailable",
+          code: "ATTEMPT_IN_PROGRESS",
+          retryable: true,
+        }),
+      ).toBe("observed_not_started")
+      expect(
+        classifyNativeInvocationStart({
+          kind: "unavailable",
+          code: "STORAGE_FAILED",
+          retryable: true,
+        }),
+      ).toBe("unresolved")
+
+      const { content_digest: _digest, ...payload } = observed.receipt
+      const noStartReceipt = sealNativeProcessReceipt({
+        ...payload,
+        observed_started_at: null,
+        process_instance_id: null,
+        observed_pid: null,
+        observed_pgid: null,
+        termination_reason: "start_failed",
+        exit_code: null,
+        output_available: false,
+        stdout: { bytes: 0, digest: null, truncated: false },
+        stderr: { bytes: 0, digest: null, truncated: false },
+      })
+      const failedBeforeStart = {
+        ...observed,
+        process: {
+          kind: "spawn_error" as const,
+          code: "ENOENT",
+          stdout: "" as const,
+          stderr: "" as const,
+        },
+        receipt: noStartReceipt,
+      }
+      expect(classifyNativeInvocationStart(failedBeforeStart)).toBe("observed_not_started")
+      expect(
+        classifyNativeInvocationStart({
+          ...failedBeforeStart,
+          process: { ...failedBeforeStart.process, code: "SUPERVISOR_FAILED" },
+          cleanup: "pending",
+        }),
+      ).toBe("unresolved")
+      const contradictory = sealNativeProcessReceipt({
+        ...payload,
+        observed_started_at: null,
+        process_instance_id: null,
+        observed_pid: null,
+        observed_pgid: null,
+        termination_reason: "start_failed",
+        exit_code: null,
+      })
+      expect(classifyNativeInvocationStart({ ...observed, receipt: contradictory })).toBe(
+        "unresolved",
+      )
+
+      const startedButUnsettledReceipt = sealNativeProcessReceipt({
+        ...payload,
+        termination_reason: "outcome_unknown_after_start",
+        exit_code: null,
+        output_available: false,
+        stdout: { bytes: 0, digest: null, truncated: false },
+        stderr: { bytes: 0, digest: null, truncated: false },
+      })
+      expect(
+        classifyNativeInvocationStart({
+          ...failedBeforeStart,
+          receipt: startedButUnsettledReceipt,
+          cleanup: "pending",
+        }),
+      ).toBe("observed")
+
+      for (const kind of ["timeout", "output_limit"] as const) {
+        const terminalReceipt = sealNativeProcessReceipt({
+          ...payload,
+          termination_reason: kind,
+          exit_code: null,
+          stdout: {
+            bytes: 1,
+            digest: digest(Buffer.from("x")),
+            truncated: kind === "output_limit",
+          },
+          stderr: { bytes: 0, digest: digest(Buffer.alloc(0)), truncated: false },
+        })
+        expect(
+          classifyNativeInvocationStart({
+            ...observed,
+            process: { kind, stdout: "x", stderr: "" },
+            receipt: terminalReceipt,
+          }),
+        ).toBe("observed")
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("executes once and never persists private values or raw output", async () => {
+    // Given
+    const { root, request, executor } = await fixture()
+    try {
+      // When
+      const result = await executor.execute(request, {
+        privateEnvironment: () => ({ PRIVATE_TOKEN: "secret-environment" }),
+      })
+      // Then
+      expect(result.kind).toBe("observed")
+      if (result.kind === "observed") {
+        expect(result.process).toMatchObject({
+          kind: "completed",
+          exitCode: 0,
+          stdout: "secret-stdin",
+          stderr: "secret-environment",
+        })
+        expect(result.receipt.backend).toBe("native")
+        expect(result.cleanup).toBe("complete")
+        expect(verifyNativeProcessReceipt(result.receipt).content_digest).toBe(
+          result.receipt.content_digest,
+        )
+      }
+      const again = await executor.execute(request, {
+        privateEnvironment: () => {
+          throw new Error("must not resolve twice")
+        },
+      })
+      expect(again.kind).toBe("recorded")
+      const freshExecutor = createLocalNativeExecutor({
+        projectRoot: root,
+        snapshotValidator: async () => {
+          throw new Error("recorded evidence must recover before validation or dispatch")
+        },
+      })
+      await expect(
+        freshExecutor.execute(request, {
+          privateEnvironment: () => {
+            throw new Error("recorded evidence must recover before private input resolution")
+          },
+        }),
+      ).resolves.toMatchObject({
+        kind: "recorded",
+        receipt: result.kind === "observed" ? result.receipt : undefined,
+      })
+      const files = await readdir(join(root, ".goppi/native-attempts/attempt"))
+      for (const file of files.filter((name) => name.endsWith(".json"))) {
+        const content = await readFile(join(root, ".goppi/native-attempts/attempt", file), "utf8")
+        expect(content).not.toContain("secret-stdin")
+        expect(content).not.toContain("secret-environment")
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("checks a final admission hook at the native spawn boundary", async () => {
+    const { root, request } = await fixture()
+    const marker = join(root, "spawned-after-revocation")
+    let checks = 0
+    try {
+      const executor = createLocalNativeExecutor({
+        projectRoot: root,
+        snapshotValidator: async () => ({
+          sourcePath: join(root, request.harness_snapshot.source_leaf_relative),
+        }),
+        beforeSpawn: async () => {
+          checks += 1
+          throw new Error("final admission revoked")
+        },
+      })
+      await expect(
+        executor.execute({
+          ...request,
+          argv: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`],
+          private_environment_names: [],
+        }),
+      ).rejects.toThrow("final admission revoked")
+      expect(checks).toBe(1)
+      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("refuses changed executable content before any spawn", async () => {
+    // Given
+    const { root, request, executor } = await fixture()
+    try {
+      const executable = join(root, "script")
+      await writeFile(executable, "#!/bin/sh\nprintf forbidden\n")
+      await chmod(executable, 0o700)
+      // When
+      const result = await executor.execute({
+        ...request,
+        executable: { path: executable, content_digest: request.executable.content_digest },
+      })
+      // Then
+      expect(result).toMatchObject({ kind: "unavailable", code: "EXECUTABLE_IDENTITY_MISMATCH" })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  // Homebrew's node loads @rpath/libnode.<abi>.dylib through @loader_path/../lib, so its private
+  // copy could not start (dyld aborted it) or would load other code than the original.
+  it("refuses an executable that loads libraries next to itself before any copy or spawn", async () => {
+    // Given
+    const { root, request, executor } = await fixture()
+    try {
+      const dependent = join(root, "node")
+      const bytes = machOExecutable(HOMEBREW_NODE_COMMANDS)
+      await writeFile(dependent, bytes, { mode: 0o700 })
+      // When
+      const result = await executor.execute({
+        ...request,
+        executable: { path: dependent, content_digest: digest(bytes) },
+        argv: [],
+        private_environment_names: [],
+      })
+      // Then
+      expect(result).toEqual({
+        kind: "unavailable",
+        code: "EXECUTABLE_LOCATION_DEPENDENT",
+        retryable: false,
+      })
+      for (const written of [".goppi/native-runtime", ".goppi/native-attempts/attempt"])
+        await expect(access(join(root, written))).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("still copies and starts a Mach-O executable that loads only absolute libraries", async () => {
+    // Given: not runnable as a program, so the start fails after the copy, on any platform
+    const { root, request, executor } = await fixture()
+    try {
+      const official = join(root, "node")
+      const bytes = machOExecutable(OFFICIAL_NODE_COMMANDS)
+      await writeFile(official, bytes, { mode: 0o700 })
+      // When
+      const result = await executor.execute({
+        ...request,
+        executable: { path: official, content_digest: digest(bytes) },
+        argv: [],
+        private_environment_names: [],
+      })
+      // Then
+      expect(result.kind).not.toBe("unavailable")
+      await access(join(root, ".goppi/native-runtime/executables"))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  // After a file, macOS realpath(3) resolves / and /. to the file and /.. to its directory, and
+  // answers ENOTDIR for a name, as Linux realpath(3) does for all four. stat(2) and exec(2) answer
+  // ENOTDIR on both, so both platforms refuse them alike.
+  it.each(["/", "/.", "/..", "/name"])(
+    "refuses a file path followed by %s, which exec cannot run",
+    async (suffix) => {
+      // Given
+      const { root, request, executor } = await fixture()
+      const marker = join(root, "spawned")
+      try {
+        const executable = join(root, "tool")
+        await writeFile(executable, `#!/bin/sh\nprintf ran > ${JSON.stringify(marker)}\n`, {
+          mode: 0o700,
+        })
+        // When
+        const result = await executor.execute({
+          ...request,
+          executable: {
+            path: `${executable}${suffix}`,
+            content_digest: digest(await readFile(executable)),
+          },
+          argv: [],
+          private_environment_names: [],
+        })
+        // Then
+        expect(result).toEqual({
+          kind: "unavailable",
+          code: "EXECUTABLE_IDENTITY_MISMATCH",
+          retryable: false,
+        })
+        await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+  it("stops when the reread at the spawn boundary would no longer run the file in place", async () => {
+    // Given: the first read runs the file in place and the reread before spawn would copy it
+    const { root, request } = await fixture()
+    const marker = join(root, "spawned")
+    let reads = 0
+    try {
+      const executable = join(root, "tool")
+      await writeFile(executable, `#!/bin/sh\nprintf ran > ${JSON.stringify(marker)}\n`, {
+        mode: 0o700,
+      })
+      vi.resetModules()
+      vi.doMock("../../src/runtime/native-material.js", async (importOriginal) => {
+        const actual = await importOriginal<typeof import("../../src/runtime/native-material.js")>()
+        return {
+          ...actual,
+          readNativeExecutable: async (
+            input: Parameters<typeof actual.readNativeExecutable>[0],
+          ): ReturnType<typeof actual.readNativeExecutable> => {
+            reads += 1
+            const material = await actual.readNativeExecutable(input)
+            return {
+              ...material,
+              executionSource:
+                reads === 1 ? "verified_host_system_path" : "private_content_snapshot",
+            }
+          },
+        }
+      })
+      const { createLocalNativeExecutor: createRereadingExecutor } = await import(
+        "../../src/runtime/native-executor.js"
+      )
+      const executor = createRereadingExecutor({
+        projectRoot: root,
+        snapshotValidator: async () => ({ sourcePath: root }),
+      })
+      // When
+      const result = await executor.execute({
+        ...request,
+        executable: { path: executable, content_digest: digest(await readFile(executable)) },
+        argv: [],
+        private_environment_names: [],
+      })
+      // Then
+      expect(result).toEqual({
+        kind: "unavailable",
+        code: "EXECUTABLE_IDENTITY_MISMATCH",
+        retryable: false,
+      })
+      expect(reads).toBe(2)
+      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("refuses an oversized authenticated reservation before process dispatch", async () => {
+    const { root, request } = await fixture()
+    const marker = join(root, "process-dispatched")
+    try {
+      vi.resetModules()
+      vi.doMock("node:os", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("node:os")>()),
+        hostname: () => "한".repeat(44_000),
+      }))
+      const { createLocalNativeExecutor: createBoundedExecutor } = await import(
+        "../../src/runtime/native-executor.js"
+      )
+      const executor = createBoundedExecutor({
+        projectRoot: root,
+        snapshotValidator: async () => ({ sourcePath: root }),
+      })
+      const result = await executor.execute({
+        ...request,
+        argv: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`],
+        private_environment_names: [],
+      })
+      expect(result).toEqual({ kind: "unavailable", code: "STATE_TOO_LARGE", retryable: false })
+      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(
+        access(join(root, ".goppi/native-attempts/attempt/reservation.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("keeps ordinary storage initialization failures retryable", async () => {
+    const { root, request } = await fixture()
+    try {
+      const executor = createLocalNativeExecutor({
+        projectRoot: join(root, "missing-project-root"),
+        snapshotValidator: async () => ({ sourcePath: root }),
+      })
+      await expect(
+        executor.execute({ ...request, private_environment_names: [] }),
+      ).resolves.toEqual({ kind: "unavailable", code: "STORAGE_FAILED", retryable: true })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("executes a v2 request with the injected validator and retains the v1 receipt schema", async () => {
+    let validations = 0
+    const { root, request, executor } = await fixture(() => {
+      validations += 1
+    })
+    try {
+      const v2: NativeProcessRequestV2 = {
+        ...request,
+        schema: "goppi.native_process_request.v2",
+        private_environment_names: [],
+        harness_snapshot: {
+          schema: "goppi.native_harness_snapshot_bind.v2",
+          source_leaf_relative: `.goppi/cache/workspaces-v2/${request.harness_snapshot.source_digest.slice(7)}`,
+          source_digest: request.harness_snapshot.source_digest,
+          graph_digest: digest(Buffer.from("graph")),
+          materialization_binding_digest: digest(Buffer.from("binding")),
+          data_identity_digest: digest(Buffer.from("data-identity")),
+        },
+      }
+      const result = await executor.execute(v2)
+      expect(result.kind).toBe("observed")
+      if (result.kind === "observed") {
+        expect(result.receipt).toMatchObject({
+          schema: "goppi.native_process_receipt.v1",
+          request_digest: calculateAnyNativeRequestDigest(v2),
+          snapshot_digest: v2.harness_snapshot.source_digest,
+        })
+      }
+      expect(validations).toBe(2)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("records spontaneous termination as a signal with no invented exit code", async () => {
+    // Given
+    const { root, request, executor } = await fixture()
+    try {
+      // When
+      const result = await executor.execute({
+        ...request,
+        argv: ["-e", "process.kill(process.pid,'SIGTERM')"],
+        private_environment_names: [],
+      })
+      // Then
+      expect(result.kind).toBe("observed")
+      if (result.kind === "observed")
+        expect(result.receipt).toMatchObject({
+          termination_reason: "signaled",
+          exit_code: null,
+          exit_signal: "SIGTERM",
+        })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it.each(["/bin/echo", "/bin/sh"])(
+    "executes protected system command %s through an honestly identified source",
+    async (executable) => {
+      // Given
+      const { root, request, executor } = await fixture()
+      try {
+        const bound = {
+          ...request,
+          executable: { path: executable, content_digest: digest(await readFile(executable)) },
+          argv: executable === "/bin/sh" ? ["-c", "printf native"] : ["native"],
+          private_environment_names: [],
+        }
+        // When
+        const result = await executor.execute(bound)
+        // Then
+        expect(result.kind).toBe("observed")
+        if (result.kind === "observed") {
+          expect(result.process).toMatchObject({ kind: "completed", exitCode: 0 })
+          expect(result.process.stdout.trim()).toBe("native")
+          expect(result.receipt.executable_source).toBe(
+            process.platform === "darwin"
+              ? "verified_host_system_path"
+              : "private_content_snapshot",
+          )
+          expect(result.cleanup).toBe("complete")
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+  it("runs a snapshot under its requested name so a multi-call executable finds its function", async () => {
+    // Given: like BusyBox, the script picks its function by the name it runs under, and is
+    // requested through a link whose name differs from its target's
+    const { root, request, executor } = await fixture()
+    try {
+      const target = join(root, "multicall")
+      await writeFile(
+        target,
+        `#!/bin/sh\ncase "\${0##*/}" in\ngreet) printf native ;;\n*) printf "%s: applet not found" "\${0##*/}" >&2; exit 127 ;;\nesac\n`,
+        { mode: 0o700 },
+      )
+      const requested = join(root, "greet")
+      await symlink("multicall", requested)
+      // When
+      const result = await executor.execute({
+        ...request,
+        executable: { path: requested, content_digest: digest(await readFile(target)) },
+        argv: [],
+        private_environment_names: [],
+      })
+      // Then
+      expect(result).toMatchObject({
+        kind: "observed",
+        process: { kind: "completed", exitCode: 0, stdout: "native", stderr: "" },
+        receipt: { executable_source: "private_content_snapshot" },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  // Only macOS runs a protected system command in place, and these fixtures are macOS system
+  // files. Linux copies every executable, which the multi-call fixture above covers everywhere.
+  describe.skipIf(process.platform !== "darwin")("protected system paths", () => {
+    // /usr/bin/bzcmp links to bzdiff, a script that answers as the name it runs under.
+    const bzcmpUsage = "Usage: bzcmp [cmp_options] file [file]\n"
+    const run = async (path: string) => {
+      const { root, request, executor } = await fixture()
+      try {
+        return await executor.execute({
+          ...request,
+          executable: { path, content_digest: digest(await readFile(path)) },
+          argv: [],
+          private_environment_names: [],
+        })
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+    it("runs a protected system link in place under its own name", async () => {
+      // When
+      const result = await run("/usr/bin/bzcmp")
+      // Then
+      expect(result).toMatchObject({
+        kind: "observed",
+        process: { kind: "completed", exitCode: 1, stdout: bzcmpUsage },
+        receipt: { executable_source: "verified_host_system_path" },
+      })
+    })
+    it.each([
+      ["its own directory", (directory: string) => directory],
+      // The Data volume's mount point spells every writable path under /System.
+      ["the Data volume's mount point", (directory: string) => `/System/Volumes/Data${directory}`],
+      // APFS matches names case-insensitively, by Unicode case folding.
+      ["that mount point in lower case", (directory: string) => `/System/volumes/Data${directory}`],
+      [
+        "that mount point with a long s",
+        (directory: string) => `/System/Volume\u017f/Data${directory}`,
+      ],
+    ])(
+      "copies a link outside the protected paths, spelled through %s, although it reaches a protected file",
+      async (_spelling, spell) => {
+        // Given: a link its directory's owner can retarget, named bzcmp, to the protected bzdiff
+        const directory = await mkdtemp(join(HOST_TEMPORARY_ROOT, "goppi-native-outside-link-"))
+        try {
+          await symlink("/usr/bin/bzdiff", join(directory, "bzcmp"))
+          // When
+          const result = await run(join(spell(directory), "bzcmp"))
+          // Then
+          expect(result).toMatchObject({
+            kind: "observed",
+            process: { kind: "completed", exitCode: 1, stdout: bzcmpUsage },
+            receipt: { executable_source: "private_content_snapshot" },
+          })
+        } finally {
+          await rm(directory, { recursive: true, force: true })
+        }
+      },
+    )
+  })
+})

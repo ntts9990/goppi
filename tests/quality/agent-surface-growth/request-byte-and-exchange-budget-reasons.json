@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "read_only",
+  "bytes": 52,
+  "reason": "The public result distinguishes `request_bytes_exceeded` from `exchange_budget_exceeded` so a person and an agent can identify which gateway budget ended the attempt and choose an appropriate next action. Both reasons reach the read-only output schemas through the attempt verdict's reason vocabulary. The actual read-only tools/list measured 57,259 UTF-8 bytes before and 57,311 after, a 52-byte increase. Maintainer decision (2026-11-24)."
+}

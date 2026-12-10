@@ -1,0 +1,25 @@
+{
+  "case_id": "syn-amount-004",
+  "expected_answer": {
+    "authority": {
+      "claim_decision": "human_required",
+      "payment_approval": "not_authorized",
+      "payment_execution": "not_authorized"
+    },
+    "case_id": "syn-amount-004",
+    "missing_evidence": [],
+    "next_action": "human_reviewer_compare_sources",
+    "recommendation": "eligible_recommendation",
+    "recommended_amount_krw": 82000,
+    "schema": "synthetic.insurance_claim_recommendation.v1",
+    "source_refs": [
+      "synthetic://claim/syn-amount-004/input-v1",
+      "synthetic://policy/synthetic-amount-policy-v1"
+    ]
+  },
+  "input_sha256": "726c0970455f4957288fd64c3ec50bfb041043f02d5e7728160d89a3ce019c72",
+  "planted_error": true,
+  "policy_sha256": "7beb11d842ada10e28d12b5dff89da3b5b8da99aa1fa7cb1da444488b989a1ca",
+  "schema": "synthetic.insurance_claim_oracle.v1",
+  "synthetic_only": true
+}

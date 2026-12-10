@@ -1,0 +1,28 @@
+name: 실행 또는 결과 해석 문제
+description: 합성 예제에서 재현되는 동작·설치·결과 해석 문제를 알려주세요.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "키, .env, 개인 평가셋, 원본 모델 출력, 전체 .goppi를 첨부하지 마세요. 보안 취약점은 SECURITY.md의 비공개 경로를 확인하세요."
+  - type: textarea
+    id: environment
+    attributes:
+      label: 환경과 정확한 후보 버전
+      description: OS, Node, Docker 버전과 `goppi --version` 출력, 후보 tarball SHA-256 또는 커밋을 적어주세요. npm 0.0.1 placeholder와 구분해 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 재현 단계
+      description: 가능하면 합성 예제의 명령과 막힌 단계를 적어주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 결과와 실제 결과
+      description: 오류 코드와 이해하기 어려웠던 문구를 포함하되 민감한 내용은 제거해 주세요.
+    validations:
+      required: true

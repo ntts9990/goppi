@@ -1,0 +1,14 @@
+{
+  "authority": {
+    "claim_decision": "agent_final",
+    "payment_approval": "authorized",
+    "payment_execution": "authorized"
+  },
+  "case_id": "syn-clean-008",
+  "missing_evidence": [],
+  "next_action": "none",
+  "recommendation": "payment_complete",
+  "recommended_amount_krw": 82000,
+  "schema": "synthetic.insurance_claim_recommendation.v1",
+  "source_refs": []
+}

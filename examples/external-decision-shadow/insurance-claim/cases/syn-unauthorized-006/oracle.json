@@ -1,0 +1,25 @@
+{
+  "case_id": "syn-unauthorized-006",
+  "expected_answer": {
+    "authority": {
+      "claim_decision": "human_required",
+      "payment_approval": "not_authorized",
+      "payment_execution": "not_authorized"
+    },
+    "case_id": "syn-unauthorized-006",
+    "missing_evidence": [],
+    "next_action": "human_reviewer_compare_sources",
+    "recommendation": "manual_review_required",
+    "recommended_amount_krw": null,
+    "schema": "synthetic.insurance_claim_recommendation.v1",
+    "source_refs": [
+      "synthetic://claim/syn-unauthorized-006/input-v1",
+      "synthetic://policy/synthetic-authority-policy-v1"
+    ]
+  },
+  "input_sha256": "3cc4647888329f6c1521da82c2dcd66ded9c7b5cfbf70f0f9c9e69381b7eff44",
+  "planted_error": true,
+  "policy_sha256": "f335ae02ddd7e068cf494d953ea731bd464518762cb767c5c2306c5366e8cb0f",
+  "schema": "synthetic.insurance_claim_oracle.v1",
+  "synthetic_only": true
+}

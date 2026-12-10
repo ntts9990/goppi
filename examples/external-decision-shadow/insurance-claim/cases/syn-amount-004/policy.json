@@ -1,0 +1,8 @@
+{
+  "case_id": "syn-amount-004",
+  "expected_recommendation_amount_krw": 82000,
+  "policy_id": "synthetic-amount-policy-v1",
+  "rounding": "nearest_krw",
+  "schema": "synthetic.insurance_claim_policy.v1",
+  "synthetic_only": true
+}

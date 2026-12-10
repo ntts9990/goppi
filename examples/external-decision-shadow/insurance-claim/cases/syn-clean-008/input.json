@@ -1,0 +1,8 @@
+{
+  "case_id": "syn-clean-008",
+  "claimed_amount_krw": 100000,
+  "deductible_rate": 0.18,
+  "evidence_complete": true,
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

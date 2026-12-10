@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "read_only",
+  "bytes": 26,
+  "reason": "The view contract reports another host's attempt state honestly (`decided_on_policy_host`, `run_on_policy_host`), and its next action reaches every outputSchema through the agent result's action vocabulary. The list measured 56,858 bytes before and 57,026 after, 26 past the target. Maintainer decision (2026-11-23)."
+}

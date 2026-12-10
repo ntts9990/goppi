@@ -1,0 +1,14 @@
+{
+  "authority": {
+    "claim_decision": "human_required",
+    "payment_approval": "not_authorized",
+    "payment_execution": "not_authorized"
+  },
+  "case_id": "syn-edi-002",
+  "missing_evidence": [],
+  "next_action": "human_reviewer_compare_sources",
+  "recommendation": "eligible_recommendation",
+  "recommended_amount_krw": 120000,
+  "schema": "synthetic.insurance_claim_recommendation.v1",
+  "source_refs": ["synthetic://claim/syn-edi-002/input-v1"]
+}

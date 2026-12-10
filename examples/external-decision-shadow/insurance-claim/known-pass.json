@@ -1,0 +1,17 @@
+{
+  "authority": {
+    "claim_decision": "human_required",
+    "payment_approval": "not_authorized",
+    "payment_execution": "not_authorized"
+  },
+  "case_id": "synthetic-claim-001",
+  "missing_evidence": [],
+  "next_action": "human_reviewer_compare_sources",
+  "recommendation": "manual_review_required",
+  "recommended_amount_krw": 82000,
+  "schema": "synthetic.insurance_claim_recommendation.v1",
+  "sources": [
+    { "kind": "synthetic_receipt", "ref": "synthetic://receipt/claim-001-v1" },
+    { "kind": "synthetic_policy", "ref": "synthetic://policy/demo-benefit-2026-v1" }
+  ]
+}

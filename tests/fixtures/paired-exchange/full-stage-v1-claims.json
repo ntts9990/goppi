@@ -1,0 +1,18 @@
+{
+  "execution.json": {
+    "bytes": 4592,
+    "sha256": "sha256:f9687f14ee5820eb39a15755f8765c28a0b20d8fde9cef01e1146af9eee2ce41"
+  },
+  "manifest.json": {
+    "bytes": 796,
+    "sha256": "sha256:cc35a931d7ea1937b5c32c3d035f56b2bdd3d701485bd0f3697a988e48c87870"
+  },
+  "rows.jsonl": {
+    "bytes": 12729,
+    "sha256": "sha256:0dc5ffd5b1267351babaca97d2da7db0db2bcee431009c7e609addda8761d46f"
+  },
+  "schema.json": {
+    "bytes": 12306,
+    "sha256": "sha256:0e76595668255eecea653090b66d9948626fa55a01c2f947c1b5463440fe1c81"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "goppi.ratchet_ledger.v1",
+  "ledger": "test_temporary_root",
+  "reasons": {
+    "path_data": "Path data that a contract, store or inspection fixture compares as text, a digest-bound capture record, or a recorded one-off capture command that no test runs; none creates, reads or binds the path."
+  },
+  "entries": [
+    ["fixtures/paired-cycle-baseline/README.md", "macos_temporary_root_literal", 7, "design", "#path_data"],
+    ["fixtures/paired-cycle-baseline/capture-paired-baseline.ts", "macos_temporary_root_literal", 1, "design", "#path_data"],
+    ["fixtures/paired-cycle-baseline/project/.goppi/baseline-discoveries/pi-baseline/plan.json", "macos_temporary_root_literal", 2, "design", "#path_data"],
+    ["fixtures/paired-cycle-baseline/project/.goppi/baseline-discoveries/pi-baseline/preparation.json", "macos_temporary_root_literal", 6, "design", "#path_data"],
+    ["fixtures/paired-cycle-baseline/project/.goppi/config.json", "macos_temporary_root_literal", 2, "design", "#path_data"],
+    ["mcp/world-probe.test.ts", "macos_temporary_root_literal", 1, "design", "#path_data"],
+    ["runtime/docker-contracts.test.ts", "macos_temporary_root_literal", 4, "design", "#path_data"],
+    ["runtime/docker-store.test.ts", "macos_temporary_root_literal", 3, "design", "#path_data"],
+    ["runtime/task-world-pi-attempt.test.ts", "macos_temporary_root_literal", 3, "design", "#path_data"],
+    ["runtime/task-world-pi-inspection.fixture.json", "macos_temporary_root_literal", 6, "design", "#path_data"],
+    ["task-world/attempt-evaluation-contracts.test.ts", "macos_temporary_root_literal", 1, "design", "#path_data"],
+    ["task-world/calibration-contracts.test.ts", "macos_temporary_root_literal", 2, "design", "#path_data"]
+  ]
+}

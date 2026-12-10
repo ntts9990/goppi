@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-missing-007",
+  "claimed_amount_krw": 64000,
+  "itemized_statement": null,
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

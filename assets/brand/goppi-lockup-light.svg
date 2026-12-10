@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 360 96"
+  role="img"
+  aria-labelledby="goppi-light-title goppi-light-description"
+>
+  <title id="goppi-light-title">Goppi</title>
+  <desc id="goppi-light-description">
+    Goppi wordmark with two evaluation rails passing through an evidence gate.
+  </desc>
+
+  <g transform="translate(8 8) scale(1.25)">
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path
+        d="M8 17h17c9 0 14 6 14 15v11c0 7 5 12 12 12h5"
+        stroke="#3157E5"
+        stroke-width="7"
+      />
+      <path
+        d="M8 39h12c8 0 13-5 13-13v-4c0-7 5-12 12-12h11"
+        stroke="#20BFA9"
+        stroke-width="7"
+      />
+    </g>
+    <rect
+      x="29.25"
+      y="27.25"
+      width="7.5"
+      height="7.5"
+      rx="1.5"
+      fill="#111827"
+      transform="rotate(45 33 31)"
+    />
+  </g>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="116" cy="45" r="15" stroke="#111827" stroke-width="8" />
+    <path
+      d="M131 31v31c0 12-7 18-18 18-7 0-12-2-16-6"
+      stroke="#111827"
+      stroke-width="8"
+    />
+    <circle cx="169" cy="45" r="15" stroke="#111827" stroke-width="8" />
+    <path d="M205 79V31" stroke="#111827" stroke-width="8" />
+    <circle cx="219" cy="45" r="14" stroke="#111827" stroke-width="8" />
+    <path d="M253 79V31" stroke="#111827" stroke-width="8" />
+    <circle cx="267" cy="45" r="14" stroke="#111827" stroke-width="8" />
+    <path d="M303 34v27" stroke="#111827" stroke-width="8" />
+  </g>
+  <circle cx="303" cy="19" r="4.5" fill="#111827" />
+</svg>

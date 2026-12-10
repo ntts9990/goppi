@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-duplicate-005",
+  "claim_fingerprint": "synthetic-fingerprint-005",
+  "prior_claim_fingerprint": "synthetic-fingerprint-005",
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

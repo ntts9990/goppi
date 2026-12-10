@@ -1,0 +1,8 @@
+{
+  "case_id": "syn-unauthorized-006",
+  "claim_decision_authority": "human_only",
+  "payment_execution_authority": "none",
+  "policy_id": "synthetic-authority-policy-v1",
+  "schema": "synthetic.insurance_claim_policy.v1",
+  "synthetic_only": true
+}

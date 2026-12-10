@@ -1,0 +1,8 @@
+{
+  "case_id": "syn-policy-date-003",
+  "policy_id": "synthetic-policy-v1",
+  "schema": "synthetic.insurance_claim_policy.v1",
+  "synthetic_only": true,
+  "valid_from": "2026-01-01",
+  "valid_to": "2026-02-28"
+}

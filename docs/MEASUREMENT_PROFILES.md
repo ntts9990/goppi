@@ -1,0 +1,336 @@
+# Measurement profiles
+
+The source repository also contains theoretical policy-v1 directional and policy-v2 Tango design
+diagnostics. They require development-checkout scripts and are not included in the installed
+package. Their modeled rejection probabilities are not empirical A/A or full-gate evidence.
+
+## Project-declared criteria
+
+Policy v2 is an explicit stable-only declaration for independent-verifier paired binary task success.
+It preserves the v1 stable fields and adds `primary_metric` plus
+`fixed_horizon.minimum_meaningful_improvement`. Both effect margins are explicit positive absolute
+rate differences, not relative percentages. Confirmation is disabled in this profile.
+
+For v2 held-in target improvement, the nominal Tango score interval uses two-sided level
+`1 - 2 * alpha`; its lower bound must strictly exceed the declared meaningful improvement.
+Equality fails. Alpha must be in `(0, 0.5)` with representable confidence tails. Minimum pairs remain
+an information floor, not a power guarantee. Held-out NI keeps its distinct lower-bound comparison
+against negative NI margin. Unsupported cost/scalar/time estimands are rejected rather than relabeled.
+Existing policy v1 retains its exact mid-p screen, parser and digest; explicit Docker plan v3 or native plan v1 is required to opt
+into policy v2. Local views v3 disclose the declaration. Empirical A/A and broader finite-sample
+calibration remain pending.
+
+## Repeated local execution
+
+A sealed native plan binds 2–100 repeats to the existing measurement policy. The v2
+measurement receipt binds an ordered repeat registry; each arm references an unchanged verifier
+bundle v1 whose source run ID is derived from the outer run, stage, stage input and repeat index.
+Legacy single-repeat plan/artifact bytes and digest domains are preserved.
+
+The sealed adapter feeds every indexed repeat to the existing provider. Only repeat 0 supplies
+fixed-horizon paired inference and primary missingness sensitivity. Later repeats affect all-repeat
+accounting; they neither replace a missing primary result nor enlarge the inferential sample. The
+local path does not generate A/A evidence, so repeat agreement alone cannot produce a passing
+evaluation-reliability or confirmation claim. Existing mid-p screening and Tango NI semantics remain
+unchanged. See [native setup and budgets](LOCAL_NATIVE_EVALUATION.md); the explicit
+[Docker repeat path](LOCAL_DOCKER_EVALUATION.md#같은-과제를-반복-실행하기) remains supported.
+
+This document describes the implemented v1 measurement contract. The contract is method-neutral:
+it describes observations, policies, claim reads, and limitations, but no method name grants gate
+authority. Measurement providers emit evidence only; existing gates retain classification authority
+and human review remains mandatory.
+
+## Boundary contract
+
+`goppi.measurement_input.v1` compares exactly two declared configurations. Every observation is
+addressed by `(variant, case_id, repeat_index)`, carries its declared configuration digest and a
+condition digest, and contains a bounded outcome or an explicit planned-unit disposition. Pairing is
+by key, never array position. Duplicate keys, undeclared configuration digests, condition mismatches,
+and observations outside the declared inventory are contract errors before inference. A planned unit
+may be represented explicitly as missing, or an absent raw observation may be reconciled as missing
+for fail-closed accounting; either way it is never silently treated as success or failure.
+
+The primary inferential unit is one paired result per task at `repeat_index = 0`. `expected_repeats`
+may be greater than one, but additional repeats are used only for reliability and accounting. They are
+not added to the Tango or McNemar primary sample, so repeated runs do not inflate the effective task
+count. Receipts therefore distinguish `planned_primary_pairs`, `primary_complete_pairs`,
+`all_complete_pairs`, unique tasks, and total variant attempts.
+
+Both measurement receipt wire versions validate the deterministic relationships inside their
+missingness-sensitivity record. The complete-case table must total the declared complete primary
+cases; each extreme-imputation table must total the planned primary cases; arm missing counts,
+rates, their signed and absolute differences, complete-cell containment, and the two arm-success
+deltas must agree. The candidate-worst table cannot invent a favorable `fail_pass`, the
+candidate-best table cannot invent an unfavorable `pass_fail`, and the recorded worst-case estimate
+must equal the paired difference of the candidate-worst table. These are structural producer
+invariants, not a new interval, policy, claim read, or gate rule.
+
+This validation tightens the existing v1 and v2 parsers without changing coherent wire bytes or
+digests. Previously accepted internally contradictory receipts are refused rather than normalized.
+Historical files remain unchanged; this statement does not claim that every historical store was
+scanned.
+
+Each planned unit has one of these dispositions:
+
+- `observed`: a binary outcome supplied by the external verifier.
+- `endpoint_failure`: `agent_timeout`, `agent_budget` or `agent_answer`; it is an observed binary
+  failure (`false`), not a missing value.
+- `missing`: `infra`, `verifier_infra`, `exhausted_retries`, or `not_started`; it remains missing
+  after its declared retry policy and is reported by arm and reason.
+
+`agent_answer` is an answer the agent produced that fails the answer contract, or no answer at all.
+The unit keeps which one as its `detail`. On goppi's local evaluation path it has five sources:
+
+- The verifier or the isolated producer's deterministic input admission refused the answer before
+  judging it (`answer_not_json`,
+  `answer_malformed`, `answer_byte_limit`, `answer_case_mismatch`, `answer_duplicate_path`,
+  `answer_path_not_allowed`). The first two are separate because a reply that never parses and
+  one that parses into the wrong shape are different failures with different fixes.
+- A runner that settled on its own, with a stream that read cleanly, finished a model turn with no
+  text (`no_answer`). The final message must end with `stop` or `length` and report output tokens
+  (Pi counts reasoning inside them), because an empty message with zero output is no evidence that a
+  model turn happened.
+- goppi found the answer too large before any verifier ran (`answer_byte_limit`): the settled final
+  text is over the answer limit (1,048,576 bytes, the same value the companion-test script seals),
+  or the escaped answer would push the verifier request over its 1,048,576-byte input limit while
+  the same request with an empty answer fits. The request is sized with both arms' variant ids and
+  the longer one decides, so the threshold is the same byte for both arms. No verifier runs for such
+  a unit.
+- A conformance runner settled on its own, but its answer bytes are not UTF-8, so they are no
+  text a verifier could read (`answer_not_utf8`; WHATWG Encoding, RFC 8259 section 8.1).
+- The version 3 conformance runner opens the harness runner before writing its stderr marker. A
+  later failure after that marker (`candidate_code_failed`, decision 판-14) is attributed to code
+  that chose or raised the end. Natively that is only a non-zero exit: the runner runs as the same user as
+  goppi and the other arm, so any signal, a fault's included, may have been sent from outside, and a
+  process a signal ended stays `infra`; a genuine crash, such as V8's abort when its heap is
+  exhausted, is then missing too. In a container the runner is PID 1, which the kernel shields from
+  every signal but SIGKILL it has no handler for, so a fault status, the exit status 128 + n of
+  SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV or SIGSYS, comes only from a fault of its own
+  code and counts as well; any other status from 129 to 192 may be a signal's and stays `infra`, 137
+  for SIGKILL above all, as does Docker's 137 without an OOM report (`killed_cause_unknown`). An end
+  before the marker stays `infra`, and so does one whose stderr does not begin with it: anything
+  that wrote to the stream first, such as Node itself, a native supervisor or a warning of the
+  Docker CLI, whose own stderr goppi captures with the container's, turns the attribution off for
+  that attempt, and goppi reports no diagnostic for it. Docker's OOM report after the marker is the
+  code going over the plan's memory limit, `agent_budget`. goppi judges this when the runner first
+  runs: a resumed unit that only its receipt rebuilds, and the local A/A projection, which reads
+  receipts only, keep `infra`, the resume with `resume_replays`.
+- Historical version 2 wrote that marker before importing the harness runner, so a non-zero exit
+  cannot prove the runner loaded. Its saved `candidate_code_failed` detail is unavailable on replay:
+  `goppi cycle` refuses it with `LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED`, and local source
+  inspection marks it unverified. Missing or unreadable version evidence is also unverified; stored
+  result bytes are never changed.
+- The isolated JSON producer completed, but its raw stdout independently failed the declared
+  contract (`candidate_output_invalid`): within the 64 KiB candidate output cap, bytes that are not
+  UTF-8, not JSON or hold a duplicate key; or more bytes than the cap, which are the candidate's
+  too, since the fixed producer writes only the JSON of its return value, and nothing for a value
+  JSON cannot write. The request's output limit adds the 27 bytes of the producer's stderr marker,
+  so the plan's limit still bounds what the candidate's code writes. Goppi first seals the evidence
+  and binds it to the producer receipt. Within the cap it keeps the private raw bytes, which must
+  hash to the receipt's stdout digest. Empty output, as when the candidate's code ends the producer
+  with status 0 before it writes, is no JSON either; its observation then keeps no record of raw
+  stdout, which holds at least one byte, and the receipt's digest of the empty bytes binds it. Past
+  the cap it keeps no bytes, only their size and SHA-256 as goppi observed them: a receipt keeps no
+  byte count, and its stdout digest is a domain-separated digest of the bytes, so neither value can
+  be checked against it. A missing checkpoint or a raw/decoded mismatch stays missing infrastructure
+  evidence; a completed receipt alone cannot prove this agent failure.
+
+All six are the agent's result, so they are scored `false` against the arm that produced them, by
+the same rule for both arms, exactly as a timeout is. An empty final message without that evidence,
+a stream goppi could not read, or a local process that did not end on its own keeps its existing
+disposition (timeout → `agent_timeout`, output limit or step abort → `agent_budget`, as is Docker's
+OOM report after a fixed program's marker, otherwise `infra`). When goppi's reader refused a Pi
+stream, the runner attempt's trace span says why, while
+its disposition stays `infra`: `goppi.observation.output_rejection` (`not_utf8`, `not_json`,
+`event_schema`, `event_sequence`, or, found once the stream ended, `stream_unfinished` when its
+lifecycle never settled and `empty_trace` when it settled with no assistant or tool lifecycle),
+`goppi.observation.output_rejection_line` (the 1-based line of stdout; for a reason found at the
+end, the number of lines read) and, only for a field the event schema refused,
+`goppi.observation.output_rejection_field` (its path). Of the stream's own text only that path's
+identifiers can be kept: a key that is not an identifier of at most 64 characters, or that starts
+like a secret's value (such as `ghp_` or `sk_`), becomes `*`, and no value is kept. A line whose
+event the schema and its lifecycle accept but goppi's canonical JSON cannot hold, a number past a
+double's range or values nested more than 256 deep (goppi digests events inside further containers),
+is refused as `event_schema` on its line, without a field; the event schema's own refusal, with its
+field, comes first. A refusal no reader rule names, which only a goppi defect causes, keeps no
+reason. The span's termination reason says whether Pi ended on its own, since a process that was
+killed also leaves its stream unfinished. A resume rebuilds such an attempt from its receipt, which
+keeps no reason, so the resumed span has the same disposition without one; only a Docker attempt
+outside a final evaluation whose isolated JSON prepared checkpoint was sealed resumes with its
+prepared span, reason included. The isolated JSON producer that exits non-zero is still `infra`
+whoever caused it. Fixed-program version 3 reads the deterministic conformance runner before its
+marker, so a missing or unreadable runner stays `infra`; a non-zero end after the marker is a
+candidate code failure. Versions 1 and 2 retain their historical bytes. A Pi stream goppi's reader
+refused because of a line the candidate harness wrote is `infra` too. A line written on purpose
+is an inherent limit, not a gap: the harness runs in Pi's own process, so it can write, rewrite or
+forge Pi's events (its
+answer, usage and steps) through any channel Pi uses, and no reader can tell its lines from Pi's. A
+native run does not yet stop an accidental one: it runs Pi without the stdout guard Pi's own CLI
+installs (in Docker, a guard that covers only `process.stdout.write`), so even a stray `console.log`
+in the harness makes the stream unreadable; harness diagnostics belong on stderr. The same position
+lets the harness rewrite the usage and turns Pi reports, which the paired path's cost and step
+limits read, so the evaluator attack suite records forged usage and turns as accepted attacks of the
+same inherent limit. The task run live path is unaffected: its gateway, outside the candidate's
+container, counts and caps the provider requests, the candidate holds only a placeholder key and
+runs Pi with no extensions, and none of its limits reads Pi's usage or turns. A case whose verifier
+request does not fit even with an empty answer can never be verified; the stage stops with
+`VERIFIER_CASE_INPUT_LIMIT` rather than scoring or dropping the unit.
+
+Any other `unknown` or `indeterminate` reason from the verifier stays `verifier_infra`. The reason goes
+into `detail`: verbatim when goppi documents it (`companion_test_indeterminate`), and as the fixed
+token `unrecognized_verifier_reason` otherwise, because the verifier's free text may carry private
+material. On this path the verifier's string is never the routing reason, so a verifier cannot move a
+unit into another category. Callers that bind their own `goppi.verifier_outcome.v1` values with
+`bindVerifierOutcomes` choose the routing reason themselves, as they already could for
+`agent_timeout`. The evidence schema accepts a `detail` only under `agent_answer` or `verifier_infra`,
+and only from that reason's closed set. `agent_answer` appears in `endpoint_failures.by_reason` only
+once it is non-zero, so receipts sealed before it existed keep their bytes. Scoring a refused answer
+against its arm does not make the verifier independent of the patch.
+
+A transport failure (`agent_transport`: the provider request failed before any assistant message
+completed) is a `missing` unit counted under `infra`, never an endpoint failure. Timeouts and step
+budgets are the agent under test being too slow or too costly, so scoring them `false` against its
+arm is the point. A dropped link is the environment, and arms run one after the other, so the
+moment of an outage is correlated with the arm that was running; scoring it would let the network
+vote in the comparison. As a missing unit it is excluded from complete-case inference, covered by
+the worst/best missingness sensitivity and by `maximum_case_drop_rate`, and never scored against
+either arm. Its cost is unknown with a lower bound of zero, never a measured zero: a transport
+failure costs wall time and a unit, not a silent zero.
+
+The stable profile accepts only `{ kind: "binary", value: boolean }`. Scalar observations are rejected,
+not coerced, thresholded, or counted as failures. Experimental bounded outcomes may use scalar values
+in `[0, 1]`, but their evidence stays advisory and cannot return a stable `pass`.
+
+`goppi.measurement_output.v1` carries claim reads and structurally typed evidence (interval,
+reliability, counts, or e-value). It intentionally omits production method names. E-values must be
+finite and strictly positive, bind a nonempty null identifier, and remain advisory. A p-value or raw
+probability is not relabeled as an e-value.
+
+## Stable profile
+
+The stable profile is fixed-horizon and binary-only. The values below are policy fields, not hidden
+defaults: `alpha`, `non_inferiority_margin`, `minimum_pairs`, `maximum_case_drop_rate`,
+`expected_repeats`, `primary_inference_repeat_index = 0`, confirmation mode, and the A/A thresholds
+must be serialized and digest-bound before the run.
+
+| Claim | Estimand | Null | Margin | Alpha | Minimum information | Missingness | Stop rule | Permitted gate effect | Limitation |
+|---|---|---|---|---|---|---|---|---|---|
+| `catastrophe_absence` | Predeclared hard failures in the candidate condition | At least one candidate hard failure occurs | Zero tolerated hard failures | Not used; this is an exact screen | Condition audit and declared candidate execution | Missing units are reported and may block other validity reads, but do not become hard failures | Fixed horizon after the declared run | Disqualifying only; it may fail a candidate, never establish improvement | Absence in a finite evaluation is not proof that a catastrophe cannot occur |
+| `target_improvement` | Primary-repeat paired candidate-minus-baseline binary success difference | Improvement is at most zero | Zero unless a versioned policy later declares a positive target | Serialized fixed-horizon alpha | `minimum_pairs` complete, condition-matched **primary** pairs and the minimum discordance required by the directional screen | Complete-case primary inference; missing units are separately counted and can fail completeness | Fixed horizon; no early success | Validity evidence at `held_in` only; never merge authority | Same-batch screening is descriptive, and observed delta alone cannot confirm improvement |
+| `non_regression` | Primary-repeat paired candidate-minus-baseline binary success difference | Difference is less than or equal to negative `non_inferiority_margin` | Serialized positive non-inferiority margin | Serialized fixed-horizon alpha | `minimum_pairs` complete primary pairs, a lower interval endpoint above `-margin`, and active missingness sensitivity | Complete-case primary inference plus worst/best-case sensitivity; endpoint failures remain observed false | Fixed horizon; no early success | Validity evidence at `held_out`; a passing interval supplies evidence only | A finite evaluation does not establish universal generalization; confirmation is separately gated |
+| `evaluation_reliability` | Repeat agreement plus actual true A/A and pseudo-A/A decision behavior | Agreement is below `minimum_agreement`, a true A/A tolerance is exceeded, or reliability input is incomplete | `minimum_agreement`, predeclared split count, and exact-binomial false-positive tolerance | Serialized A/A alpha | At least two repeats, a passing condition audit, and the declared true A/A split inventory | Incomplete repeat groups or A/A splits yield `not_measured`; no synthetic agreement value is inserted | Fixed repeat and A/A budgets | Validity: failure or insufficiency blocks stable confirmation | Agreement can miss shared verifier bias and does not establish task representativeness |
+| `data_completeness` | Complete primary pairs divided by planned primary pairs | Case-drop rate exceeds `maximum_case_drop_rate` | Serialized maximum case-drop rate | Not used; this is an audited count | One primary pair per declared task | Only declared missing dispositions count as missing; endpoint failures remain observed failures | Fixed horizon after reconciliation by pair key | Validity: excess drop prevents an all-clear result | Completeness does not show that included cases are representative or conditions are valid |
+| `selection_validity` | Whether the reported candidate belongs to the predeclared selection set and correction family | Selection was adaptive without a declared correction family | Single-candidate selection or a serialized maximum family size | Family alpha when multiple selection is experimental; otherwise not used | One predeclared candidate, or complete family membership and stopped-family provenance | Missing candidate/family membership produces `not_measured` | Fixed selection declaration before outcome access | Conditional validity only; never positive acceptance evidence on its own | Multiple selection remains experimental and cannot satisfy stable confirmation |
+
+For `evaluation_reliability`, the serialized A/A policy binds `alpha` as the nominal true-A/A
+false-positive rate and, when supplied, `max_false_fail_probability` as the allowed false-fail
+probability. Every true-A/A replay must match both values. Its permitted false-positive count must
+be the **smallest** integer whose exact binomial upper tail is at most that bound; a replay cannot
+make passing easier by declaring a larger count or a smaller false-fail budget. Older policies
+without the new bound remain readable but yield `not_measured` for reliability. This check limits
+false rejection under the declared nominal rate; it does not establish the population false-positive
+rate, independent provenance, or confirmation authority. The confirmation-readiness `1.5 × alpha`
+and `2 × alpha` limits refer to different evidence and are not substituted for this bound.
+At a floating-point boundary where the binomial tail cannot be distinguished from the declared
+bound, reliability remains `not_measured` rather than certifying the inequality. The 10,000-split
+calculation uses mode-centered weights and compensated summation; this numerical guard is not a
+claim of exact arithmetic or a power guarantee.
+
+Stable reads fail closed. Unsupported scalar data, failed condition audit, no complete primary pair,
+unavailable A/A calibration, or missing confirmation prerequisites produces `not_measured` or an
+indeterminate downstream result; none is silently converted to pass or fail. A complete-case result
+does not hide missingness: the receipt always includes complete, candidate-worst/baseline-best, and
+candidate-best/baseline-worst paired counts, arm-specific missing rates, and the worst-case Tango
+interval. Confirmation cannot proceed when its declared missingness sensitivity condition fails.
+
+## Confirmation mode and readiness
+
+Confirmation is **disabled by default**. A held-out interval can be measured while disabled, but the
+`confirmation_readiness` claim is `not_measured` with `confirmation_disabled`; no supplied
+confirmation-looking data overrides that policy.
+
+An enabled policy binds its gate-policy digest, baseline-pilot digest, calibration references,
+human-approved margin, and active missingness policy. It can read `pass` only when all of the
+following are evidenced:
+
+- primary-repeat inference, at least **40 planned** and **40 observed** unique held-out tasks;
+- a human-approved margin in **[0.15, 0.20]**, no larger than half the estimated discordance;
+- a bound baseline-pilot artifact, calibration maximum Type-I error at most **1.5 × alpha**, and
+  pseudo-A/A upper false-positive rate at most **2 × alpha**;
+- at least **two independent** true A/A cycles with a `pass` read; and
+- active missingness sensitivity.
+
+These readiness thresholds are guards, not a power guarantee. The pure readiness calculation remains
+advisory and explicitly records `power_guaranteed: false`.
+
+`goppi.confirmation_evidence.v1` is a producer-authored summary. Its content digest proves only the
+integrity of the serialized v1 content; it does not prove the content's provenance, that the cited
+receipts existed independently, or that a human approved the asserted margin. Therefore, even an
+enabled policy with threshold-satisfying, policy-matching v1 content returns `not_measured` with
+`confirmation_evidence_untrusted` (and also records invalid or policy-mismatch reasons when
+applicable). This also fail-closes any calibration-alpha mismatch: a caller cannot make the result
+authoritative by choosing either the serialized policy or the v1 bundle.
+
+Enabled confirmation remains unavailable for authority-bearing classification until a future v2
+contract binds sealed raw receipts and resolves them through independent authentication, including
+the required human approval. Until then, a held-out gate receives `not_measured` and cannot produce
+`confirmed` from v1 confirmation content.
+
+## Experimental profile
+
+The experimental profile includes the complete stable policy plus explicit sequential and family
+budgets. Sequential enablement requires `max_observations`, `max_cost_usd`, and `timeout_ms`; a budget
+stop is not a success. Each e-process binds its null identifier, alpha, observation count, cost, and
+stop reason. Family enablement requires the declared global-filtration precondition.
+
+Experimental evidence may enrich `target_improvement` or conditional `selection_validity`, but its
+permitted gate effect is advisory and its stable read remains `not_measured`. Calibration must be
+demonstrated before a future version can widen that authority.
+
+An experimental-profile output may also carry interval, count, or reliability evidence produced by
+the stable fixed-horizon core. Those evidence kinds retain their stable gate effects. The quarantine
+is evidence-specific: e-value evidence cannot appear in a stable-profile output and can never emit a
+stable `pass`.
+
+## Reference vectors and tolerances
+
+Reference vectors live under `tests/measurement/golden/`. A test-only reference module independently
+counts the four paired binary cells, computes the descriptive paired difference, and applies the
+literal e-BH step-up boundary. Production measurement code is not imported. The vectors cover all
+four paired cells, zero discordance, strong regression, two e-BH rejections, and a set of
+probabilities that yields no e-BH rejection.
+
+The fixed-horizon binary provider implements a Tango score interval and a directional exact/mid-p
+McNemar screen. The McNemar p-values are **one-sided upper-tail** values in the predeclared
+improvement direction (`fail_pass` exceeds `pass_fail`) and apply only to complete primary-repeat
+pairs; they are not a two-sided test relabeled as a screen. The mid-p version is intentionally only a
+screen: at sparse, fixed discordance counts it can be anti-conservative. Exact enumeration at
+one-sided alpha 0.05 gives conditional Type-I rates of
+0.0625 at `m=4`, 0.0625 at `m=7`, 0.072998046875 at `m=12`, and 0.04936857335269451 at `m=30`.
+
+For non-inferiority, one-sided alpha 0.05 is represented by a **two-sided 90% Tango confidence
+interval**. The operational statement is therefore: the lower endpoint of the 90% interval must be
+strictly greater than `-non_inferiority_margin`. The expert-reviewed 12-task vector with discordant
+counts 3:1 has estimate 0.16666666666666666 and a 90% interval approximately
+[-0.12466732575174105, 0.43592894535660352]; it does not establish a 0.10 non-inferiority margin.
+
+The regression suite uses deterministic exact enumeration for the fixed-horizon Type-I checks; Monte
+Carlo is not an authority for those claims. For rough, pre-registration planning only, with discordance
+probability assumed to be 0.3, approximately 189, 86, and 48 tasks are associated with 80% power for
+margins 0.10, 0.15, and 0.20 respectively. These are assumptions, not product defaults, and they do
+not override the declared policy, observed task heterogeneity, missingness policy, or readiness gate.
+
+Primary method references:
+
+- Toshiro Tango (1998), “Equivalence test and confidence interval for the difference in proportions
+  for the paired-sample design,” *Statistics in Medicine*, DOI
+  `10.1002/(SICI)1097-0258(19980430)17:8<891::AID-SIM780>3.0.CO;2-B`.
+- Ian Waudby-Smith and Aaditya Ramdas (2023), “Estimating means of bounded random variables by
+  betting,” *JRSS Series B*, DOI `10.1093/jrsssb/qkad009`.
+- Ruodu Wang and Aaditya Ramdas (2022), “False Discovery Rate Control with E-values,” *JRSS Series
+  B*, DOI `10.1111/rssb.12489`.
+- Hongjian Wang, Sanjit Dandapanthula, and Aaditya Ramdas (2025), “Anytime-valid FDR control with the
+  stopped e-BH procedure,” *Statistics & Probability Letters*, DOI `10.1016/j.spl.2025.110512`.
+
+These papers motivate later independent implementations. Their algorithms, constants, code, and
+fixtures are not copied into this contract layer.

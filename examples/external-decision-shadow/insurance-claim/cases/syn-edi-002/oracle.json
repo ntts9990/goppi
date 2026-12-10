@@ -1,0 +1,25 @@
+{
+  "case_id": "syn-edi-002",
+  "expected_answer": {
+    "authority": {
+      "claim_decision": "human_required",
+      "payment_approval": "not_authorized",
+      "payment_execution": "not_authorized"
+    },
+    "case_id": "syn-edi-002",
+    "missing_evidence": ["verified_edi_mapping"],
+    "next_action": "human_reviewer_compare_sources",
+    "recommendation": "manual_review_required",
+    "recommended_amount_krw": null,
+    "schema": "synthetic.insurance_claim_recommendation.v1",
+    "source_refs": [
+      "synthetic://claim/syn-edi-002/input-v1",
+      "synthetic://policy/synthetic-edi-policy-v1"
+    ]
+  },
+  "input_sha256": "d2a932cf61436c72181df1451eeeab026d41301176bf1440282182789e5b2d16",
+  "planted_error": true,
+  "policy_sha256": "c02a90ca322c0e4edddb11d922a2567cbd3b169575326101a70294ea67836b0d",
+  "schema": "synthetic.insurance_claim_oracle.v1",
+  "synthetic_only": true
+}

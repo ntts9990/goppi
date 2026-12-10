@@ -1,0 +1,8 @@
+{
+  "schema": "goppi.directional_design_request.v1",
+  "designs": [
+    { "planned_cases": 20, "alpha": 0.05, "discordance_probability": 0.3, "effect": 0 },
+    { "planned_cases": 40, "alpha": 0.05, "discordance_probability": 0.3, "effect": 0.1 },
+    { "planned_cases": 100, "alpha": 0.05, "discordance_probability": 0.3, "effect": 0.1 }
+  ]
+}

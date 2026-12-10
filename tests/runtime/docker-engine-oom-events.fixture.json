@@ -1,0 +1,15 @@
+{
+  "provenance": {
+    "captured_at": "2026-11-23",
+    "docker_engine": "29.9.2 linux/arm64 (Docker Desktop, API 1.56, kernel 7.0.14-linuxkit, containerd b7a25261, runc 1.5.2, cgroup v2)",
+    "capture": "docker events --since <Created> --filter container=<id> --format {{json .}} lines, as the CLI printed them, for one container created with --memory 33554432 --memory-swap 33554432 --network none from node:24-bookworm-slim running node -e that fills and keeps 8 MiB buffers until the kernel kills it; docker start -a exited 137. In each of three such runs Docker wrote oom before die and the first container inspect after the attach returned showed State.OOMKilled true."
+  },
+  "container_id": "203b23d2dae0712ff39a2920c99d6e1ee7c1753705e353972b2ce3ef7b612ffe",
+  "lines": [
+    "{\"Type\":\"container\",\"Action\":\"create\",\"Actor\":{\"ID\":\"203b23d2dae0712ff39a2920c99d6e1ee7c1753705e353972b2ce3ef7b612ffe\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-oom-capture\":\"1\",\"image\":\"node:24-bookworm-slim\",\"name\":\"goppi-oom-capture-42153-1\"}},\"scope\":\"local\",\"time\":1795439226,\"timeNano\":1795439226826385843}",
+    "{\"Type\":\"container\",\"Action\":\"attach\",\"Actor\":{\"ID\":\"203b23d2dae0712ff39a2920c99d6e1ee7c1753705e353972b2ce3ef7b612ffe\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-oom-capture\":\"1\",\"image\":\"node:24-bookworm-slim\",\"name\":\"goppi-oom-capture-42153-1\"}},\"scope\":\"local\",\"time\":1795439226,\"timeNano\":1795439226870770801}",
+    "{\"Type\":\"container\",\"Action\":\"start\",\"Actor\":{\"ID\":\"203b23d2dae0712ff39a2920c99d6e1ee7c1753705e353972b2ce3ef7b612ffe\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-oom-capture\":\"1\",\"image\":\"node:24-bookworm-slim\",\"name\":\"goppi-oom-capture-42153-1\"}},\"scope\":\"local\",\"time\":1795439226,\"timeNano\":1795439226923814718}",
+    "{\"Type\":\"container\",\"Action\":\"oom\",\"Actor\":{\"ID\":\"203b23d2dae0712ff39a2920c99d6e1ee7c1753705e353972b2ce3ef7b612ffe\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"goppi-oom-capture\":\"1\",\"image\":\"node:24-bookworm-slim\",\"name\":\"goppi-oom-capture-42153-1\"}},\"scope\":\"local\",\"time\":1795439226,\"timeNano\":1795439226942265635}",
+    "{\"Type\":\"container\",\"Action\":\"die\",\"Actor\":{\"ID\":\"203b23d2dae0712ff39a2920c99d6e1ee7c1753705e353972b2ce3ef7b612ffe\",\"Attributes\":{\"desktop.docker.io/ports.scheme\":\"v2\",\"execDuration\":\"0\",\"exitCode\":\"137\",\"goppi-oom-capture\":\"1\",\"image\":\"node:24-bookworm-slim\",\"name\":\"goppi-oom-capture-42153-1\"}},\"scope\":\"local\",\"time\":1795439226,\"timeNano\":1795439226960786510}"
+  ]
+}

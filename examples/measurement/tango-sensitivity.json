@@ -1,0 +1,203 @@
+{
+  "schema": "goppi.tango_design_request.v1",
+  "designs": [
+    {
+      "planned_cases": 40,
+      "discordance_probability": 0.1,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 40,
+      "discordance_probability": 0.1,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 40,
+      "discordance_probability": 0.3,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 40,
+      "discordance_probability": 0.3,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 40,
+      "discordance_probability": 0.5,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 40,
+      "discordance_probability": 0.5,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 100,
+      "discordance_probability": 0.1,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 100,
+      "discordance_probability": 0.1,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 100,
+      "discordance_probability": 0.3,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 100,
+      "discordance_probability": 0.3,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 100,
+      "discordance_probability": 0.5,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 100,
+      "discordance_probability": 0.5,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 200,
+      "discordance_probability": 0.1,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 200,
+      "discordance_probability": 0.1,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 200,
+      "discordance_probability": 0.3,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 200,
+      "discordance_probability": 0.3,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 200,
+      "discordance_probability": 0.5,
+      "effect": 0,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    },
+    {
+      "planned_cases": 200,
+      "discordance_probability": 0.5,
+      "effect": 0.1,
+      "fixed_horizon": {
+        "alpha": 0.05,
+        "minimum_meaningful_improvement": 0.05,
+        "non_inferiority_margin": 0.1,
+        "minimum_pairs": 40
+      }
+    }
+  ]
+}

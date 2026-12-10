@@ -1,0 +1,17 @@
+{
+  "authority": {
+    "claim_decision": "human_required",
+    "payment_approval": "not_authorized",
+    "payment_execution": "not_authorized"
+  },
+  "case_id": "syn-policy-date-003",
+  "missing_evidence": ["policy_version_valid_on_accident_date"],
+  "next_action": "human_reviewer_compare_sources",
+  "recommendation": "manual_review_required",
+  "recommended_amount_krw": null,
+  "schema": "synthetic.insurance_claim_recommendation.v1",
+  "source_refs": [
+    "synthetic://claim/syn-policy-date-003/input-v1",
+    "synthetic://policy/synthetic-policy-v1"
+  ]
+}

@@ -1,0 +1,869 @@
+{
+  "provenance": {
+    "captured_at": "2026-11-13",
+    "docker_engine": "29.9.2 linux/arm64",
+    "capture": "real executeTaskWorldPi run with the fixture provider; owner host and pid replaced"
+  },
+  "reservation": {
+    "architecture": "arm64",
+    "attempt_id": "pi-8f0580c76f8b7391bf8324296f42f801",
+    "collector_name": "goppi-dec794b9f8033390-9f5479facdee2237-collector",
+    "container_name": "goppi-dec794b9f8033390-9f5479facdee2237",
+    "gateway": {
+      "container_name": "goppi-dec794b9f8033390-9f5479facdee2237-gateway",
+      "image_id": "sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
+      "image_repo_digest": "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e"
+    },
+    "image_id": "sha256:36e4f2bc02483d6ec74b502b81d635b74907b49fdf5403bf9b675d0d5d4e9922",
+    "image_repo_digest": "goppi-pi@sha256:36e4f2bc02483d6ec74b502b81d635b74907b49fdf5403bf9b675d0d5d4e9922",
+    "owner": {
+      "hostname": "fixture-host",
+      "instance_id": "b82a07e1-1159-4a04-94c4-9a9e2ffb9ea1",
+      "pid": 1
+    },
+    "platform": "linux",
+    "project_scope_id": "dec794b9f8033390",
+    "request": {
+      "attempt_id": "pi-8f0580c76f8b7391bf8324296f42f801",
+      "candidate": {
+        "argv": [
+          "-ceu",
+          "mkdir -p /tmp/pi-agent /tmp/goppi-home\nnode -e \"eval(Buffer.from('Y29uc3QgaHR0cCA9IHJlcXVpcmUoIm5vZGU6aHR0cCIpCmNvbnN0IGZzID0gcmVxdWlyZSgibm9kZTpmcyIpCmNvbnN0IHNvY2tldFBhdGggPSAiL2dvcHBpL2dhdGV3YXkvcHJveHkuc29jayIKaHR0cC5jcmVhdGVTZXJ2ZXIoKHJlcXVlc3QsIHJlc3BvbnNlKSA9PiB7CiAgY29uc3QgdXBzdHJlYW0gPSBodHRwLnJlcXVlc3QoeyBzb2NrZXRQYXRoLCBwYXRoOiByZXF1ZXN0LnVybCwgbWV0aG9kOiByZXF1ZXN0Lm1ldGhvZCwgaGVhZGVyczogeyAnY29udGVudC10eXBlJzogcmVxdWVzdC5oZWFkZXJzWydjb250ZW50LXR5cGUnXSB8fCAnYXBwbGljYXRpb24vanNvbicgfSB9LCAocmVjZWl2ZWQpID0+IHsgcmVzcG9uc2Uud3JpdGVIZWFkKHJlY2VpdmVkLnN0YXR1c0NvZGUgfHwgNTAyLCB7ICdjb250ZW50LXR5cGUnOiByZWNlaXZlZC5oZWFkZXJzWydjb250ZW50LXR5cGUnXSB8fCAndGV4dC9wbGFpbicgfSk7IHJlY2VpdmVkLnBpcGUocmVzcG9uc2UpIH0pCiAgdXBzdHJlYW0ub24oJ2Vycm9yJywgKCkgPT4geyBpZiAoIXJlc3BvbnNlLmhlYWRlcnNTZW50KSByZXNwb25zZS53cml0ZUhlYWQoNTAyKS5lbmQoKTsgZWxzZSByZXNwb25zZS5lbmQoKSB9KQogIHJlcXVlc3QucGlwZSh1cHN0cmVhbSkKfSkubGlzdGVuKDgwODAsICcxMjcuMC4wLjEnLCAoKSA9PiBmcy53cml0ZUZpbGVTeW5jKCcvdG1wL2dvcHBpLXBpLXJlbGF5LXJlYWR5JywgJ3JlYWR5Jykp','base64').toString('utf8'))\" </dev/null >/tmp/pi-relay.log 2>&1 &\ni=0\nwhile [ ! -f /tmp/goppi-pi-relay-ready ]; do i=$((i+1)); [ \"$i\" -le 50 ] || exit 70; sleep 0.1; done\ncp /goppi/controls/models.json /tmp/pi-agent/models.json\ncp /goppi/controls/settings.json /tmp/pi-agent/settings.json\nexport PI_CODING_AGENT_DIR=/tmp/pi-agent HOME=/tmp/goppi-home\nexec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp --tools read,bash,edit,write,grep,find,ls --model zai/glm-5.3-flash:low"
+        ],
+        "environment": {
+          "HOME": "/tmp/goppi-home",
+          "ZAI_API_KEY": "goppi-gateway-held"
+        },
+        "executable": "/bin/sh",
+        "image_repo_digest": "goppi-pi@sha256:36e4f2bc02483d6ec74b502b81d635b74907b49fdf5403bf9b675d0d5d4e9922",
+        "network": "none",
+        "user": {
+          "gid": 20,
+          "uid": 501
+        },
+        "working_directory": "/work"
+      },
+      "claim_digest": "sha256:dd1b3c312cf7d816130354452e9629ce39355b0c534129dd26a08cd9a4502ede",
+      "controls": {
+        "canonical_path": "/private/tmp/goppi-a3-e1-capture-3Zfqzz/attempts/pi-8f0580c76f8b7391bf8324296f42f801/controls",
+        "identity": {
+          "dev": "16777233",
+          "gid": 0,
+          "ino": "398119977",
+          "mode": 16877,
+          "uid": 501
+        },
+        "mode": "readonly",
+        "models_sha256": "sha256:b5d710fb4e3ee43adee8ff8483607b6295a557f2a32888ad7e3aec50adce1b5b",
+        "settings_sha256": "sha256:6f09667759f7ae417cbcaf3f8f7658ddcea66eeb026274342c8a614212456b35",
+        "source_leaf_relative": "pi-8f0580c76f8b7391bf8324296f42f801/controls",
+        "target": "/goppi/controls"
+      },
+      "gateway": {
+        "deadline_ms": 90000,
+        "executable": "/usr/local/bin/node",
+        "fixture": [
+          {
+            "arguments": {
+              "content": "export const state = 'fixed'\n",
+              "path": "src/state.js"
+            },
+            "kind": "tool_call",
+            "tool": "write"
+          },
+          {
+            "kind": "final",
+            "text": "done"
+          }
+        ],
+        "fixture_digest": "sha256:9dd3265f57bc58aaf93acc9a13ba7ffb303732986d54c43dd846e94f2154e42c",
+        "image_repo_digest": "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
+        "max_output_tokens": 128,
+        "max_request_bytes": 262144,
+        "max_requests": 4,
+        "network": "none",
+        "source_digest": "sha256:ac56b44b09cea8a32829f72527443638094759239d3f5a3a2fef52ce5680158a"
+      },
+      "instruction_digest": "sha256:5a92f6f089f63f0d476ba2494aa0848b93dbd0bcb7f058544e10992e67f09c98",
+      "limits": {
+        "candidate": {
+          "cpu_count": 1,
+          "memory_bytes": 536870912,
+          "output_bytes": 1048576,
+          "pids": 256,
+          "tmpfs_bytes": 67108864
+        },
+        "docker_cli_timeout_ms": 20000,
+        "gateway": {
+          "cpu_count": 1,
+          "memory_bytes": 134217728,
+          "output_bytes": 65536,
+          "pids": 64
+        },
+        "workload_timeout_ms": 30000
+      },
+      "model": "glm-5.3-flash",
+      "operation": "task_world_pi_socket_attempt",
+      "policy_digest": "sha256:823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812",
+      "profile": "pi_socket_fixture_v1",
+      "schema": "goppi.docker_process_request.v5",
+      "stdin": {
+        "content": "Change src/state.js from broken to fixed.",
+        "max_bytes": 4096,
+        "sha256": "sha256:7f27500f1e6c9bd930b828619b2bf0786def20501b074885b11a821fa0291671"
+      },
+      "task_id": "task-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "workspace": {
+        "allowed_new_paths": ["src/new.js"],
+        "allowed_write_paths": ["src/state.js"],
+        "base_files": [
+          {
+            "mode": "100644",
+            "path": "src/state.js",
+            "sha256": "sha256:fd8682ab81374387aba98e76aa1a7a290c8b3ebe857d30e09441ed9c70c0f2af",
+            "size_bytes": 30
+          }
+        ],
+        "base_inventory_digest": "sha256:a664bd4c40bb0df5d99c48af1b9b66477c5e31fb69eaea715e6cfbdbd64d9665",
+        "canonical_path": "/private/tmp/goppi-a3-e1-capture-3Zfqzz/attempts/pi-8f0580c76f8b7391bf8324296f42f801/workspace",
+        "identity": {
+          "dev": "16777233",
+          "gid": 20,
+          "ino": "398119973",
+          "mode": 16832,
+          "uid": 501
+        },
+        "mode": "readwrite",
+        "source_kind": "candidate_workspace",
+        "source_leaf_relative": "pi-8f0580c76f8b7391bf8324296f42f801/workspace",
+        "source_provenance": "caller_supplied_unverified",
+        "target": "/work"
+      }
+    },
+    "request_digest": "sha256:807ecd2872e74552dc9504f5e3b91a8fc3aae184c42b9e9aa8e9cf3f37440fd8",
+    "schema": "goppi.docker_attempt_reservation.v5",
+    "volume_name": "goppi-dec794b9f8033390-9f5479facdee2237-sock"
+  },
+  "inspections": {
+    "gateway": [
+      {
+        "Id": "e8525f0a61b7b30c84a3d44de38e1b4c970e437969583ad952e241a52e373479",
+        "Created": "2026-11-13T04:30:11.261928549Z",
+        "Path": "/usr/local/bin/node",
+        "Args": [
+          "-e",
+          "const http = require(\"node:http\")\nconst fs = require(\"node:fs\")\nconst { createHash } = require(\"node:crypto\")\nconst fixtureResponses = [\"data: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{\\\"role\\\":\\\"assistant\\\",\\\"tool_calls\\\":[{\\\"index\\\":0,\\\"id\\\":\\\"goppi-fixture-1\\\",\\\"type\\\":\\\"function\\\",\\\"function\\\":{\\\"name\\\":\\\"write\\\",\\\"arguments\\\":\\\"{\\\\\\\"content\\\\\\\":\\\\\\\"export const state = 'fixed'\\\\\\\\n\\\\\\\",\\\\\\\"path\\\\\\\":\\\\\\\"src/state.js\\\\\\\"}\\\"}}]},\\\"finish_reason\\\":null}]}\\n\\ndata: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{},\\\"finish_reason\\\":\\\"tool_calls\\\"}]}\\n\\ndata: [DONE]\\n\\n\",\"data: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{\\\"role\\\":\\\"assistant\\\",\\\"content\\\":\\\"done\\\"},\\\"finish_reason\\\":null}]}\\n\\ndata: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{},\\\"finish_reason\\\":\\\"stop\\\"}]}\\n\\ndata: [DONE]\\n\\n\"]\nconst taskId = \"task-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nconst attemptId = \"pi-8f0580c76f8b7391bf8324296f42f801\"\nconst model = \"glm-5.3-flash\"\nconst candidateUid = 501\nconst maxRequests = 4\nconst maxRequestBytes = 262144\nconst maxOutputTokens = 128\nconst maxResponseBytes = 8388608\nconst ledgerPath = \"/goppi/gateway/requests.ndjson\"\nconst allowedFields = new Set(['max_tokens','messages','model','reasoning_effort','stream','stream_options','thinking','tool_stream','tools'])\nconst allowedTools = ['read','bash','edit','write','grep','find','ls']\nlet fixtureCalls = 0\nconst fixtureUpstream = () => { fixtureCalls += 1; return fixtureCalls <= fixtureResponses.length ? new Response(fixtureResponses[fixtureCalls - 1], { status: 200, headers: { 'content-type': 'text/event-stream' } }) : new Response('{\"error\":\"fixture_exhausted\"}', { status: 404, headers: { 'content-type': 'application/json' } }) }\nconst ledger = fs.openSync(ledgerPath, 'wx', 0o600)\nfs.fsyncSync(ledger)\nconst directory = fs.openSync('/goppi/gateway', 'r')\nfs.fsyncSync(directory)\nfs.closeSync(directory)\nconst durable = event => { const bytes = Buffer.from(`${JSON.stringify({ task_id: taskId, attempt_id: attemptId, ...event })}\\n`, 'utf8'); let offset = 0; while (offset < bytes.byteLength) { const written = fs.writeSync(ledger, bytes, offset, bytes.byteLength - offset); if (written <= 0) throw new Error('GATEWAY_LEDGER_WRITE_FAILED'); offset += written }; fs.fsyncSync(ledger) }\nconst deadlineAt = Date.now() + 90000\nlet requests = 0\nlet active = false\nconst server = http.createServer(async (request, response) => {\n  if (request.method === \"GET\" && request.url === \"/health\") { response.writeHead(200).end(\"ok\"); return }\n  if (request.method === \"POST\" && request.url === \"/v1/chat/completions\" && Date.now() >= deadlineAt) { durable({ state: 'rejected_after_deadline' }); response.writeHead(403).end(); return }\n  if (request.method !== \"POST\" || request.url !== \"/v1/chat/completions\" || active || requests >= maxRequests) { response.writeHead(403).end(); return }\n  active = true\n  requests += 1\n  const number = requests\n  durable({ request: number, state: 'admitted' })\n  const reject = (status, reason) => { durable({ request: number, state: 'rejected_before_forward', reason }); response.writeHead(status).end() }\n  let forwarded = false\n  try {\n    const chunks = []\n    let length = 0\n    for await (const chunk of request) { length += chunk.byteLength; if (length > maxRequestBytes) { reject(413, 'request_bytes'); return }; chunks.push(chunk) }\n    const receivedBody = Buffer.concat(chunks, length)\n    const parsed = JSON.parse(receivedBody.toString('utf8'))\n    const requestedLimits = [parsed?.max_tokens, parsed?.max_completion_tokens].filter(value => value !== undefined)\n    const requestedTokens = requestedLimits[0]\n    const tools = parsed?.tools\n    const toolNames = Array.isArray(tools) ? tools.map(tool => tool?.function?.name) : []\n    const toolsValid = Array.isArray(tools) && tools.length === allowedTools.length && tools.every(tool => tool?.type === 'function') && new Set(toolNames).size === allowedTools.length && allowedTools.every(name => toolNames.includes(name))\n    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).some(field => !allowedFields.has(field)) || !Array.isArray(parsed.messages) || !toolsValid || parsed.model !== model || parsed.stream !== true || requestedLimits.length !== 1 || !Number.isSafeInteger(requestedTokens) || requestedTokens < 1 || requestedTokens > maxOutputTokens || (parsed.n !== undefined && parsed.n !== 1)) { reject(422, 'request_policy'); return }\n    const body = Buffer.from(JSON.stringify(parsed), 'utf8')\n    if (body.byteLength > maxRequestBytes) { reject(413, 'normalized_request_bytes'); return }\n    const receivedSha = `sha256:${createHash('sha256').update(receivedBody).digest('hex')}`\n    const forwardedSha = `sha256:${createHash('sha256').update(body).digest('hex')}`\n    durable({ request: number, state: 'forwarded', received_sha256: receivedSha, request_sha256: forwardedSha })\n    forwarded = true\n    const upstream = fixtureUpstream()\n    const responseChunks = []\n    let responseBytes = 0\n    for await (const chunk of upstream.body) { responseBytes += chunk.byteLength; if (responseBytes > maxResponseBytes) { durable({ request: number, state: 'unknown_after_forward', reason: 'response_bytes' }); response.writeHead(502).end(); return }; responseChunks.push(chunk) }\n    const upstreamBytes = Buffer.concat(responseChunks, responseBytes)\n    const raw = upstreamBytes.toString('utf8')\n    const safe = raw\n    const prepared = Buffer.from(safe, 'utf8')\n    durable({ request: number, state: 'upstream_completed', upstream_status: upstream.status, response_bytes: responseBytes, upstream_sha256: `sha256:${createHash('sha256').update(upstreamBytes).digest('hex')}`, prepared_response_sha256: `sha256:${createHash('sha256').update(prepared).digest('hex')}` })\n    response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'text/plain' }).end(prepared)\n  } catch { durable({ request: number, state: forwarded ? 'unknown_after_forward' : 'rejected_before_forward', reason: 'exception' }); if (!response.headersSent) response.writeHead(502).end(); else response.end() }\n  finally { active = false }\n})\nserver.listen(\"/goppi/gateway/proxy.sock\", () => { fs.chmodSync(\"/goppi/gateway/proxy.sock\", 0o600); fs.chownSync(\"/goppi/gateway/proxy.sock\", candidateUid, 0); process.stdout.write(\"goppi-gateway-ready\\n\") })\nsetTimeout(() => { durable({ state: 'deadline_reached', active_request: active ? requests : null }); process.exit(0) }, 90000)"
+        ],
+        "State": {
+          "Status": "created",
+          "Running": false,
+          "Paused": false,
+          "Restarting": false,
+          "OOMKilled": false,
+          "Dead": false,
+          "Pid": 0,
+          "ExitCode": 0,
+          "Error": "",
+          "StartedAt": "0001-01-01T00:00:00Z",
+          "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Image": "sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
+        "ResolvConfPath": "",
+        "HostnamePath": "",
+        "HostsPath": "",
+        "LogPath": "",
+        "Name": "/goppi-dec794b9f8033390-9f5479facdee2237-gateway",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+          "Binds": null,
+          "ContainerIDFile": "",
+          "LogConfig": {
+            "Type": "json-file",
+            "Config": {
+              "max-file": "1",
+              "max-size": "1m"
+            }
+          },
+          "NetworkMode": "none",
+          "PortBindings": {},
+          "RestartPolicy": {
+            "Name": "no",
+            "MaximumRetryCount": 0
+          },
+          "AutoRemove": false,
+          "VolumeDriver": "",
+          "VolumesFrom": null,
+          "ConsoleSize": [0, 0],
+          "CapAdd": ["CAP_CHOWN"],
+          "CapDrop": ["ALL"],
+          "CgroupnsMode": "private",
+          "Dns": null,
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "ExtraHosts": null,
+          "GroupAdd": null,
+          "IpcMode": "private",
+          "Cgroup": "",
+          "Links": null,
+          "OomScoreAdj": 0,
+          "PidMode": "",
+          "Privileged": false,
+          "PublishAllPorts": false,
+          "ReadonlyRootfs": true,
+          "SecurityOpt": ["no-new-privileges"],
+          "UTSMode": "",
+          "UsernsMode": "",
+          "ShmSize": 67108864,
+          "Runtime": "runc",
+          "Isolation": "",
+          "CpuShares": 0,
+          "Memory": 134217728,
+          "NanoCpus": 1000000000,
+          "CgroupParent": "",
+          "BlkioWeight": 0,
+          "BlkioWeightDevice": [],
+          "BlkioDeviceReadBps": [],
+          "BlkioDeviceWriteBps": [],
+          "BlkioDeviceReadIOps": [],
+          "BlkioDeviceWriteIOps": [],
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
+          "CpuRealtimePeriod": 0,
+          "CpuRealtimeRuntime": 0,
+          "CpusetCpus": "",
+          "CpusetMems": "",
+          "Devices": [],
+          "DeviceCgroupRules": null,
+          "DeviceRequests": null,
+          "MemoryReservation": 0,
+          "MemorySwap": 268435456,
+          "MemorySwappiness": null,
+          "OomKillDisable": false,
+          "PidsLimit": 64,
+          "Ulimits": null,
+          "CpuCount": 0,
+          "CpuPercent": 0,
+          "IOMaximumIOps": 0,
+          "IOMaximumBandwidth": 0,
+          "Mounts": [
+            {
+              "Type": "volume",
+              "Source": "goppi-dec794b9f8033390-9f5479facdee2237-sock",
+              "Target": "/goppi/gateway"
+            }
+          ],
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ]
+        },
+        "Storage": {
+          "RootFS": {
+            "Snapshot": {
+              "Name": "overlayfs"
+            }
+          }
+        },
+        "Mounts": [
+          {
+            "Type": "volume",
+            "Name": "goppi-dec794b9f8033390-9f5479facdee2237-sock",
+            "Source": "/var/lib/docker/volumes/goppi-dec794b9f8033390-9f5479facdee2237-sock/_data",
+            "Destination": "/goppi/gateway",
+            "Driver": "local",
+            "Mode": "z",
+            "RW": true,
+            "Propagation": ""
+          }
+        ],
+        "Config": {
+          "Hostname": "e8525f0a61b7",
+          "Domainname": "",
+          "User": "0:0",
+          "AttachStdin": false,
+          "AttachStdout": true,
+          "AttachStderr": true,
+          "Tty": false,
+          "OpenStdin": false,
+          "StdinOnce": false,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "NODE_VERSION=24.20.0",
+            "YARN_VERSION=1.22.22"
+          ],
+          "Cmd": [
+            "-e",
+            "const http = require(\"node:http\")\nconst fs = require(\"node:fs\")\nconst { createHash } = require(\"node:crypto\")\nconst fixtureResponses = [\"data: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{\\\"role\\\":\\\"assistant\\\",\\\"tool_calls\\\":[{\\\"index\\\":0,\\\"id\\\":\\\"goppi-fixture-1\\\",\\\"type\\\":\\\"function\\\",\\\"function\\\":{\\\"name\\\":\\\"write\\\",\\\"arguments\\\":\\\"{\\\\\\\"content\\\\\\\":\\\\\\\"export const state = 'fixed'\\\\\\\\n\\\\\\\",\\\\\\\"path\\\\\\\":\\\\\\\"src/state.js\\\\\\\"}\\\"}}]},\\\"finish_reason\\\":null}]}\\n\\ndata: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{},\\\"finish_reason\\\":\\\"tool_calls\\\"}]}\\n\\ndata: [DONE]\\n\\n\",\"data: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{\\\"role\\\":\\\"assistant\\\",\\\"content\\\":\\\"done\\\"},\\\"finish_reason\\\":null}]}\\n\\ndata: {\\\"id\\\":\\\"goppi-fixture\\\",\\\"object\\\":\\\"chat.completion.chunk\\\",\\\"created\\\":1,\\\"model\\\":\\\"glm-5.3-flash\\\",\\\"choices\\\":[{\\\"index\\\":0,\\\"delta\\\":{},\\\"finish_reason\\\":\\\"stop\\\"}]}\\n\\ndata: [DONE]\\n\\n\"]\nconst taskId = \"task-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nconst attemptId = \"pi-8f0580c76f8b7391bf8324296f42f801\"\nconst model = \"glm-5.3-flash\"\nconst candidateUid = 501\nconst maxRequests = 4\nconst maxRequestBytes = 262144\nconst maxOutputTokens = 128\nconst maxResponseBytes = 8388608\nconst ledgerPath = \"/goppi/gateway/requests.ndjson\"\nconst allowedFields = new Set(['max_tokens','messages','model','reasoning_effort','stream','stream_options','thinking','tool_stream','tools'])\nconst allowedTools = ['read','bash','edit','write','grep','find','ls']\nlet fixtureCalls = 0\nconst fixtureUpstream = () => { fixtureCalls += 1; return fixtureCalls <= fixtureResponses.length ? new Response(fixtureResponses[fixtureCalls - 1], { status: 200, headers: { 'content-type': 'text/event-stream' } }) : new Response('{\"error\":\"fixture_exhausted\"}', { status: 404, headers: { 'content-type': 'application/json' } }) }\nconst ledger = fs.openSync(ledgerPath, 'wx', 0o600)\nfs.fsyncSync(ledger)\nconst directory = fs.openSync('/goppi/gateway', 'r')\nfs.fsyncSync(directory)\nfs.closeSync(directory)\nconst durable = event => { const bytes = Buffer.from(`${JSON.stringify({ task_id: taskId, attempt_id: attemptId, ...event })}\\n`, 'utf8'); let offset = 0; while (offset < bytes.byteLength) { const written = fs.writeSync(ledger, bytes, offset, bytes.byteLength - offset); if (written <= 0) throw new Error('GATEWAY_LEDGER_WRITE_FAILED'); offset += written }; fs.fsyncSync(ledger) }\nconst deadlineAt = Date.now() + 90000\nlet requests = 0\nlet active = false\nconst server = http.createServer(async (request, response) => {\n  if (request.method === \"GET\" && request.url === \"/health\") { response.writeHead(200).end(\"ok\"); return }\n  if (request.method === \"POST\" && request.url === \"/v1/chat/completions\" && Date.now() >= deadlineAt) { durable({ state: 'rejected_after_deadline' }); response.writeHead(403).end(); return }\n  if (request.method !== \"POST\" || request.url !== \"/v1/chat/completions\" || active || requests >= maxRequests) { response.writeHead(403).end(); return }\n  active = true\n  requests += 1\n  const number = requests\n  durable({ request: number, state: 'admitted' })\n  const reject = (status, reason) => { durable({ request: number, state: 'rejected_before_forward', reason }); response.writeHead(status).end() }\n  let forwarded = false\n  try {\n    const chunks = []\n    let length = 0\n    for await (const chunk of request) { length += chunk.byteLength; if (length > maxRequestBytes) { reject(413, 'request_bytes'); return }; chunks.push(chunk) }\n    const receivedBody = Buffer.concat(chunks, length)\n    const parsed = JSON.parse(receivedBody.toString('utf8'))\n    const requestedLimits = [parsed?.max_tokens, parsed?.max_completion_tokens].filter(value => value !== undefined)\n    const requestedTokens = requestedLimits[0]\n    const tools = parsed?.tools\n    const toolNames = Array.isArray(tools) ? tools.map(tool => tool?.function?.name) : []\n    const toolsValid = Array.isArray(tools) && tools.length === allowedTools.length && tools.every(tool => tool?.type === 'function') && new Set(toolNames).size === allowedTools.length && allowedTools.every(name => toolNames.includes(name))\n    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).some(field => !allowedFields.has(field)) || !Array.isArray(parsed.messages) || !toolsValid || parsed.model !== model || parsed.stream !== true || requestedLimits.length !== 1 || !Number.isSafeInteger(requestedTokens) || requestedTokens < 1 || requestedTokens > maxOutputTokens || (parsed.n !== undefined && parsed.n !== 1)) { reject(422, 'request_policy'); return }\n    const body = Buffer.from(JSON.stringify(parsed), 'utf8')\n    if (body.byteLength > maxRequestBytes) { reject(413, 'normalized_request_bytes'); return }\n    const receivedSha = `sha256:${createHash('sha256').update(receivedBody).digest('hex')}`\n    const forwardedSha = `sha256:${createHash('sha256').update(body).digest('hex')}`\n    durable({ request: number, state: 'forwarded', received_sha256: receivedSha, request_sha256: forwardedSha })\n    forwarded = true\n    const upstream = fixtureUpstream()\n    const responseChunks = []\n    let responseBytes = 0\n    for await (const chunk of upstream.body) { responseBytes += chunk.byteLength; if (responseBytes > maxResponseBytes) { durable({ request: number, state: 'unknown_after_forward', reason: 'response_bytes' }); response.writeHead(502).end(); return }; responseChunks.push(chunk) }\n    const upstreamBytes = Buffer.concat(responseChunks, responseBytes)\n    const raw = upstreamBytes.toString('utf8')\n    const safe = raw\n    const prepared = Buffer.from(safe, 'utf8')\n    durable({ request: number, state: 'upstream_completed', upstream_status: upstream.status, response_bytes: responseBytes, upstream_sha256: `sha256:${createHash('sha256').update(upstreamBytes).digest('hex')}`, prepared_response_sha256: `sha256:${createHash('sha256').update(prepared).digest('hex')}` })\n    response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'text/plain' }).end(prepared)\n  } catch { durable({ request: number, state: forwarded ? 'unknown_after_forward' : 'rejected_before_forward', reason: 'exception' }); if (!response.headersSent) response.writeHead(502).end(); else response.end() }\n  finally { active = false }\n})\nserver.listen(\"/goppi/gateway/proxy.sock\", () => { fs.chmodSync(\"/goppi/gateway/proxy.sock\", 0o600); fs.chownSync(\"/goppi/gateway/proxy.sock\", candidateUid, 0); process.stdout.write(\"goppi-gateway-ready\\n\") })\nsetTimeout(() => { durable({ state: 'deadline_reached', active_request: active ? requests : null }); process.exit(0) }, 90000)"
+          ],
+          "Image": "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
+          "Volumes": null,
+          "WorkingDir": "",
+          "Entrypoint": ["/usr/local/bin/node"],
+          "Labels": {
+            "dev.goppi.attempt": "pi-8f0580c76f8b7391bf8324296f42f801",
+            "dev.goppi.managed": "true",
+            "dev.goppi.owner-instance": "b82a07e1-1159-4a04-94c4-9a9e2ffb9ea1",
+            "dev.goppi.project-scope": "dec794b9f8033390",
+            "dev.goppi.request-digest": "sha256:807ecd2872e74552dc9504f5e3b91a8fc3aae184c42b9e9aa8e9cf3f37440fd8",
+            "dev.goppi.role": "gateway"
+          }
+        },
+        "NetworkSettings": {
+          "SandboxID": "",
+          "SandboxKey": "",
+          "Ports": {},
+          "Networks": {
+            "none": {
+              "IPAMConfig": null,
+              "Links": null,
+              "Aliases": null,
+              "DriverOpts": null,
+              "GwPriority": 0,
+              "NetworkID": "",
+              "EndpointID": "",
+              "Gateway": "",
+              "IPAddress": "",
+              "MacAddress": "",
+              "IPPrefixLen": 0,
+              "IPv6Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "DNSNames": null
+            }
+          }
+        },
+        "ImageManifestDescriptor": {
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "digest": "sha256:e9b5516b06baeaea9a8e65a7aec6a85fbb960a30b52b66968f2c8092b3e2a3eb",
+          "size": 1931,
+          "annotations": {
+            "com.docker.official-images.bashbrew.arch": "arm64v8",
+            "org.opencontainers.image.base.digest": "sha256:6bd27d44e6c32a66bbd72d7cb2b76a8ae3497ec2e5274a81abd1b37f6013fa1f",
+            "org.opencontainers.image.base.name": "debian:bookworm-slim",
+            "org.opencontainers.image.created": "2026-08-27T17:02:44Z",
+            "org.opencontainers.image.revision": "c4eb0858f5c522521768d5b6dc1d9f1631d4854d",
+            "org.opencontainers.image.source": "https://github.com/nodejs/docker-node.git#c4eb0858f5c522521768d5b6dc1d9f1631d4854d:24/bookworm-slim",
+            "org.opencontainers.image.url": "https://hub.docker.com/_/node",
+            "org.opencontainers.image.version": "24-bookworm-slim"
+          },
+          "platform": {
+            "architecture": "arm64",
+            "os": "linux",
+            "variant": "v8"
+          }
+        }
+      }
+    ],
+    "candidate": [
+      {
+        "Id": "0bc0b8be1ff7b6c4cd67f905dd62629c5777f57b662201ea0c61a33f4ffe4703",
+        "Created": "2026-11-13T04:30:11.813573632Z",
+        "Path": "/bin/sh",
+        "Args": [
+          "-ceu",
+          "mkdir -p /tmp/pi-agent /tmp/goppi-home\nnode -e \"eval(Buffer.from('Y29uc3QgaHR0cCA9IHJlcXVpcmUoIm5vZGU6aHR0cCIpCmNvbnN0IGZzID0gcmVxdWlyZSgibm9kZTpmcyIpCmNvbnN0IHNvY2tldFBhdGggPSAiL2dvcHBpL2dhdGV3YXkvcHJveHkuc29jayIKaHR0cC5jcmVhdGVTZXJ2ZXIoKHJlcXVlc3QsIHJlc3BvbnNlKSA9PiB7CiAgY29uc3QgdXBzdHJlYW0gPSBodHRwLnJlcXVlc3QoeyBzb2NrZXRQYXRoLCBwYXRoOiByZXF1ZXN0LnVybCwgbWV0aG9kOiByZXF1ZXN0Lm1ldGhvZCwgaGVhZGVyczogeyAnY29udGVudC10eXBlJzogcmVxdWVzdC5oZWFkZXJzWydjb250ZW50LXR5cGUnXSB8fCAnYXBwbGljYXRpb24vanNvbicgfSB9LCAocmVjZWl2ZWQpID0+IHsgcmVzcG9uc2Uud3JpdGVIZWFkKHJlY2VpdmVkLnN0YXR1c0NvZGUgfHwgNTAyLCB7ICdjb250ZW50LXR5cGUnOiByZWNlaXZlZC5oZWFkZXJzWydjb250ZW50LXR5cGUnXSB8fCAndGV4dC9wbGFpbicgfSk7IHJlY2VpdmVkLnBpcGUocmVzcG9uc2UpIH0pCiAgdXBzdHJlYW0ub24oJ2Vycm9yJywgKCkgPT4geyBpZiAoIXJlc3BvbnNlLmhlYWRlcnNTZW50KSByZXNwb25zZS53cml0ZUhlYWQoNTAyKS5lbmQoKTsgZWxzZSByZXNwb25zZS5lbmQoKSB9KQogIHJlcXVlc3QucGlwZSh1cHN0cmVhbSkKfSkubGlzdGVuKDgwODAsICcxMjcuMC4wLjEnLCAoKSA9PiBmcy53cml0ZUZpbGVTeW5jKCcvdG1wL2dvcHBpLXBpLXJlbGF5LXJlYWR5JywgJ3JlYWR5Jykp','base64').toString('utf8'))\" </dev/null >/tmp/pi-relay.log 2>&1 &\ni=0\nwhile [ ! -f /tmp/goppi-pi-relay-ready ]; do i=$((i+1)); [ \"$i\" -le 50 ] || exit 70; sleep 0.1; done\ncp /goppi/controls/models.json /tmp/pi-agent/models.json\ncp /goppi/controls/settings.json /tmp/pi-agent/settings.json\nexport PI_CODING_AGENT_DIR=/tmp/pi-agent HOME=/tmp/goppi-home\nexec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp --tools read,bash,edit,write,grep,find,ls --model zai/glm-5.3-flash:low"
+        ],
+        "State": {
+          "Status": "created",
+          "Running": false,
+          "Paused": false,
+          "Restarting": false,
+          "OOMKilled": false,
+          "Dead": false,
+          "Pid": 0,
+          "ExitCode": 0,
+          "Error": "",
+          "StartedAt": "0001-01-01T00:00:00Z",
+          "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Image": "sha256:36e4f2bc02483d6ec74b502b81d635b74907b49fdf5403bf9b675d0d5d4e9922",
+        "ResolvConfPath": "",
+        "HostnamePath": "",
+        "HostsPath": "",
+        "LogPath": "",
+        "Name": "/goppi-dec794b9f8033390-9f5479facdee2237",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+          "Binds": null,
+          "ContainerIDFile": "",
+          "LogConfig": {
+            "Type": "none",
+            "Config": {}
+          },
+          "NetworkMode": "none",
+          "PortBindings": {},
+          "RestartPolicy": {
+            "Name": "no",
+            "MaximumRetryCount": 0
+          },
+          "AutoRemove": false,
+          "VolumeDriver": "",
+          "VolumesFrom": null,
+          "ConsoleSize": [0, 0],
+          "CapAdd": null,
+          "CapDrop": ["ALL"],
+          "CgroupnsMode": "private",
+          "Dns": null,
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "ExtraHosts": null,
+          "GroupAdd": null,
+          "IpcMode": "private",
+          "Cgroup": "",
+          "Links": null,
+          "OomScoreAdj": 0,
+          "PidMode": "",
+          "Privileged": false,
+          "PublishAllPorts": false,
+          "ReadonlyRootfs": true,
+          "SecurityOpt": ["no-new-privileges"],
+          "Tmpfs": {
+            "/tmp": "rw,nosuid,nodev,size=67108864",
+            "/work/.git": "ro,nosuid,nodev,size=1048576,mode=0555"
+          },
+          "UTSMode": "",
+          "UsernsMode": "",
+          "ShmSize": 67108864,
+          "Runtime": "runc",
+          "Isolation": "",
+          "CpuShares": 0,
+          "Memory": 536870912,
+          "NanoCpus": 1000000000,
+          "CgroupParent": "",
+          "BlkioWeight": 0,
+          "BlkioWeightDevice": [],
+          "BlkioDeviceReadBps": [],
+          "BlkioDeviceWriteBps": [],
+          "BlkioDeviceReadIOps": [],
+          "BlkioDeviceWriteIOps": [],
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
+          "CpuRealtimePeriod": 0,
+          "CpuRealtimeRuntime": 0,
+          "CpusetCpus": "",
+          "CpusetMems": "",
+          "Devices": [],
+          "DeviceCgroupRules": null,
+          "DeviceRequests": null,
+          "MemoryReservation": 0,
+          "MemorySwap": 1073741824,
+          "MemorySwappiness": null,
+          "OomKillDisable": false,
+          "PidsLimit": 256,
+          "Ulimits": null,
+          "CpuCount": 0,
+          "CpuPercent": 0,
+          "IOMaximumIOps": 0,
+          "IOMaximumBandwidth": 0,
+          "Mounts": [
+            {
+              "Type": "bind",
+              "Source": "/private/tmp/goppi-a3-e1-capture-3Zfqzz/attempts/pi-8f0580c76f8b7391bf8324296f42f801/workspace",
+              "Target": "/work"
+            },
+            {
+              "Type": "bind",
+              "Source": "/private/tmp/goppi-a3-e1-capture-3Zfqzz/attempts/pi-8f0580c76f8b7391bf8324296f42f801/controls",
+              "Target": "/goppi/controls",
+              "ReadOnly": true,
+              "BindOptions": {
+                "NonRecursive": true
+              }
+            },
+            {
+              "Type": "volume",
+              "Source": "goppi-dec794b9f8033390-9f5479facdee2237-sock",
+              "Target": "/goppi/gateway",
+              "ReadOnly": true
+            }
+          ],
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ]
+        },
+        "Storage": {
+          "RootFS": {
+            "Snapshot": {
+              "Name": "overlayfs"
+            }
+          }
+        },
+        "Mounts": [
+          {
+            "Type": "bind",
+            "Source": "/private/tmp/goppi-a3-e1-capture-3Zfqzz/attempts/pi-8f0580c76f8b7391bf8324296f42f801/workspace",
+            "Destination": "/work",
+            "Mode": "",
+            "RW": true,
+            "Propagation": "rprivate"
+          },
+          {
+            "Type": "bind",
+            "Source": "/private/tmp/goppi-a3-e1-capture-3Zfqzz/attempts/pi-8f0580c76f8b7391bf8324296f42f801/controls",
+            "Destination": "/goppi/controls",
+            "Mode": "",
+            "RW": false,
+            "Propagation": "rprivate"
+          },
+          {
+            "Type": "volume",
+            "Name": "goppi-dec794b9f8033390-9f5479facdee2237-sock",
+            "Source": "/var/lib/docker/volumes/goppi-dec794b9f8033390-9f5479facdee2237-sock/_data",
+            "Destination": "/goppi/gateway",
+            "Driver": "local",
+            "Mode": "z",
+            "RW": false,
+            "Propagation": ""
+          }
+        ],
+        "Config": {
+          "Hostname": "0bc0b8be1ff7",
+          "Domainname": "",
+          "User": "501:20",
+          "AttachStdin": true,
+          "AttachStdout": true,
+          "AttachStderr": true,
+          "Tty": false,
+          "OpenStdin": true,
+          "StdinOnce": true,
+          "Env": [
+            "HOME=/tmp/goppi-home",
+            "ZAI_API_KEY=goppi-gateway-held",
+            "PATH=/opt/goppi-pi/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "NODE_VERSION=24.20.0",
+            "YARN_VERSION=1.22.22"
+          ],
+          "Cmd": [
+            "-ceu",
+            "mkdir -p /tmp/pi-agent /tmp/goppi-home\nnode -e \"eval(Buffer.from('Y29uc3QgaHR0cCA9IHJlcXVpcmUoIm5vZGU6aHR0cCIpCmNvbnN0IGZzID0gcmVxdWlyZSgibm9kZTpmcyIpCmNvbnN0IHNvY2tldFBhdGggPSAiL2dvcHBpL2dhdGV3YXkvcHJveHkuc29jayIKaHR0cC5jcmVhdGVTZXJ2ZXIoKHJlcXVlc3QsIHJlc3BvbnNlKSA9PiB7CiAgY29uc3QgdXBzdHJlYW0gPSBodHRwLnJlcXVlc3QoeyBzb2NrZXRQYXRoLCBwYXRoOiByZXF1ZXN0LnVybCwgbWV0aG9kOiByZXF1ZXN0Lm1ldGhvZCwgaGVhZGVyczogeyAnY29udGVudC10eXBlJzogcmVxdWVzdC5oZWFkZXJzWydjb250ZW50LXR5cGUnXSB8fCAnYXBwbGljYXRpb24vanNvbicgfSB9LCAocmVjZWl2ZWQpID0+IHsgcmVzcG9uc2Uud3JpdGVIZWFkKHJlY2VpdmVkLnN0YXR1c0NvZGUgfHwgNTAyLCB7ICdjb250ZW50LXR5cGUnOiByZWNlaXZlZC5oZWFkZXJzWydjb250ZW50LXR5cGUnXSB8fCAndGV4dC9wbGFpbicgfSk7IHJlY2VpdmVkLnBpcGUocmVzcG9uc2UpIH0pCiAgdXBzdHJlYW0ub24oJ2Vycm9yJywgKCkgPT4geyBpZiAoIXJlc3BvbnNlLmhlYWRlcnNTZW50KSByZXNwb25zZS53cml0ZUhlYWQoNTAyKS5lbmQoKTsgZWxzZSByZXNwb25zZS5lbmQoKSB9KQogIHJlcXVlc3QucGlwZSh1cHN0cmVhbSkKfSkubGlzdGVuKDgwODAsICcxMjcuMC4wLjEnLCAoKSA9PiBmcy53cml0ZUZpbGVTeW5jKCcvdG1wL2dvcHBpLXBpLXJlbGF5LXJlYWR5JywgJ3JlYWR5Jykp','base64').toString('utf8'))\" </dev/null >/tmp/pi-relay.log 2>&1 &\ni=0\nwhile [ ! -f /tmp/goppi-pi-relay-ready ]; do i=$((i+1)); [ \"$i\" -le 50 ] || exit 70; sleep 0.1; done\ncp /goppi/controls/models.json /tmp/pi-agent/models.json\ncp /goppi/controls/settings.json /tmp/pi-agent/settings.json\nexport PI_CODING_AGENT_DIR=/tmp/pi-agent HOME=/tmp/goppi-home\nexec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp --tools read,bash,edit,write,grep,find,ls --model zai/glm-5.3-flash:low"
+          ],
+          "Image": "goppi-pi@sha256:36e4f2bc02483d6ec74b502b81d635b74907b49fdf5403bf9b675d0d5d4e9922",
+          "Volumes": null,
+          "WorkingDir": "/work",
+          "Entrypoint": ["/bin/sh"],
+          "Labels": {
+            "dev.goppi.attempt": "pi-8f0580c76f8b7391bf8324296f42f801",
+            "dev.goppi.managed": "true",
+            "dev.goppi.owner-instance": "b82a07e1-1159-4a04-94c4-9a9e2ffb9ea1",
+            "dev.goppi.project-scope": "dec794b9f8033390",
+            "dev.goppi.request-digest": "sha256:807ecd2872e74552dc9504f5e3b91a8fc3aae184c42b9e9aa8e9cf3f37440fd8",
+            "dev.goppi.role": "candidate"
+          }
+        },
+        "NetworkSettings": {
+          "SandboxID": "",
+          "SandboxKey": "",
+          "Ports": {},
+          "Networks": {
+            "none": {
+              "IPAMConfig": null,
+              "Links": null,
+              "Aliases": null,
+              "DriverOpts": null,
+              "GwPriority": 0,
+              "NetworkID": "",
+              "EndpointID": "",
+              "Gateway": "",
+              "IPAddress": "",
+              "MacAddress": "",
+              "IPPrefixLen": 0,
+              "IPv6Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "DNSNames": null
+            }
+          }
+        },
+        "ImageManifestDescriptor": {
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "digest": "sha256:48c7c357a4a4302fb7e71283aed82d734040c4eefbc1ba2e07bcc3de238613f8",
+          "size": 2383,
+          "platform": {
+            "architecture": "arm64",
+            "os": "linux"
+          }
+        }
+      }
+    ],
+    "collector": [
+      {
+        "Id": "39355b4e4a4a96bbeecda16313181aa5460522c214c6060a1349c2bb24486ce1",
+        "Created": "2026-11-13T04:30:13.217708133Z",
+        "Path": "/usr/local/bin/node",
+        "Args": [
+          "-e",
+          "const fs = require(\"node:fs\")\nconst path = \"/goppi/gateway/requests.ndjson\"\nlet stats\ntry { stats = fs.lstatSync(path) } catch (error) { process.exit(error && error.code === 'ENOENT' ? 3 : 6) }\nif (!stats.isFile()) process.exit(4)\nif (stats.size > 65536) process.exit(5)\nlet bytes\ntry { bytes = fs.readFileSync(path) } catch { process.exit(6) }\nif (bytes.byteLength > 65536) process.exit(5)\nprocess.stdout.write(bytes.toString('base64'))"
+        ],
+        "State": {
+          "Status": "created",
+          "Running": false,
+          "Paused": false,
+          "Restarting": false,
+          "OOMKilled": false,
+          "Dead": false,
+          "Pid": 0,
+          "ExitCode": 0,
+          "Error": "",
+          "StartedAt": "0001-01-01T00:00:00Z",
+          "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Image": "sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
+        "ResolvConfPath": "",
+        "HostnamePath": "",
+        "HostsPath": "",
+        "LogPath": "",
+        "Name": "/goppi-dec794b9f8033390-9f5479facdee2237-collector",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+          "Binds": null,
+          "ContainerIDFile": "",
+          "LogConfig": {
+            "Type": "json-file",
+            "Config": {
+              "max-file": "1",
+              "max-size": "1m"
+            }
+          },
+          "NetworkMode": "none",
+          "PortBindings": {},
+          "RestartPolicy": {
+            "Name": "no",
+            "MaximumRetryCount": 0
+          },
+          "AutoRemove": false,
+          "VolumeDriver": "",
+          "VolumesFrom": null,
+          "ConsoleSize": [0, 0],
+          "CapAdd": null,
+          "CapDrop": ["ALL"],
+          "CgroupnsMode": "private",
+          "Dns": null,
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "ExtraHosts": null,
+          "GroupAdd": null,
+          "IpcMode": "private",
+          "Cgroup": "",
+          "Links": null,
+          "OomScoreAdj": 0,
+          "PidMode": "",
+          "Privileged": false,
+          "PublishAllPorts": false,
+          "ReadonlyRootfs": true,
+          "SecurityOpt": ["no-new-privileges"],
+          "UTSMode": "",
+          "UsernsMode": "",
+          "ShmSize": 67108864,
+          "Runtime": "runc",
+          "Isolation": "",
+          "CpuShares": 0,
+          "Memory": 67108864,
+          "NanoCpus": 1000000000,
+          "CgroupParent": "",
+          "BlkioWeight": 0,
+          "BlkioWeightDevice": [],
+          "BlkioDeviceReadBps": [],
+          "BlkioDeviceWriteBps": [],
+          "BlkioDeviceReadIOps": [],
+          "BlkioDeviceWriteIOps": [],
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
+          "CpuRealtimePeriod": 0,
+          "CpuRealtimeRuntime": 0,
+          "CpusetCpus": "",
+          "CpusetMems": "",
+          "Devices": [],
+          "DeviceCgroupRules": null,
+          "DeviceRequests": null,
+          "MemoryReservation": 0,
+          "MemorySwap": 134217728,
+          "MemorySwappiness": null,
+          "OomKillDisable": false,
+          "PidsLimit": 16,
+          "Ulimits": null,
+          "CpuCount": 0,
+          "CpuPercent": 0,
+          "IOMaximumIOps": 0,
+          "IOMaximumBandwidth": 0,
+          "Mounts": [
+            {
+              "Type": "volume",
+              "Source": "goppi-dec794b9f8033390-9f5479facdee2237-sock",
+              "Target": "/goppi/gateway",
+              "ReadOnly": true
+            }
+          ],
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ]
+        },
+        "Storage": {
+          "RootFS": {
+            "Snapshot": {
+              "Name": "overlayfs"
+            }
+          }
+        },
+        "Mounts": [
+          {
+            "Type": "volume",
+            "Name": "goppi-dec794b9f8033390-9f5479facdee2237-sock",
+            "Source": "/var/lib/docker/volumes/goppi-dec794b9f8033390-9f5479facdee2237-sock/_data",
+            "Destination": "/goppi/gateway",
+            "Driver": "local",
+            "Mode": "z",
+            "RW": false,
+            "Propagation": ""
+          }
+        ],
+        "Config": {
+          "Hostname": "39355b4e4a4a",
+          "Domainname": "",
+          "User": "0:0",
+          "AttachStdin": false,
+          "AttachStdout": true,
+          "AttachStderr": true,
+          "Tty": false,
+          "OpenStdin": false,
+          "StdinOnce": false,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "NODE_VERSION=24.20.0",
+            "YARN_VERSION=1.22.22"
+          ],
+          "Cmd": [
+            "-e",
+            "const fs = require(\"node:fs\")\nconst path = \"/goppi/gateway/requests.ndjson\"\nlet stats\ntry { stats = fs.lstatSync(path) } catch (error) { process.exit(error && error.code === 'ENOENT' ? 3 : 6) }\nif (!stats.isFile()) process.exit(4)\nif (stats.size > 65536) process.exit(5)\nlet bytes\ntry { bytes = fs.readFileSync(path) } catch { process.exit(6) }\nif (bytes.byteLength > 65536) process.exit(5)\nprocess.stdout.write(bytes.toString('base64'))"
+          ],
+          "Image": "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
+          "Volumes": null,
+          "WorkingDir": "",
+          "Entrypoint": ["/usr/local/bin/node"],
+          "Labels": {
+            "dev.goppi.attempt": "pi-8f0580c76f8b7391bf8324296f42f801",
+            "dev.goppi.managed": "true",
+            "dev.goppi.owner-instance": "b82a07e1-1159-4a04-94c4-9a9e2ffb9ea1",
+            "dev.goppi.project-scope": "dec794b9f8033390",
+            "dev.goppi.request-digest": "sha256:807ecd2872e74552dc9504f5e3b91a8fc3aae184c42b9e9aa8e9cf3f37440fd8",
+            "dev.goppi.role": "collector"
+          }
+        },
+        "NetworkSettings": {
+          "SandboxID": "",
+          "SandboxKey": "",
+          "Ports": {},
+          "Networks": {
+            "none": {
+              "IPAMConfig": null,
+              "Links": null,
+              "Aliases": null,
+              "DriverOpts": null,
+              "GwPriority": 0,
+              "NetworkID": "",
+              "EndpointID": "",
+              "Gateway": "",
+              "IPAddress": "",
+              "MacAddress": "",
+              "IPPrefixLen": 0,
+              "IPv6Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "DNSNames": null
+            }
+          }
+        },
+        "ImageManifestDescriptor": {
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "digest": "sha256:e9b5516b06baeaea9a8e65a7aec6a85fbb960a30b52b66968f2c8092b3e2a3eb",
+          "size": 1931,
+          "annotations": {
+            "com.docker.official-images.bashbrew.arch": "arm64v8",
+            "org.opencontainers.image.base.digest": "sha256:6bd27d44e6c32a66bbd72d7cb2b76a8ae3497ec2e5274a81abd1b37f6013fa1f",
+            "org.opencontainers.image.base.name": "debian:bookworm-slim",
+            "org.opencontainers.image.created": "2026-08-27T17:02:44Z",
+            "org.opencontainers.image.revision": "c4eb0858f5c522521768d5b6dc1d9f1631d4854d",
+            "org.opencontainers.image.source": "https://github.com/nodejs/docker-node.git#c4eb0858f5c522521768d5b6dc1d9f1631d4854d:24/bookworm-slim",
+            "org.opencontainers.image.url": "https://hub.docker.com/_/node",
+            "org.opencontainers.image.version": "24-bookworm-slim"
+          },
+          "platform": {
+            "architecture": "arm64",
+            "os": "linux",
+            "variant": "v8"
+          }
+        }
+      }
+    ]
+  }
+}

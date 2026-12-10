@@ -1,0 +1,38 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext"],
+    "types": ["node", "vitest/globals"],
+    "strict": true,
+    "stableTypeOrdering": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "forceConsistentCasingInFileNames": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/diagnose-directional-design.ts",
+    "scripts/diagnose-tango-design.ts",
+    "scripts/architecture-metrics.ts",
+    "scripts/check-target-module-boundary.ts",
+    "scripts/credential-leak-scan-source.ts",
+    "scripts/generate-credential-leak-scan-source.ts",
+    "scripts/run-local-aa-pair.ts",
+    "scripts/export-verifier-negative-table.ts",
+    "scripts/export-run-summary-table.ts"
+  ],
+  "exclude": ["tests/fixtures/paired-cycle-baseline/capture-paired-baseline.ts"]
+}

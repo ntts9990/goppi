@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+.tsbuildinfo
+.goppi/
+.omx/
+.omc/
+.omo/
+.zvec-grep/
+.omx-state-locks.identity.json
+qa-evidence/
+/output/
+.ulw-context.*.md
+.DS_Store

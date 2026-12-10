@@ -1,0 +1,20 @@
+name: Docker host setup
+description: Use the containerd image store on this runner and pull the pinned Linux runtime.
+runs:
+  using: composite
+  steps:
+    - name: Configure the containerd image store
+      # Classic Docker stores do not retain RepoDigests for local builds.
+      # Configure this ephemeral runner before pulling/building any test image.
+      uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+      with:
+        daemon-config: |
+          {
+            "features": { "containerd-snapshotter": true }
+          }
+    - name: Verify the image store
+      shell: bash
+      run: test "$(docker info -f '{{ .DriverStatus }}')" = '[[driver-type io.containerd.snapshotter.v1]]'
+    - name: Pull the pinned Linux runtime
+      shell: bash
+      run: docker pull node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e

@@ -1,0 +1,33 @@
+{
+  "schema": "goppi.agent_surface_ledger.v1",
+  "entries": [
+    {
+      "kind": "budget",
+      "rule": "size.model_visible_bytes",
+      "subject": "execution",
+      "max": 9942,
+      "reason": "Cap 10,601→9,943→9,942 (measured 9,943 after AX-1, 9,942 after its review round, whose goppi_get_task description says its changed paths are paged): the instructions and each tool's name, description and input schema. AX-1 moved the limits results did not state into the result envelope's limits, so the descriptions keep one limit phrase each; the instructions say how to read the envelope and goppi_get_task takes paths_offset for its path pages. The plan's design budget is 12,000 characters without the instructions. Fewer bytes pass and print the headroom; more need a separate reviewed growth file in tests/quality/agent-surface-growth/ that says why. C0-f (no growth against the merge base, with a trailer) replaces this number."
+    },
+    {
+      "kind": "budget",
+      "rule": "size.model_visible_bytes",
+      "subject": "read_only",
+      "max": 8653,
+      "reason": "Cap 9,302→8,654→8,653 (measured 8,654 after AX-1, 8,653 after its review round, whose goppi_get_task description says its changed paths are paged): the instructions and each tool's name, description and input schema. AX-1 moved the limits results did not state into the result envelope's limits, so the descriptions keep one limit phrase each; the instructions say how to read the envelope and goppi_get_task takes paths_offset for its path pages. The plan's design budget is 12,000 characters without the instructions. Fewer bytes pass and print the headroom; more need a separate reviewed growth file in tests/quality/agent-surface-growth/ that says why. C0-f (no growth against the merge base, with a trailer) replaces this number."
+    },
+    {
+      "kind": "budget",
+      "rule": "size.tools_list_bytes",
+      "subject": "execution",
+      "max": 72064,
+      "reason": "Cap 79,284→75,477→72,064 (measured 79,284 after TR-1, 75,477 after AX-1, 72,064 after its review round): every output schema is the goppi.agent_result.v1 envelope narrowed to its operation, its verdict vocabulary and the errors it can end in (5,700 to 7,600 characters each, 86% of the list), whose subject is the read model the envelope wraps, so the task result's widened candidate output states (TR-1) no longer reach tools/list. AX-2b shares repeated output subtrees and drops their $schema (target 57,000 for read-only). Fewer bytes pass and print the headroom; more need a separate reviewed growth file in tests/quality/agent-surface-growth/ that says why. C0-f (no growth against the merge base, with a trailer) replaces this number."
+    },
+    {
+      "kind": "budget",
+      "rule": "size.tools_list_bytes",
+      "subject": "read_only",
+      "max": 57000,
+      "reason": "The fixed baseline remains 57,000 bytes. Approved excess is recorded once per contract change in tests/quality/agent-surface-growth: 26 bytes for the host-state view contract, 39 for killed-cause reporting, 56 for fixed-program resume refusal, 114 for evaluation reasons, 24 for the request-count budget reason, and 52 for the request-byte and exchange-budget reasons. The last two measured changes were 57,235→57,259 (+24) and 57,259→57,311 (+52), so baseline plus the six reviewed files permits at most 57,311 bytes. The recorded files preserve each rationale and measurement; further growth needs a separate reviewed file."
+    }
+  ]
+}

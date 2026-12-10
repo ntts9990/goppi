@@ -1,0 +1,184 @@
+import type { z } from "zod"
+import {
+  readStableDirectory,
+  StableDirectoryReadError,
+} from "../project/stable-directory-reader.js"
+import {
+  isSupportedPairedExchangeSchemaBytes,
+  PAIRED_ALL_FILES,
+  PAIRED_EXECUTION_SCHEMA,
+  PAIRED_EXECUTION_SCHEMA_V2,
+  PAIRED_MANIFEST_SCHEMA,
+  PAIRED_MAX_EXECUTION_BYTES,
+  PAIRED_MAX_MANIFEST_BYTES,
+  PAIRED_MAX_OUTPUT_BYTES,
+  PAIRED_MAX_ROWS,
+  PAIRED_MAX_SCHEMA_BYTES,
+  type PairedExchangeBytes,
+  PairedRunExchangeExecutionSchema,
+  PairedRunExchangeExecutionV2Schema,
+  PairedRunExchangeManifestSchema,
+  PairedRunExchangeRowSchema,
+  PairedRunExchangeRowV2Schema,
+  pairedExchangeSchemaBytesV2,
+  validatePairedExchangeClosure,
+  validatePairedExchangeClosureV2,
+} from "./paired-run-exchange.js"
+
+const DEFAULT_READ_MS = 30_000
+export class PairedRunVerifyError extends Error {
+  readonly name = "PairedRunVerifyError"
+  constructor(
+    readonly code:
+      | "PAIRED_VERIFY_INPUT_INVALID"
+      | "PAIRED_VERIFY_LIMIT_EXCEEDED"
+      | "PAIRED_VERIFY_EXCHANGE_INVALID",
+    options?: ErrorOptions,
+  ) {
+    super(code, options)
+  }
+}
+
+export async function readPairedRunExchange(
+  input: Readonly<{
+    inputRoot: string
+    maxBytes?: number
+    maxReadMs?: number
+    maxRows?: number
+  }>,
+  injected: Readonly<{
+    afterRead?: (name: (typeof PAIRED_ALL_FILES)[number]) => void | Promise<void>
+  }> = {},
+) {
+  const maxBytes = limit(input.maxBytes, PAIRED_MAX_OUTPUT_BYTES)
+  const maxReadMs = limit(input.maxReadMs, DEFAULT_READ_MS)
+  const maxRows = limit(input.maxRows, PAIRED_MAX_ROWS)
+  try {
+    const read = await readStableDirectory(
+      {
+        root: input.inputRoot,
+        files: PAIRED_ALL_FILES.map((name) => ({ name, maxBytes: fileLimit(name) })),
+        maxBytes,
+        maxReadMs,
+      },
+      injected,
+    )
+    const { bytes, assertWithinDeadline } = read
+    assertWithinDeadline()
+    const manifestValue = parseJson(bytes["manifest.json"])
+    const executionValue = parseJson(bytes["execution.json"])
+    const executionSchema = schemaId(executionValue)
+    // The exact installed contract is chosen from both schema IDs and the schema.json bytes.
+    if (
+      schemaId(manifestValue) !== PAIRED_MANIFEST_SCHEMA ||
+      (executionSchema === PAIRED_EXECUTION_SCHEMA
+        ? !isSupportedPairedExchangeSchemaBytes(bytes["schema.json"])
+        : executionSchema !== PAIRED_EXECUTION_SCHEMA_V2 ||
+          !bytes["schema.json"].equals(pairedExchangeSchemaBytesV2()))
+    )
+      throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+    const closureBytes = bytes as PairedExchangeBytes
+    const common = {
+      bytes: closureBytes,
+      totalBytes: Object.values(closureBytes).reduce((sum, value) => sum + value.byteLength, 0),
+      privateDefaultsMatch: read.privateDefaultsMatch,
+      assertUnchanged: read.assertUnchanged,
+      assertWithinDeadline,
+    }
+    // Both formats keep v1's refusal precedence: rows, then execution, then manifest.
+    if (executionSchema === PAIRED_EXECUTION_SCHEMA_V2) {
+      const rows = parseRows(
+        bytes["rows.jsonl"],
+        maxRows,
+        assertWithinDeadline,
+        PairedRunExchangeRowV2Schema,
+      )
+      assertWithinDeadline()
+      const execution = PairedRunExchangeExecutionV2Schema.parse(executionValue)
+      const manifest = PairedRunExchangeManifestSchema.parse(manifestValue)
+      validatePairedExchangeClosureV2({ rows, execution, manifest, bytes: closureBytes })
+      return { format: "v2" as const, rows, execution, manifest, ...common }
+    }
+    const rows = parseRows(
+      bytes["rows.jsonl"],
+      maxRows,
+      assertWithinDeadline,
+      PairedRunExchangeRowSchema,
+    )
+    assertWithinDeadline()
+    const execution = PairedRunExchangeExecutionSchema.parse(executionValue)
+    const manifest = PairedRunExchangeManifestSchema.parse(manifestValue)
+    validatePairedExchangeClosure({ rows, execution, manifest, bytes: closureBytes })
+    return { format: "v1" as const, rows, execution, manifest, ...common }
+  } catch (cause) {
+    if (cause instanceof PairedRunVerifyError) throw cause
+    if (cause instanceof StableDirectoryReadError)
+      throw new PairedRunVerifyError(
+        cause.code === "LIMIT_EXCEEDED"
+          ? "PAIRED_VERIFY_LIMIT_EXCEEDED"
+          : "PAIRED_VERIFY_INPUT_INVALID",
+        { cause },
+      )
+    if (isLimit(cause)) throw new PairedRunVerifyError("PAIRED_VERIFY_LIMIT_EXCEEDED", { cause })
+    throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID", { cause })
+  }
+}
+
+function schemaId(value: unknown): unknown {
+  return typeof value === "object" && value !== null ? Reflect.get(value, "schema") : undefined
+}
+
+function parseRows<Row extends z.ZodType>(
+  bytes: Buffer,
+  maxRows: number,
+  assertWithinDeadline: () => void,
+  rowSchema: Row,
+): z.infer<Row>[] {
+  if (bytes.byteLength === 0) return []
+  if (bytes[bytes.length - 1] !== 0x0a)
+    throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+  let lineCount = 0
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] !== 0x0a) continue
+    if (index === 0 || bytes[index - 1] === 0x0a)
+      throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+    lineCount += 1
+    if (lineCount > maxRows) throw new PairedRunVerifyError("PAIRED_VERIFY_LIMIT_EXCEEDED")
+  }
+  const text = bytes.toString("utf8")
+  const lines = text.slice(0, -1).split("\n")
+  if (lines.length !== lineCount) throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+  return lines.map((line) => {
+    assertWithinDeadline()
+    if (line.length === 0) throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+    return rowSchema.parse(JSON.parse(line))
+  })
+}
+
+function parseJson(bytes: Buffer): unknown {
+  return JSON.parse(bytes.toString("utf8"))
+}
+
+function fileLimit(name: (typeof PAIRED_ALL_FILES)[number]): number {
+  switch (name) {
+    case "execution.json":
+      return PAIRED_MAX_EXECUTION_BYTES
+    case "schema.json":
+      return PAIRED_MAX_SCHEMA_BYTES
+    case "manifest.json":
+      return PAIRED_MAX_MANIFEST_BYTES
+    case "rows.jsonl":
+      return PAIRED_MAX_OUTPUT_BYTES
+  }
+}
+
+function limit(value: number | undefined, maximum: number): number {
+  if (value === undefined) return maximum
+  if (!Number.isInteger(value) || value <= 0 || value > maximum)
+    throw new PairedRunVerifyError("PAIRED_VERIFY_LIMIT_EXCEEDED")
+  return value
+}
+
+function isLimit(cause: unknown): boolean {
+  return cause instanceof RangeError || (cause instanceof Error && cause.message.includes("LIMIT"))
+}

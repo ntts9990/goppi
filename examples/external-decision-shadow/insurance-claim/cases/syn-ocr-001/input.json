@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-ocr-001",
+  "document": "synthetic rotated receipt",
+  "extracted": { "accident_date": null, "claimed_amount_krw": 100000 },
+  "schema": "synthetic.insurance_claim_input.v1",
+  "synthetic_only": true
+}

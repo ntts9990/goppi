@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "read_only",
+  "bytes": 39,
+  "reason": "A forced termination of unconfirmed cause gets its own reason, `killed_cause_unknown` (the fix of the Docker OOM recording defect), whose `attempt_outcome_killed_cause_unknown` reaches goppi_get_task's outputSchema through the task verdict's reason vocabulary. The list measured 57,026 bytes before and 57,065 after. Maintainer decision (2026-11-23)."
+}

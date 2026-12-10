@@ -1,0 +1,134 @@
+{
+  "name": "@ntts9990/goppi",
+  "version": "0.0.2",
+  "description": "Reviewable evidence for AI agent changes under fixed evaluation conditions.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "Apache-2.0",
+  "author": "ntts9990",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ntts9990/goppi.git"
+  },
+  "homepage": "https://github.com/ntts9990/goppi#readme",
+  "bugs": {
+    "url": "https://github.com/ntts9990/goppi/issues"
+  },
+  "keywords": [
+    "pi",
+    "pi-package",
+    "agent-harness",
+    "self-improvement"
+  ],
+  "files": [
+    "dist",
+    "README.ko.md",
+    "SECURITY.md",
+    "assets/brand/goppi-mark.svg",
+    "assets/brand/goppi-lockup-light.svg",
+    "assets/brand/goppi-lockup-dark.svg",
+    "docs/QUICKSTART.md",
+    "docs/QUICKSTART.en.md",
+    "docs/TASK_QUICKSTART.md",
+    "docs/FIRST_OWN_EVALUATION.md",
+    "docs/OPERATOR_ANSWER_ASSESSMENT.md",
+    "docs/OPERATOR_ANSWER_EXCHANGE_PROFILE.md",
+    "docs/PREVIEW_EXAMPLE.md",
+    "docs/EVALSET_INVENTORY.md",
+    "docs/LOCAL_NATIVE_EVALUATION.md",
+    "docs/LOCAL_DOCKER_EVALUATION.md",
+    "docs/LOCAL_AA_PAIR.md",
+    "docs/MCP.md",
+    "docs/MEASUREMENT_PROFILES.md",
+    "docs/OPERATIONS_RUNBOOK.md",
+    "docs/BASELINE_DISCOVERY.md",
+    "docs/PAIRED_EXPORT.md",
+    "docs/OBSERVATION_STORAGE.md",
+    "docs/PRODUCT_CONTRACT.md",
+    "docs/REPORT_SCHEMA.md",
+    "docs/SUPPORT_MATRIX.md",
+    "resources/codex/goppi-assessment/SKILL.md",
+    "resources/operator-answer-exchange/evidence_result.v1.schema.json",
+    "docker/pi-1.5.0",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "types": "./dist/index.d.mts",
+  "bin": {
+    "goppi": "./dist/cli.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./dist/extension.mjs"
+    ]
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/require-build-node.mjs && tsdown src/index.ts src/cli.ts src/extension.ts src/runtime/native-pi-launcher-v3.ts src/runtime/native-supervisor.ts --format esm --dts --clean && node scripts/ensure-cli-mode.mjs",
+    "check": "pnpm run architecture:check && pnpm run format:check && pnpm run typecheck && pnpm run build && pnpm run test:vitest:timed && pnpm run test:e2e",
+    "quality:quick": "node scripts/record-verification.mjs quality:quick -- node scripts/quality.mjs quick",
+    "quality:full": "node scripts/record-verification.mjs quality:full -- node scripts/quality.mjs full",
+    "quality:acceptance": "node scripts/record-verification.mjs quality:acceptance -- node scripts/quality.mjs acceptance",
+    "quality:test": "node --test tests/quality-runner.mjs tests/quality-hooks.mjs 'tests/quality/*.node.mjs'",
+    "architecture:check": "tsx scripts/check-target-module-boundary.ts",
+    "architecture:metrics": "tsx scripts/architecture-metrics.ts",
+    "generate:leak-scan-source": "tsx scripts/generate-credential-leak-scan-source.ts",
+    "measurement:diagnose": "tsx scripts/diagnose-directional-design.ts",
+    "measurement:diagnose:tango": "tsx scripts/diagnose-tango-design.ts",
+    "aa:local": "tsx scripts/run-local-aa-pair.ts",
+    "verifier:negative-table": "tsx scripts/export-verifier-negative-table.ts",
+    "report:summary-table": "tsx scripts/export-run-summary-table.ts",
+    "demo:same-condition": "tsx scripts/export-same-condition-example.ts",
+    "format": "biome check --write .",
+    "format:check": "biome check .",
+    "test": "pnpm run test:vitest",
+    "test:e2e": "node --test tests/e2e/package-dir-hash.node.mjs && node tests/e2e/package-content-allowlist.mjs && node tests/e2e/run-version-matrix.mjs && node tests/e2e/package-reproducibility.mjs",
+    "test:vitest": "vitest run --exclude 'tests/integration/**' --exclude 'tests/course/**'",
+    "test:vitest:timed": "GOPPI_VITEST_TIMING=1 pnpm run test:vitest",
+    "test:docker": "pnpm run build && GOPPI_DOCKER_TESTS=1 vitest run tests/integration --maxWorkers=1",
+    "test:storage:linux": "node scripts/test-storage-linux.mjs",
+    "test:e2e:docker": "GOPPI_DOCKER_TESTS=1 node tests/e2e/local-docker-cycle-smoke.mjs",
+    "test:e2e:docker:full-matrix": "GOPPI_ACCEPTANCE_SCENARIOS=better GOPPI_ACCEPTANCE_REPEATS=2 pnpm run test:e2e:docker",
+    "test:e2e:preview": "node tests/e2e/preview-quickstart.mjs",
+    "test:e2e:answers": "node tests/e2e/reviewed-answer-assessment-install.mjs",
+    "test:e2e:pi-host": "node tests/e2e/pi-extension-host-native.mjs",
+    "prepack": "pnpm run build",
+    "release:gate": "node scripts/release-gate.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:e2e:preview:docker": "GOPPI_DOCKER_TESTS=1 node tests/e2e/preview-quickstart-docker.mjs",
+    "test:e2e:pi-host:docker": "GOPPI_DOCKER_TESTS=1 node tests/e2e/pi-extension-host.mjs",
+    "test:e2e:task-run:docker": "GOPPI_DOCKER_TESTS=1 node tests/e2e/task-world-live-install-docker.mjs",
+    "test:evaluator-attack:docker": "GOPPI_DOCKER_TESTS=1 GOPPI_EVALUATOR_ATTACK_TESTS=1 vitest run tests/integration/task-world-evaluator-attack.test.ts --maxWorkers=1",
+    "test:native": "vitest run tests/runtime/native* tests/application/native* tests/application/live-execution/native* --maxWorkers=1",
+    "test:native:runtime": "vitest run tests/runtime/native-*.test.ts --maxWorkers=1",
+    "test:e2e:native": "node tests/e2e/local-native-cycle-smoke.mjs",
+    "test:e2e:aa-install": "node tests/e2e/native-aa-install.mjs",
+    "test:e2e:pi-install": "node tests/e2e/native-pi-install.mjs",
+    "test:e2e:agent-clients": "node tests/e2e/agent-client-compatibility.mjs"
+  },
+  "engines": {
+    "node": "^24.0.0 || ^26.0.0"
+  },
+  "packageManager": "pnpm@9.15.9",
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.0",
+    "@modelcontextprotocol/server": "2.3.1",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.10",
+    "@types/node": "26.3.0",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "tsdown": "0.22.14",
+    "tsx": "4.23.12",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "vitest": "4.1.11"
+  }
+}

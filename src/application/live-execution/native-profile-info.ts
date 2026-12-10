@@ -1,0 +1,210 @@
+import { isAbsolute } from "node:path"
+import { z } from "zod"
+import { DigestSchema } from "../../contracts/common.js"
+import { inspectNativeExecutable } from "../../runtime/native-material.js"
+import {
+  CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
+  ClaudePreviewRunnerSchema,
+  createClaudePreviewProviderPolicy,
+  createClaudePreviewRunner,
+} from "./native-claude-preview.js"
+import { readNativePiBaseIdentityForProfile } from "./native-pi-identity.js"
+import { NativeAuthoringPiRunnerSchema } from "./native-plan-profiles.js"
+import { PI_1_5_0_PROFILE_DESCRIPTOR } from "./pi-profile-descriptor.js"
+
+export const NativeProfileInfoSchema = z
+  .object({
+    schema: z.literal("goppi.local_command_output.v1"),
+    action: z.literal("native_plan_profile"),
+    backend: z.literal("native"),
+    executable: z.object({ path: z.string(), content_digest: DigestSchema }).strict(),
+    pi: z
+      .object({
+        version: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.version),
+        runner_profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile),
+        native_profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile),
+        base_profile_identity_digest: DigestSchema,
+      })
+      .strict(),
+    next_command: z.literal("goppi config plan seal --spec <plan-spec>"),
+  })
+  .strict()
+
+export const NativeClaudeProfileInfoSchema = z
+  .object({
+    schema: z.literal("goppi.local_command_output.v1"),
+    action: z.literal("native_claude_plan_profile"),
+    backend: z.literal("native"),
+    agent: z.literal("claude"),
+    runner: ClaudePreviewRunnerSchema,
+    expected_version_output: z.literal(CLAUDE_CODE_EXPECTED_VERSION_OUTPUT),
+    support_limits: z
+      .object({
+        support_scope: z.literal("offline_protocol_only"),
+        supported_harness_components: z.tuple([z.literal("system_prompt"), z.literal("memory")]),
+        environment_tools: z.tuple([]),
+        provider_authentication_verified: z.literal(false),
+        provider_billing_verified: z.literal(false),
+        real_provider_execution_verified: z.literal(false),
+      })
+      .strict(),
+    credential_loaded: z.literal(false),
+    model_contacted: z.literal(false),
+    next_command: z.literal("goppi baseline prepare --spec <baseline-v2-spec> --run <alias>"),
+  })
+  .strict()
+
+export const NativeBaselineProfileInfoSchema = z
+  .object({
+    schema: z.literal("goppi.local_command_output.v1"),
+    action: z.literal("native_baseline_profile"),
+    backend: z.literal("native"),
+    context: z.literal("baseline_no_extensions"),
+    runner: NativeAuthoringPiRunnerSchema,
+    support_limits: z
+      .object({
+        support_scope: z.literal("no_explicit_extension_entrypoints"),
+        credential_loaded: z.literal(false),
+        model_contacted: z.literal(false),
+      })
+      .strict(),
+    next_command: z.literal("goppi baseline prepare --spec <baseline-v2-spec> --run <alias>"),
+  })
+  .strict()
+
+type NativePiRunnerInput = z.input<typeof NativeAuthoringPiRunnerSchema>
+
+/** Reads installation identities only; no project state or provider credentials are needed. */
+export async function readNativeProfileInfo(): Promise<z.infer<typeof NativeProfileInfoSchema>> {
+  const [identity, inspectedExecutable] = await Promise.all([
+    readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR),
+    inspectNativeExecutable(process.execPath),
+  ])
+  return NativeProfileInfoSchema.parse({
+    schema: "goppi.local_command_output.v1",
+    action: "native_plan_profile",
+    backend: "native",
+    executable: {
+      path: process.execPath,
+      content_digest: inspectedExecutable.contentDigest,
+    },
+    pi: {
+      version: PI_1_5_0_PROFILE_DESCRIPTOR.version,
+      runner_profile: PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile,
+      native_profile: PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile,
+      base_profile_identity_digest: identity.base_profile_identity_digest,
+    },
+    next_command: "goppi config plan seal --spec <plan-spec>",
+  })
+}
+
+export async function readNativeBaselineProfileInfo(input: {
+  model: NativePiRunnerInput["model"]
+}): Promise<z.infer<typeof NativeBaselineProfileInfoSchema>> {
+  const profile = await readNativeProfileInfo()
+  return NativeBaselineProfileInfoSchema.parse({
+    schema: "goppi.local_command_output.v1",
+    action: "native_baseline_profile",
+    backend: "native",
+    context: "baseline_no_extensions",
+    runner: NativeAuthoringPiRunnerSchema.parse({
+      profile: profile.pi.runner_profile,
+      executable: profile.executable,
+      profile_identity_digest: profile.pi.base_profile_identity_digest,
+      model: input.model,
+      ordinary_environment_names: [],
+      credential_environment_names: ["ZAI_API_KEY"],
+      pi_resources: { extension_entrypoints: [] },
+    }),
+    support_limits: {
+      support_scope: "no_explicit_extension_entrypoints",
+      credential_loaded: false,
+      model_contacted: false,
+    },
+    next_command: "goppi baseline prepare --spec <baseline-v2-spec> --run <alias>",
+  })
+}
+
+export async function readNativeClaudeProfileInfo(input: {
+  executable: string
+  providerBaseUrl: string
+}): Promise<z.infer<typeof NativeClaudeProfileInfoSchema>> {
+  if (!isAbsolute(input.executable)) throw new TypeError("CLAUDE_EXECUTABLE_PATH_INVALID")
+  const inspectedExecutable = await inspectNativeExecutable(input.executable)
+  const executable = {
+    path: inspectedExecutable.realPath,
+    content_digest: inspectedExecutable.contentDigest,
+  }
+  const url = new URL(input.providerBaseUrl)
+  const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost"
+  const providerPolicy = createClaudePreviewProviderPolicy({
+    selectedBaseUrl: input.providerBaseUrl,
+    allowedBaseUrls: [input.providerBaseUrl],
+    endpointClass: loopback ? "loopback_conformance" : "provider_https",
+  })
+  return NativeClaudeProfileInfoSchema.parse({
+    schema: "goppi.local_command_output.v1",
+    action: "native_claude_plan_profile",
+    backend: "native",
+    agent: "claude",
+    runner: createClaudePreviewRunner({ executable, providerPolicy }),
+    expected_version_output: CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
+    support_limits: {
+      support_scope: "offline_protocol_only",
+      supported_harness_components: ["system_prompt", "memory"],
+      environment_tools: [],
+      provider_authentication_verified: false,
+      provider_billing_verified: false,
+      real_provider_execution_verified: false,
+    },
+    credential_loaded: false,
+    model_contacted: false,
+    next_command: "goppi baseline prepare --spec <baseline-v2-spec> --run <alias>",
+  })
+}
+export function renderNativeProfileInfo(data: z.infer<typeof NativeProfileInfoSchema>): string {
+  return [
+    "goppi config plan profile: success (read-only)",
+    `Node executable: ${data.executable.path}`,
+    `Node executable digest: ${data.executable.content_digest}`,
+    `Pi version: ${data.pi.version}; runner profile: ${data.pi.runner_profile}; native profile: ${data.pi.native_profile}`,
+    `Pi base profile digest: ${data.pi.base_profile_identity_digest}`,
+    "Copy executable into runner.executable and Pi base profile digest into runner.profile_identity_digest.",
+    `Next: ${data.next_command}`,
+    "",
+  ].join("\n")
+}
+
+export function renderNativeClaudeProfileInfo(
+  data: z.infer<typeof NativeClaudeProfileInfoSchema>,
+): string {
+  const runner = data.runner
+  return [
+    "goppi config plan profile --agent claude: success (read-only)",
+    `Claude executable: ${runner.executable.path}`,
+    `Claude executable digest: ${runner.executable.content_digest}`,
+    `Expected prepare-time version: ${JSON.stringify(data.expected_version_output.trimEnd())}`,
+    `Pinned model: ${runner.model}; support: ${data.support_limits.support_scope}`,
+    `Provider endpoint: ${runner.provider_policy.selected_base_url}`,
+    "Credentials loaded: false; model contacted: false; provider auth/billing unverified.",
+    `Next: ${data.next_command}`,
+    "",
+  ].join("\n")
+}
+
+export function renderNativeBaselineProfileInfo(
+  data: z.infer<typeof NativeBaselineProfileInfoSchema>,
+): string {
+  const runner = data.runner
+  return [
+    "goppi config plan profile --context baseline-no-extensions: success (read-only)",
+    `Node executable: ${runner.executable.path}`,
+    `Node executable digest: ${runner.executable.content_digest}`,
+    `Pi runner profile: ${runner.profile}; model: ${runner.model}`,
+    `Pi base profile digest: ${runner.profile_identity_digest}`,
+    "No explicit extension entrypoints; baseline prepare may still bind reviewed system prompt, memory, and skill material.",
+    "Credentials loaded: false; model contacted: false.",
+    `Next: ${data.next_command}`,
+    "",
+  ].join("\n")
+}

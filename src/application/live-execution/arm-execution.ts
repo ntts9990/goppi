@@ -1,0 +1,2510 @@
+import { join } from "node:path"
+import { bindVerifierOutcomes } from "../../binding/bind.js"
+import {
+  bindFinalVerifierEvidence,
+  type FinalizedVerifierOutcome,
+  type FinalVerifierEvidenceOutcome,
+  projectFinalVerifierEvidenceOutcome,
+} from "../../binding/final-verifier-evidence.js"
+import type { RunnerAnswerDetail } from "../../binding/outcome-detail.js"
+import type { PairedTrajectoryVerifierObservation } from "../../binding/paired-trajectory.js"
+import { calculateTraceDigest } from "../../binding/trace-digest.js"
+import type { ExternalVerifierOutcome } from "../../binding/types.js"
+import { canonicalJson } from "../../content-addressing/canonical-json.js"
+import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
+import { frozenCopy } from "../../contracts/frozen-copy.js"
+import type { EvalTrace } from "../../contracts/trace.js"
+import { calculateCandidateJsonCallDigest } from "../../evalset/candidate-call-contracts.js"
+import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
+import { orderedDevelopmentStageCaseIds } from "../../evalset/stage-partition.js"
+import type { EvalCase } from "../../evalset/types.js"
+import { calculateRepeatRunId } from "../../measurement/repeat-evidence.js"
+import type {
+  AgentRunnerAdapter,
+  AgentRunnerCapture,
+  AgentRunnerProviderOutage,
+  AgentRunnerTransportFailure,
+  AgentRunnerUsage,
+} from "../../runner/agent-runner.js"
+import {
+  CLAUDE_CODE_OUTPUT_SCHEMA,
+  claudeCodeAgentRunner,
+  createClaudeAgentExecutionPlan,
+} from "../../runner/claude-agent-runner.js"
+import { pi150AgentRunner } from "../../runner/pi-agent-runner.js"
+import type { CapturedOutput, CapturedStream } from "../../runtime/captured-stream.js"
+import type { CredentialLeakScanResult } from "../../security/credential-leak-scan.js"
+import { scanForCredentialLeak } from "../../security/credential-leak-scan.js"
+import {
+  createFinalVerifierExecutionPlanV2,
+  createLocalVerifierExecutionPlanV2,
+  type FinalVerifierExpectedV2,
+  parseFinalVerifierResponseV2,
+  parseLocalVerifierResponseV2,
+} from "../../verifier/local-protocol.js"
+import type {
+  AnyArmExecutionInput,
+  ArmExecutionInput,
+  ArmExecutionResult,
+  ArmExpectedPublicIdentity,
+  ArmParsedOutcomeFact,
+  ArmUnitTerminalFact,
+  FinalArmExecutionInput,
+  FinalArmExecutionResult,
+  FinalArmParsedOutcomeFact,
+  FinalArmUnitTerminalFact,
+  RecordedRunnerAttempt,
+  RunnerReportedUsage,
+  RunnerUnknownAttemptCost,
+  UnknownAttemptCost,
+} from "./arm-execution-contracts.js"
+import {
+  candidateOutputRequest,
+  conformanceRunnerArgv,
+  deterministicDockerRunnerRequest,
+  isolatedScorerRequest,
+  nativeRequestLimits,
+  preparedInvocation,
+  runnerRequest,
+} from "./arm-requests.js"
+import {
+  type ArmUnitTerminal,
+  type FinalArmUnitTerminal,
+  type FinalizedArmUnit,
+  type FinalizedFinalArmUnit,
+  finalizeArmUnit,
+  finalizeFinalArmUnit,
+  resolveArmUnitTerminalLifecycle,
+} from "./arm-unit-terminal.js"
+import {
+  assertArmVerifierRequestsAdmissible,
+  createArmPendingVerifierOutcome,
+  createFinalArmPendingVerifierExpected,
+  inspectArmVerifierRequest,
+  inspectFinalArmVerifierRequest,
+  prepareFinalArmVerifierRequests,
+} from "./arm-verifier-preflight.js"
+import {
+  composedExecutionSignal,
+  reportLocalExecutionProgress,
+  throwAfterLocalCancellation,
+  throwIfLocalExecutionCancelled,
+} from "./cancellation.js"
+import { admitCandidateOutput, CandidateOutputAdmissionError } from "./candidate-output-script.js"
+import { assertCaseImageCoverage } from "./case-images.js"
+import {
+  EvaluationUnitIdentityProjectionSchema,
+  EvaluationUnitIdentitySchema,
+  type PreparedCaseCheckpoint,
+  PreparedCasePayloadSchema,
+} from "./evaluation-checkpoint-contracts.js"
+import {
+  type AnyLocalProcessRequest,
+  assertLocalReceiptMatchesRequest,
+  type LocalProcessReceipt,
+} from "./execution-port.js"
+import { candidateCodeStarted, fixedProgramOutputBytes } from "./fixed-programs.js"
+import { claudePreviewPublicEnvironment } from "./native-claude-preview.js"
+import type { LocalNativeCyclePlan } from "./native-plan.js"
+import { aggregateCaseTraces, createLocalObservationTrace } from "./observation.js"
+import {
+  type AttemptFailure,
+  candidateCodeFailureReceipt,
+  classifyParsedAttemptFailure,
+  endedOnItsOwn,
+  fixedProgramFailure,
+  processDisposition,
+  readerRejection,
+  receiptDisposition,
+  unknownTransportCost,
+} from "./paired-attempt-classification.js"
+import { LocalDockerStageError } from "./paired-errors.js"
+import { type Executed, executeFreshOnly, executeOrRecover } from "./paired-process.js"
+import {
+  maxConsecutiveTransportFailures,
+  maxTransportFailures,
+  reserveRollout,
+  rolloutRefusal,
+  settleTransportStreak,
+  transportCeilingLimitation,
+  transportOutageLimitation,
+  transportStreakLimitation,
+  transportTotalLimitation,
+  transportWaitSeconds,
+  transportWaitTotalSeconds,
+} from "./paired-transport-policy.js"
+import {
+  assertExecutablePiRunnerProfile,
+  isPiRunnerProfile,
+  PI_1_5_0_PROFILE_DESCRIPTOR,
+} from "./pi-profile-descriptor.js"
+import type { ProducerFailureWritePayload } from "./producer-failure-checkpoint.js"
+import type {
+  AnyProducerOutputCheckpoint,
+  ProducerOutputWritePayload,
+} from "./producer-output-checkpoint.js"
+import type { ScorerSettlementCheckpoint } from "./scorer-settlement.js"
+import {
+  createTcpTransportProbe,
+  type TransportWaitRecord,
+  waitForTransport,
+} from "./transport-wait.js"
+
+export type {
+  AnyArmExecutionInput,
+  ArmCapture,
+  ArmExecutionIdentity,
+  ArmExecutionInput,
+  ArmExecutionResult,
+  ArmExpectedPublicIdentity,
+  ArmParsedOutcomeFact,
+  ArmProcessFact,
+  ArmSettledAnswerFact,
+  ArmTerminalUnitContext,
+  ArmUnitTerminalFact,
+  FinalArmCapture,
+  FinalArmExecutionIdentity,
+  FinalArmExecutionInput,
+  FinalArmExecutionResult,
+  FinalArmParsedOutcomeFact,
+  FinalArmProcessFact,
+  FinalArmSafeParsedOutcome,
+  FinalArmUnitTerminalFact,
+  IsolatedJsonRunnerEvidence,
+  LocalRolloutBudgetLedger,
+  RecordedRunnerAttempt,
+  RunnerBudget,
+  RunnerReportedUsage,
+  RunnerUnknownAttemptCost,
+  UnknownAttemptCost,
+} from "./arm-execution-contracts.js"
+
+type CaseRun = Readonly<{
+  trace: EvalTrace
+  origin: "pi_lifecycle" | "receipt_derived"
+  runnerAttemptId: string
+  runnerRequest: AnyLocalProcessRequest
+  runnerReceipt: LocalProcessReceipt
+  answer?: string
+  disposition:
+    | "completed"
+    | "infra"
+    | "agent_timeout"
+    | "agent_budget"
+    | "agent_transport"
+    | "agent_answer"
+  /**
+   * Set with `agent_answer` only: the runner settled on its own without an answer, or with one
+   * longer than the answer limit.
+   */
+  detail?: RunnerAnswerDetail
+  usage?: RunnerReportedUsage
+}>
+
+type AgentRuntime = Readonly<{
+  adapter: AgentRunnerAdapter
+  executable: string | LocalNativeCyclePlan["runner"]["executable"]
+  argv: readonly string[]
+  privateEnvironmentNames: readonly string[]
+  environment?: Readonly<Record<string, string>>
+  parseContext: unknown
+}>
+
+type ActiveArmExecutionInput<A extends string, P extends number> = AnyArmExecutionInput<A, P> &
+  Readonly<{
+    verifierObservations: Map<string, PairedTrajectoryVerifierObservation>
+  }>
+
+type VerifierTerminal = Extract<
+  ArmUnitTerminal,
+  {
+    kind:
+      | "verifier_answer_overflow"
+      | "verifier_process_failure"
+      | "verifier_protocol_failure"
+      | "verifier_result"
+  }
+>
+
+type VerifiedArmUnit<A extends string, P extends number> =
+  | Readonly<{
+      kind: "terminal"
+      terminal: VerifierTerminal
+      finalized: FinalizedArmUnit
+      verifier: ArmUnitTerminalFact<A, P>["verifier"]
+    }>
+  | Extract<ArmExecutionResult<A>, { kind: "stopped" }>
+
+type VerifiedFinalArmUnit<A extends string, P extends number> =
+  | Readonly<{
+      kind: "terminal"
+      terminal: VerifierTerminal
+      finalized: FinalizedFinalArmUnit
+      verifier: FinalArmUnitTerminalFact<A, P>["verifier"]
+    }>
+  | Extract<FinalArmExecutionResult<A>, { kind: "stopped" }>
+
+type EmptyArmStop<A extends string> = Readonly<{
+  kind: "stopped"
+  arm: A
+  reason: "budget" | "partial"
+  limitation: string
+  partialOutcomes: readonly never[]
+}>
+
+type AttemptedVerifier<ExpectedIdentity> = Readonly<{
+  kind: "attempted"
+  attemptId: string
+  expectedPublicIdentity: ExpectedIdentity
+  expectedPublicIdentityDigest: string
+}>
+
+type VerifierProcessExecution<A extends string, ExpectedIdentity> =
+  | EmptyArmStop<A>
+  | Readonly<{
+      kind: "process_failure"
+      verifier: AttemptedVerifier<ExpectedIdentity>
+      request: AnyLocalProcessRequest
+      receipt: LocalProcessReceipt
+    }>
+  | Readonly<{
+      kind: "completed"
+      /** The response as captured, which the receipt names, and its exact text. */
+      response: CapturedStream
+      responseText: string
+      verifier: AttemptedVerifier<ExpectedIdentity>
+      request: AnyLocalProcessRequest
+      receipt: LocalProcessReceipt
+    }>
+
+type VerifierExecutionPlan = Readonly<{
+  argv: readonly string[]
+  stdinContent: string
+  stdinLimitBytes: number
+}>
+
+export function executeLocalArm<A extends string, P extends number>(
+  input: FinalArmExecutionInput<A, P>,
+): Promise<FinalArmExecutionResult<A>>
+
+export async function executeLocalArm<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+): Promise<ArmExecutionResult<A>>
+
+export async function executeLocalArm<A extends string, P extends number>(
+  sourceInput: AnyArmExecutionInput<A, P>,
+): Promise<ArmExecutionResult<A> | FinalArmExecutionResult<A>> {
+  if (sourceInput.evaluation !== "final") assertIsolatedArmPreflight(sourceInput)
+  let input = sourceInput
+  if (input.evaluation === "final" && (input.backend !== "native" || input.runnerStartIndex))
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  if (input.backend !== "native")
+    assertCaseImageCoverage(
+      input.caseImages,
+      input.approved.evalset.cases.map((item) => item.case_id),
+    )
+  const start = input.runnerStartIndex ?? 0
+  if (!Number.isSafeInteger(start) || start < 0 || start > input.privateCases.length) {
+    throw new LocalDockerStageError("INVALID_RUNNER_START_INDEX")
+  }
+  const privateCases = input.privateCases.slice(start)
+  if (input.evaluation === "final") {
+    assertFinalExecutionIdentity(input, privateCases)
+    const attemptId = prepareFinalArmVerifierRequests({ ...input, privateCases })
+    input = { ...input, identity: { ...input.identity, attemptId } }
+  } else {
+    assertArmVerifierRequestsAdmissible({ ...input, privateCases })
+  }
+  const trajectoryVerifierObservations = new Map<string, PairedTrajectoryVerifierObservation>()
+  const activeInput: ActiveArmExecutionInput<A, P> = {
+    ...input,
+    verifierObservations: trajectoryVerifierObservations,
+  }
+  const runs: CaseRun[] = []
+  const preparedCases: PreparedCaseCheckpoint[] = []
+  const stop = (
+    reason: "budget" | "partial",
+    limitation: string,
+  ): Extract<ArmExecutionResult<A> | FinalArmExecutionResult<A>, { kind: "stopped" }> =>
+    input.evaluation === "final"
+      ? armStop(
+          input.arm,
+          reason,
+          limitation,
+          partialFinalRunnerOutcomes(input, privateCases, runs),
+        )
+      : armStop(input.arm, reason, limitation, partialRunnerOutcomes(input, privateCases, runs))
+  for (const privateCase of privateCases) {
+    throwIfLocalExecutionCancelled(input.signal)
+    const instructionBytes = Buffer.byteLength(privateCase.instruction, "utf8")
+    if (
+      instructionBytes === 0 ||
+      instructionBytes > 64 * 1024 * 1024 ||
+      (isPiRunnerProfile(input.runner.profile) &&
+        (privateCase.instruction.includes("\0") ||
+          privateCase.instruction.startsWith("@") ||
+          instructionBytes > 131_071))
+    ) {
+      return stop(
+        "partial",
+        "The approved instruction cannot be represented by the runner. Pi text must not begin with @, contain NUL, or exceed 131071 UTF-8 bytes.",
+      )
+    }
+    const runnerAttemptId = input.identity.attemptId(privateCase.case_id, "runner")
+    // Wait only in front of a fresh attempt the rollout budget would still admit. A run that
+    // is about to stop for another reason must neither sleep nor report an outage as its cause.
+    if (
+      !input.budgetLedger.attemptIds.has(runnerAttemptId) &&
+      rolloutRefusal(input) === undefined
+    ) {
+      const outage = await settleTransportOutage(input)
+      if (outage !== undefined) return stop("partial", outage)
+    }
+    const reservation = reserveRollout(input, runnerAttemptId)
+    if (reservation === "budget") {
+      return stop("budget", "The approved rollout budget was exhausted before all stage attempts.")
+    }
+    if (reservation === "cost_unknown") {
+      return stop("partial", "Prior paid runner usage is unavailable; no fresh attempt started.")
+    }
+    if (reservation === "transport_streak") {
+      return stop(
+        "partial",
+        transportStreakLimitation(maxConsecutiveTransportFailures(input.runner)),
+      )
+    }
+    if (reservation === "transport_total") {
+      return stop("partial", transportTotalLimitation(maxTransportFailures(input.runner)))
+    }
+    const evalCase = requiredExecutionCase(input, privateCase.case_id)
+    const recorded =
+      reservation === "recorded"
+        ? input.budgetLedger.recordedAttempts?.get(runnerAttemptId)
+        : undefined
+    if (reservation === "recorded" && recorded === undefined)
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    const run = await executeRunner(activeInput, privateCase, evalCase, recorded)
+    if (!("trace" in run)) {
+      if (run.kind !== "stopped") throw new LocalDockerStageError("RUN_RESULT_MISSING")
+      return input.evaluation === "final"
+        ? { ...run, partialOutcomes: partialFinalRunnerOutcomes(input, privateCases, runs) }
+        : { ...run, partialOutcomes: partialRunnerOutcomes(input, privateCases, runs) }
+    }
+    if (
+      input.evaluation !== "final" &&
+      input.backend !== "native" &&
+      input.isolatedJson !== undefined
+    )
+      preparedCases.push(await persistIsolatedPreparedCase(input, privateCase, run))
+    runs.push(run)
+    if (run.disposition === "completed" && run.answer !== undefined) {
+      await input.recordSettledAnswer?.({
+        arm: input.arm,
+        armPosition: input.armPosition,
+        caseId: privateCase.case_id,
+        runnerAttemptId,
+        answer: run.answer,
+        verifierDigest: privateCase.verifier_digest,
+      })
+    }
+  }
+  const trace = aggregateCaseTraces(runs.map((run) => run.trace))
+  const traceDigest = calculateTraceDigest(trace)
+  if (
+    input.evaluation !== "final" &&
+    input.backend !== "native" &&
+    input.isolatedJson !== undefined
+  ) {
+    const producerCases = await executeIsolatedProducers(
+      { ...input, verifierObservations: trajectoryVerifierObservations },
+      privateCases,
+      runs,
+      preparedCases,
+    )
+    const scoredCases = await executeIsolatedScorers(
+      { ...input, verifierObservations: trajectoryVerifierObservations },
+      privateCases,
+      runs,
+      preparedCases,
+      producerCases,
+      traceDigest,
+    )
+    const auditIdentity = preparedCases[0]
+    if (auditIdentity === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    await input.isolatedJson.port.auditArm(
+      auditIdentity,
+      privateCases.map((privateCase, index) => {
+        const run = runs[index]
+        const producerCase = producerCases[index]
+        const scored = scoredCases[index]
+        if (run === undefined || producerCase === undefined || scored === undefined)
+          throw new LocalDockerStageError("RUN_RESULT_MISSING")
+        const producerTerminal =
+          producerCase.kind === "terminal" ? producerCase.terminal : undefined
+        const producerAttemptId =
+          producerCase.kind === "ready"
+            ? producerCase.checkpoint.producer_attempt_id
+            : producerTerminal?.kind === "producer_failure" ||
+                producerTerminal?.kind === "producer_answer_failure"
+              ? producerTerminal.producer.kind === "attempted"
+                ? producerTerminal.producer.attemptId
+                : undefined
+              : undefined
+        return {
+          caseId: privateCase.case_id,
+          runnerAttemptId: run.runnerAttemptId,
+          ...(producerAttemptId === undefined ? {} : { producerAttemptId }),
+          ...(scored.verifier.kind === "not_started"
+            ? {}
+            : { scorerAttemptId: scored.verifier.attemptId }),
+        }
+      }),
+    )
+    const outcomes: ExternalVerifierOutcome[] = []
+    const terminalFacts: ArmUnitTerminalFact<A, P>[] = []
+    for (const [index, privateCase] of privateCases.entries()) {
+      const run = runs[index]
+      const scored = scoredCases[index]
+      if (run === undefined || scored === undefined)
+        throw new LocalDockerStageError("RUN_RESULT_MISSING")
+      const expected = createArmPendingVerifierOutcome(input, privateCase, traceDigest)
+      const finalized = finalizeArmUnit(expected, scored.terminal)
+      outcomes.push(finalized.outcome)
+      terminalFacts.push(
+        terminalFact(input, privateCase, run, scored.terminal, finalized, scored.verifier),
+      )
+    }
+    return publishCompletedArm(
+      input,
+      privateCases,
+      runs,
+      trace,
+      outcomes,
+      terminalFacts,
+      trajectoryVerifierObservations,
+    )
+  }
+  if (input.evaluation === "final") {
+    return completeFinalArm(
+      input,
+      { ...input, verifierObservations: trajectoryVerifierObservations },
+      privateCases,
+      runs,
+      trace,
+      traceDigest,
+    )
+  }
+  const developmentInput: ActiveArmExecutionInput<A, P> & ArmExecutionInput<A, P> = {
+    ...input,
+    verifierObservations: trajectoryVerifierObservations,
+  }
+  const outcomes: ExternalVerifierOutcome[] = []
+  const terminalFacts: ArmUnitTerminalFact<A, P>[] = []
+  for (const [index, privateCase] of privateCases.entries()) {
+    throwIfLocalExecutionCancelled(input.signal)
+    const run = runs[index]
+    if (run === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    const expected = createArmPendingVerifierOutcome(input, privateCase, traceDigest)
+    if (run.disposition !== "completed" || run.answer === undefined) {
+      const terminal = runnerFailureTerminal(run)
+      const finalized = finalizeArmUnit(expected, terminal)
+      outcomes.push(finalized.outcome)
+      terminalFacts.push(
+        terminalFact(input, privateCase, run, terminal, finalized, { kind: "not_started" }),
+      )
+      continue
+    }
+    const verified = await executeVerifier(developmentInput, privateCase, run.answer, expected)
+    if (verified.kind === "stopped") {
+      return { ...verified, partialOutcomes: [...outcomes, ...verified.partialOutcomes] }
+    }
+    outcomes.push(verified.finalized.outcome)
+    terminalFacts.push(
+      terminalFact(
+        input,
+        privateCase,
+        run,
+        verified.terminal,
+        verified.finalized,
+        verified.verifier,
+      ),
+    )
+  }
+  return publishCompletedArm(
+    input,
+    privateCases,
+    runs,
+    trace,
+    outcomes,
+    terminalFacts,
+    trajectoryVerifierObservations,
+  )
+}
+
+async function publishCompletedArm<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+  trace: EvalTrace,
+  outcomes: readonly ExternalVerifierOutcome[],
+  terminalFacts: readonly ArmUnitTerminalFact<A, P>[],
+  verifierObservations: ReadonlyMap<string, PairedTrajectoryVerifierObservation>,
+): Promise<Extract<ArmExecutionResult<A>, { kind: "completed" }>> {
+  const bundle = bindVerifierOutcomes({
+    trace,
+    evalset: input.approved.evalset,
+    receipt: input.approved.partition,
+    outcomes,
+  })
+  if (input.recordTerminalUnit !== undefined) {
+    for (const fact of terminalFacts)
+      await input.recordTerminalUnit(
+        frozenCopy(fact),
+        Object.freeze({ kind: "completed_arm" as const, bundleDigest: bundle.content_digest }),
+      )
+  }
+  await input.recordArmCapture?.({
+    arm: input.arm,
+    armPosition: input.armPosition,
+    trace,
+    bundle,
+    caseOrigins: runs.map((run, index) => ({
+      case_id: requiredPrivateCase(privateCases, index).case_id,
+      ...(run.origin === "pi_lifecycle"
+        ? { origin: "pi_lifecycle" as const }
+        : {
+            origin: "receipt_derived" as const,
+            runner_attempt_id: run.runnerAttemptId,
+            recovery:
+              run.disposition === "infra"
+                ? ("replayed_missing_answer" as const)
+                : ("preserved_recorded_endpoint" as const),
+          }),
+    })),
+    verifierObservations: privateCases.map(
+      ({ case_id }) =>
+        verifierObservations.get(case_id) ?? {
+          case_id,
+          status: "not_observed" as const,
+        },
+    ),
+  })
+  return {
+    kind: "completed",
+    arm: input.arm,
+    bundle,
+  }
+}
+
+function assertIsolatedArmPreflight<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+): void {
+  const cases = input.approved.evalset.cases
+  const isolated = cases.some((item) => item.candidate_call_digest !== undefined)
+  if (!isolated) {
+    if (input.backend !== "native" && input.isolatedJson !== undefined)
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    return
+  }
+  if (
+    cases.some((item) => item.candidate_call_digest === undefined) ||
+    input.privateCases.some((privateCase) => {
+      const publicCase = cases.find((item) => item.case_id === privateCase.case_id)
+      return (
+        publicCase?.candidate_call_digest === undefined ||
+        privateCase.candidate_call === undefined ||
+        calculateCandidateJsonCallDigest(privateCase.candidate_call) !==
+          publicCase.candidate_call_digest
+      )
+    }) ||
+    input.backend === "native"
+  ) {
+    throw new LocalDockerStageError("ISOLATED_JSON_METHOD_INVALID")
+  }
+  const evidence = input.isolatedJson
+  if (evidence === undefined) throw new LocalDockerStageError("ISOLATED_JSON_EXECUTION_NOT_READY")
+  if (
+    input.identity.stageInputDigest !== evidence.stageInputDigest ||
+    input.identity.repeat?.count !== evidence.repeatCount ||
+    input.identity.repeat.index !== evidence.repeatIndex ||
+    !Number.isSafeInteger(evidence.repeatCount) ||
+    evidence.repeatCount < 1 ||
+    evidence.repeatCount > 100 ||
+    !Number.isSafeInteger(evidence.repeatIndex) ||
+    evidence.repeatIndex < 0 ||
+    evidence.repeatIndex >= evidence.repeatCount ||
+    (input.runnerStartIndex ?? 0) !== 0
+  ) {
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  }
+  const expectedRunId =
+    evidence.repeatCount === 1
+      ? input.identity.progressRunId
+      : calculateRepeatRunId({
+          runId: input.identity.progressRunId,
+          stage: input.identity.logicalStage,
+          stageInputDigest: evidence.stageInputDigest,
+          repeatIndex: evidence.repeatIndex,
+        })
+  if (input.identity.evidenceRunId !== expectedRunId)
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+}
+
+async function persistIsolatedPreparedCase<A extends string, P extends number>(
+  input: Extract<ArmExecutionInput<A, P>, { backend?: "docker" }>,
+  privateCase: LocalPrivateCase,
+  run: CaseRun,
+): Promise<PreparedCaseCheckpoint> {
+  const evidence = input.isolatedJson
+  if (evidence === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  const approvedCase = requiredEvalCase(input, privateCase.case_id)
+  if (
+    run.runnerRequest.schema !== "goppi.docker_process_request.v2" ||
+    run.runnerReceipt.schema !== "goppi.docker_process_receipt.v1" ||
+    approvedCase.candidate_call_digest === undefined ||
+    privateCase.candidate_call === undefined
+  ) {
+    throw new LocalDockerStageError("PRIVATE_CASE_IDENTITY_MISMATCH")
+  }
+  const usage = run.usage
+  const piUsage = isolatedPiUsage(usage)
+  if (run.origin === "pi_lifecycle" && piUsage === undefined)
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  const payload = PreparedCasePayloadSchema.parse({
+    schema: "goppi.isolated_json_prepared_case.v1",
+    ...isolatedPreparedIdentity(input, privateCase.case_id),
+    evalset_digest: input.approved.evalset.content_digest,
+    candidate_call_digest: approvedCase.candidate_call_digest,
+    verifier_digest: privateCase.verifier_digest,
+    runner_attempt_id: run.runnerAttemptId,
+    runner_request_digest: run.runnerReceipt.request_digest,
+    runner_receipt_digest: run.runnerReceipt.content_digest,
+    trace: run.trace,
+    trace_digest: calculateTraceDigest(run.trace),
+    origin: run.origin,
+    disposition: run.disposition,
+    ...(run.answer === undefined ? {} : { answer: run.answer }),
+    ...(run.detail === undefined ? {} : { detail: run.detail }),
+    ...(piUsage === undefined ? {} : { usage: piUsage }),
+  })
+  return evidence.port.writePrepared(payload, run.runnerRequest)
+}
+
+type IsolatedProducerCase =
+  | Readonly<{ kind: "ready"; checkpoint: AnyProducerOutputCheckpoint }>
+  | Readonly<{ kind: "terminal"; terminal: ArmUnitTerminal }>
+
+type IsolatedScoredCase<A extends string, P extends number> = Readonly<{
+  terminal: ArmUnitTerminal
+  verifier: ArmUnitTerminalFact<A, P>["verifier"]
+}>
+
+function producerFailureTerminal(
+  attemptId: string,
+  disposition: "infra" | "agent_timeout" | "agent_budget",
+): ArmUnitTerminal {
+  return {
+    kind: "producer_failure",
+    disposition,
+    producer: { kind: "attempted", attemptId },
+  }
+}
+
+function scorerSettlementTerminal(settlement: ScorerSettlementCheckpoint): ArmUnitTerminal {
+  const result = settlement.parsed_result
+  return "outcome" in result
+    ? { kind: "verifier_result", outcome: result.outcome.outcome }
+    : { kind: "verifier_protocol_failure" }
+}
+
+async function executeIsolatedProducers<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & Extract<ArmExecutionInput<A, P>, { backend?: "docker" }>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+  preparedCases: readonly PreparedCaseCheckpoint[],
+): Promise<readonly IsolatedProducerCase[]> {
+  const evidence = input.isolatedJson
+  if (evidence === undefined || preparedCases.length !== privateCases.length)
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  const outputs: IsolatedProducerCase[] = []
+  for (const [index, privateCase] of privateCases.entries()) {
+    throwIfLocalExecutionCancelled(input.signal)
+    const run = runs[index]
+    const prepared = preparedCases[index]
+    if (run === undefined || prepared === undefined)
+      throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    if (run.disposition !== "completed" || run.answer === undefined) {
+      outputs.push({ kind: "terminal", terminal: runnerFailureTerminal(run) })
+      continue
+    }
+    const evalCase = requiredEvalCase(input, privateCase.case_id)
+    const material = {
+      prepared,
+      privateCase,
+      evalCase,
+      requestInput: {
+        runner: input.runner,
+        resources: input.resources,
+        harness: input.harness,
+        ...(input.caseImages === undefined ? {} : { caseImages: input.caseImages }),
+      },
+    }
+    const attemptId = evidence.candidateOutputAttemptId(privateCase.case_id)
+    let request: ReturnType<typeof candidateOutputRequest>
+    try {
+      request = candidateOutputRequest(
+        material.requestInput,
+        privateCase,
+        evalCase,
+        run.answer,
+        attemptId,
+      )
+    } catch (cause) {
+      if (!(cause instanceof CandidateOutputAdmissionError)) throw cause
+      outputs.push({
+        kind: "terminal",
+        terminal: {
+          kind: "producer_answer_failure",
+          detail: cause.detail,
+          producer: { kind: "not_started" },
+        },
+      })
+      continue
+    }
+    const prior = await evidence.port.inspectProducer(
+      prepared,
+      material,
+      request,
+      input.identity.attemptId(privateCase.case_id, "verifier"),
+    )
+    if (prior.kind === "completed") {
+      outputs.push({ kind: "ready", checkpoint: prior.checkpoint })
+      continue
+    }
+    if (prior.kind === "failed") {
+      outputs.push({
+        kind: "terminal",
+        terminal: {
+          kind: "producer_answer_failure",
+          detail: "candidate_output_invalid",
+          producer: { kind: "attempted", attemptId },
+        },
+      })
+      continue
+    }
+    if (prior.kind === "receipt_only") {
+      outputs.push({
+        kind: "terminal",
+        terminal: producerFailureTerminal(attemptId, receiptDisposition(prior.receipt)),
+      })
+      continue
+    }
+    const execution = await executeArmProcess(
+      input,
+      request,
+      input.signal === undefined ? undefined : { signal: input.signal },
+    )
+    if (execution.kind === "unavailable")
+      throw new LocalDockerStageError("ISOLATED_JSON_EXECUTION_NOT_READY")
+    if (execution.receipt.schema !== "goppi.docker_process_receipt.v1")
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    if (execution.kind === "receipt") {
+      await evidence.port.recordCandidateOutput(prepared, request, execution.receipt)
+      throwAfterLocalCancellation(input.signal, execution.cleanup)
+      outputs.push({
+        kind: "terminal",
+        terminal: producerFailureTerminal(attemptId, receiptDisposition(execution.receipt)),
+      })
+      continue
+    }
+    // One owner scans the exact two producer streams and creates their keyed pass attestation.
+    // A hit stops before either the process observation or checkpoint can be recorded.
+    const producerScan = evidence.port.scanProducerOutput(
+      (await input.privateEnvironment?.()) ?? {},
+      execution.output,
+      execution.receipt,
+    )
+    if (producerScan.status !== "clean")
+      throw credentialScanStop(input, execution.cleanup, producerScan.status)
+    if (
+      execution.process.kind !== "completed" ||
+      execution.process.exitCode !== 0 ||
+      execution.receipt.termination_reason !== "completed"
+    ) {
+      await evidence.port.recordCandidateOutput(prepared, request, execution.receipt)
+      throwAfterLocalCancellation(input.signal, execution.cleanup)
+      outputs.push({
+        kind: "terminal",
+        terminal: producerFailureTerminal(attemptId, receiptDisposition(execution.receipt)),
+      })
+      continue
+    }
+    const admitted = admitCandidateOutput(execution.output.stdout)
+    if (admitted.kind !== "accepted") {
+      // The observation keeps the raw stdout's size and digest only within the cap, as before;
+      // the failure record below keeps the evidence of either kind of contract failure. An empty
+      // stdout keeps no raw record, which holds at least one byte: the receipt's stdout digest
+      // binds the empty bytes, as when the candidate's code ended the producer before writing.
+      await evidence.port.recordCandidateOutput(
+        prepared,
+        request,
+        execution.receipt,
+        admitted.raw_stdout_base64 === undefined || admitted.raw_stdout_bytes === 0
+          ? undefined
+          : { bytes: admitted.raw_stdout_bytes, sha256: admitted.raw_stdout_sha256 },
+      )
+      throwAfterLocalCancellation(input.signal, execution.cleanup)
+      const { kind: _kind, ...rejected } = admitted
+      const payload = {
+        ...EvaluationUnitIdentityProjectionSchema.parse(prepared),
+        evalset_digest: prepared.evalset_digest,
+        candidate_call_digest: prepared.candidate_call_digest,
+        prepared_case_digest: prepared.content_digest,
+        producer_attempt_id: attemptId,
+        producer_request_digest: execution.receipt.request_digest,
+        producer_receipt_digest: execution.receipt.content_digest,
+        detail: "candidate_output_invalid",
+        ...rejected,
+      } satisfies ProducerFailureWritePayload
+      await evidence.port.writeProducerFailure(payload, material, producerScan.handle)
+      outputs.push({
+        kind: "terminal",
+        terminal: {
+          kind: "producer_answer_failure",
+          detail: "candidate_output_invalid",
+          producer: { kind: "attempted", attemptId },
+        },
+      })
+      continue
+    }
+    await evidence.port.recordCandidateOutput(prepared, request, execution.receipt, {
+      bytes: admitted.raw_stdout_bytes,
+      sha256: admitted.raw_stdout_sha256,
+    })
+    throwAfterLocalCancellation(input.signal, execution.cleanup)
+    const payload = {
+      ...EvaluationUnitIdentityProjectionSchema.parse(prepared),
+      evalset_digest: prepared.evalset_digest,
+      candidate_call_digest: prepared.candidate_call_digest,
+      prepared_case_digest: prepared.content_digest,
+      producer_attempt_id: attemptId,
+      producer_request_digest: execution.receipt.request_digest,
+      producer_receipt_digest: execution.receipt.content_digest,
+      output_text: admitted.text,
+      raw_stdout_bytes: admitted.raw_stdout_bytes,
+      raw_stdout_sha256: admitted.raw_stdout_sha256,
+    } satisfies ProducerOutputWritePayload
+    outputs.push({
+      kind: "ready",
+      checkpoint: await evidence.port.writeProducer(payload, material, producerScan.handle),
+    })
+  }
+  return outputs
+}
+
+async function executeIsolatedScorers<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & Extract<ArmExecutionInput<A, P>, { backend?: "docker" }>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+  preparedCases: readonly PreparedCaseCheckpoint[],
+  producerCases: readonly IsolatedProducerCase[],
+  traceDigest: string,
+): Promise<readonly IsolatedScoredCase<A, P>[]> {
+  const evidence = input.isolatedJson
+  if (
+    evidence === undefined ||
+    preparedCases.length !== privateCases.length ||
+    producerCases.length !== privateCases.length
+  ) {
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  }
+  const runnerRequests = runs.map((run) => {
+    if (run.runnerRequest.schema !== "goppi.docker_process_request.v2")
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    return run.runnerRequest
+  })
+  const results: IsolatedScoredCase<A, P>[] = []
+  for (const [index, privateCase] of privateCases.entries()) {
+    throwIfLocalExecutionCancelled(input.signal)
+    const prepared = preparedCases[index]
+    const producerCase = producerCases[index]
+    if (prepared === undefined || producerCase === undefined)
+      throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    if (producerCase.kind === "terminal") {
+      results.push({ terminal: producerCase.terminal, verifier: { kind: "not_started" } })
+      continue
+    }
+    const producer = producerCase.checkpoint
+    const expected = createArmPendingVerifierOutcome(input, privateCase, traceDigest)
+    const inspected = inspectArmVerifierRequest(input, privateCase, producer.output_text, expected)
+    if (inspected.overflow === "case") throw new LocalDockerStageError("VERIFIER_CASE_INPUT_LIMIT")
+    if (inspected.overflow === "answer") {
+      results.push({
+        terminal: { kind: "verifier_answer_overflow" },
+        verifier: { kind: "not_started" },
+      })
+      continue
+    }
+    const verifierPlan = createLocalVerifierExecutionPlanV2(inspected.planInput)
+    const expectedPublicIdentity = expectedPublicIdentityFor(input, inspected.expected)
+    const expectedPublicIdentityDigest = calculateLengthPrefixedSha256([
+      "goppi:local-aa-expected-public-identity:v1",
+      canonicalJson(expectedPublicIdentity),
+    ])
+    const request = createVerifierProcessRequest(input, privateCase, verifierPlan)
+    if (request.schema !== "goppi.docker_process_request.v1")
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    const verifier = {
+      kind: "attempted",
+      attemptId: request.attempt_id,
+      expectedPublicIdentity,
+      expectedPublicIdentityDigest,
+    } as const
+    const context = {
+      approved: input.approved,
+      prepared,
+      prepared_case_set: preparedCases,
+      producer,
+      expected: inspected.expected,
+      scorer_request: request,
+    }
+    const evalCase = requiredEvalCase(input, privateCase.case_id)
+    const sources = {
+      runnerRequests,
+      producerMaterial: {
+        prepared,
+        privateCase,
+        evalCase,
+        requestInput: {
+          runner: input.runner,
+          resources: input.resources,
+          harness: input.harness,
+          ...(input.caseImages === undefined ? {} : { caseImages: input.caseImages }),
+        },
+      },
+    }
+    const prior = await evidence.port.inspectScorer(context, sources)
+    if (prior.kind !== "not_started") {
+      collectTrajectoryVerifierObservation(
+        input,
+        privateCase.case_id,
+        "verifier",
+        prior.receipt,
+        expectedPublicIdentity,
+      )
+      results.push({
+        terminal:
+          prior.kind === "settled"
+            ? scorerSettlementTerminal(prior.checkpoint)
+            : { kind: "verifier_process_failure" },
+        verifier,
+      })
+      continue
+    }
+    const execution = await executeVerifierProcess(
+      input,
+      privateCase,
+      verifierPlan,
+      { expectedPublicIdentity, expectedPublicIdentityDigest },
+      request,
+      (receipt) => {
+        if (receipt.schema !== "goppi.docker_process_receipt.v1")
+          throw new LocalDockerStageError("EXECUTION_CONFLICT")
+        return evidence.port.recordScorer(producer, request, receipt)
+      },
+    )
+    if (execution.kind === "stopped")
+      throw new LocalDockerStageError("ISOLATED_JSON_EXECUTION_NOT_READY")
+    if (execution.receipt.schema !== "goppi.docker_process_receipt.v1")
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    if (execution.kind !== "completed") {
+      results.push({ terminal: { kind: "verifier_process_failure" }, verifier })
+      continue
+    }
+    const settlement = await evidence.port.writeScorer(
+      { ...context, scorer_receipt: execution.receipt, response: execution.response },
+      sources,
+    )
+    results.push({ terminal: scorerSettlementTerminal(settlement), verifier })
+  }
+  return results
+}
+
+function isolatedPreparedIdentity<A extends string, P extends number>(
+  input: Extract<ArmExecutionInput<A, P>, { backend?: "docker" }>,
+  caseId: string,
+) {
+  const evidence = input.isolatedJson
+  if (evidence === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  return EvaluationUnitIdentitySchema.parse({
+    run_id: input.identity.progressRunId,
+    stage: input.identity.logicalStage,
+    stage_input_digest: evidence.stageInputDigest,
+    repeat_count: evidence.repeatCount,
+    repeat_index: evidence.repeatIndex,
+    evidence_run_id: input.identity.evidenceRunId,
+    arm: input.arm,
+    case_id: caseId,
+  })
+}
+
+function isolatedPiUsage(usage: RunnerReportedUsage | undefined) {
+  if (usage === undefined || !("pi_reported_cost_usd" in usage)) return undefined
+  return {
+    input_tokens: usage.input_tokens,
+    output_tokens: usage.output_tokens,
+    total_tokens: usage.total_tokens,
+    pi_reported_cost_usd: usage.pi_reported_cost_usd,
+    ...(usage.cache_tokens === undefined ? {} : { cache_tokens: usage.cache_tokens }),
+  }
+}
+
+function assertFinalExecutionIdentity<A extends string, P extends number>(
+  input: FinalArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+): void {
+  const context = input.finalMaterial.context
+  const version = context.versions.find((candidate) => candidate.version_id === input.arm)
+  const snapshotDigest = input.harness.reference.source_digest
+  if (
+    version === undefined ||
+    version.harness_version !== input.harness.harness_version ||
+    version.harness_version !== input.identity.harness.harnessVersion ||
+    version.snapshot_digest !== snapshotDigest ||
+    context.project_config_digest !== input.identity.projectConfigDigest ||
+    privateCases.length !== context.cases.length ||
+    privateCases.some((privateCase, index) => context.cases[index]?.case_id !== privateCase.case_id)
+  ) {
+    throw new LocalDockerStageError("PRIVATE_CASE_IDENTITY_MISMATCH")
+  }
+}
+
+async function completeFinalArm<A extends string, P extends number>(
+  input: FinalArmExecutionInput<A, P>,
+  activeInput: ActiveArmExecutionInput<A, P> & FinalArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+  trace: EvalTrace,
+  traceDigest: string,
+): Promise<FinalArmExecutionResult<A>> {
+  const outcomes: FinalizedVerifierOutcome[] = []
+  const terminalFacts: FinalArmUnitTerminalFact<A, P>[] = []
+  for (const [index, privateCase] of privateCases.entries()) {
+    throwIfLocalExecutionCancelled(input.signal)
+    const run = runs[index]
+    if (run === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    const expected = createFinalArmPendingVerifierExpected(input, privateCase, traceDigest)
+    if (run.disposition !== "completed" || run.answer === undefined) {
+      const terminal = runnerFailureTerminal(run)
+      const finalized = finalizeFinalArmUnit(expected, terminal)
+      outcomes.push(finalized.outcome)
+      terminalFacts.push(
+        finalTerminalFact(input, privateCase, run, terminal, finalized, { kind: "not_started" }),
+      )
+      continue
+    }
+    const verified = await executeFinalVerifier(activeInput, privateCase, run.answer, expected)
+    if (verified.kind === "stopped") {
+      return {
+        ...verified,
+        partialOutcomes: outcomes.map((outcome) =>
+          projectFinalVerifierEvidenceOutcome(
+            input.finalMaterial.context,
+            input.arm,
+            traceDigest,
+            outcome,
+          ),
+        ),
+      }
+    }
+    outcomes.push(verified.finalized.outcome)
+    terminalFacts.push(
+      finalTerminalFact(
+        input,
+        privateCase,
+        run,
+        verified.terminal,
+        verified.finalized,
+        verified.verifier,
+      ),
+    )
+  }
+  const bundle = bindFinalVerifierEvidence({
+    context: input.finalMaterial.context,
+    versionId: input.arm,
+    trace,
+    outcomes,
+  })
+  if (input.recordTerminalUnit !== undefined) {
+    for (const fact of terminalFacts) {
+      await input.recordTerminalUnit(
+        frozenCopy(fact),
+        Object.freeze({ kind: "completed_arm" as const, bundleDigest: bundle.content_digest }),
+      )
+    }
+  }
+  await input.recordArmCapture?.({
+    arm: input.arm,
+    armPosition: input.armPosition,
+    trace,
+    bundle,
+  })
+  return { kind: "completed", arm: input.arm, bundle }
+}
+
+/**
+ * Owns the verifier process lifecycle for both evidence modes. Callers supply only their typed
+ * identity and protocol envelope, then retain responsibility for parsing that envelope and
+ * attaching the resulting terminal meaning to the appropriate public contract.
+ */
+function executeArmProcess<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P>,
+  request: AnyLocalProcessRequest,
+  options?: Parameters<typeof executeOrRecover>[1],
+): Promise<Executed> {
+  const execute = input.evaluation === "final" ? executeFreshOnly : executeOrRecover
+  return execute(preparedInvocation(input, request), options, input.signal)
+}
+
+async function executeVerifierProcess<
+  A extends string,
+  P extends number,
+  ExpectedIdentity extends ArmExpectedPublicIdentity<A, P> | FinalVerifierExpectedV2,
+>(
+  input: ActiveArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  verifierPlan: VerifierExecutionPlan,
+  identity: Readonly<{
+    expectedPublicIdentity: ExpectedIdentity
+    expectedPublicIdentityDigest: string
+  }>,
+  plannedRequest?: AnyLocalProcessRequest,
+  recordReceipt?: (receipt: LocalProcessReceipt) => Promise<void>,
+): Promise<VerifierProcessExecution<A, ExpectedIdentity>> {
+  const request = plannedRequest ?? createVerifierProcessRequest(input, privateCase, verifierPlan)
+  const verifier: AttemptedVerifier<ExpectedIdentity> = {
+    kind: "attempted",
+    attemptId: request.attempt_id,
+    ...identity,
+  }
+  const execution = await executeArmProcess(
+    input,
+    request,
+    input.signal === undefined ? undefined : { signal: input.signal },
+  )
+  if (execution.kind === "unavailable")
+    return armStop<A, never>(input.arm, "partial", "verifier unavailable")
+  if (recordReceipt !== undefined) await recordReceipt(execution.receipt)
+  await record(
+    input,
+    privateCase.case_id,
+    "verifier",
+    request,
+    execution.receipt,
+    undefined,
+    identity.expectedPublicIdentity,
+  )
+  throwAfterLocalCancellation(input.signal, execution.cleanup)
+  if (
+    !execution.outputAvailable ||
+    execution.process.kind !== "completed" ||
+    execution.process.exitCode !== 0 ||
+    execution.receipt.termination_reason !== "completed"
+  ) {
+    return { kind: "process_failure", verifier, request, receipt: execution.receipt }
+  }
+  // A response that is not UTF-8 is no JSON text (RFC 8259, 8.1): the verifier process failed.
+  const responseText = execution.output.stdout.exactText()
+  if (responseText === null)
+    return { kind: "process_failure", verifier, request, receipt: execution.receipt }
+  return {
+    kind: "completed",
+    response: execution.output.stdout,
+    responseText,
+    verifier,
+    request,
+    receipt: execution.receipt,
+  }
+}
+
+function createVerifierProcessRequest<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  verifierPlan: VerifierExecutionPlan,
+): AnyLocalProcessRequest {
+  const executionCase = requiredExecutionCase(input, privateCase.case_id)
+  const request: AnyLocalProcessRequest =
+    input.backend === "native"
+      ? {
+          ...("schema" in input.harness.reference
+            ? {
+                schema: "goppi.native_process_request.v2" as const,
+                harness_snapshot: input.harness.reference,
+              }
+            : {
+                schema: "goppi.native_process_request.v1" as const,
+                harness_snapshot: input.harness.reference,
+              }),
+          attempt_id: input.identity.attemptId(privateCase.case_id, "verifier"),
+          operation: "verifier",
+          profile_identity_digest: input.verifier.profile_identity_digest,
+          executable: input.verifier.executable,
+          argv: verifierPlan.argv,
+          working_directory_relative: ".",
+          stdin: { content: verifierPlan.stdinContent, max_bytes: verifierPlan.stdinLimitBytes },
+          environment: {},
+          private_environment_names: [],
+          limits: nativeRequestLimits(input.resources, executionCase.budget.timeout_ms),
+        }
+      : isolatedScorerRequest(
+          input,
+          privateCase,
+          executionCase,
+          verifierPlan,
+          input.identity.attemptId(privateCase.case_id, "verifier"),
+        )
+  return request
+}
+
+async function executeFinalVerifier<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & FinalArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  answer: string,
+  expected: FinalVerifierExpectedV2,
+): Promise<VerifiedFinalArmUnit<A, P>> {
+  const inspected = inspectFinalArmVerifierRequest(input, privateCase, answer, expected)
+  if (inspected.overflow === "case") throw new LocalDockerStageError("VERIFIER_CASE_INPUT_LIMIT")
+  if (inspected.overflow === "answer") {
+    const terminal = { kind: "verifier_answer_overflow" } as const
+    return {
+      kind: "terminal",
+      terminal,
+      finalized: finalizeFinalArmUnit(expected, terminal),
+      verifier: { kind: "not_started" },
+    }
+  }
+  const verifierPlan = createFinalVerifierExecutionPlanV2(inspected.planInput)
+  const expectedPublicIdentityDigest = calculateLengthPrefixedSha256([
+    "goppi:final-arm-expected-public-identity:v1",
+    canonicalJson(expected),
+  ])
+  const execution = await executeVerifierProcess(input, privateCase, verifierPlan, {
+    expectedPublicIdentity: expected,
+    expectedPublicIdentityDigest,
+  })
+  if (execution.kind === "stopped") return execution
+  if (execution.kind === "process_failure") {
+    const terminal = { kind: "verifier_process_failure" } as const
+    return {
+      kind: "terminal",
+      terminal,
+      finalized: finalizeFinalArmUnit(expected, terminal),
+      verifier: execution.verifier,
+    }
+  }
+  const parsed = parseFinalVerifierResponseV2(execution.responseText, expected)
+  if (!("outcome" in parsed)) {
+    const terminal = { kind: "verifier_protocol_failure" } as const
+    return {
+      kind: "terminal",
+      terminal,
+      finalized: finalizeFinalArmUnit(expected, terminal),
+      verifier: execution.verifier,
+    }
+  }
+  const terminal = { kind: "verifier_result" as const, outcome: parsed.outcome.outcome }
+  const finalized = finalizeFinalArmUnit(expected, terminal)
+  if (finalized.parsedSourceOutcome !== undefined) {
+    const { verifier_runtime_digest: _runtimeDigest, ...sourceIdentity } = expected
+    const outcome: FinalArmParsedOutcomeFact<A, P>["outcome"] = {
+      ...sourceIdentity,
+      outcome: finalized.parsedSourceOutcome,
+    }
+    await input.recordParsedOutcome?.({
+      arm: input.arm,
+      armPosition: input.armPosition,
+      caseId: privateCase.case_id,
+      answer,
+      verifierAttemptId: execution.verifier.attemptId,
+      expectedPublicIdentity: expected,
+      expectedPublicIdentityDigest,
+      outcome,
+    })
+  }
+  return { kind: "terminal", terminal, finalized, verifier: execution.verifier }
+}
+
+function finalTerminalFact<A extends string, P extends number>(
+  input: FinalArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  run: CaseRun,
+  terminal: FinalArmUnitTerminal,
+  finalized: FinalizedFinalArmUnit,
+  verifier: FinalArmUnitTerminalFact<A, P>["verifier"],
+): FinalArmUnitTerminalFact<A, P> {
+  const common = {
+    arm: input.arm,
+    armPosition: input.armPosition,
+    caseId: privateCase.case_id,
+    runnerAttemptId: run.runnerAttemptId,
+    outcome: projectFinalVerifierEvidenceOutcome(
+      input.finalMaterial.context,
+      input.arm,
+      finalized.outcome.trace_digest,
+      finalized.outcome,
+    ),
+  }
+  const answerSettled = run.disposition === "completed" && run.answer !== undefined
+  const lifecycle = resolveArmUnitTerminalLifecycle(terminal, answerSettled, verifier)
+  if (lifecycle === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  if (
+    lifecycle.terminalKind === "producer_failure" ||
+    lifecycle.terminalKind === "producer_answer_failure"
+  ) {
+    throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  }
+  if (lifecycle.terminalKind !== "verifier_result") return { ...common, ...lifecycle }
+  const { verifier_runtime_digest: _runtimeDigest, ...sourceIdentity } =
+    lifecycle.verifier.expectedPublicIdentity
+  return {
+    ...common,
+    ...lifecycle,
+    ...(finalized.safeSourceOutcome === undefined
+      ? {}
+      : {
+          safeSourceOutcome: {
+            ...sourceIdentity,
+            outcome: finalized.safeSourceOutcome,
+          },
+        }),
+  }
+}
+
+function agentRuntime<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  evalCase: Readonly<{ budget: EvalCase["budget"] }>,
+  attemptId: string,
+  traceContext: ReturnType<typeof caseTraceContext>,
+): AgentRuntime {
+  if (input.runner.profile === "claude_code_2_1_283_preview") {
+    if (input.backend !== "native") throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    const sessionId = deterministicSessionId(attemptId)
+    const execution = createClaudeAgentExecutionPlan({
+      executable: input.runner.executable.path,
+      expectedVersion: input.runner.cli_version,
+      instruction: privateCase.instruction,
+      systemPromptFile: claudeSystemPromptPath(input),
+      model: input.runner.model,
+      sessionId,
+      outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA,
+      maxSteps: evalCase.budget.max_steps,
+      maxBudgetUsd: evalCase.budget.max_cost_usd,
+    })
+    return {
+      adapter: claudeCodeAgentRunner,
+      executable: input.runner.executable,
+      argv: execution.argv,
+      privateEnvironmentNames: ["ANTHROPIC_API_KEY"],
+      environment: claudePreviewPublicEnvironment(input.runner),
+      parseContext: { ...traceContext, claude_session_id: sessionId },
+    }
+  }
+  const profile = input.piProfilesByCaseId?.get(privateCase.case_id)
+  if (profile === undefined) throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
+  assertExecutablePiRunnerProfile(input.runner.profile)
+  if (
+    profile.profile !==
+      (input.backend === "native"
+        ? PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile
+        : PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile) ||
+    profile.version !== PI_1_5_0_PROFILE_DESCRIPTOR.version
+  )
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  return {
+    adapter: pi150AgentRunner,
+    executable: profile.executable,
+    argv: profile.argv,
+    privateEnvironmentNames: profile.environmentNames,
+    parseContext: traceContext,
+  }
+}
+
+function claudeSystemPromptPath<A extends string, P extends number>(
+  input: Extract<ArmExecutionInput<A, P>, { backend: "native" }> | FinalArmExecutionInput<A, P>,
+): string {
+  const profile = input.claudeProfile
+  if (profile === undefined) throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
+  return join(
+    input.projectRoot,
+    input.harness.reference.source_leaf_relative,
+    ...profile.system_prompt_control.path.split("/"),
+  )
+}
+
+function deterministicSessionId(attemptId: string): string {
+  const source = calculateLengthPrefixedSha256([
+    "goppi:claude-preview-session:v1",
+    attemptId,
+  ]).slice(7, 39)
+  return `${source.slice(0, 8)}-${source.slice(8, 12)}-4${source.slice(13, 16)}-8${source.slice(17, 20)}-${source.slice(20, 32)}`
+}
+
+async function executeRunner<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  evalCase: Readonly<{ budget: EvalCase["budget"] }>,
+  recorded: RecordedRunnerAttempt | undefined,
+): Promise<CaseRun | EmptyArmStop<A>> {
+  const traceContext = caseTraceContext(input, privateCase.case_id)
+  const attemptId = input.identity.attemptId(privateCase.case_id, "runner")
+  if (input.runner.profile === "deterministic_node_conformance") {
+    const dockerRequest =
+      input.backend === "native"
+        ? runnerRequest(
+            input,
+            { privateCase, evalCase, attemptId },
+            {
+              executable: input.runner.executable,
+              argv: conformanceRunnerArgv({ ...input, backend: "native" }),
+              privateEnvironmentNames: [],
+              programOutputBytes: fixedProgramOutputBytes(),
+            },
+          )
+        : deterministicDockerRunnerRequest(input, { privateCase, evalCase, attemptId })
+    if (recorded !== undefined)
+      return replayOrRestoreRecordedRunner(
+        input,
+        privateCase,
+        traceContext,
+        dockerRequest,
+        recorded,
+      )
+    const execution = await executeArmProcess(
+      input,
+      dockerRequest,
+      input.signal === undefined ? undefined : { signal: input.signal },
+    )
+    if (execution.kind === "unavailable") return armStop(input.arm, "partial", "runner unavailable")
+    await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt)
+    throwAfterLocalCancellation(input.signal, execution.cleanup)
+    if (!execution.outputAvailable) {
+      const disposition = receiptDisposition(execution.receipt)
+      if (disposition === "infra") await input.recordResumeReplay?.(attemptId)
+      return receiptFailure(traceContext, dockerRequest, execution.receipt, {
+        disposition,
+      })
+    }
+    const answer = execution.output.stdout.exactText()
+    const settled =
+      execution.process.kind === "completed" &&
+      execution.process.exitCode === 0 &&
+      execution.receipt.termination_reason === "completed"
+    // A runner that settled on its own with bytes that are not UTF-8 answered with no text: the
+    // arm's own answer failure, scored against it like any other (RFC 8259, 8.1).
+    if (settled && answer === null)
+      return receiptFailure(traceContext, dockerRequest, execution.receipt, {
+        disposition: "agent_answer",
+        detail: "answer_not_utf8",
+      })
+    if (settled && answer !== null) {
+      return {
+        trace: createLocalObservationTrace({
+          context: traceContext,
+          request: dockerRequest,
+          receipt: execution.receipt,
+          purpose: { kind: "synthetic_conformance" },
+        }),
+        answer,
+        disposition: "completed",
+        origin: "receipt_derived",
+        runnerAttemptId: attemptId,
+        runnerRequest: dockerRequest,
+        runnerReceipt: execution.receipt,
+      }
+    }
+    // The marker the runner writes first on stderr shows whether the candidate's code had started,
+    // so whether this end is the candidate's or goppi's own steps' (판-14).
+    return receiptFailure(
+      traceContext,
+      dockerRequest,
+      execution.receipt,
+      fixedProgramFailure(
+        execution.receipt,
+        candidateCodeStarted(execution.output.stderr.bytes()),
+        dockerRequest.operation,
+      ),
+    )
+  }
+
+  if (input.privateEnvironment === undefined)
+    throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
+  const runtime = agentRuntime(input, privateCase, evalCase, attemptId, traceContext)
+  const abortController = new AbortController()
+  const controller = runtime.adapter.createCaptureController({
+    maxSteps: evalCase.budget.max_steps,
+    abortController,
+  })
+  const dockerRequest = runnerRequest(
+    input,
+    { privateCase, evalCase, attemptId },
+    {
+      executable: runtime.executable,
+      argv: runtime.argv,
+      privateEnvironmentNames: runtime.privateEnvironmentNames,
+      ...(runtime.environment === undefined ? {} : { environment: runtime.environment }),
+    },
+  )
+  if (recorded !== undefined)
+    return replayOrRestoreRecordedRunner(input, privateCase, traceContext, dockerRequest, recorded)
+  const executionSignal = composedExecutionSignal(input.signal, abortController.signal)
+  const execution = await executeArmProcess(input, dockerRequest, {
+    ...(executionSignal === undefined ? {} : { signal: executionSignal }),
+    privateEnvironment: input.privateEnvironment,
+    onStdoutChunk: controller.onStdoutChunk,
+  })
+  const captured = controller.finish()
+  if (execution.kind === "unavailable") return armStop(input.arm, "partial", "runner unavailable")
+  if (!execution.outputAvailable) {
+    markUnknownCost(input, attemptId)
+    await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt)
+    throwAfterLocalCancellation(input.signal, execution.cleanup)
+    const disposition = receiptDisposition(execution.receipt)
+    if (disposition === "infra") await input.recordResumeReplay?.(attemptId)
+    return receiptFailure(traceContext, dockerRequest, execution.receipt, {
+      disposition,
+    })
+  }
+  const disposition = processDisposition(execution, captured.controllerCause)
+  if (disposition !== "completed") {
+    /**
+     * A failed attempt still produced raw streams, so the leak check comes first and
+     * covers every non-completed disposition. There is no settled answer to scan; a
+     * credential that reached stdout or stderr must stop the run whether or not any
+     * usage was observed, and before anything is persisted.
+     */
+    const credentialScan = await outputCredentialScan(input, undefined, execution.output)
+    if (credentialScan.status !== "clean")
+      throw credentialScanStop(input, execution.cleanup, credentialScan.status)
+    const transport = exitedTransportFailure(
+      runtime.adapter,
+      runtime.parseContext,
+      privateCase.instruction,
+      execution.receipt,
+      captured,
+    )
+    // Built before anything is persisted, so the trace's cause guard refuses a misrouted
+    // failure while nothing durable has been written yet.
+    const run = receiptFailure(
+      traceContext,
+      dockerRequest,
+      execution.receipt,
+      transport === undefined
+        ? {
+            disposition,
+            ...(captured.controllerCause === undefined
+              ? {}
+              : { controllerCause: captured.controllerCause }),
+            ...readerRejection(disposition, captured),
+          }
+        : { disposition: "agent_transport", transport },
+    )
+    await chargeFailedAttempt(input, {
+      attemptId,
+      caseId: privateCase.case_id,
+      request: dockerRequest,
+      receipt: execution.receipt,
+      capture: captured,
+      adapter: runtime.adapter,
+      ...(transport === undefined ? {} : { transport }),
+    })
+    throwAfterLocalCancellation(input.signal, execution.cleanup)
+    return run
+  }
+  const parsed = runtime.adapter.parse({
+    context: runtime.parseContext,
+    instruction: privateCase.instruction,
+    capture: captured,
+  })
+  if (parsed.disposition !== "completed") {
+    /**
+     * The same rule as the container-level branch above. There is no settled answer to
+     * scan, so the raw streams are scanned, and a credential that reached stdout or stderr
+     * stops the run before anything is persisted. This branch now continues the run when
+     * usage is observed, so it can no longer rely on the cost-unknown stop to end it.
+     */
+    const credentialScan = await outputCredentialScan(input, undefined, execution.output)
+    if (credentialScan.status !== "clean")
+      throw credentialScanStop(input, execution.cleanup, credentialScan.status)
+    // Only the non-transport variant carries it, and a transport failure already has its own
+    // record of the same cause, so reading it off the narrowed union keeps the two apart.
+    const outage = "providerOutage" in parsed ? parsed.providerOutage : undefined
+    const classification = classifyParsedAttemptFailure({
+      parsed,
+      receipt: execution.receipt,
+      captured,
+    })
+    const run = receiptFailure(
+      traceContext,
+      dockerRequest,
+      execution.receipt,
+      classification.failure,
+    )
+    await chargeFailedAttempt(input, {
+      attemptId,
+      caseId: privateCase.case_id,
+      request: dockerRequest,
+      receipt: execution.receipt,
+      capture: captured,
+      adapter: runtime.adapter,
+      ...(classification.transport === undefined ? {} : { transport: classification.transport }),
+      ...(outage === undefined ? {} : { outage }),
+    })
+    throwAfterLocalCancellation(input.signal, execution.cleanup)
+    return run
+  }
+  const usage = runnerReportedUsage(input.runner.profile, parsed.usage)
+  if (!input.budgetLedger.usageKnownAttemptIds.has(attemptId)) {
+    input.budgetLedger.piReportedCostUsd += reportedCostUsd(usage)
+    input.budgetLedger.usageKnownAttemptIds.add(attemptId)
+  }
+  settleTransportStreak(input.budgetLedger, "usage_observed")
+  const credentialScan = await outputCredentialScan(input, parsed.answer, execution.output)
+  if (credentialScan.status !== "clean")
+    throw credentialScanStop(input, execution.cleanup, credentialScan.status)
+  await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt, usage)
+  throwAfterLocalCancellation(input.signal, execution.cleanup)
+  const overCaseBudget = reportedCostUsd(usage) > evalCase.budget.max_cost_usd
+  const overRolloutBudget = input.budgetLedger.piReportedCostUsd > input.budget.maxCostUsd
+  return {
+    trace: parsed.trace,
+    origin: "pi_lifecycle",
+    runnerAttemptId: attemptId,
+    runnerRequest: dockerRequest,
+    runnerReceipt: execution.receipt,
+    ...(overCaseBudget || overRolloutBudget
+      ? { disposition: "agent_budget" as const }
+      : { disposition: "completed" as const, answer: parsed.answer }),
+    usage,
+  }
+}
+
+/**
+ * Single leak check point, for the runner and the isolated JSON producer that runs the candidate's
+ * code on its answer. The candidate answer and the raw process streams are the only places a
+ * resolved credential can still appear in cleartext; receipts keep stream shape digests only. A hit
+ * stops the run before any observation is persisted (`credentialLeakStop`). An endpoint failure or
+ * a producer has no settled answer, so it passes `undefined` and the raw streams alone are
+ * scanned, as every byte the process wrote, for every value of the run's one resolved credential.
+ */
+async function outputCredentialScan<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  assistantOutput: string | undefined,
+  output: CapturedOutput,
+): Promise<CredentialLeakScanResult> {
+  const resolved = await input.privateEnvironment?.()
+  const sources = [
+    ...(assistantOutput === undefined ? [] : [Buffer.from(assistantOutput, "utf8")]),
+    output.stdout.bytes(),
+    output.stderr.bytes(),
+  ]
+  return scanForCredentialLeak(Object.values(resolved ?? {}), sources)
+}
+
+/** The stop a found credential makes: a completed Docker cleanup removed the container. */
+function credentialScanStop<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  cleanup: LocalDockerStageError["cleanup"],
+  status: "credential_detected" | "scan_failed",
+): LocalDockerStageError {
+  return new LocalDockerStageError(
+    status === "credential_detected" ? "CREDENTIAL_LEAK_DETECTED" : "CREDENTIAL_SCAN_FAILED",
+    input.backend !== "native" && cleanup === "complete" ? "removed" : cleanup,
+  )
+}
+
+/**
+ * Charges an attempt that produced no answer, whatever ended it: a container the runtime
+ * killed, a provider error mid-run, a turn limit, or a settled stream that did not parse.
+ *
+ * Every assistant message that reached `message_end` was billed by the provider before the
+ * attempt failed, so that usage is observed and is charged to the ledger as a lower bound.
+ * Discarding it instead marks the cost unknown, and the rollout reservation then refuses
+ * every later paid attempt, so one failed attempt ends the whole run. The accounting contract
+ * counts the attempt as a failure either way.
+ *
+ * An attempt with no completed assistant message splits in two. A transport failure -- the
+ * provider request itself failed before it produced anything billable -- records an explicit
+ * unknown cost whose lower bound is zero and lets the run continue, because the cost of a
+ * request that never landed is bounded, not unknowable. Anything else, an absent or
+ * unreadable stream, leaves the cost genuinely unknown and still stops the run fail-closed.
+ */
+async function chargeFailedAttempt<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P>,
+  attempt: Readonly<{
+    readonly attemptId: string
+    readonly caseId: string
+    readonly request: AnyLocalProcessRequest
+    readonly receipt: LocalProcessReceipt
+    readonly capture: AgentRunnerCapture
+    readonly adapter: AgentRunnerAdapter
+    readonly transport?: AgentRunnerTransportFailure
+    readonly outage?: AgentRunnerProviderOutage
+  }>,
+): Promise<void> {
+  const observed = endpointFailureUsage(input, attempt.adapter, attempt.capture)
+  if (observed !== undefined) {
+    // The request reached the provider and was billed, so neither failure counter moves: both
+    // exist to close a run whose spend it can no longer bound, and this spend is measured.
+    settleTransportStreak(input.budgetLedger, "usage_observed")
+    if (!input.budgetLedger.usageKnownAttemptIds.has(attempt.attemptId)) {
+      input.budgetLedger.piReportedCostUsd += reportedCostUsd(observed)
+      input.budgetLedger.usageKnownAttemptIds.add(attempt.attemptId)
+    }
+    // The connection is still what ended this attempt, and the next one is about to start into
+    // the same network. Waiting for the endpoint to answer first is what stops a single outage
+    // from consuming a unit per attempt for as long as it lasts.
+    if (attempt.outage !== undefined) input.budgetLedger.pendingTransportOutage = attempt.attemptId
+    await record(
+      input,
+      attempt.caseId,
+      "runner",
+      attempt.request,
+      attempt.receipt,
+      observed,
+      undefined,
+      undefined,
+      attempt.outage,
+    )
+    return
+  }
+  if (attempt.transport !== undefined) {
+    input.budgetLedger.pendingTransportOutage = attempt.attemptId
+    settleTransportStreak(input.budgetLedger, "transport_failure")
+    input.budgetLedger.transportFailures += 1
+    await record(
+      input,
+      attempt.caseId,
+      "runner",
+      attempt.request,
+      attempt.receipt,
+      undefined,
+      undefined,
+      unknownTransportCost(attempt.transport),
+    )
+    return
+  }
+  input.budgetLedger.consecutiveTransportFailures = 0
+  markUnknownCost(input, attempt.attemptId)
+  await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt)
+}
+
+/**
+ * The transport failure hidden behind a container that exited on its own with a non-zero
+ * code. Pi has so far exited 0 on "Connection error.", but nothing in its contract promises
+ * that, and a release that exits non-zero still needs the same transport classification. Only a
+ * container that settled by itself qualifies: a timeout, an output limit, a controller abort or
+ * any other runtime kill is the explanation for its own error text, so those keep their
+ * existing path, and the trace guard refuses any other routing.
+ */
+function exitedTransportFailure(
+  adapter: AgentRunnerAdapter,
+  parseContext: unknown,
+  instruction: string,
+  receipt: LocalProcessReceipt,
+  captured: AgentRunnerCapture,
+): AgentRunnerTransportFailure | undefined {
+  if (!endedOnItsOwn(receipt, captured)) return undefined
+  const parsed = adapter.parse({
+    context: parseContext,
+    instruction,
+    capture: captured,
+  })
+  return parsed.disposition === "agent_transport" ? parsed.transport : undefined
+}
+
+/**
+ * The unit a resumed run owes for an attempt that is already stored, decided without running
+ * it again. Running it again cannot reproduce the stored receipt, and the store refuses a
+ * differing one, so a resume that re-executed would stop on the first recorded unit.
+ *
+ * The stored observation is read by the rule `resumeBudgetLedger` applied when it counted the
+ * attempt: a recorded transport bound is a known cost and the unit is a transport failure; an
+ * observed usage is a known cost; neither leaves the cost unknown. Only the order-dependent
+ * part is rebuilt here, the transport streak, because the arm walks attempts in the order they
+ * first ran. No wait is owed: the outage, if any, belonged to the interrupted process. The
+ * answer is not stored, so an attempt that had settled cannot be verified again and its unit
+ * is recorded from the receipt alone, as the executor's own replay of a receipt already did.
+ *
+ * That loss depends on the outcome. A stored timeout or output limit keeps its scored `false`,
+ * and a stored transport failure was missing already. Everything else -- a completed attempt,
+ * pass or fail, and a step-budget or cost-overrun failure -- becomes `infra` missing. Each such
+ * unit is recorded, so the sealed run can say that a resume happened and what it cost instead
+ * of passing the loss off as infrastructure failure.
+ */
+async function replayOrRestoreRecordedRunner<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  traceContext: ReturnType<typeof caseTraceContext>,
+  request: AnyLocalProcessRequest,
+  recorded: RecordedRunnerAttempt,
+): Promise<CaseRun> {
+  if (
+    input.evaluation !== "final" &&
+    input.backend !== "native" &&
+    input.isolatedJson !== undefined
+  ) {
+    const restored = await restoreIsolatedPreparedCase(input, privateCase, request, recorded)
+    if (restored !== undefined) return restored
+  }
+  return replayRecordedRunner(input, traceContext, request, recorded)
+}
+
+async function restoreIsolatedPreparedCase<A extends string, P extends number>(
+  input: Extract<ArmExecutionInput<A, P>, { backend?: "docker" }>,
+  privateCase: LocalPrivateCase,
+  request: AnyLocalProcessRequest,
+  recorded: RecordedRunnerAttempt,
+): Promise<CaseRun | undefined> {
+  const evidence = input.isolatedJson
+  if (evidence === undefined || request.schema !== "goppi.docker_process_request.v2")
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  const identity = isolatedPreparedIdentity(input, privateCase.case_id)
+  const checkpoint = await evidence.port.readPrepared(
+    identity,
+    request,
+    orderedDevelopmentStageCaseIds(input.approved.partition, input.identity.logicalStage),
+  )
+  if (checkpoint === undefined) return undefined
+  assertLocalReceiptMatchesRequest(request, recorded.receipt)
+  const approvedCase = requiredEvalCase(input, privateCase.case_id)
+  if (
+    checkpoint.runner_attempt_id !== recorded.receipt.attempt_id ||
+    checkpoint.runner_request_digest !== recorded.receipt.request_digest ||
+    checkpoint.runner_receipt_digest !== recorded.receipt.content_digest ||
+    checkpoint.evalset_digest !== input.approved.evalset.content_digest ||
+    checkpoint.candidate_call_digest !== approvedCase.candidate_call_digest ||
+    checkpoint.verifier_digest !== privateCase.verifier_digest ||
+    (checkpoint.disposition === "completed" && recorded.unknownCost !== undefined) ||
+    // A candidate code failure needs the end its receipt records to be one that code chose.
+    (checkpoint.detail === "candidate_code_failed" &&
+      !candidateCodeFailureReceipt(recorded.receipt, request.operation))
+  ) {
+    throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  }
+  if (checkpoint.origin === "pi_lifecycle") {
+    const projected = isolatedPiUsage(recorded.usage)
+    if (projected === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    if (canonicalJson(projected) !== canonicalJson(checkpoint.usage))
+      throw new LocalDockerStageError("EXECUTION_CONFLICT")
+  }
+  settleRecordedRunnerAccounting(input, recorded)
+  return {
+    trace: checkpoint.trace,
+    origin: checkpoint.origin,
+    runnerAttemptId: checkpoint.runner_attempt_id,
+    runnerRequest: request,
+    runnerReceipt: recorded.receipt,
+    disposition: checkpoint.disposition,
+    ...(checkpoint.answer === undefined ? {} : { answer: checkpoint.answer }),
+    ...(checkpoint.detail === undefined ? {} : { detail: checkpoint.detail }),
+    ...(checkpoint.usage === undefined ? {} : { usage: checkpoint.usage }),
+  }
+}
+
+async function replayRecordedRunner<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  traceContext: ReturnType<typeof caseTraceContext>,
+  request: AnyLocalProcessRequest,
+  recorded: RecordedRunnerAttempt,
+): Promise<CaseRun> {
+  assertLocalReceiptMatchesRequest(request, recorded.receipt)
+  settleRecordedRunnerAccounting(input, recorded)
+  if (recorded.unknownCost !== undefined) {
+    return receiptFailure(traceContext, request, recorded.receipt, {
+      disposition: "agent_transport",
+      transport: {
+        errorMessage: recorded.unknownCost.error_message,
+        completedAssistantMessages: recorded.unknownCost.completed_assistant_messages,
+      },
+    })
+  }
+  const disposition = receiptDisposition(recorded.receipt)
+  const run = receiptFailure(traceContext, request, recorded.receipt, { disposition })
+  if (disposition === "infra") await input.recordResumeReplay?.(recorded.receipt.attempt_id)
+  return run
+}
+
+function settleRecordedRunnerAccounting<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  recorded: RecordedRunnerAttempt,
+): void {
+  if (recorded.unknownCost !== undefined)
+    settleTransportStreak(input.budgetLedger, "transport_failure")
+  else if (recorded.usage !== undefined) settleTransportStreak(input.budgetLedger, "usage_observed")
+  else if (isPiRunnerProfile(input.runner.profile))
+    markUnknownCost(input, recorded.receipt.attempt_id)
+}
+
+/**
+ * Lower-bound usage for an attempt that failed. `undefined` when no assistant
+ * message completed, which the caller must treat as unknown cost, never as zero.
+ */
+function endpointFailureUsage<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  adapter: AgentRunnerAdapter,
+  capture: AgentRunnerCapture,
+): RunnerReportedUsage | undefined {
+  const observed = adapter.estimateCompletedUsage(capture)
+  if (observed === undefined) return undefined
+  return runnerReportedUsage(input.runner.profile, observed)
+}
+
+function runnerReportedUsage(
+  profile: AnyArmExecutionInput["runner"]["profile"],
+  observed: AgentRunnerUsage,
+): RunnerReportedUsage {
+  const tokens = {
+    input_tokens: observed.inputTokens,
+    output_tokens: observed.outputTokens,
+    total_tokens: observed.totalTokens,
+  }
+  return profile === "claude_code_2_1_283_preview"
+    ? {
+        ...tokens,
+        runner_reported_cost_usd: observed.reportedCostUsd,
+        cost_source: "claude_cli_reported",
+        provider_authentication_verified: false,
+        provider_billing_verified: false,
+        cache_tokens: observed.cacheTokens,
+      }
+    : {
+        ...tokens,
+        pi_reported_cost_usd: observed.reportedCostUsd,
+        cache_tokens: observed.cacheTokens,
+      }
+}
+
+function reportedCostUsd(usage: RunnerReportedUsage): number {
+  return "pi_reported_cost_usd" in usage
+    ? usage.pi_reported_cost_usd
+    : usage.runner_reported_cost_usd
+}
+
+function terminalFact<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  run: CaseRun,
+  terminal: ArmUnitTerminal,
+  finalized: FinalizedArmUnit,
+  verifier: ArmUnitTerminalFact<A, P>["verifier"],
+): ArmUnitTerminalFact<A, P> {
+  const common = {
+    arm: input.arm,
+    armPosition: input.armPosition,
+    caseId: privateCase.case_id,
+    runnerAttemptId: run.runnerAttemptId,
+    outcome: finalized.outcome,
+  }
+  const answerSettled = run.disposition === "completed" && run.answer !== undefined
+  const lifecycle = resolveArmUnitTerminalLifecycle(terminal, answerSettled, verifier)
+  if (
+    lifecycle === undefined ||
+    (lifecycle.terminalKind !== "verifier_result" &&
+      (finalized.parsedOutcome !== undefined || finalized.safeSourceOutcome !== undefined))
+  )
+    throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  if (lifecycle.terminalKind !== "verifier_result") return { ...common, ...lifecycle }
+  return {
+    ...common,
+    ...lifecycle,
+    ...(finalized.safeSourceOutcome === undefined
+      ? {}
+      : { safeSourceOutcome: finalized.safeSourceOutcome }),
+  }
+}
+
+async function executeVerifier<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & ArmExecutionInput<A, P>,
+  privateCase: LocalPrivateCase,
+  answer: string,
+  expected: ExternalVerifierOutcome,
+): Promise<VerifiedArmUnit<A, P>> {
+  const inspected = inspectArmVerifierRequest(input, privateCase, answer, expected)
+  const verifierExpected = inspected.expected
+  const expectedPublicIdentity = expectedPublicIdentityFor(input, verifierExpected)
+  const expectedPublicIdentityDigest = calculateLengthPrefixedSha256([
+    "goppi:local-aa-expected-public-identity:v1",
+    canonicalJson(expectedPublicIdentity),
+  ])
+  /**
+   * An answer too large to send is the agent's failure, the same one the runner records for text
+   * over the answer limit: `agent_answer` / `answer_byte_limit`, scored `false`, and no verifier
+   * runs. The rest of the request is the case's and the same for every answer to it, so when even
+   * an empty answer does not fit, no answer could be verified: that is a defect in the approved
+   * case, and the stage stops under its own name rather than scoring or dropping the unit. The
+   * request is sized under every declared verifier variant id, so the size at which an answer
+   * counts as too large is the same across the caller's complete sizing universe.
+   */
+  const overflow = inspected.overflow
+  if (overflow === "case") throw new LocalDockerStageError("VERIFIER_CASE_INPUT_LIMIT")
+  if (overflow === "answer") {
+    const terminal = { kind: "verifier_answer_overflow" } as const
+    return {
+      kind: "terminal",
+      terminal,
+      finalized: finalizeArmUnit(expected, terminal),
+      verifier: { kind: "not_started" },
+    }
+  }
+  const verifierPlan = createLocalVerifierExecutionPlanV2(inspected.planInput)
+  const execution = await executeVerifierProcess(input, privateCase, verifierPlan, {
+    expectedPublicIdentity,
+    expectedPublicIdentityDigest,
+  })
+  if (execution.kind === "stopped") return execution
+  if (execution.kind === "process_failure") {
+    const terminal = { kind: "verifier_process_failure" } as const
+    return {
+      kind: "terminal",
+      terminal,
+      finalized: finalizeArmUnit(expected, terminal),
+      verifier: execution.verifier,
+    }
+  }
+  const parsed = parseLocalVerifierResponseV2(execution.responseText, verifierExpected)
+  if (!("outcome" in parsed)) {
+    const terminal = { kind: "verifier_protocol_failure" } as const
+    return {
+      kind: "terminal",
+      terminal,
+      finalized: finalizeArmUnit(expected, terminal),
+      verifier: execution.verifier,
+    }
+  }
+  const recordParsed = async (outcome: ArmParsedOutcomeFact["outcome"]) =>
+    input.recordParsedOutcome?.({
+      arm: input.arm,
+      armPosition: input.armPosition,
+      caseId: privateCase.case_id,
+      answer,
+      verifierAttemptId: execution.verifier.attemptId,
+      expectedPublicIdentity,
+      expectedPublicIdentityDigest,
+      outcome,
+    })
+  const terminal = { kind: "verifier_result" as const, outcome: parsed.outcome.outcome }
+  const finalized = finalizeArmUnit(expected, terminal)
+  if (finalized.parsedOutcome !== undefined) await recordParsed(finalized.parsedOutcome)
+  return {
+    kind: "terminal",
+    terminal,
+    finalized,
+    verifier: execution.verifier,
+  }
+}
+
+function receiptFailure(
+  traceContext: ReturnType<typeof caseTraceContext>,
+  request: AnyLocalProcessRequest,
+  receipt: LocalProcessReceipt,
+  failure: AttemptFailure,
+): CaseRun {
+  return {
+    trace: createLocalObservationTrace({
+      context: traceContext,
+      request,
+      receipt,
+      purpose:
+        failure.disposition === "agent_transport"
+          ? { kind: "failure", disposition: "agent_transport", transport: failure.transport }
+          : failure.disposition === "agent_answer"
+            ? { kind: "failure", disposition: "agent_answer", detail: failure.detail }
+            : {
+                kind: "failure",
+                disposition: failure.disposition,
+                ...(failure.controllerCause === undefined
+                  ? {}
+                  : { controllerCause: failure.controllerCause }),
+                ...(failure.processCause === undefined
+                  ? {}
+                  : { processCause: failure.processCause }),
+                ...(failure.rejection === undefined ? {} : { rejection: failure.rejection }),
+              },
+    }),
+    disposition: failure.disposition,
+    origin: "receipt_derived",
+    runnerAttemptId: receipt.attempt_id,
+    runnerRequest: request,
+    runnerReceipt: receipt,
+    ...(failure.disposition === "agent_answer" ? { detail: failure.detail } : {}),
+  }
+}
+
+function caseTraceContext<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  caseId: string,
+) {
+  const harness = input.identity.harness
+  return {
+    case_id: caseId,
+    variant_id: input.arm,
+    split: input.identity.logicalStage,
+    run_id: input.identity.evidenceRunId,
+    config_digest: input.identity.projectConfigDigest,
+    agent_digest: harness.harnessVersion,
+    harness_manifest: harness.manifest,
+  }
+}
+
+function requiredEvalCase<A extends string, P extends number>(
+  input: Pick<ArmExecutionInput<A, P>, "approved">,
+  caseId: string,
+): EvalCase {
+  const evalCase = input.approved.evalset.cases.find((candidate) => candidate.case_id === caseId)
+  if (evalCase === undefined) throw new LocalDockerStageError("PRIVATE_CASE_IDENTITY_MISMATCH")
+  return evalCase
+}
+
+function requiredExecutionCase<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  caseId: string,
+): Readonly<{ budget: EvalCase["budget"] }> {
+  if (input.evaluation === "final") {
+    const contextCase = input.finalMaterial.context.cases.find(
+      (candidate) => candidate.case_id === caseId,
+    )
+    if (contextCase === undefined) throw new LocalDockerStageError("PRIVATE_CASE_IDENTITY_MISMATCH")
+    return contextCase
+  }
+  return requiredEvalCase(input, caseId)
+}
+
+/**
+ * Waits out a pending transport outage before the next attempt starts, and reports the
+ * limitation that closes the run when the endpoint never came back inside the budget.
+ *
+ * Returning `undefined` means the run may continue, either because nothing was pending or
+ * because the endpoint answered again. The wait is persisted after every probe, so the
+ * downtime is in the run's artifacts whether it ended the run, let it continue, or was cut
+ * short by a crash or a cancel. Two budgets bound it: the per-outage budget, which starts
+ * again at every successful probe, and the whole-run ceiling, which never does.
+ */
+async function settleTransportOutage<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+): Promise<string | undefined> {
+  const ledger = input.budgetLedger
+  const attemptId = ledger.pendingTransportOutage
+  if (attemptId === undefined) return undefined
+  const perOutageSeconds = transportWaitSeconds(input.runner)
+  const ceilingSeconds = transportWaitTotalSeconds(input.runner)
+  const budgetSeconds = Math.min(
+    perOutageSeconds,
+    Math.max(0, ceilingSeconds - ledger.transportWaitedSeconds),
+  )
+  const wait = await waitForTransport({
+    attemptId,
+    budgetSeconds,
+    ports: input.transportWait ?? { probe: createTcpTransportProbe() },
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
+    onUpdate: async (snapshot) => {
+      reportTransportWaitProgress(input, snapshot)
+      if (snapshot.probes.length > 0) await input.recordTransportWait?.(snapshot)
+    },
+  })
+  ledger.transportWaitedSeconds += wait.waited_seconds
+  if (wait.outcome === "connected") {
+    // The endpoint answered, so the next outage gets the whole per-outage budget again.
+    ledger.pendingTransportOutage = undefined
+    return undefined
+  }
+  return budgetSeconds < perOutageSeconds
+    ? transportCeilingLimitation(ledger.transportWaitedSeconds, ceilingSeconds)
+    : transportOutageLimitation(wait)
+}
+
+function reportTransportWaitProgress<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  snapshot: TransportWaitRecord,
+): void {
+  const event = {
+    phase: "transport_wait" as const,
+    run_id: input.identity.progressRunId,
+    attempt_id: snapshot.attempt_id,
+    outcome: snapshot.outcome,
+    probes: snapshot.probes.length,
+    waited_seconds: snapshot.waited_seconds,
+    budget_seconds: snapshot.budget_seconds,
+  }
+  if (input.evaluation === "final") {
+    reportLocalExecutionProgress(input.onProgress, {
+      ...event,
+      stage: input.identity.logicalStage,
+    })
+    return
+  }
+  reportLocalExecutionProgress(input.onProgress, {
+    ...event,
+    stage: input.identity.logicalStage,
+  })
+}
+
+function markUnknownCost<A extends string, P extends number>(
+  input: Pick<AnyArmExecutionInput<A, P>, "budgetLedger">,
+  attemptId: string,
+): void {
+  if (!input.budgetLedger.usageKnownAttemptIds.has(attemptId)) input.budgetLedger.costUnknown = true
+}
+
+async function record<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P>,
+  caseId: string,
+  operation: "runner" | "verifier",
+  request: AnyLocalProcessRequest,
+  receipt: LocalProcessReceipt,
+  usage?: RunnerReportedUsage,
+  expectedPublicIdentity?: ArmExpectedPublicIdentity<A, P> | FinalVerifierExpectedV2,
+  unknownCost?: UnknownAttemptCost,
+  providerOutage?: AgentRunnerProviderOutage,
+): Promise<void> {
+  const common = {
+    arm: input.arm,
+    armPosition: input.armPosition,
+    caseId,
+    operation,
+    ...(usage === undefined
+      ? {}
+      : "pi_reported_cost_usd" in usage
+        ? { usage }
+        : { runnerUsage: usage }),
+    ...(unknownCost === undefined
+      ? {}
+      : input.runner.profile === "claude_code_2_1_283_preview"
+        ? { runnerUnknownCost: claudeUnknownCost(unknownCost) }
+        : { unknownCost }),
+    ...(providerOutage === undefined ? {} : { providerOutage }),
+  }
+  switch (input.backend) {
+    case "native":
+      if (
+        (request.schema !== "goppi.native_process_request.v1" &&
+          request.schema !== "goppi.native_process_request.v2") ||
+        receipt.schema !== "goppi.native_process_receipt.v1"
+      )
+        throw new LocalDockerStageError("EXECUTION_CONFLICT")
+      if (input.evaluation === "final") {
+        const expected = expectedPublicIdentity as FinalVerifierExpectedV2 | undefined
+        await input.recordObservation?.({
+          ...common,
+          ...(expected === undefined ? {} : { expectedPublicIdentity: expected }),
+          request,
+          receipt,
+        })
+        return
+      }
+      await input.recordObservation?.({
+        ...common,
+        ...(expectedPublicIdentity === undefined
+          ? {}
+          : { expectedPublicIdentity: expectedPublicIdentity as ArmExpectedPublicIdentity<A, P> }),
+        request,
+        receipt,
+      })
+      collectTrajectoryVerifierObservation(
+        input,
+        caseId,
+        operation,
+        receipt,
+        expectedPublicIdentity as ArmExpectedPublicIdentity<A, P> | undefined,
+      )
+      return
+    case "docker":
+    case undefined:
+      if (
+        request.schema === "goppi.native_process_request.v1" ||
+        request.schema === "goppi.native_process_request.v2" ||
+        receipt.schema !== "goppi.docker_process_receipt.v1"
+      )
+        throw new LocalDockerStageError("EXECUTION_CONFLICT")
+      await input.recordObservation?.({
+        ...common,
+        ...(expectedPublicIdentity === undefined
+          ? {}
+          : { expectedPublicIdentity: expectedPublicIdentity as ArmExpectedPublicIdentity<A, P> }),
+        request,
+        receipt,
+      })
+      collectTrajectoryVerifierObservation(
+        input,
+        caseId,
+        operation,
+        receipt,
+        expectedPublicIdentity as ArmExpectedPublicIdentity<A, P> | undefined,
+      )
+      return
+    default:
+      return assertNever(input)
+  }
+}
+
+function collectTrajectoryVerifierObservation<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & ArmExecutionInput<A, P>,
+  caseId: string,
+  operation: "runner" | "verifier",
+  receipt: LocalProcessReceipt,
+  expectedPublicIdentity: ArmExpectedPublicIdentity<A, P> | undefined,
+): void {
+  if (operation !== "verifier" || expectedPublicIdentity === undefined) return
+  input.verifierObservations.set(caseId, {
+    case_id: caseId,
+    status: "observed",
+    attempt_id: receipt.attempt_id,
+    receipt_identity_digest: calculateLengthPrefixedSha256([
+      "goppi:paired-trajectory-verifier-receipt:v1",
+      canonicalJson(receipt),
+    ]),
+    expected_public_identity_digest: calculateLengthPrefixedSha256([
+      "goppi:local-aa-expected-public-identity:v1",
+      canonicalJson(expectedPublicIdentity),
+    ]),
+  })
+}
+
+function claudeUnknownCost(value: UnknownAttemptCost): RunnerUnknownAttemptCost {
+  return {
+    kind: value.kind,
+    error_message: value.error_message,
+    completed_assistant_messages: value.completed_assistant_messages,
+    lower_bound: {
+      input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+      runner_reported_cost_usd: 0,
+      cost_source: "claude_cli_unreported_transport_lower_bound",
+      provider_billing_verified: false,
+    },
+  }
+}
+
+function armStop<
+  A extends string,
+  Outcome extends ExternalVerifierOutcome | FinalVerifierEvidenceOutcome,
+>(
+  arm: A,
+  reason: "budget" | "partial",
+  limitation: string,
+  partialOutcomes: readonly Outcome[] = [],
+): Readonly<{
+  kind: "stopped"
+  arm: A
+  reason: "budget" | "partial"
+  limitation: string
+  partialOutcomes: readonly Outcome[]
+}> {
+  return {
+    kind: "stopped" as const,
+    arm,
+    reason,
+    limitation,
+    partialOutcomes,
+  }
+}
+
+function partialRunnerOutcomes<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+): readonly ExternalVerifierOutcome[] {
+  if (runs.length === 0) return []
+  const trace = aggregateCaseTraces(runs.map((run) => run.trace))
+  const traceDigest = calculateTraceDigest(trace)
+  return runs.flatMap((run, index) => {
+    if (run.disposition === "completed" && run.answer !== undefined) return []
+    const privateCase = privateCases[index]
+    if (privateCase === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    return [
+      finalizeArmUnit(
+        createArmPendingVerifierOutcome(input, privateCase, traceDigest),
+        runnerFailureTerminal(run),
+      ).outcome,
+    ]
+  })
+}
+
+function partialFinalRunnerOutcomes<A extends string, P extends number>(
+  input: FinalArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+): readonly FinalVerifierEvidenceOutcome[] {
+  if (runs.length === 0) return []
+  const trace = aggregateCaseTraces(runs.map((run) => run.trace))
+  const traceDigest = calculateTraceDigest(trace)
+  return runs.flatMap((run, index) => {
+    if (run.disposition === "completed" && run.answer !== undefined) return []
+    const privateCase = privateCases[index]
+    if (privateCase === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    const finalized = finalizeFinalArmUnit(
+      createFinalArmPendingVerifierExpected(input, privateCase, traceDigest),
+      runnerFailureTerminal(run),
+    )
+    return [
+      projectFinalVerifierEvidenceOutcome(
+        input.finalMaterial.context,
+        input.arm,
+        traceDigest,
+        finalized.outcome,
+      ),
+    ]
+  })
+}
+
+function runnerFailureTerminal(
+  run: CaseRun,
+): Extract<ArmUnitTerminal, { kind: "runner_failure" | "runner_answer_failure" }> {
+  if (run.disposition === "completed") throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  if (run.disposition === "agent_answer") {
+    if (run.detail === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+    return { kind: "runner_answer_failure", detail: run.detail }
+  }
+  return {
+    kind: "runner_failure",
+    disposition: run.disposition,
+  }
+}
+
+function requiredPrivateCase(
+  privateCases: readonly LocalPrivateCase[],
+  index: number,
+): LocalPrivateCase {
+  const privateCase = privateCases[index]
+  if (privateCase === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  return privateCase
+}
+
+function expectedPublicIdentityFor<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+  expected: ExternalVerifierOutcome & Readonly<{ verifier_runtime_digest: string }>,
+): ArmExpectedPublicIdentity<A, P> {
+  return {
+    runId: expected.run_id,
+    logicalStage: input.identity.logicalStage,
+    arm: input.arm,
+    armPosition: input.armPosition,
+    caseId: expected.case_id,
+    configDigest: expected.config_hash,
+    harness: input.identity.harness,
+    traceDigest: expected.trace_digest,
+    verifier: {
+      verifierId: expected.verifier.verifier_id,
+      verifierDigest: expected.verifier.verifier_digest,
+      verifierRuntimeDigest: expected.verifier_runtime_digest,
+    },
+    evalsetDigest: expected.evalset_digest,
+    splitPolicyDigest: expected.split_policy_digest,
+    assignmentDigest: expected.assignment_digest,
+  }
+}
+
+function assertNever(value: never): never {
+  throw new TypeError(`Unexpected arm backend: ${JSON.stringify(value)}`)
+}

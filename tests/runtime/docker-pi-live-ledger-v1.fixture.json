@@ -1,0 +1,24 @@
+{
+  "attempt_id": "pi-ffffffffffffffffffffffffffffffff",
+  "content_digest": "sha256:049bfc57e5438d4fdbacf64cb7ef4553262eab2a8b7114d629fac3895b0cd136",
+  "model_completion": {
+    "finish_reason": "tool_calls",
+    "state": "complete"
+  },
+  "provider_contact": {
+    "request": 1,
+    "state": "http_response_received",
+    "status": 200
+  },
+  "q5": {
+    "state": "clean"
+  },
+  "reason": null,
+  "request_digest": "sha256:cc298cbb3e1282c2f34fe1ed4e8f3b39b18cd4a7a3c5aa596bcae4652c558b96",
+  "schema": "goppi.task_world_pi_live_gateway_ledger.v1",
+  "sha256": "sha256:d3f2387f8422eeb01b6e1718a9337d2871884f3f0ac33e4395bd1a46b8543ee4",
+  "size_bytes": 1595,
+  "status": "collected",
+  "text": "{\"schema\":\"goppi.task_world_pi_live_ledger.v1\",\"task_id\":\"task-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"attempt_id\":\"pi-ffffffffffffffffffffffffffffffff\",\"state\":\"started\"}\n{\"schema\":\"goppi.task_world_pi_live_ledger.v1\",\"task_id\":\"task-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"attempt_id\":\"pi-ffffffffffffffffffffffffffffffff\",\"state\":\"admitted\",\"request\":1}\n{\"schema\":\"goppi.task_world_pi_live_ledger.v1\",\"task_id\":\"task-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"attempt_id\":\"pi-ffffffffffffffffffffffffffffffff\",\"state\":\"forward_intent\",\"request\":1,\"received_sha256\":\"sha256:1f58b9145b24d108d7ac38887338b3ea3229833b9c1e418250343f907bfd1047\",\"request_sha256\":\"sha256:1f58b9145b24d108d7ac38887338b3ea3229833b9c1e418250343f907bfd1047\",\"request_bytes\":7}\n{\"schema\":\"goppi.task_world_pi_live_ledger.v1\",\"task_id\":\"task-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"attempt_id\":\"pi-ffffffffffffffffffffffffffffffff\",\"state\":\"http_response_received\",\"request\":1,\"status\":200}\n{\"schema\":\"goppi.task_world_pi_live_ledger.v1\",\"task_id\":\"task-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"attempt_id\":\"pi-ffffffffffffffffffffffffffffffff\",\"state\":\"response_settled\",\"request\":1,\"status\":200,\"body_state\":\"complete\",\"body_bytes\":4,\"body_sha256\":\"sha256:230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5\",\"scan\":\"clean\",\"slot\":\"recorded\",\"model_completion\":\"complete\",\"completion_reason\":null,\"finish_reason\":\"tool_calls\",\"delivery\":\"provider_body\"}\n{\"schema\":\"goppi.task_world_pi_live_ledger.v1\",\"task_id\":\"task-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"attempt_id\":\"pi-ffffffffffffffffffffffffffffffff\",\"state\":\"rejected_request_limit\"}\n",
+  "truncated": false
+}

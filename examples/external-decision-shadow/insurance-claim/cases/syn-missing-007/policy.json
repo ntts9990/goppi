@@ -1,0 +1,7 @@
+{
+  "case_id": "syn-missing-007",
+  "policy_id": "synthetic-missing-policy-v1",
+  "requires": ["itemized_statement"],
+  "schema": "synthetic.insurance_claim_policy.v1",
+  "synthetic_only": true
+}

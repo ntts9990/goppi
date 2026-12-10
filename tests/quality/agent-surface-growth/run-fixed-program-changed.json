@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "read_only",
+  "bytes": 56,
+  "reason": "An agent is told, as a person is, that goppi's current fixed programs cannot resume a run: the run classification's reason `run_fixed_program_changed` and the execution state's `resume_possible: \"no\"` reach the read-only outputSchemas, so that such a refusal reaches every surface alike. The list measured 57,065 bytes before and 57,121 after. Maintainer decision (2026-11-23)."
+}

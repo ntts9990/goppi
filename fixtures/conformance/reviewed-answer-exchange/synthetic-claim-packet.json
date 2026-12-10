@@ -1,0 +1,32 @@
+{
+  "schema": "example.insurance_claim_shadow_packet.v1",
+  "family": "insurance_claim_review",
+  "stage": "shadow_pilot",
+  "source_claims": [
+    {
+      "source": "synthetic_policy_terms",
+      "claim": "loss type may be covered",
+      "status": "adopter_declared"
+    }
+  ],
+  "authority_events": [
+    {
+      "event": "recommendation_authored",
+      "authority": "shadow_review_only",
+      "actor_role": "synthetic_claims_analyst"
+    }
+  ],
+  "missing_evidence": [
+    {
+      "item": "loss_date_support",
+      "status": "missing"
+    }
+  ],
+  "next_actions": [
+    {
+      "action": "request_loss_date_support",
+      "owner_role": "claims_reviewer",
+      "authority": "adopter_workflow_only"
+    }
+  ]
+}
