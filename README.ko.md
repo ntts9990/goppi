@@ -70,7 +70,8 @@ goppi report --run try-1 --human
 <summary>소스에서 빌드</summary>
 
 빌드에는 Node.js 26 또는 Node 24의 24.11.0 이상과 pnpm 9.15.9가 필요합니다. 개발 기준 버전은
-`.nvmrc`의 26.14.0입니다.
+`.nvmrc`의 26.14.0입니다. Node 26에는 Corepack이 없으므로 pnpm이 없다면
+`npm install -g pnpm@9.15.9`로 설치하세요.
 
 ```sh
 git clone https://github.com/ntts9990/goppi.git
@@ -96,7 +97,7 @@ node ../dist/cli.mjs report --run try-1 --human
 - **어떤 생산자의 답안 하나도 검사합니다.** 생산자를 실행하거나 통합하지 않고, final-message 파일
   하나를 검토한 binary 사례 하나와 내 검증기로 채점합니다.
 - **실제 모델로 코딩 과제 하나를 실행합니다.** 자기 Git 저장소와 봉인한 수용 시험, 본인 키로 Z.ai
-  Coding Plan `glm-5.3-flash` 시도 한 번을 실행합니다. 판정은 로컬 미검증 판정입니다.
+  Coding Plan `glm-5.3-flash` 시도 한 번을 Docker에서 실행합니다. 판정은 로컬 미검증 판정입니다.
 - **에이전트가 근거를 읽습니다.** 구조화된 JSON 출력을 내는 CLI와, 기본이 읽기 전용인 로컬 stdio
   MCP 서버를 제공합니다.
 - **다른 도구에 근거를 넘깁니다.** 기준선·paired 실행·답안 exchange를 문서화된 계약으로
@@ -124,8 +125,9 @@ node ../dist/cli.mjs report --run try-1 --human
   goppi try: refused (NODE_EXECUTABLE_LOCATION_DEPENDENT)
   ```
 
-- 평가받는 모델이 실행되면 native든 Docker든 그 프로세스가 provider 키를 받고 네트워크를 쓸 수
-  있습니다. goppi는 자신이 저장하는 출력에서만 그 키를 찾습니다.
+- native 실행과 실제 모델의 baseline·cycle·paired 실행(native든 Docker든)에서는 평가받는 모델의
+  프로세스가 provider 키를 받고 네트워크를 쓸 수 있으며, goppi는 자신이 저장하는 출력에서만 그
+  키를 찾습니다. 코딩 과제 시도에서는 Pi가 네트워크 없이 실행되고 게이트웨이만 키를 가집니다.
 - 단일 사례 검증기는 일반 파일시스템과 네트워크에 접근할 수 있는 신뢰하는 로컬 코드이며,
   reviewer ID는 인증되지 않은 선언입니다.
 - 합성 fixture는 워크플로 동작을 확인할 뿐 모델 품질, 도입 효과, 통계 보정을 증명하지 않습니다.
@@ -197,7 +199,7 @@ eosa의 [기준선 감사](https://github.com/ntts9990/eosa/blob/main/AGENT_USAG
 
 ## 기여·보안·라이선스
 
-goppi는 공개 전 소프트웨어입니다. 버전 계약이 없는 surface는 `0.x`에서 바뀔 수 있고, 문서화된 버전
+goppi는 npm에 공개된 정식 출시 전(0.x) 소프트웨어입니다. 버전 계약이 없는 surface는 `0.x`에서 바뀔 수 있고, 문서화된 버전
 계약은 각자 명시한 호환성을 유지합니다. 과거 npm `0.0.1` 미리보기는 registry의 기존 MIT 메타데이터로
 남아 있으며 지원하지 않습니다. 현재 배포는 Apache-2.0을 따릅니다.
 

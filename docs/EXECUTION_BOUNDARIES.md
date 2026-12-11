@@ -8,7 +8,7 @@ leak check finds, and how the Docker route times, stops and concludes its contai
 
 ## Evaluated runners
 
-Runner support is deliberately narrower than agent access. This source candidate selects Pi `1.5.0`
+Runner support is deliberately narrower than agent access. goppi selects Pi `1.5.0`
 for new native baseline and paired execution; Pi `0.84.4` and `1.3.0` records remain readable but cannot start
 or resume work after the upgrade. Claude Code has an opt-in, baseline-only preview under its documented
 profile. Other clients can use the CLI or configured MCP to inspect evidence; that does not make

@@ -8,7 +8,7 @@ native 실행과 Docker 실행이 무엇을 신뢰하고 무엇을 집행하는�
 
 ## 평가 실행기
 
-Runner 지원 범위는 에이전트 접근 범위보다 의도적으로 좁습니다. 이 소스 후보는 새 native baseline·
+Runner 지원 범위는 에이전트 접근 범위보다 의도적으로 좁습니다. goppi는 새 native baseline·
 paired 실행에 Pi `1.5.0`을 사용합니다. Pi `0.84.4`와 `1.3.0`의 기록은 읽을 수 있지만 업그레이드 뒤에는 새 실행이나
 재개를 할 수 없습니다. Claude Code에는 문서화된 profile의 opt-in baseline-only preview가
 있습니다. 다른 클라이언트는 CLI나 설정된 MCP로 근거를 읽을 수 있지만, 그것만으로 지원되는 평가

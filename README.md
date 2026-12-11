@@ -70,7 +70,8 @@ fixture to your own reviewed evaluation. The [Korean guide](docs/QUICKSTART.md) 
 <summary>Build from source</summary>
 
 Building needs Node.js 26, or 24.11.0 or newer on Node 24, and pnpm 9.15.9. `.nvmrc` pins the
-development version, 26.14.0.
+development version, 26.14.0. Node 26 ships without Corepack, so install pnpm with
+`npm install -g pnpm@9.15.9` if you do not have it.
 
 ```sh
 git clone https://github.com/ntts9990/goppi.git
@@ -96,8 +97,8 @@ node ../dist/cli.mjs report --run try-1 --human
 - **Check one answer from any producer.** Score one final-message file against one reviewed binary
   case and your verifier, without running or integrating the producer.
 - **Run one coding task with a live model.** Your own Git repository and a sealed acceptance test,
-  one `glm-5.3-flash` attempt on the Z.ai Coding Plan with your own key; the verdict is local and
-  unverified.
+  one `glm-5.3-flash` attempt on the Z.ai Coding Plan with your own key, run in Docker; the verdict
+  is local and unverified.
 - **Let agents read the evidence.** A CLI with structured JSON output and a local stdio MCP server
   that is read-only by default.
 - **Hand evidence to other tools.** Baseline, paired-run and answer exchanges with documented
@@ -125,8 +126,10 @@ Known limits:
   goppi try: refused (NODE_EXECUTABLE_LOCATION_DEPENDENT)
   ```
 
-- When an evaluated model runs, natively or in Docker, its process gets your provider key and can
-  use the network. goppi checks only the output it stores for that key.
+- In native runs and in live baseline, cycle and paired runs (native or Docker), the evaluated
+  model's process gets your provider key and can use the network; goppi checks only the output it
+  stores for that key. In a coding-task attempt, Pi runs without a network and only the gateway
+  holds the key.
 - A one-case verifier is trusted local code with ordinary filesystem and network access, and the
   reviewer ID is declared, not authenticated.
 - Synthetic fixtures check workflow mechanics, not model quality, adoption or statistical
@@ -201,7 +204,7 @@ producer or authorize adopting a change.
 
 ## Contributing, security and license
 
-goppi is pre-release software. Surfaces without a version may change in `0.x`; documented versioned
+goppi is pre-1.0 software published on npm. Surfaces without a version may change in `0.x`; documented versioned
 contracts keep their stated compatibility. The npm `0.0.1` preview keeps its original MIT registry
 metadata and is not supported; current releases use Apache-2.0.
 
