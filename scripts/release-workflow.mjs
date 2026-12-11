@@ -7,7 +7,7 @@
 //   node scripts/release-workflow.mjs pack --event <push|workflow_dispatch> --destination <dir> [--expected-sha256 <hex>]
 //   node scripts/release-workflow.mjs acceptance
 //   node scripts/release-workflow.mjs publish --tarball <file> --expected-sha256 <hex> [--tag <vX.Y.Z>] [--dry-run]
-//   node scripts/release-workflow.mjs github-release --tarball <file> --expected-sha256 <hex> (--tag <vX.Y.Z> --title <text> --notes <file> | --dry-run)
+//   node scripts/release-workflow.mjs github-release --tarball <file> --expected-sha256 <hex> (--tag <vX.Y.Z> --title <text> --notes <file> [--draft] | --dry-run)
 //   node scripts/release-workflow.mjs summary --job <name> --status <job.status> --steps <toJSON(steps)>
 //
 // Each command prints one JSON line on stdout, writes its outputs to $GITHUB_OUTPUT when that is
@@ -34,6 +34,8 @@ export const SHA256_LINE = /^Tarball SHA-256: ([0-9a-f]{64})$/
 const SHA256_LABEL = /^\s*tarball\s*sha-?256\b/i
 const SHA256 = /^[0-9a-f]{64}$/
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
+/** The branch a release tag's commit must be on: what was reviewed and merged. */
+export const RELEASE_BRANCH = "main"
 // Trusted publishing needs npm 11.5.1 or newer (https://docs.npmjs.com/trusted-publishers/).
 const TRUSTED_PUBLISHING_NPM = [11, 5, 1]
 
@@ -95,11 +97,36 @@ function git(cwd, args) {
   return result.stdout
 }
 
+function ghCommand(args) {
+  return run(["gh", ...args])
+}
+
+/**
+ * How GitHub compares `commit` with the release branch: "identical" or "behind" when the branch
+ * contains it. The checkout is shallow, so GitHub answers rather than local history.
+ */
+export function compareWithReleaseBranch(
+  commit,
+  { repository = process.env.GITHUB_REPOSITORY, gh = ghCommand } = {},
+) {
+  if (!repository)
+    throw new ReleaseError(`GITHUB_REPOSITORY is not set, so ${RELEASE_BRANCH} cannot be read`)
+  const path = `repos/${repository}/compare/${RELEASE_BRANCH}...${commit}`
+  const result = gh(["api", path, "--jq", ".status"])
+  if (result.status !== 0) throw new ReleaseError(`gh api ${path} failed: ${result.stderr.trim()}`)
+  return result.stdout.trim()
+}
+
 /**
  * The annotated tag `tag` in the checkout `cwd`: it must name a release version that equals
- * package.json's and point at the checked-out commit. Returns the parsed message.
+ * package.json's and point at the checked-out commit, which the release branch must contain.
+ * Returns the parsed message.
  */
-export async function readReleaseTag(tag, cwd = process.cwd()) {
+export async function readReleaseTag(
+  tag,
+  cwd = process.cwd(),
+  { compare = compareWithReleaseBranch } = {},
+) {
   if (!TAG.test(tag)) throw new ReleaseError(`${tag} is not a release tag such as v1.2.3`)
   const version = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")).version
   if (tag !== `v${version}`)
@@ -123,7 +150,13 @@ export async function readReleaseTag(tag, cwd = process.cwd()) {
   const head = git(cwd, ["rev-parse", "HEAD"]).trim()
   if (fields.get("object") !== head)
     throw new ReleaseError(`${tag} names ${fields.get("object")}, but the checkout is ${head}`)
-  return { tag, commit: head, ...parseTagMessage(split === -1 ? "" : raw.slice(split + 2)) }
+  const message = parseTagMessage(split === -1 ? "" : raw.slice(split + 2))
+  const status = compare(head)
+  if (status !== "identical" && status !== "behind")
+    throw new ReleaseError(
+      `${tag} names ${head}, which ${RELEASE_BRANCH} does not contain (GitHub compares it as ${JSON.stringify(status)}); tag a commit merged into ${RELEASE_BRANCH}`,
+    )
+  return { tag, commit: head, ...message }
 }
 
 /** The SHA-256 the pack must equal: required for a tag push, optional for a dry run. */
@@ -306,33 +339,50 @@ export async function publish({
 
 /**
  * What a GitHub Release needs, given the existing release (undefined when there is none): create
- * it with the tarball, upload a missing tarball, check the attached tarball's SHA-256, and publish
- * a draft that an earlier, interrupted run left behind.
+ * it with the tarball, upload a missing tarball, replace one whose upload never completed (GitHub
+ * gives a complete upload the state "uploaded" and a digest), check the attached tarball's
+ * SHA-256, and publish a draft. A complete tarball is never replaced: other bytes stop the run.
+ * With `draft`, the release is prepared and left a draft.
  */
-export function releaseActions(release, asset) {
+export function releaseActions(release, asset, { draft = false } = {}) {
   if (release === undefined) return ["create", "verify"]
-  const actions = release.assets.some(({ name }) => name === asset) ? [] : ["upload"]
+  const attached = release.assets.find(({ name }) => name === asset)
+  const actions = []
+  if (attached === undefined) actions.push("upload")
+  else if (attached.state !== "uploaded" || !attached.digest) actions.push("replace")
   actions.push("verify")
-  if (release.isDraft) actions.push("undraft")
+  if (release.isDraft && !draft) actions.push("undraft")
   return actions
 }
 
-function ghCommand(args) {
-  return run(["gh", ...args])
-}
+const STABLE = /^v(\d+)\.(\d+)\.(\d+)$/
 
-/** The existing release for `tag`, or undefined when GitHub has none. */
-export function viewRelease(tag, gh = ghCommand) {
-  const result = gh(["release", "view", tag, "--json", "isDraft,isPrerelease,assets"])
-  if (result.status === 0) return JSON.parse(result.stdout)
-  if (/release not found/i.test(result.stderr)) return undefined
-  throw new ReleaseError(`gh release view ${tag} failed: ${result.stderr.trim()}`)
+/** Whether stable `tag` is older than stable `than`; false when either is not vX.Y.Z. */
+export function olderRelease(tag, than) {
+  const [a, b] = [STABLE.exec(tag), STABLE.exec(than ?? "")]
+  if (a === null || b === null) return false
+  for (let index = 1; index <= 3; index += 1)
+    if (Number(a[index]) !== Number(b[index])) return Number(a[index]) < Number(b[index])
+  return false
 }
 
 /**
- * Make the GitHub Release for `tag` public with the verified tarball attached, or with `dryRun`
- * only report what a real run would do. Safe to run again: an existing release is checked, not
- * replaced, and a tarball attached with other bytes stops the run.
+ * The existing release for `tag`, or undefined when GitHub has none. Without `tag`, the release
+ * GitHub marks latest. A token that cannot write the repository does not see draft releases.
+ */
+export function viewRelease(tag, gh = ghCommand) {
+  const fields = tag === undefined ? "tagName" : "tagName,isDraft,isPrerelease,assets"
+  const result = gh(["release", "view", ...(tag === undefined ? [] : [tag]), "--json", fields])
+  if (result.status === 0) return JSON.parse(result.stdout)
+  if (/release not found/i.test(result.stderr)) return undefined
+  throw new ReleaseError(`gh release view ${tag ?? "(latest)"} failed: ${result.stderr.trim()}`)
+}
+
+/**
+ * Make the GitHub Release for `tag` public with the verified tarball attached, or with `draft`
+ * prepare it as a draft, or with `dryRun` only report what a real run would do. Safe to run again:
+ * an existing release is checked, not replaced, and a tarball attached with other bytes stops the
+ * run. A stable release is marked latest unless a higher version already is.
  */
 export async function githubRelease({
   tarball,
@@ -340,6 +390,7 @@ export async function githubRelease({
   tag,
   title,
   notes,
+  draft = false,
   dryRun = false,
   gh = ghCommand,
 }) {
@@ -351,20 +402,26 @@ export async function githubRelease({
   if (!dryRun && (!title || !notes))
     throw new ReleaseError("a release needs the title and notes from the tag message")
   const asset = tarball.split(/[\\/]/).at(-1)
-  const prerelease = channelOf(version) === "next"
-  const latest = prerelease ? ["--prerelease", "--latest=false"] : ["--latest"]
   const call = (args) => {
     const result = gh(args)
     if (result.status !== 0)
       throw new ReleaseError(`gh ${args.slice(0, 2).join(" ")} failed: ${result.stderr.trim()}`)
     return result
   }
-  const actions = releaseActions(viewRelease(releaseTag, gh), asset)
+  const existing = viewRelease(releaseTag, gh)
+  const actions = releaseActions(existing, asset, { draft })
+  // Made public now: latest unless it is a prerelease or a higher version is the latest release.
+  const publishing = !draft && (actions.includes("undraft") || actions.includes("create"))
+  const prerelease = channelOf(version) === "next"
+  const latest = publishing
+    ? !prerelease && !olderRelease(releaseTag, viewRelease(undefined, gh)?.tagName)
+    : undefined
+  const latestFlags = prerelease ? ["--prerelease", "--latest=false"] : [`--latest=${latest}`]
   const done = []
   for (const action of actions) {
     if (action === "verify") {
       // A dry run checks an attached tarball; one a real run would create or upload is not there.
-      if (dryRun && actions.some((step) => step === "create" || step === "upload")) continue
+      if (dryRun && actions.some((step) => ["create", "upload", "replace"].includes(step))) continue
       const dir = await mkdtemp(join(tmpdir(), "goppi-release-asset-"))
       try {
         call(["release", "download", releaseTag, "--pattern", asset, "--dir", dir])
@@ -388,14 +445,25 @@ export async function githubRelease({
           title,
           "--notes-file",
           notes,
-          ...latest,
+          ...(draft ? ["--draft"] : latestFlags),
         ])
-      if (action === "upload") call(["release", "upload", releaseTag, tarball])
-      if (action === "undraft") call(["release", "edit", releaseTag, "--draft=false", ...latest])
+      if (action === "replace") call(["release", "delete-asset", releaseTag, asset, "--yes"])
+      if (action === "upload" || action === "replace")
+        call(["release", "upload", releaseTag, tarball])
+      if (action === "undraft")
+        call(["release", "edit", releaseTag, "--draft=false", ...latestFlags])
     }
     done.push(action)
   }
-  return { tag: releaseTag, asset, sha256: expectedSha256, actions: done, dry_run: dryRun }
+  return {
+    tag: releaseTag,
+    asset,
+    sha256: expectedSha256,
+    actions: done,
+    public: !draft || (existing !== undefined && !existing.isDraft),
+    latest,
+    dry_run: dryRun,
+  }
 }
 
 /** The run this process belongs to, from the variables GitHub Actions sets. */
@@ -452,8 +520,8 @@ export function resultLine(command, result, context = runContext()) {
     const id = code(`${result.name}@${result.version}`)
     if (result.dry_run)
       return result.npm === "publish"
-        ? `- npm (dry run): a tag push would publish ${id} to ${code(result.channel)}; \`npm publish --dry-run\` passed.\n`
-        : `- npm (dry run): a tag push would skip the publication; npm already has ${id} with these bytes.\n`
+        ? `- npm (plan): the publish job would publish ${id} to ${code(result.channel)}; \`npm publish --dry-run\` passed.\n`
+        : `- npm (plan): the publish job would skip the publication; npm already has ${id} with these bytes.\n`
     return `${
       result.npm === "publish"
         ? `- npm: published ${id} to ${code(result.channel)}.`
@@ -462,19 +530,28 @@ export function resultLine(command, result, context = runContext()) {
   }
   if (command === "github-release") {
     const url = `${context.server}/${context.repository}/releases/tag/${result.tag}`
-    if (result.dry_run)
-      return result.actions.length === 1 && result.actions[0] === "verify"
-        ? `- GitHub Release (dry run): ${url} already has ${code(result.asset)} with these bytes; a tag push would change nothing.\n`
-        : `- GitHub Release (dry run): a tag push would ${result.actions.join(", ")} ${url}.\n`
+    const latest = { true: ", marked latest", false: ", not marked latest" }[result.latest] ?? ""
+    if (result.dry_run) {
+      if (result.actions.length === 1 && result.actions[0] === "verify")
+        return `- GitHub Release (plan): ${url} already has ${code(result.asset)} with these bytes; the publish job would change nothing.\n`
+      // A token that cannot write the repository does not see draft releases.
+      const drafts = result.actions.includes("create")
+        ? " This job's read-only token cannot see a draft Release; the publish job prepares the Release as a draft and checks its tarball before npm."
+        : ""
+      return `- GitHub Release (plan): the publish job would ${result.actions.join(", ")} ${url}${latest}.${drafts}\n`
+    }
     const changed = result.actions.filter((action) => action !== "verify")
-    return `- GitHub Release: ${changed.length === 0 ? "already published; checked" : `${changed.join(", ")}, then checked`} ${code(result.asset)} (SHA-256 equals the expected one): ${url}\n`
+    const checked = `${changed.length === 0 ? "checked" : `${changed.join(", ")}, then checked`} ${code(result.asset)} (SHA-256 equals the expected one)`
+    if (result.public)
+      return `- GitHub Release: ${changed.length === 0 ? "already published; " : ""}${checked}${latest}: ${url}\n`
+    return `- GitHub Release draft: ${checked}; it stays a draft until npm serves the same bytes: ${url}\n`
   }
   return ""
 }
 
 export function parseArguments(args) {
   const [command, ...rest] = args
-  const flags = { "dry-run": false }
+  const flags = { "dry-run": false, draft: false }
   const values = new Set([
     "tag",
     "notes",
@@ -489,7 +566,7 @@ export function parseArguments(args) {
   ])
   for (let index = 0; index < rest.length; index += 1) {
     const key = /^--([\w-]+)$/.exec(rest[index])?.[1]
-    if (key === "dry-run") flags[key] = true
+    if (key === "dry-run" || key === "draft") flags[key] = true
     else if (values.has(key) && index + 1 < rest.length) flags[key] = rest[++index]
     else throw new ReleaseError(`unknown or incomplete argument ${JSON.stringify(rest[index])}`)
   }
@@ -504,6 +581,10 @@ export function parseArguments(args) {
       : ["tarball", "expected-sha256", "tag", "title", "notes"],
   }[command]
   if (required === undefined) throw new ReleaseError(`unknown command ${JSON.stringify(command)}`)
+  if (flags.draft && (command !== "github-release" || flags["dry-run"]))
+    throw new ReleaseError(
+      "--draft prepares a real GitHub Release and goes only with github-release",
+    )
   for (const key of required)
     if (flags[key] === undefined) throw new ReleaseError(`${command} needs --${key}`)
   return { command, ...flags }
@@ -617,6 +698,7 @@ export async function main(args) {
     tag: options.tag,
     title: options.title,
     notes: options.notes,
+    draft: options.draft,
     dryRun: options["dry-run"],
   })
   await appendSummary(resultLine("github-release", result, context))

@@ -20,18 +20,21 @@ repository visibility or security settings.
 2. eosa released               PyPI eosa and eosa-core of the same version
 3. Public repository           commit P that carries G's snapshot; packing P gives
                                package.sha256
-4. Push tag v<version>         annotated, on P; its message has the line
+4. Push tag v<version>         annotated, on P, which main contains; its message has the line
                                Tarball SHA-256: <package.sha256>
    The Release workflow does the rest:
-5. Verify job                  reads the tag and stops unless that line is well formed;
-                               packs once and requires that SHA-256; full gate, acceptance,
-                               the tarball checked as an installed package
-6. Approve environment npm     the only manual step
-7. Publish job                 npm publish with OIDC and provenance, skipped when npm
-                               already has these exact bytes
-8. Read back from npm          the registry tarball's SHA-256 must equal the tag's
-9. GitHub Release              public (latest), with the tarball and the tag message as
-                               notes, only after that match
+5. Verify job                  reads the tag and stops unless that line is well formed and
+                               main contains the commit; packs once and requires that SHA-256;
+                               full gate, acceptance, the tarball checked as an installed package
+6. Plan job                    reads npm and the GitHub Release; other bytes for the version, a
+                               removed version or a Release with another tarball stop here
+7. Approve environment npm     the only manual step
+8. Publish job                 the GitHub Release prepared as a draft with the tarball; npm
+                               publish with OIDC and provenance, skipped when npm already has
+                               these exact bytes
+9. Read back from npm          the registry tarball's SHA-256 must equal the tag's
+10. GitHub Release             made public, with the tarball and the tag message as notes,
+                               only after that match
 ```
 
 [The release gate](release/RELEASE_GATE.md)'s `package.sha256` names the only bytes that may be
@@ -42,15 +45,15 @@ from the release workflow.
 
 The workflow publishes a version with a hyphen (a prerelease) to the npm `next` channel and marks
 its GitHub Release as a prerelease that is not the latest; any other version goes to `latest` and
-becomes the latest GitHub Release. Pushing a tag for a version without a hyphen therefore needs
-stable `latest` authority first.
+becomes the latest GitHub Release, unless the latest GitHub Release is already a higher version.
+Pushing a tag for a version without a hyphen therefore needs stable `latest` authority first.
 
 ## One-time setup
 
 | Setting | Where | Value |
 | --- | --- | --- |
 | npm trusted publisher | Package settings of `@ntts9990/goppi` on npmjs.com | Owner `ntts9990`, repository `goppi`, workflow `release.yml`, environment `npm`; under **Allowed actions**, select **Allow npm publish** |
-| Environment `npm` | Public repository settings, Environments | Required reviewers: the maintainers who approve each publication |
+| Environment `npm` | Public repository settings, Environments | Required reviewers: the maintainers who approve each publication. **Deployment branches and tags** (required): **Selected branches and tags** with the one tag rule `v*`. Not **Protected branches only**, which admits no tag and so refuses every release run |
 | `main` branch ruleset | Public repository settings, Rulesets | Required status checks `Quality / Linux`, `Full / Linux` and `Packed runtime / macOS` (maintainer decision (2026-12-09)), added once the first CI run has reported them |
 | `v*` tag ruleset `release-tags-protect` | Public repository settings, Rulesets | Target `refs/tags/v*`; block updates and deletion, with an empty bypass list |
 | Private vulnerability reporting | Public repository security settings | Enabled, and the form checked from a non-collaborator account |
@@ -63,7 +66,11 @@ this workflow runs needs **Allow npm publish**. Without it npm refuses the publi
 cannot show this setting, because `npm publish --dry-run` does not authenticate.
 
 The `npm` environment's reviewers approve every publish job, a re-run included; the dry run never
-uses that environment. The tag ruleset keeps a pushed release tag from being moved or deleted, so
+uses that environment. The verify and publish jobs refuse a tag on a commit that `main` does not
+contain, but that check runs from the tagged commit's own `release.yml`, which a commit outside
+`main` could change. The environment is the boundary: its `v*` rule keeps a run from any branch
+away from npm, and its reviewers approve only a tag on a commit that `main` contains (step 4 of
+[Releasing](#releasing)). The tag ruleset keeps a pushed release tag from being moved or deleted, so
 the commit and the message the workflow read stay the ones that were approved. The `main` ruleset
 lets a pull request merge only after the Linux quick and full gates and the macOS packed-runtime
 check passed on its head.
@@ -107,8 +114,9 @@ Companion release: eosa 0.0.3 and eosa-core 0.0.3 on PyPI.
 The verify job stops before it installs or packs anything when the message has no such line,
 names the SHA-256 on more than one line, or has a line that starts like it in another form
 (`Tarball SHA256:`, uppercase hex digits, a `sha256:` prefix or extra spaces). It also stops when
-the tag does not match the `package.json` version or does not name the commit it checked out. The
-`v0.0.2` tag already follows this format.
+the tag does not match the `package.json` version, does not name the commit it checked out, or
+names a commit that `main` does not contain: GitHub compares `main...<commit>`, and only
+`identical` or `behind` pass. The `v0.0.2` tag already follows this format.
 
 ## Before the first release
 
@@ -383,33 +391,45 @@ rest.
    the tarball as an installed package and keeps it as the `npm-package` artifact for 30 days. For
    `0.0.2` this job took 81 minutes.
 
+   **Plan npm and the GitHub Release** follows within a few minutes, before anyone is asked to
+   approve, with a read-only token. It stops when npm has other bytes for the version or removed
+   it, or when a published GitHub Release for the tag has another tarball attached, and it runs
+   `npm publish --dry-run` when the publish job would publish. Its token cannot see a draft
+   Release; the publish job checks one before npm.
+
    The run's summary is the hand-off from the maintainer who pushed the tag to the maintainer who
    approves the publication. It starts with the repository, tag, commit, expected tarball SHA-256
-   from the tag message and the run link, then has one line per result: the packed SHA-256, npm
-   published or skipped, the registry read-back and the GitHub Release link. A failed job adds the
+   from the tag message and the run link, then has one line per result: the packed SHA-256, the
+   plan, npm published or skipped, the registry read-back and the GitHub Release link. A failed job adds the
    reason, the step where it stopped and the `gh run rerun <run-id> --failed` command.
 4. A maintainer approves the `npm` deployment (maintainer decision (2026-12-10)). This is the only
    manual step of the run. The verify job passed only with the SHA-256 the tag names, and the run
-   summary shows the packed SHA-256. Approve when the pushed tag names P:
+   summary shows the packed SHA-256. Approve when the pushed tag names P and `main` contains P,
+   that is, when this prints `identical` or `behind`:
 
    ```sh
-   test "$(git ls-remote origin "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && echo "tag $GOPPI_RELEASE_TAG names $GOPPI_RELEASE_COMMIT"
+   test "$(git ls-remote origin "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
    ```
 
 5. **Publish to npm and GitHub** then runs to the end without further input:
-   - It requires npm 11.5.1 or newer, reads the tag again, and requires the artifact's SHA-256 to
-     equal the tag message's and the version in the tarball's own `package.json` to match the tag.
+   - It reads the tag again, and requires the artifact's SHA-256 to equal the tag message's and the
+     version in the tarball's own `package.json` to match the tag.
+   - Before npm, it prepares the GitHub Release as a draft. Without one, it creates a draft from
+     the tag with the tarball attached, the tag message's first line as the title and the whole
+     message as notes. With one, a draft included, it downloads the attached tarball and requires
+     the same SHA-256, and uploads the tarball when it is missing. A Release with another tarball
+     stops the job here, before npm.
+   - It requires npm 11.5.1 or newer.
    - It reads npm for that version. When npm does not have it, it runs `npm publish --access public`
      on the channel from [At a glance](#at-a-glance) with a short-lived OIDC credential. When npm
      already has the same bytes, from an earlier attempt of the run, it skips the publication. When
      npm has other bytes for the version, it stops.
    - It reads the registry tarball back, retrying for up to five minutes while the new version
-     propagates, and requires the same SHA-256. On a mismatch it fails and makes no GitHub Release.
-   - Only then does it make the GitHub Release. Without one, it creates it from the tag with the
-     tarball attached, the tag message's first line as the title and the whole message as notes,
-     marked latest (a prerelease is marked prerelease and not latest). With one, it downloads the
-     attached tarball and requires the same SHA-256, uploads the tarball when it is missing, and
-     publishes a draft that an interrupted attempt left. It never replaces an attached tarball.
+     propagates, and requires the same SHA-256. On a mismatch it fails and the Release stays a draft.
+   - Only then does it check the Release's tarball again and make the Release public, marked latest
+     unless it is a prerelease or the latest GitHub Release is already a higher version.
+   - A tarball whose upload never completed, which GitHub lists without the `uploaded` state or a
+     digest, is deleted and uploaded again. A complete tarball is never replaced.
 
 Installing the published version and checking its `goppi --version` is outside this workflow.
 
@@ -418,13 +438,15 @@ Installing the published version and checking its `goppi --version` is outside t
 A dry run rehearses the workflow on a branch, without a tag. Start **Release** by hand on that
 branch, from the Actions tab or with `gh workflow run release.yml --ref <branch>`, optionally with
 `-f sha256=<expected SHA-256>`. It runs the same verify job on the branch head, reading no tag; the
-`sha256` input, when given, must equal the packed SHA-256. **Dry run without publication** then
-plans both publications from the packed tarball: it reads npm, and runs `npm publish --dry-run` only
-when a tag push would publish, and it reads the GitHub Release for `v<version>` and checks the
-SHA-256 of a tarball already attached. It uses no environment, holds no write permission and
-publishes nothing. For a version npm already has with the same bytes it reports `"npm":"skip"`;
-with other bytes it fails, as the tag push would. It does not show the trusted publisher settings,
-which only the authenticated publication checks.
+`sha256` input, when given, must equal the packed SHA-256. **Plan npm and the GitHub Release**, the
+same job that runs before approval on a tag push, then plans both publications from the packed
+tarball: it reads npm, and runs `npm publish --dry-run` only when the publish job would publish,
+and it reads the GitHub Release for `v<version>` and checks the SHA-256 of a tarball already
+attached. It uses no environment, holds no write permission and publishes nothing; there is no
+publish job. For a version npm already has with the same bytes it reports `"npm":"skip"`; with
+other bytes it fails, as the tag push would. It does not show a draft Release, which its read-only
+token cannot see, or the trusted publisher settings, which only the authenticated publication
+checks.
 
 ### Publishing without the workflow
 
@@ -461,7 +483,8 @@ again. Every step is safe to run again: npm is skipped when it already has the b
 existing GitHub Release is checked, not replaced. A re-run cannot fix a problem in the tag, the
 source or the bytes, which fails the same way again.
 
-- **The tag message is refused, or Verify release tarball failed on the SHA-256 or the version.**
+- **The tag message is refused, or Verify release tarball failed on the SHA-256, the version or a
+  commit that `main` does not contain.**
   Nothing was published and no GitHub Release exists. The tag cannot be moved, so the correction is
   a new tag: either the next version, or, by recorded maintainer decision while npm does not have
   the version, the same version after a repository administrator adds a bypass to the `v*` tag
@@ -484,6 +507,13 @@ source or the bytes, which fails the same way again.
   approved later. Never force-move a tag. Before npm has the version, correct the tag as in the
   first case. After npm has the version, the tag stays: release the correction as the next version
   together with eosa, from a commit on the public `main`.
+- **The publish job never asked for approval: `not allowed to deploy to npm due to environment
+  protection rules`.** The `npm` environment does not admit the tag. Set its deployment branches
+  and tags as in [One-time setup](#one-time-setup), then re-run the failed job.
+- **Plan npm and the GitHub Release failed.** Nothing was published and nobody was asked to
+  approve. npm with other bytes for the version or a removed version, and a published Release with
+  another tarball, are the cases below. A transient registry or GitHub failure: re-run the failed
+  jobs.
 - **The `npm` deployment was rejected or not approved in time.** The publish job fails and nothing
   is published. To publish later, re-run the failed job while the run is less than 30 days old and
   approve it.
@@ -492,13 +522,13 @@ source or the bytes, which fails the same way again.
     **Allow npm publish**, or its owner, repository, workflow or environment differs from
     [One-time setup](#one-time-setup). Correct it on npmjs.com, then re-run the failed job.
   - A transient registry or GitHub failure, or a failure after npm accepted the upload (the
-    read-back timed out, the GitHub Release step failed): re-run the failed job. It skips npm
-    because npm has these bytes, reads them back and completes the GitHub Release.
+    read-back timed out, the last GitHub Release step failed): re-run the failed job. It finds its
+    draft, skips npm because npm has these bytes, reads them back and completes the GitHub Release.
   - npm older than 11.5.1, a tarball whose SHA-256 or version does not match the tag, or
     `npm already has this version with SHA-256 ...`: do not re-run; the same run fails the same way.
     Treat it as a mismatch before npm publication and fix the source.
-- **The version is already on npm with other bytes.** npm never accepts a second publication of a
-  name and version, even after an unpublish. Corrected bytes need a new version, together with eosa.
+- **The version is already on npm with other bytes, or was removed.** The plan job stops before
+  approval. npm never accepts a second publication of a name and version, even after an unpublish. Corrected bytes need a new version, together with eosa.
 - **The npm read-back does not match, or the published version is unsafe or unusable.** The run
   makes no GitHub Release after a mismatched read-back. An npm version cannot be replaced with
   corrected bytes: deprecate it, restore the selected channel to its exact recorded target when it
@@ -514,9 +544,11 @@ source or the bytes, which fails the same way again.
   fi
   ```
 
-- **An existing GitHub Release has another tarball attached.** The run stops before it publishes a
-  draft or reports success, and it never replaces an attached tarball. Find out where those bytes
-  came from before anything else is published.
+- **An existing GitHub Release has another tarball attached.** The plan job stops on a published
+  Release before approval, and the publish job stops on a draft before npm; neither replaces a
+  complete tarball. Find out where those bytes came from before anything else is published. When
+  they are what remains of an interrupted upload that GitHub lists as complete, delete that asset
+  (`gh release delete-asset "$GOPPI_RELEASE_TAG" <asset name>`) and re-run the failed jobs.
 - **A published GitHub Release is affected.** Mark it clearly and link the replacement. If
   repository immutability prevents changing its draft or asset state, publish a corrective note or
   replacement release; do not force-move the tag, replace the asset, delete evidence or imply the

@@ -90,12 +90,14 @@ export function assertNoFailureTurnedGreen(workflow) {
  * The release workflow starts from an annotated `v*` tag push or, as a dry run, by hand, and
  * keeps every decision in scripts/release-workflow.mjs, so its steps are plain commands that
  * assertNoFailureTurnedGreen accepts. The checks pin what makes it safe:
- * - the tag is read, and its tarball SHA-256 taken from its message, before anything is installed
- *   or packed; one pack from the clean checkout, before the tests, must equal that SHA-256;
- * - only the publish job, on a tag push and behind the `npm` environment, may write: OIDC for npm
- *   and `contents: write` for the GitHub Release, which it makes only after the npm read-back;
- * - the dry-run job runs only by hand, has no environment and no write permission, and passes
- *   `--dry-run` to every publishing command;
+ * - the tag is read, with GitHub's token to ask whether main contains its commit, and its tarball
+ *   SHA-256 taken from its message, before anything is installed or packed; one pack from the
+ *   clean checkout, before the tests, must equal that SHA-256;
+ * - the plan job, on a tag push before the approval as on a manual run, has no environment and no
+ *   write permission, and passes `--dry-run` to every publishing command;
+ * - only the publish job, on a tag push, after the plan and behind the `npm` environment, may
+ *   write: OIDC for npm and `contents: write` for the GitHub Release, which it prepares as a draft
+ *   before npm and makes public only after the npm read-back;
  * - every step has an ID and every job ends with the summary step, which runs after a failure too,
  *   so the run summary names the step that stopped a job;
  * - nothing else builds, packs, publishes or touches a GitHub Release.
@@ -112,7 +114,7 @@ export function assertReleaseWorkflow(workflow) {
   )
   assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m)
   const jobs = workflowJobs(workflow)
-  assert.deepEqual([...jobs.keys()], ["verify", "publish", "dry-run"])
+  assert.deepEqual([...jobs.keys()], ["verify", "plan", "publish"])
   const stepsOf = (job) =>
     code(jobs.get(job))
       .split(/^(?= {6}- )/m)
@@ -127,8 +129,13 @@ export function assertReleaseWorkflow(workflow) {
   assert.ok(tag >= 0 && tag < install && install < pack)
   assert.ok(pack < index(verify, /^ {6}- name: Full gate$/m))
   assert.match(verify[tag], /^ {8}if: github\.event_name == 'push'$/m)
-  assert.ok(verify[tag].includes(`          RELEASE_TAG: ${expression("github.ref_name")}\n`))
-  assert.ok(verify[tag].includes(`          ${script} tag --tag "$RELEASE_TAG" `))
+  // The tag step asks GitHub whether main contains the tagged commit.
+  const tagStep = (step) => {
+    assert.ok(step.includes(`          GH_TOKEN: ${expression("github.token")}\n`))
+    assert.ok(step.includes(`          RELEASE_TAG: ${expression("github.ref_name")}\n`))
+    assert.ok(step.includes(`          ${script} tag --tag "$RELEASE_TAG" `))
+  }
+  tagStep(verify[tag])
   assert.equal(
     verify[pack],
     [
@@ -155,38 +162,48 @@ export function assertReleaseWorkflow(workflow) {
     ),
   )
 
-  const publish = code(jobs.get("publish"))
-  assert.match(publish, /^ {4}if: github\.event_name == 'push'$/m)
-  assert.match(publish, /^ {4}environment: npm$/m)
-  assert.match(publish, /^ {4}permissions:\n {6}contents: write\n {6}id-token: write\n {4}steps:$/m)
-  const publishSteps = stepsOf("publish")
-  const read = index(publishSteps, /^ {6}- name: Read the release tag$/m)
-  const npm = index(publishSteps, /^ {6}- name: Publish the verified bytes to npm$/m)
-  const release = index(publishSteps, /^ {6}- name: Publish the GitHub Release$/m)
-  assert.ok(read >= 0 && read < npm && npm < release && release === publishSteps.length - 2)
-  for (const step of [publishSteps[npm], publishSteps[release]]) {
-    assert.ok(
-      step.includes(`          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256")}\n`),
-    )
-    assert.doesNotMatch(step, /--dry-run/)
-  }
-  assert.match(publishSteps[npm], new RegExp(`^ {8}run: ${script} publish `, "m"))
-  assert.match(publishSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
-
-  const dryRun = code(jobs.get("dry-run"))
-  assert.match(dryRun, /^ {4}if: github\.event_name == 'workflow_dispatch'$/m)
-  assert.doesNotMatch(dryRun, /^ {4}(?:environment|permissions):/m)
-  const planned = [...dryRun.matchAll(new RegExp(`${script} (publish|github-release) .*$`, "gm"))]
+  // Read only and before the approval, on a tag push as on a manual run: npm and the Release.
+  const plan = code(jobs.get("plan"))
+  assert.match(plan, /^ {4}needs: verify$/m)
+  assert.doesNotMatch(plan, /^ {4}(?:if|environment|permissions):/m)
+  const planned = [...plan.matchAll(new RegExp(`${script} (publish|github-release) .*$`, "gm"))]
   assert.deepEqual(
     planned.map((match) => match[1]),
     ["publish", "github-release"],
   )
   for (const [command] of planned) assert.match(command, / --dry-run$/)
 
+  const publish = code(jobs.get("publish"))
+  assert.match(publish, /^ {4}needs: \[verify, plan\]$/m)
+  assert.match(publish, /^ {4}if: github\.event_name == 'push'$/m)
+  assert.match(publish, /^ {4}environment: npm$/m)
+  assert.match(publish, /^ {4}permissions:\n {6}contents: write\n {6}id-token: write\n {4}steps:$/m)
+  const publishSteps = stepsOf("publish")
+  const read = index(publishSteps, /^ {6}- name: Read the release tag$/m)
+  const draft = index(publishSteps, /^ {6}- name: Prepare the GitHub Release as a draft$/m)
+  const npm = index(publishSteps, /^ {6}- name: Publish the verified bytes to npm$/m)
+  const release = index(publishSteps, /^ {6}- name: Publish the GitHub Release$/m)
+  assert.ok(read >= 0 && read < draft && draft < npm && npm < release)
+  assert.equal(release, publishSteps.length - 2)
+  tagStep(publishSteps[read])
+  for (const step of [publishSteps[draft], publishSteps[npm], publishSteps[release]]) {
+    assert.ok(
+      step.includes(`          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256")}\n`),
+    )
+    assert.doesNotMatch(step, /--dry-run/)
+  }
+  assert.match(
+    publishSteps[draft],
+    new RegExp(`^ {8}run: ${script} github-release .* --draft$`, "m"),
+  )
+  assert.match(publishSteps[npm], new RegExp(`^ {8}run: ${script} publish `, "m"))
+  assert.match(publishSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
+  assert.doesNotMatch(publishSteps[release], /--draft/)
+
   for (const [job, name] of [
     ["verify", "Verify release tarball"],
+    ["plan", "Plan npm and the GitHub Release"],
     ["publish", "Publish to npm and GitHub"],
-    ["dry-run", "Dry run without publication"],
   ]) {
     const steps = stepsOf(job)
     for (const step of steps.slice(0, -1))

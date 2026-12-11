@@ -156,16 +156,19 @@ Assign a release date only after explicit authority and the manual same-byte evi
 
 - A release starts from an annotated `v*` tag push instead of a manual run (maintainer decision
   (2026-12-11)). The tag message names the tarball SHA-256 on one `Tarball SHA-256:` line, which
-  the release workflow reads before it installs or packs anything; approving the `npm` environment
-  is the only manual step left. The publish job skips npm when it already has those exact bytes and
-  stops when it has others, reads the registry tarball back, and only then creates the public
-  GitHub Release with the tarball and the tag message as notes, or checks an existing one, so
-  re-running failed jobs is safe. The run summary starts with the repository, tag, commit, expected
-  SHA-256 and run link, adds one line per result, and names the step and reason of a failure with
-  the `gh run rerun <run-id> --failed` command. A manual run is a dry run on a branch: the same
-  verification and `npm publish --dry-run`, without the environment, a publication or a GitHub
-  Release. The
-  decisions are in `scripts/release-workflow.mjs` with unit tests, and the public workflow policy
+  the release workflow reads before it installs or packs anything, and the tagged commit must be on
+  `main`; approving the `npm` environment, which admits only `v*` tags, is the only manual step
+  left. Before that approval a read-only plan job stops when npm has other bytes for the version or
+  removed it, or a published GitHub Release has another tarball. The publish job prepares the
+  GitHub Release as a draft with the tarball and the tag message as notes, skips npm when it
+  already has those exact bytes, reads the registry tarball back, and only then makes the Release
+  public, marked latest unless a higher version already is. An existing Release is checked, and
+  only a tarball whose upload never completed is uploaded again, so re-running failed jobs is safe.
+  The run summary starts with the repository, tag, commit, expected SHA-256 and run link, adds one
+  line per result, and names the step and reason of a failure with the
+  `gh run rerun <run-id> --failed` command. A manual run is a dry run on a branch: the same
+  verification and plan with `npm publish --dry-run`, without the environment, a publication or a
+  GitHub Release. The decisions are in `scripts/release-workflow.mjs` with unit tests, and the public workflow policy
   allows `contents: write`, like `id-token: write`, only in a job behind an environment. See
   [the release guide](docs/RELEASING.md).
 - Support Node.js 24 and 26, following a maintainer decision (2026-12-08) to support the newest
