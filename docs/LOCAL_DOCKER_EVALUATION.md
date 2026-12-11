@@ -397,7 +397,8 @@ timeout과 함께 보고한다.
 프로세스 환경의 명시적 키가 우선하며, 다른 endpoint 설정은 키를 전달하기 전에 거부한다.
 키를 JSON spec이나 argv에 넣지 않는다. 실행 시에만 선택된 키를 컨테이너의 `ZAI_API_KEY`로 전달한다.
 runner 컨테이너는 그 키를 환경으로 받고 bridge 네트워크를 쓰므로, 평가받는 모델은 키를 읽어 다른
-곳으로 보낼 수 있다. 누출 검사는 Goppi가 저장하는 출력만 본다. 저장할 출력에 키가 원문이나 README가
+곳으로 보낼 수 있다. 누출 검사는 Goppi가 저장하는 출력만 본다. 저장할 출력에 키가 원문이나
+[실행과 격리의 경계](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.ko.md#native와-docker의-신뢰-경계)가
 적은 인코딩으로 보이면 그 출력을 남기기 전에 `CREDENTIAL_LEAK_DETECTED`로 멈춘다. 16자보다 짧은
 값은 평범한 글과 구별해 찾을 수 없으므로, 그런 키는 모델을 부르기 전에 `GLM_CREDENTIAL_TOO_SHORT`로
 거부한다. provider가 발급한 키 전체를 쓴다.
