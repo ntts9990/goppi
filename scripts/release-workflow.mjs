@@ -339,17 +339,24 @@ export async function publish({
 
 /**
  * What a GitHub Release needs, given the existing release (undefined when there is none): create
- * it with the tarball, upload a missing tarball, replace one whose upload never completed (GitHub
- * gives a complete upload the state "uploaded" and a digest), check the attached tarball's
- * SHA-256, and publish a draft. A complete tarball is never replaced: other bytes stop the run.
- * With `draft`, the release is prepared and left a draft.
+ * it with the tarball, upload a missing tarball, check the attached tarball's SHA-256, and publish
+ * a draft. Only a draft's tarball whose upload never completed (a state other than "uploaded") is
+ * deleted and uploaded again. A completed upload is checked by its bytes, with or without a
+ * digest, and never deleted; nothing attached to a published release is ever deleted. With
+ * `draft`, the release is prepared and left a draft.
  */
 export function releaseActions(release, asset, { draft = false } = {}) {
   if (release === undefined) return ["create", "verify"]
   const attached = release.assets.find(({ name }) => name === asset)
   const actions = []
   if (attached === undefined) actions.push("upload")
-  else if (attached.state !== "uploaded" || !attached.digest) actions.push("replace")
+  else if (attached.state !== "uploaded") {
+    if (!release.isDraft)
+      throw new ReleaseError(
+        `the published GitHub Release has ${asset} in state ${JSON.stringify(attached.state)}, an upload that never completed; nothing was deleted: a maintainer checks the asset on the Release page, deletes it by hand when it is broken and re-runs the failed jobs`,
+      )
+    actions.push("replace")
+  }
   actions.push("verify")
   if (release.isDraft && !draft) actions.push("undraft")
   return actions
@@ -410,6 +417,10 @@ export async function githubRelease({
   }
   const existing = viewRelease(releaseTag, gh)
   const actions = releaseActions(existing, asset, { draft })
+  // The digest GitHub lists for a completed upload, when it lists one; a replaced asset has none yet.
+  const digest = actions.includes("replace")
+    ? undefined
+    : existing?.assets.find(({ name }) => name === asset)?.digest
   // Made public now: latest unless it is a prerelease or a higher version is the latest release.
   const publishing = !draft && (actions.includes("undraft") || actions.includes("create"))
   const prerelease = channelOf(version) === "next"
@@ -422,17 +433,32 @@ export async function githubRelease({
     if (action === "verify") {
       // A dry run checks an attached tarball; one a real run would create or upload is not there.
       if (dryRun && actions.some((step) => ["create", "upload", "replace"].includes(step))) continue
+      // Never deleted from here on: a mismatch or a failed check stops for a maintainer.
+      const keep =
+        "nothing was deleted: a maintainer checks where the attached bytes came from, deletes the asset by hand only when it is broken and re-runs the failed jobs"
       const dir = await mkdtemp(join(tmpdir(), "goppi-release-asset-"))
       try {
-        call(["release", "download", releaseTag, "--pattern", asset, "--dir", dir])
-        const attached = sha256(await readFile(join(dir, asset)))
+        const download = gh(["release", "download", releaseTag, "--pattern", asset, "--dir", dir])
+        const bytes =
+          download.status === 0
+            ? await readFile(join(dir, asset)).catch(() => undefined)
+            : undefined
+        if (bytes === undefined)
+          throw new ReleaseError(
+            `could not download ${asset} from the GitHub Release ${releaseTag} to check it (${download.stderr.trim() || "no file"}); ${keep}`,
+          )
+        const attached = sha256(bytes)
         if (attached !== expectedSha256)
           throw new ReleaseError(
-            `the GitHub Release ${releaseTag} has ${asset} with SHA-256 ${attached}, not the verified ${expectedSha256}`,
+            `the GitHub Release ${releaseTag} has ${asset} with SHA-256 ${attached}, not the verified ${expectedSha256}; ${keep}`,
           )
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
+      if (digest && digest !== `sha256:${expectedSha256}`)
+        throw new ReleaseError(
+          `the GitHub Release ${releaseTag} lists ${asset} with digest ${digest}, not sha256:${expectedSha256}; ${keep}`,
+        )
     } else if (!dryRun) {
       if (action === "create")
         call([

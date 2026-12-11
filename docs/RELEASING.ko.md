@@ -398,8 +398,11 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
      합니다. 다르면 실패하고 Release는 초안으로 남습니다.
    - 그 뒤에만 Release의 tarball을 다시 확인하고 Release를 공개합니다. 프리릴리스가 아니고 최신 GitHub
      Release가 이미 더 높은 버전이 아니면 latest로 표시합니다.
-   - 업로드가 끝나지 않은 tarball, 곧 GitHub가 `uploaded` 상태나 digest 없이 보여 주는 첨부는 지우고
-     다시 올립니다. 완전한 tarball은 바꾸지 않습니다.
+   - 붙은 tarball은 내려받아 확인합니다. SHA-256이 태그의 값과 같아야 하고, GitHub가 digest를 보여
+     주면 그것도 같아야 합니다. 업로드가 끝나지 않은 tarball(`uploaded`가 아닌 상태)을 지우고 다시
+     올리는 것은 초안 Release에서만 합니다. 업로드가 끝난 첨부는 digest가 있든 없든, 그리고 공개된
+     Release의 첨부는 어떤 경우에도 지우지 않습니다. 다른 바이트, 내려받기 실패, 공개된 Release의 끝나지
+     않은 업로드는 job을 멈추고, 실행 요약에 유지관리자가 확인할 것을 적습니다.
 
 게시한 버전을 설치해 `goppi --version`을 확인하는 일은 이 워크플로 밖에서 합니다.
 
@@ -504,11 +507,13 @@ npm에 같은 바이트가 있으면 게시를 건너뛰고, 있는 GitHub Relea
   fi
   ```
 
-- **이미 있는 GitHub Release에 다른 tarball이 붙어 있음.** 공개된 Release면 계획 job이 승인 전에, 초안이면
-  게시 job이 npm 전에 멈추며, 어느 쪽도 완전한 tarball을 바꾸지 않습니다. 다른 것을 게시하기 전에 그
-  바이트가 어디서 왔는지 확인합니다. 끊긴 업로드가 남긴 것인데 GitHub가 완전한 첨부로 보여 주면 그
-  첨부를 지우고(`gh release delete-asset "$GOPPI_RELEASE_TAG" <첨부 이름>`) 실패한 job을 다시
-  실행합니다.
+- **이미 있는 GitHub Release에 다른 tarball이 붙어 있거나 그 tarball을 확인할 수 없음.** 공개된
+  Release면 계획 job이 승인 전에, 초안이면 게시 job이 npm 전에 멈추며, 어느 쪽도 첨부를 지우지
+  않습니다. 실행 요약에 첨부 이름, 발견한 것(다른 바이트, 다른 digest, 내려받기 실패, 공개된 Release의
+  끝나지 않은 업로드), 아무것도 지우지 않았다는 사실이 나옵니다. 다른 것을 게시하기 전에 그 바이트가
+  어디서 왔는지 확인합니다. 첨부가 깨졌을 때만 손으로 지우고
+  (`gh release delete-asset "$GOPPI_RELEASE_TAG" <첨부 이름>`) 실패한 job을 다시 실행합니다. 내려받기가
+  실패했다면 먼저 Release 페이지에서 첨부를 확인하고, GitHub가 내려 줄 때 다시 실행합니다.
 - **공개한 GitHub Release에 문제가 있음.** 분명히 표시하고 대체 릴리스를 링크합니다. 저장소 불변성
   때문에 초안 상태나 첨부 파일을 바꿀 수 없으면 정정 노트나 대체 릴리스를 냅니다. 태그를 강제로 옮기거나,
   첨부 파일을 바꾸거나, 증거를 지우거나, 원래 바이트가 통과한 것처럼 보이게 하지 않습니다.

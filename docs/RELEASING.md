@@ -428,8 +428,12 @@ rest.
      propagates, and requires the same SHA-256. On a mismatch it fails and the Release stays a draft.
    - Only then does it check the Release's tarball again and make the Release public, marked latest
      unless it is a prerelease or the latest GitHub Release is already a higher version.
-   - A tarball whose upload never completed, which GitHub lists without the `uploaded` state or a
-     digest, is deleted and uploaded again. A complete tarball is never replaced.
+   - An attached tarball is checked by downloading it: its SHA-256 must equal the tag's, and so
+     must the digest GitHub lists, when it lists one. Only on a draft Release is a tarball whose
+     upload never completed (a state other than `uploaded`) deleted and uploaded again. A completed
+     upload, with or without a digest, and anything attached to a published Release are never
+     deleted: other bytes, a download that fails or an incomplete upload on a published Release
+     stop the job, and the run summary says what a maintainer must check.
 
 Installing the published version and checking its `goppi --version` is outside this workflow.
 
@@ -544,11 +548,14 @@ source or the bytes, which fails the same way again.
   fi
   ```
 
-- **An existing GitHub Release has another tarball attached.** The plan job stops on a published
-  Release before approval, and the publish job stops on a draft before npm; neither replaces a
-  complete tarball. Find out where those bytes came from before anything else is published. When
-  they are what remains of an interrupted upload that GitHub lists as complete, delete that asset
-  (`gh release delete-asset "$GOPPI_RELEASE_TAG" <asset name>`) and re-run the failed jobs.
+- **An existing GitHub Release has another tarball attached, or its tarball cannot be checked.**
+  The plan job stops on a published Release before approval, and the publish job stops on a draft
+  before npm; neither deletes the asset. The run summary names the asset, what was found (other
+  bytes, a digest that differs, a failed download, or an upload that never completed on a published
+  Release) and that nothing was deleted. Find out where those bytes came from before anything else
+  is published. Only when the asset is broken, delete it by hand
+  (`gh release delete-asset "$GOPPI_RELEASE_TAG" <asset name>`) and re-run the failed jobs; after
+  a failed download, check the asset on the Release page first and re-run when GitHub serves it.
 - **A published GitHub Release is affected.** Mark it clearly and link the replacement. If
   repository immutability prevents changing its draft or asset state, publish a corrective note or
   replacement release; do not force-move the tag, replace the asset, delete evidence or imply the

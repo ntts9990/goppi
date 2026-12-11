@@ -539,17 +539,27 @@ test("a GitHub Release is created, completed or only checked", () => {
     "verify",
     "undraft",
   ])
-  // An upload that never completed is replaced; a complete one is only checked.
-  for (const broken of [
-    { name: asset, state: "starter", digest: null },
+  // Only a draft's upload that never completed is replaced; a completed one is checked by its
+  // bytes, with or without a digest.
+  const starter = { name: asset, state: "starter", digest: null }
+  assert.deepEqual(releaseActions({ isDraft: true, assets: [starter] }, asset), [
+    "replace",
+    "verify",
+    "undraft",
+  ])
+  for (const completed of [
     { name: asset, state: "uploaded", digest: null },
     { name: asset, state: "uploaded" },
   ])
-    assert.deepEqual(releaseActions({ isDraft: true, assets: [broken] }, asset), [
-      "replace",
+    assert.deepEqual(releaseActions({ isDraft: true, assets: [completed] }, asset), [
       "verify",
       "undraft",
     ])
+  // Nothing attached to a published release is deleted, even an upload that never completed.
+  assert.throws(
+    () => releaseActions({ isDraft: false, assets: [starter] }, asset),
+    /the published GitHub Release has x\.tgz in state "starter", an upload that never completed; nothing was deleted/,
+  )
 })
 
 test("only a lower stable version than the latest release is kept from being latest", () => {
@@ -580,6 +590,7 @@ function fakeGh(release, files = {}, expectedTag = "v0.0.3", latest = undefined)
     if (command === "download") {
       const name = args[args.indexOf("--pattern") + 1]
       const dir = args[args.indexOf("--dir") + 1]
+      if (files[name] === undefined) return { status: 1, stdout: "", stderr: "HTTP 502" }
       execFileSync("cp", [files[name], join(dir, name)])
       return { status: 0, stdout: "", stderr: "" }
     }
@@ -666,7 +677,10 @@ test("before npm the Release is prepared as a draft; an existing one is only che
     await assert.rejects(
       githubRelease({
         ...args,
-        gh: fakeGh({ isDraft: true, assets: [uploaded(name)] }, { [name]: other }).gh,
+        gh: fakeGh(
+          { isDraft: true, assets: [uploaded(name, sha256("other bytes"))] },
+          { [name]: other },
+        ).gh,
       }),
       /has ntts9990-goppi-0\.0\.3\.tgz with SHA-256 /,
     )
@@ -740,6 +754,75 @@ test("a tarball whose upload never completed is deleted and uploaded again", asy
   })
 })
 
+test("a completed upload is checked by its bytes and never deleted", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const other = join(dir, "other.tgz")
+    await writeFile(other, "other bytes")
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+    }
+    const noDigest = { name, state: "uploaded", digest: null }
+    const run = async (release, files) => {
+      const fake = fakeGh(release, files)
+      const result = await githubRelease({ ...args, gh: fake.gh }).catch((error) => error)
+      assert.ok(
+        fake.calls.every(([, command]) => command !== "delete-asset" && command !== "upload"),
+        "nothing is deleted or uploaded again",
+      )
+      return result
+    }
+    // Uploaded without a digest and with the same bytes: kept as it is.
+    assert.deepEqual((await run({ isDraft: true, assets: [noDigest] }, { [name]: file })).actions, [
+      "verify",
+    ])
+    // Uploaded without a digest but with other bytes: stops for a maintainer.
+    const changed = await run({ isDraft: true, assets: [noDigest] }, { [name]: other })
+    assert.ok(changed instanceof ReleaseError)
+    assert.match(
+      changed.message,
+      new RegExp(
+        `has ${name} with SHA-256 ${sha256("other bytes")}, not the verified ${sha}; nothing was deleted: a maintainer checks`,
+      ),
+    )
+    // Uploaded, but the download fails: stops for a maintainer.
+    const unreadable = await run({ isDraft: true, assets: [uploaded(name, sha)] }, {})
+    assert.ok(unreadable instanceof ReleaseError)
+    assert.match(
+      unreadable.message,
+      /could not download ntts9990-goppi-0\.0\.3\.tgz from the GitHub Release v0\.0\.3 to check it \(HTTP 502\); nothing was deleted/,
+    )
+    // A digest must match as well as the downloaded bytes.
+    const listed = await run({ isDraft: true, assets: [uploaded(name, A)] }, { [name]: file })
+    assert.match(
+      listed.message,
+      new RegExp(`lists ${name} with digest sha256:${A}, not sha256:${sha}; nothing was deleted`),
+    )
+    const bytes = await run({ isDraft: true, assets: [uploaded(name, sha)] }, { [name]: other })
+    assert.match(bytes.message, /with SHA-256 .*; nothing was deleted/)
+    // A published release's upload that never completed: stops, nothing deleted.
+    for (const draft of [true, false]) {
+      const fake = fakeGh(
+        { isDraft: false, assets: [{ name, state: "starter", digest: null }] },
+        { [name]: file },
+      )
+      await assert.rejects(
+        githubRelease({ ...args, draft, gh: fake.gh }),
+        /the published GitHub Release has ntts9990-goppi-0\.0\.3\.tgz in state "starter".*nothing was deleted/,
+      )
+      assert.deepEqual(
+        fake.calls.map(([, command]) => command),
+        ["view"],
+      )
+    }
+  })
+})
+
 test("an existing GitHub Release is checked, and a leftover draft is completed and published", async () => {
   await withTarball("0.0.3", async ({ file, sha, dir }) => {
     const name = "ntts9990-goppi-0.0.3.tgz"
@@ -771,7 +854,7 @@ test("an existing GitHub Release is checked, and a leftover draft is completed a
     const other = join(dir, "other.tgz")
     await writeFile(other, "other bytes")
     const changed = fakeGh(
-      { isDraft: true, isPrerelease: false, assets: [uploaded(name)] },
+      { isDraft: true, isPrerelease: false, assets: [uploaded(name, sha256("other bytes"))] },
       { [name]: other },
     )
     await assert.rejects(
