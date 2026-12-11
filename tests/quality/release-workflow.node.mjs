@@ -1,0 +1,1598 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
+import { test } from "node:test"
+import { gzipSync } from "node:zlib"
+
+import {
+  acceptance,
+  channelOf,
+  compareWithReleaseBranch,
+  expectedPackSha256,
+  githubRelease,
+  jobSummaryLine,
+  olderRelease,
+  pack,
+  parseArguments,
+  parseTagMessage,
+  publicationAction,
+  publish,
+  ReleaseError,
+  readReleaseTag,
+  registrySha256,
+  releaseActions,
+  resultLine,
+  runContext,
+  summaryHeader,
+  supportsTrustedPublishing,
+} from "../../scripts/release-workflow.mjs"
+import { assertReleaseWorkflow } from "./ci-workflow.mjs"
+
+const read = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8")
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
+const A = "a".repeat(64)
+const B = "b".repeat(64)
+
+// The message of the v0.0.2 tag, the first release, which already named its tarball this way.
+const RELEASED = `goppi 0.0.2
+
+Package: @ntts9990/goppi 0.0.2 (ntts9990-goppi-0.0.2.tgz)
+Tarball SHA-256: 4be9ced74fa640273e2d0a1a7f5bb6b4aa80af3cceee61ae54a66c6ba25ff499
+Snapshot tree digest: sha256:076f4e7ca8994fa04cc4fd764aa6ee1446450599b11d26d9dfec906d327c9aec
+
+Companion release: eosa 0.0.2 and eosa-core 0.0.2 on PyPI.
+`
+
+test("the tag message gives the Release title, the tarball SHA-256 and the notes", () => {
+  assert.deepEqual(parseTagMessage(RELEASED), {
+    title: "goppi 0.0.2",
+    sha256: "4be9ced74fa640273e2d0a1a7f5bb6b4aa80af3cceee61ae54a66c6ba25ff499",
+    notes: RELEASED,
+  })
+  // A signature after the message is not part of the notes; trailing blank lines are dropped.
+  const signed = `${RELEASED}\n\n-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n`
+  assert.deepEqual(parseTagMessage(signed), parseTagMessage(RELEASED))
+})
+
+for (const [name, message, reason] of [
+  ["no SHA-256 line", "goppi 0.0.3\n\nNotes.\n", /has no `Tarball SHA-256: /],
+  ["an empty message", "", /no title/],
+  ["a blank first line", `\nTarball SHA-256: ${A}\n`, /no title/],
+  [
+    "two SHA-256 lines",
+    `goppi 0.0.3\nTarball SHA-256: ${A}\nTarball SHA-256: ${A}\n`,
+    /on 2 lines \(2, 3\)/,
+  ],
+  ["uppercase hex", `goppi 0.0.3\nTarball SHA-256: ${A.toUpperCase()}\n`, /line 2 .* is not/],
+  ["a short digest", `goppi 0.0.3\nTarball SHA-256: ${A.slice(1)}\n`, /line 2 .* is not/],
+  ["a trailing space", `goppi 0.0.3\nTarball SHA-256: ${A} \n`, /line 2 .* is not/],
+  ["an indented line", `goppi 0.0.3\n  Tarball SHA-256: ${A}\n`, /line 2 .* is not/],
+  ["another spelling", `goppi 0.0.3\nTarball SHA256: ${A}\n`, /line 2 .* is not/],
+  ["a lowercase label", `goppi 0.0.3\ntarball sha-256: ${A}\n`, /line 2 .* is not/],
+  ["a sha256: prefix", `goppi 0.0.3\nTarball SHA-256: sha256:${A}\n`, /line 2 .* is not/],
+  [
+    "a second, misspelled line",
+    `goppi 0.0.3\nTarball SHA-256: ${A}\nTarball sha256 ${B}\n`,
+    /on 2 lines/,
+  ],
+])
+  test(`the tag message is refused with ${name}`, () => {
+    assert.throws(
+      () => parseTagMessage(message),
+      (error) => {
+        assert.ok(error instanceof ReleaseError)
+        assert.match(error.message, reason)
+        return true
+      },
+    )
+  })
+
+async function withDir(body) {
+  const dir = await mkdtemp(join(tmpdir(), "goppi-release-workflow-"))
+  try {
+    return await body(dir)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+/** A Git checkout of a package at `version`, with one commit. */
+async function checkout(dir, version) {
+  const git = (...args) =>
+    execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"] })
+  git("init", "--quiet")
+  await writeFile(join(dir, "package.json"), JSON.stringify({ name: "x", version }))
+  git("add", "--all")
+  const author = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+  git(...author, "commit", "--quiet", "-m", "x")
+  return {
+    git,
+    tag: (name, message, ...rest) =>
+      git(...author, "tag", ...(message === undefined ? [] : ["-a", "-m", message]), name, ...rest),
+    commit: () => git(...author, "commit", "--quiet", "--allow-empty", "-m", "y"),
+  }
+}
+
+/** GitHub's comparison of main with a commit, as compareWithReleaseBranch answers it. */
+const onMain =
+  (status = "behind", seen = []) =>
+  (commit) => {
+    seen.push(commit)
+    return status
+  }
+
+test("the release tag must be annotated, match package.json and name the checked-out commit", async () => {
+  await withDir(async (dir) => {
+    const repo = await checkout(dir, "0.0.3")
+    repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}`)
+    const head = repo.git("rev-parse", "HEAD").toString().trim()
+    const seen = []
+    assert.deepEqual(await readReleaseTag("v0.0.3", dir, { compare: onMain("behind", seen) }), {
+      tag: "v0.0.3",
+      commit: head,
+      title: "goppi 0.0.3",
+      sha256: A,
+      notes: `goppi 0.0.3\n\nTarball SHA-256: ${A}\n`,
+    })
+    assert.deepEqual(seen, [head])
+    assert.equal(
+      (await readReleaseTag("v0.0.3", dir, { compare: onMain("identical") })).commit,
+      head,
+    )
+    // A commit main does not contain, such as one only on another branch, is never released.
+    for (const status of ["ahead", "diverged"])
+      await assert.rejects(
+        readReleaseTag("v0.0.3", dir, { compare: onMain(status) }),
+        new RegExp(
+          `names ${head}, which main does not contain \\(GitHub compares it as "${status}"\\)`,
+        ),
+      )
+    await assert.rejects(
+      readReleaseTag("v0.0.3", dir, {
+        compare: () => {
+          throw new ReleaseError("gh api failed: HTTP 404")
+        },
+      }),
+      /HTTP 404/,
+    )
+    await assert.rejects(
+      readReleaseTag("v0.0.4", dir),
+      /does not match package\.json version 0\.0\.3/,
+    )
+    await assert.rejects(readReleaseTag("0.0.3", dir), /is not a release tag/)
+    repo.commit()
+    await assert.rejects(
+      readReleaseTag("v0.0.3", dir, { compare: onMain() }),
+      new RegExp(`names ${head}, but the checkout is`),
+    )
+  })
+  await withDir(async (dir) => {
+    const repo = await checkout(dir, "0.0.3")
+    repo.tag("v0.0.3")
+    await assert.rejects(readReleaseTag("v0.0.3", dir), /is a lightweight tag/)
+  })
+  await withDir(async (dir) => {
+    const repo = await checkout(dir, "0.0.3")
+    repo.tag("v0.0.3", "goppi 0.0.3\n\nNo digest here.")
+    await assert.rejects(readReleaseTag("v0.0.3", dir), /has no `Tarball SHA-256: /)
+  })
+  await withDir(async (dir) => {
+    await checkout(dir, "0.0.3")
+    await assert.rejects(readReleaseTag("v0.0.3", dir), ReleaseError)
+  })
+})
+
+test("GitHub compares main with the tagged commit", () => {
+  const calls = []
+  const gh =
+    (status, stdout, stderr = "") =>
+    (args) => {
+      calls.push(args)
+      return { status, stdout, stderr }
+    }
+  assert.equal(
+    compareWithReleaseBranch("c0ffee", { repository: "owner/repo", gh: gh(0, "behind\n") }),
+    "behind",
+  )
+  assert.deepEqual(calls[0], ["api", "repos/owner/repo/compare/main...c0ffee", "--jq", ".status"])
+  assert.throws(
+    () =>
+      compareWithReleaseBranch("c0ffee", { repository: "owner/repo", gh: gh(1, "", "HTTP 404") }),
+    /gh api repos\/owner\/repo\/compare\/main\.\.\.c0ffee failed: HTTP 404/,
+  )
+  assert.throws(
+    () => compareWithReleaseBranch("c0ffee", { repository: "", gh: gh(0, "behind") }),
+    /GITHUB_REPOSITORY is not set/,
+  )
+})
+
+test("a tag push must name the SHA-256; a dry run may leave it empty", () => {
+  assert.equal(expectedPackSha256("push", A), A)
+  assert.equal(expectedPackSha256("workflow_dispatch", A), A)
+  assert.equal(expectedPackSha256("workflow_dispatch", ""), undefined)
+  assert.equal(expectedPackSha256("workflow_dispatch"), undefined)
+  assert.throws(() => expectedPackSha256("push", ""), /needs the tag message's tarball SHA-256/)
+  assert.throws(() => expectedPackSha256("push"), /needs the tag message's tarball SHA-256/)
+  assert.throws(() => expectedPackSha256("workflow_dispatch", "abc"), /not 64 lowercase hex/)
+  assert.throws(() => expectedPackSha256("pull_request", A), /does not run on "pull_request"/)
+})
+
+test("the pack runs only from a clean checkout and must equal the expected SHA-256", async () => {
+  await withDir(async (dir) => {
+    await checkout(dir, "0.0.3")
+    const destination = join(dir, "..", `${dir.split("/").at(-1)}-package`)
+    const packs = []
+    const packer = async (options) => {
+      packs.push(options)
+      return { name: "x-0.0.3.tgz", sha256: A }
+    }
+    try {
+      assert.deepEqual(
+        await pack({ event: "push", destination, expectedSha256: A, cwd: dir, packer }),
+        {
+          name: "x-0.0.3.tgz",
+          package: "x-0.0.3.tgz",
+          sha256: A,
+        },
+      )
+      assert.deepEqual(packs, [{ cwd: dir, destination }])
+      await assert.rejects(
+        pack({ event: "push", destination, expectedSha256: B, cwd: dir, packer }),
+        new RegExp(`with SHA-256 ${A}, but the tag names ${B}`),
+      )
+      assert.equal(
+        (
+          await pack({
+            event: "workflow_dispatch",
+            destination,
+            expectedSha256: "",
+            cwd: dir,
+            packer,
+          })
+        ).sha256,
+        A,
+      )
+      await assert.rejects(
+        pack({ event: "push", destination, expectedSha256: "", cwd: dir, packer }),
+        ReleaseError,
+      )
+      await writeFile(join(dir, "left-behind.txt"), "x")
+      packs.length = 0
+      await assert.rejects(
+        pack({ event: "push", destination, expectedSha256: A, cwd: dir, packer }),
+        /not clean before packing:\n\?\? left-behind\.txt/,
+      )
+      assert.deepEqual(packs, [])
+    } finally {
+      await rm(destination, { recursive: true, force: true })
+    }
+  })
+})
+
+test("the acceptance stages run one at a time and stop at the first failure", () => {
+  const stages = [{ label: "native-a" }, { label: "native-b" }, { label: "docs" }]
+  const ran = []
+  const record =
+    (failing = "") =>
+    (label) => {
+      ran.push(label)
+      return label === failing ? 1 : 0
+    }
+  assert.deepEqual(acceptance({ stages, runStage: record() }), {
+    stages: ["native-a", "native-b", "docs"],
+  })
+  assert.deepEqual(ran, ["native-a", "native-b", "docs"])
+  ran.length = 0
+  assert.throws(
+    () => acceptance({ stages, runStage: record("native-b") }),
+    /acceptance stage native-b exited 1/,
+  )
+  assert.deepEqual(ran, ["native-a", "native-b"])
+  assert.throws(() => acceptance({ stages: [], runStage: () => 0 }), /lists no acceptance stages/)
+  assert.throws(() => acceptance({ stages: [{ label: "a b" }], runStage: () => 0 }), /lists no/)
+})
+
+test("npm and channel rules", () => {
+  for (const version of ["11.5.1", "11.5.2", "11.21.3", "12.0.0", "11.6.0-pre"])
+    assert.ok(supportsTrustedPublishing(version), version)
+  for (const version of ["11.5.0", "11.4.9", "10.99.99", "", "npm"])
+    assert.ok(!supportsTrustedPublishing(version), version)
+  assert.equal(channelOf("0.0.3"), "latest")
+  assert.equal(channelOf("0.0.3-alpha.1"), "next")
+})
+
+test("npm is published once: absent publishes, the same bytes skip, other bytes stop", () => {
+  assert.equal(publicationAction(A, undefined), "publish")
+  assert.equal(publicationAction(A, A), "skip")
+  assert.throws(
+    () => publicationAction(A, B),
+    /npm already has this version with SHA-256 b+, not a+/,
+  )
+})
+
+/** A fetch that answers from a URL table, recording the URLs it was asked for. */
+function fakeFetch(table) {
+  const asked = []
+  const fetch = async (url) => {
+    asked.push(url)
+    const answer = table[url]
+    if (answer === undefined) return new Response("not found", { status: 404 })
+    if (typeof answer === "number") return new Response("", { status: answer })
+    return new Response(typeof answer === "string" ? answer : JSON.stringify(answer))
+  }
+  return { fetch, asked }
+}
+
+test("the registry is read for the version's tarball SHA-256", async () => {
+  const url = "https://registry.example/@scope%2fx"
+  const tgz = "https://registry.example/@scope/x/-/x-1.0.0.tgz"
+  const options = (table) => ({ registry: "https://registry.example", ...fakeFetch(table) })
+  assert.equal(await registrySha256("@scope/x", "1.0.0", options({})), undefined)
+  assert.equal(
+    await registrySha256("@scope/x", "1.0.0", options({ [url]: { versions: { "0.9.0": {} } } })),
+    undefined,
+  )
+  const present = options({
+    [url]: { versions: { "1.0.0": { dist: { tarball: tgz } } } },
+    [tgz]: "bytes",
+  })
+  assert.equal(await registrySha256("@scope/x", "1.0.0", present), sha256("bytes"))
+  assert.deepEqual(present.asked, [url, tgz])
+  await assert.rejects(
+    registrySha256(
+      "@scope/x",
+      "1.0.0",
+      options({ [url]: { versions: {}, time: { "1.0.0": "2026-01-01" } } }),
+    ),
+    /was removed; npm never accepts that version again/,
+  )
+  await assert.rejects(registrySha256("@scope/x", "1.0.0", options({ [url]: 503 })), /answered 503/)
+  await assert.rejects(
+    registrySha256(
+      "@scope/x",
+      "1.0.0",
+      options({ [url]: { versions: { "1.0.0": { dist: { tarball: tgz } } } }, [tgz]: 500 }),
+    ),
+    /answered 500/,
+  )
+})
+
+/** A gzipped tar archive holding only package/package.json. */
+function tarball(version, name = "@ntts9990/goppi") {
+  const body = Buffer.from(JSON.stringify({ name, version }))
+  const header = Buffer.alloc(512)
+  header.write("package/package.json", 0)
+  header.write("0000644\0", 100)
+  header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124)
+  header.write("0", 156)
+  header.write("ustar\u000000", 257)
+  const padding = Buffer.alloc((512 - (body.length % 512)) % 512)
+  return gzipSync(Buffer.concat([header, body, padding, Buffer.alloc(1024)]))
+}
+
+async function withTarball(version, body) {
+  return withDir(async (dir) => {
+    const file = join(dir, `ntts9990-goppi-${version}.tgz`)
+    const bytes = tarball(version)
+    await writeFile(file, bytes)
+    return body({ file, sha: sha256(bytes), dir })
+  })
+}
+
+/** publish() with a scripted registry: each read returns the next answer, the last one repeats. */
+function publishWith({ reads, npmVersion = "11.21.3", status = 0 }) {
+  const calls = { npm: [], reads: 0, sleeps: 0 }
+  return {
+    calls,
+    options: {
+      npm: (args) => {
+        calls.npm.push(args)
+        return { status }
+      },
+      npmVersion: () => npmVersion,
+      readRegistry: async (name, version) => {
+        calls.registry = `${name}@${version}`
+        return reads[Math.min(calls.reads++, reads.length - 1)]
+      },
+      sleep: async () => {
+        calls.sleeps += 1
+      },
+      readBackAttempts: 3,
+    },
+  }
+}
+
+test("publish sends unpublished bytes once and reads them back", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const { calls, options } = publishWith({ reads: [undefined, undefined, sha] })
+    const result = await publish({ tarball: file, expectedSha256: sha, tag: "v0.0.3", ...options })
+    assert.deepEqual(calls.npm, [["publish", file, "--access", "public", "--tag", "latest"]])
+    assert.equal(calls.registry, "@ntts9990/goppi@0.0.3")
+    assert.equal(calls.sleeps, 1)
+    assert.deepEqual(result, {
+      name: "@ntts9990/goppi",
+      version: "0.0.3",
+      channel: "latest",
+      sha256: sha,
+      npm: "publish",
+      dry_run: false,
+      registry_sha256: sha,
+    })
+  })
+})
+
+test("publish skips bytes npm already has, so a re-run is safe", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const { calls, options } = publishWith({ reads: [sha] })
+    const result = await publish({ tarball: file, expectedSha256: sha, tag: "v0.0.3", ...options })
+    assert.deepEqual(calls.npm, [])
+    assert.equal(result.npm, "skip")
+    assert.equal(result.registry_sha256, sha)
+  })
+})
+
+test("publish stops before npm on other registry bytes, a wrong tarball, tag or npm", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const other = publishWith({ reads: [A] })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, ...other.options }),
+      /npm already has this version with SHA-256 a+/,
+    )
+    assert.deepEqual(other.calls.npm, [])
+    const wrong = publishWith({ reads: [undefined] })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: A, ...wrong.options }),
+      new RegExp(`has SHA-256 ${sha}, not the verified ${A}`),
+    )
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: "", ...wrong.options }),
+      /is not 64/,
+    )
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, tag: "v0.0.4", ...wrong.options }),
+      /tarball version 0\.0\.3 does not match tag v0\.0\.4/,
+    )
+    const old = publishWith({ reads: [undefined], npmVersion: "11.5.0" })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, ...old.options }),
+      /npm 11\.5\.0 is older than 11\.5\.1/,
+    )
+    assert.deepEqual([...wrong.calls.npm, ...old.calls.npm], [])
+    assert.equal(wrong.calls.reads + old.calls.reads, 0)
+  })
+})
+
+test("publish fails when npm refuses, serves other bytes, or never serves the version", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const refused = publishWith({ reads: [undefined], status: 1 })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, ...refused.options }),
+      /npm publish .* exited 1/,
+    )
+    const changed = publishWith({ reads: [undefined, A] })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, ...changed.options }),
+      new RegExp(`serves @ntts9990/goppi@0\\.0\\.3 with SHA-256 ${A}, not the verified ${sha}`),
+    )
+    const missing = publishWith({ reads: [undefined] })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, ...missing.options }),
+      /did not serve @ntts9990\/goppi@0\.0\.3 after 3 reads/,
+    )
+    assert.equal(missing.calls.sleeps, 2)
+  })
+})
+
+test("a dry run reads npm, runs npm publish --dry-run only when a release would publish", async () => {
+  await withTarball("0.0.3-alpha.1", async ({ file, sha }) => {
+    const fresh = publishWith({ reads: [undefined] })
+    const result = await publish({
+      tarball: file,
+      expectedSha256: sha,
+      dryRun: true,
+      ...fresh.options,
+    })
+    assert.deepEqual(fresh.calls.npm, [
+      ["publish", file, "--access", "public", "--tag", "next", "--dry-run"],
+    ])
+    assert.equal(fresh.calls.reads, 1)
+    assert.deepEqual(result, {
+      name: "@ntts9990/goppi",
+      version: "0.0.3-alpha.1",
+      channel: "next",
+      sha256: sha,
+      npm: "publish",
+      dry_run: true,
+    })
+    const done = publishWith({ reads: [sha] })
+    assert.equal(
+      (await publish({ tarball: file, expectedSha256: sha, dryRun: true, ...done.options })).npm,
+      "skip",
+    )
+    assert.deepEqual(done.calls.npm, [])
+  })
+})
+
+/** An attached tarball as `gh release view --json assets` lists a complete upload. */
+const uploaded = (name, digest = A) => ({ name, state: "uploaded", digest: `sha256:${digest}` })
+
+test("a GitHub Release is created, completed or only checked", () => {
+  const asset = "x.tgz"
+  assert.deepEqual(releaseActions(undefined, asset), ["create", "verify"])
+  assert.deepEqual(releaseActions(undefined, asset, { draft: true }), ["create", "verify"])
+  const published = { isDraft: false, assets: [uploaded(asset)] }
+  assert.deepEqual(releaseActions(published, asset), ["verify"])
+  assert.deepEqual(releaseActions({ ...published, assets: [] }, asset), ["upload", "verify"])
+  assert.deepEqual(releaseActions({ isDraft: true, assets: [uploaded(asset)] }, asset), [
+    "verify",
+    "undraft",
+  ])
+  assert.deepEqual(
+    releaseActions({ isDraft: true, assets: [uploaded(asset)] }, asset, { draft: true }),
+    ["verify"],
+  )
+  assert.deepEqual(releaseActions({ isDraft: true, assets: [uploaded("y.tgz")] }, asset), [
+    "upload",
+    "verify",
+    "undraft",
+  ])
+  // Only a draft's upload that never completed is replaced; a completed one is checked by its
+  // bytes, with or without a digest.
+  const starter = { name: asset, state: "starter", digest: null }
+  assert.deepEqual(releaseActions({ isDraft: true, assets: [starter] }, asset), [
+    "replace",
+    "verify",
+    "undraft",
+  ])
+  for (const completed of [
+    { name: asset, state: "uploaded", digest: null },
+    { name: asset, state: "uploaded" },
+  ])
+    assert.deepEqual(releaseActions({ isDraft: true, assets: [completed] }, asset), [
+      "verify",
+      "undraft",
+    ])
+  // Nothing attached to a published release is deleted, even an upload that never completed.
+  assert.throws(
+    () => releaseActions({ isDraft: false, assets: [starter] }, asset),
+    /the published GitHub Release has x\.tgz in state "starter", an upload that never completed; nothing was deleted/,
+  )
+})
+
+test("only a lower stable version than the latest release is kept from being latest", () => {
+  assert.equal(olderRelease("v0.0.3", "v0.1.0"), true)
+  assert.equal(olderRelease("v0.9.9", "v0.10.0"), true)
+  assert.equal(olderRelease("v1.0.0", "v0.10.0"), false)
+  assert.equal(olderRelease("v0.0.3", "v0.0.3"), false)
+  assert.equal(olderRelease("v0.0.3", undefined), false)
+  assert.equal(olderRelease("v0.0.3", "nightly"), false)
+})
+
+/**
+ * A gh that keeps one release in memory, answers `latest` as the latest release and records every
+ * call. An array of releases answers successive views of the tag, the last one from then on.
+ * `failures` makes the first downloads, or an upload, fail.
+ */
+function fakeGh(release, files = {}, expectedTag = "v0.0.3", latest = undefined, failures = {}) {
+  const calls = []
+  const views = Array.isArray(release) ? [...release] : undefined
+  let downloadFailures = failures.downloads ?? 0
+  const gh = (args) => {
+    calls.push(args)
+    const [, command, tag] = args
+    if (command === "view" && tag === "--json")
+      return latest === undefined
+        ? { status: 1, stdout: "", stderr: "release not found" }
+        : { status: 0, stdout: JSON.stringify({ tagName: latest }), stderr: "" }
+    if (command === "view") {
+      const current = views === undefined ? release : views.length > 1 ? views.shift() : views[0]
+      if (current === "error") return { status: 1, stdout: "", stderr: "HTTP 502" }
+      return current === undefined
+        ? { status: 1, stdout: "", stderr: "release not found" }
+        : { status: 0, stdout: JSON.stringify(current), stderr: "" }
+    }
+    if (command === "download") {
+      const name = args[args.indexOf("--pattern") + 1]
+      const dir = args[args.indexOf("--dir") + 1]
+      if (downloadFailures > 0) {
+        downloadFailures -= 1
+        return { status: 1, stdout: "", stderr: "HTTP 503" }
+      }
+      if (files[name] === undefined) return { status: 1, stdout: "", stderr: "HTTP 502" }
+      execFileSync("cp", [files[name], join(dir, name)])
+      return { status: 0, stdout: "", stderr: "" }
+    }
+    assert.ok(["create", "upload", "edit", "delete-asset"].includes(command), command)
+    assert.equal(tag, expectedTag)
+    if (command === "upload" && failures.upload)
+      return { status: 1, stdout: "", stderr: "HTTP 500" }
+    return { status: 0, stdout: "", stderr: "" }
+  }
+  return { gh, calls }
+}
+
+test("the GitHub Release is created from the tag after npm, then its tarball is checked", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const notes = join(dir, "notes.md")
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const { gh, calls } = fakeGh(undefined, { [name]: file })
+    const result = await githubRelease({
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "goppi 0.0.3",
+      notes,
+      gh,
+    })
+    assert.deepEqual(
+      calls.map((call) => call.slice(0, 2).join(" ")),
+      ["release view", "release view", "release create", "release download"],
+    )
+    assert.deepEqual(calls[1], ["release", "view", "--json", "tagName"])
+    assert.deepEqual(calls[2], [
+      "release",
+      "create",
+      "v0.0.3",
+      file,
+      "--verify-tag",
+      "--title",
+      "goppi 0.0.3",
+      "--notes-file",
+      notes,
+      "--latest=true",
+    ])
+    assert.deepEqual(result, {
+      tag: "v0.0.3",
+      asset: name,
+      sha256: sha,
+      actions: ["create", "verify"],
+      deleted: [],
+      public: true,
+      latest: true,
+      dry_run: false,
+    })
+  })
+})
+
+test("before npm the Release is prepared as a draft; an existing one is only checked", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const notes = join(dir, "notes.md")
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes,
+      draft: true,
+    }
+    const none = fakeGh(undefined, { [name]: file })
+    const created = await githubRelease({ ...args, gh: none.gh })
+    assert.deepEqual(
+      none.calls.map((call) => call[1]),
+      ["view", "create", "download"],
+    )
+    assert.deepEqual(none.calls[1].slice(-1), ["--draft"])
+    assert.deepEqual(
+      [created.actions, created.public, created.latest],
+      [["create", "verify"], false, undefined],
+    )
+    const draft = fakeGh({ isDraft: true, assets: [uploaded(name, sha)] }, { [name]: file })
+    const checked = await githubRelease({ ...args, gh: draft.gh })
+    assert.deepEqual([checked.actions, checked.public], [["verify"], false])
+    const published = fakeGh({ isDraft: false, assets: [uploaded(name, sha)] }, { [name]: file })
+    assert.equal((await githubRelease({ ...args, gh: published.gh })).public, true)
+    // A draft with another tarball stops here, before npm publishes anything.
+    const other = join(dir, "other.tgz")
+    await writeFile(other, "other bytes")
+    await assert.rejects(
+      githubRelease({
+        ...args,
+        gh: fakeGh(
+          { isDraft: true, assets: [uploaded(name, sha256("other bytes"))] },
+          { [name]: other },
+        ).gh,
+      }),
+      /has ntts9990-goppi-0\.0\.3\.tgz with SHA-256 /,
+    )
+  })
+})
+
+test("a lower version than the latest release is published without becoming latest", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+    }
+    const newer = fakeGh(undefined, { [name]: file }, "v0.0.3", "v0.1.0")
+    assert.equal((await githubRelease({ ...args, gh: newer.gh })).latest, false)
+    assert.deepEqual(newer.calls.find((call) => call[1] === "create").slice(-1), ["--latest=false"])
+    const draft = fakeGh(
+      { isDraft: true, assets: [uploaded(name, sha)] },
+      { [name]: file },
+      "v0.0.3",
+      "v0.1.0",
+    )
+    await githubRelease({ ...args, gh: draft.gh })
+    assert.deepEqual(draft.calls.at(-1), [
+      "release",
+      "edit",
+      "v0.0.3",
+      "--draft=false",
+      "--latest=false",
+    ])
+    const older = fakeGh(undefined, { [name]: file }, "v0.0.3", "v0.0.2")
+    assert.equal((await githubRelease({ ...args, gh: older.gh })).latest, true)
+    await assert.rejects(
+      githubRelease({
+        ...args,
+        gh: (call) =>
+          call[2] === "--json"
+            ? { status: 1, stdout: "", stderr: "HTTP 502" }
+            : { status: 1, stdout: "", stderr: "release not found" },
+      }),
+      /gh release view \(latest\) failed: HTTP 502/,
+    )
+  })
+})
+
+test("a tarball whose upload never completed is deleted and uploaded again", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+    }
+    const apiUrl = "https://api.github.com/repos/o/r/releases/assets/123"
+    for (const state of ["starter", "open"]) {
+      const { gh, calls } = fakeGh(
+        { isDraft: true, assets: [{ name, state, digest: null, apiUrl, id: "RA_x" }] },
+        { [name]: file },
+      )
+      const result = await githubRelease({ ...args, draft: true, gh })
+      assert.deepEqual(result.actions, ["replace", "verify"])
+      // The release is read again right before the delete.
+      assert.deepEqual(
+        calls.slice(1, 4).map((call) => call.slice(0, 4)),
+        [
+          ["release", "view", "v0.0.3", "--json"],
+          ["release", "delete-asset", "v0.0.3", name],
+          ["release", "upload", "v0.0.3", file],
+        ],
+      )
+      assert.deepEqual(result.deleted, [{ name, id: "123" }])
+    }
+  })
+})
+
+test("an asset whose state is missing or unknown stops, deleting nothing", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+    }
+    for (const isDraft of [true, false])
+      for (const asset of [
+        { name },
+        { name, state: null },
+        { name, state: "Uploaded" },
+        { name, state: "failed" },
+      ]) {
+        assert.throws(
+          () => releaseActions({ isDraft, assets: [asset] }, name),
+          /GitHub reports the unknown asset state .* for ntts9990-goppi-0\.0\.3\.tgz; nothing was deleted/,
+        )
+        const fake = fakeGh({ isDraft, assets: [asset] }, { [name]: file })
+        await assert.rejects(
+          githubRelease({ ...args, draft: true, gh: fake.gh }),
+          /unknown asset state/,
+        )
+        assert.deepEqual(
+          fake.calls.map(([, command]) => command),
+          ["view"],
+        )
+      }
+  })
+})
+
+test("an unfinished upload is deleted only while a re-read shows the release is still a draft", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+    }
+    const starter = { name, state: "starter" }
+    for (const [now, why] of [
+      [{ isDraft: false, assets: [starter] }, /draft: false, state: "starter"/],
+      // A string is not the boolean true.
+      [{ isDraft: "true", assets: [starter] }, /draft: "true", state: "starter"/],
+      [{ isDraft: true, assets: [uploaded(name, sha)] }, /draft: true, state: "uploaded"/],
+      [{ isDraft: true, assets: [] }, /draft: true, state: null/],
+      [undefined, /draft: null, state: null/],
+    ]) {
+      const fake = fakeGh([{ isDraft: true, assets: [starter] }, now], { [name]: file })
+      await assert.rejects(githubRelease({ ...args, gh: fake.gh }), (error) => {
+        assert.ok(error instanceof ReleaseError)
+        assert.match(
+          error.message,
+          /is no longer a draft with ntts9990-goppi-0\.0\.3\.tgz unfinished/,
+        )
+        assert.match(error.message, why)
+        assert.match(error.message, /nothing was deleted/)
+        return true
+      })
+      assert.ok(
+        fake.calls.every(([, command]) => command !== "delete-asset" && command !== "upload"),
+      )
+    }
+  })
+})
+
+test("a stop after a delete names the deleted asset instead of saying nothing was deleted", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const other = join(dir, "other.tgz")
+    await writeFile(other, "other bytes")
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+      sleep: async () => {},
+    }
+    const starter = {
+      name,
+      state: "open",
+      apiUrl: "https://api.github.com/repos/o/r/releases/assets/77",
+    }
+    const deletedText = `this run deleted only unfinished uploads from the draft (${name}, id 77)`
+    // The upload after the delete fails.
+    const upload = fakeGh(
+      { isDraft: true, assets: [starter] },
+      { [name]: file },
+      "v0.0.3",
+      undefined,
+      {
+        upload: true,
+      },
+    )
+    await assert.rejects(githubRelease({ ...args, gh: upload.gh }), (error) => {
+      assert.match(error.message, /^gh release upload failed: HTTP 500; /)
+      assert.ok(error.message.includes(deletedText))
+      assert.doesNotMatch(error.message, /nothing was deleted/)
+      return true
+    })
+    // The bytes uploaded again read back differently.
+    const bytes = fakeGh({ isDraft: true, assets: [starter] }, { [name]: other })
+    await assert.rejects(githubRelease({ ...args, gh: bytes.gh }), (error) => {
+      assert.match(error.message, /with SHA-256 .*, not the verified /)
+      assert.ok(error.message.includes(deletedText))
+      assert.doesNotMatch(error.message, /nothing was deleted/)
+      return true
+    })
+  })
+})
+
+test("a completed upload is downloaded up to three times, ten seconds apart", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const slept = []
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+      sleep: async (ms) => {
+        slept.push(ms)
+      },
+    }
+    const release = { isDraft: true, assets: [uploaded(name, sha)] }
+    const flaky = fakeGh(release, { [name]: file }, "v0.0.3", undefined, { downloads: 2 })
+    assert.deepEqual((await githubRelease({ ...args, gh: flaky.gh })).actions, ["verify"])
+    assert.deepEqual(slept, [10_000, 10_000])
+    slept.length = 0
+    const down = fakeGh(release, { [name]: file }, "v0.0.3", undefined, { downloads: 3 })
+    await assert.rejects(
+      githubRelease({ ...args, gh: down.gh }),
+      /could not download ntts9990-goppi-0\.0\.3\.tgz from the GitHub Release v0\.0\.3 to check it after 3 attempts \(HTTP 503\); nothing was deleted/,
+    )
+    assert.deepEqual(slept, [10_000, 10_000])
+    assert.deepEqual(
+      down.calls.map(([, command]) => command),
+      ["view", "download", "download", "download"],
+    )
+  })
+})
+
+test("a completed upload is checked by its bytes and never deleted", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const other = join(dir, "other.tgz")
+    await writeFile(other, "other bytes")
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+      sleep: async () => {},
+    }
+    const noDigest = { name, state: "uploaded", digest: null }
+    const run = async (release, files) => {
+      const fake = fakeGh(release, files)
+      const result = await githubRelease({ ...args, gh: fake.gh }).catch((error) => error)
+      assert.ok(
+        fake.calls.every(([, command]) => command !== "delete-asset" && command !== "upload"),
+        "nothing is deleted or uploaded again",
+      )
+      return result
+    }
+    // Uploaded without a digest and with the same bytes: kept as it is.
+    assert.deepEqual((await run({ isDraft: true, assets: [noDigest] }, { [name]: file })).actions, [
+      "verify",
+    ])
+    // Uploaded without a digest but with other bytes: stops for a maintainer.
+    const changed = await run({ isDraft: true, assets: [noDigest] }, { [name]: other })
+    assert.ok(changed instanceof ReleaseError)
+    assert.match(
+      changed.message,
+      new RegExp(
+        `has ${name} with SHA-256 ${sha256("other bytes")}, not the verified ${sha}; nothing was deleted: a maintainer checks`,
+      ),
+    )
+    // Uploaded, but the download fails: stops for a maintainer.
+    const unreadable = await run({ isDraft: true, assets: [uploaded(name, sha)] }, {})
+    assert.ok(unreadable instanceof ReleaseError)
+    assert.match(
+      unreadable.message,
+      /could not download ntts9990-goppi-0\.0\.3\.tgz from the GitHub Release v0\.0\.3 to check it after 3 attempts \(HTTP 502\); nothing was deleted/,
+    )
+    // A digest must match as well as the downloaded bytes.
+    const listed = await run({ isDraft: true, assets: [uploaded(name, A)] }, { [name]: file })
+    assert.match(
+      listed.message,
+      new RegExp(`lists ${name} with digest sha256:${A}, not sha256:${sha}; nothing was deleted`),
+    )
+    const bytes = await run({ isDraft: true, assets: [uploaded(name, sha)] }, { [name]: other })
+    assert.match(bytes.message, /with SHA-256 .*; nothing was deleted/)
+    // A published release's upload that never completed: stops, nothing deleted.
+    for (const draft of [true, false]) {
+      const fake = fakeGh(
+        { isDraft: false, assets: [{ name, state: "starter", digest: null }] },
+        { [name]: file },
+      )
+      await assert.rejects(
+        githubRelease({ ...args, draft, gh: fake.gh }),
+        /the published GitHub Release has ntts9990-goppi-0\.0\.3\.tgz in state "starter".*nothing was deleted/,
+      )
+      assert.deepEqual(
+        fake.calls.map(([, command]) => command),
+        ["view"],
+      )
+    }
+  })
+})
+
+test("an existing GitHub Release is checked, and a leftover draft is completed and published", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const notes = join(dir, "notes.md")
+    const args = { tarball: file, expectedSha256: sha, tag: "v0.0.3", title: "goppi 0.0.3", notes }
+    const done = fakeGh(
+      { isDraft: false, isPrerelease: false, assets: [uploaded(name, sha)] },
+      { [name]: file },
+    )
+    assert.deepEqual((await githubRelease({ ...args, gh: done.gh })).actions, ["verify"])
+    assert.deepEqual(
+      done.calls.map((call) => call[1]),
+      ["view", "download"],
+    )
+    const draft = fakeGh({ isDraft: true, isPrerelease: false, assets: [] }, { [name]: file })
+    assert.deepEqual((await githubRelease({ ...args, gh: draft.gh })).actions, [
+      "upload",
+      "verify",
+      "undraft",
+    ])
+    assert.deepEqual(draft.calls.at(-1), [
+      "release",
+      "edit",
+      "v0.0.3",
+      "--draft=false",
+      "--latest=true",
+    ])
+    // Another tarball under the same name stops the run before a draft is published.
+    const other = join(dir, "other.tgz")
+    await writeFile(other, "other bytes")
+    const changed = fakeGh(
+      { isDraft: true, isPrerelease: false, assets: [uploaded(name, sha256("other bytes"))] },
+      { [name]: other },
+    )
+    await assert.rejects(
+      githubRelease({ ...args, gh: changed.gh }),
+      new RegExp(`has ${name} with SHA-256 ${sha256("other bytes")}, not the verified ${sha}`),
+    )
+    assert.deepEqual(
+      changed.calls.map((call) => call[1]),
+      ["view", "view", "download"],
+    )
+    await assert.rejects(
+      githubRelease({ ...args, gh: fakeGh("error").gh }),
+      /gh release view v0\.0\.3 failed: HTTP 502/,
+    )
+    await assert.rejects(
+      githubRelease({ ...args, tag: "v0.0.4", gh: done.gh }),
+      /does not match tag v0\.0\.4/,
+    )
+    await assert.rejects(
+      githubRelease({ ...args, title: undefined, gh: done.gh }),
+      /needs the title and notes/,
+    )
+  })
+})
+
+test("a prerelease Release is never marked latest", async () => {
+  await withTarball("0.0.3-alpha.1", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3-alpha.1.tgz"
+    const { gh, calls } = fakeGh(undefined, { [name]: file }, "v0.0.3-alpha.1")
+    const release = { tarball: file, expectedSha256: sha, title: "t", notes: join(dir, "n"), gh }
+    await assert.rejects(
+      githubRelease({ ...release, tag: "v0.0.3" }),
+      /does not match tag v0\.0\.3/,
+    )
+    await githubRelease({ ...release, tag: "v0.0.3-alpha.1" })
+    assert.deepEqual(calls.find((call) => call[1] === "create").slice(-2), [
+      "--prerelease",
+      "--latest=false",
+    ])
+  })
+})
+
+test("a dry run only reads the GitHub Release and checks a tarball already attached", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const none = fakeGh(undefined)
+    assert.deepEqual(
+      (await githubRelease({ tarball: file, expectedSha256: sha, dryRun: true, gh: none.gh }))
+        .actions,
+      ["create"],
+    )
+    assert.deepEqual(
+      none.calls.map((call) => call[1]),
+      ["view", "view"],
+    )
+    const existing = fakeGh({ isDraft: false, assets: [uploaded(name, sha)] }, { [name]: file })
+    assert.deepEqual(
+      (await githubRelease({ tarball: file, expectedSha256: sha, dryRun: true, gh: existing.gh }))
+        .actions,
+      ["verify"],
+    )
+    assert.deepEqual(
+      existing.calls.map((call) => call[1]),
+      ["view", "download"],
+    )
+    const draft = fakeGh({ isDraft: true, assets: [] })
+    assert.deepEqual(
+      (await githubRelease({ tarball: file, expectedSha256: sha, dryRun: true, gh: draft.gh }))
+        .actions,
+      ["upload", "undraft"],
+    )
+    assert.deepEqual(
+      draft.calls.map((call) => call[1]),
+      ["view", "view"],
+    )
+  })
+})
+
+test("the command line names each command's required arguments", () => {
+  assert.deepEqual(parseArguments(["tag", "--tag", "v1.0.0", "--notes", "n"]), {
+    command: "tag",
+    "dry-run": false,
+    draft: false,
+    tag: "v1.0.0",
+    notes: "n",
+  })
+  assert.deepEqual(
+    parseArguments(["github-release", "--tarball", "t", "--expected-sha256", A, "--dry-run"]),
+    {
+      command: "github-release",
+      "dry-run": true,
+      draft: false,
+      tarball: "t",
+      "expected-sha256": A,
+    },
+  )
+  const release = ["github-release", "--tarball", "t", "--expected-sha256", A]
+  const named = [...release, "--tag", "v1.0.0", "--title", "x", "--notes", "n"]
+  assert.equal(parseArguments([...named, "--draft"]).draft, true)
+  assert.throws(() => parseArguments([...release, "--dry-run", "--draft"]), /--draft prepares/)
+  assert.throws(
+    () => parseArguments(["publish", "--tarball", "t", "--expected-sha256", A, "--draft"]),
+    /goes only with github-release/,
+  )
+  assert.throws(
+    () => parseArguments(["github-release", "--tarball", "t", "--expected-sha256", A]),
+    /needs --tag/,
+  )
+  assert.throws(
+    () => parseArguments(["publish", "--tarball", "t"]),
+    /publish needs --expected-sha256/,
+  )
+  assert.throws(() => parseArguments(["publish", "--tarball"]), /incomplete argument "--tarball"/)
+  assert.throws(
+    () => parseArguments(["publish", "--force", "x"]),
+    /unknown or incomplete argument "--force"/,
+  )
+  assert.throws(() => parseArguments(["ship"]), /unknown command "ship"/)
+  // An empty value is still a value, so the pack step's empty dry-run input reaches pack().
+  assert.equal(
+    parseArguments([
+      "pack",
+      "--event",
+      "workflow_dispatch",
+      "--destination",
+      "d",
+      "--expected-sha256",
+      "",
+    ])["expected-sha256"],
+    "",
+  )
+})
+
+test("the CLI prints one JSON line and writes step outputs", async () => {
+  await withDir(async (dir) => {
+    const repo = await checkout(dir, "0.0.3")
+    repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}`)
+    const output = join(dir, "..", `${dir.split("/").at(-1)}-output`)
+    const notes = join(dir, "..", `${dir.split("/").at(-1)}-notes.md`)
+    const summary = join(dir, "..", `${dir.split("/").at(-1)}-summary.md`)
+    // A gh on PATH that records its arguments and answers GitHub's comparison with main.
+    const bin = join(dir, "..", `${dir.split("/").at(-1)}-bin`)
+    const head = repo.git("rev-parse", "HEAD").toString().trim()
+    const github = {
+      GITHUB_SERVER_URL: "https://github.example",
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_RUN_ID: "42",
+      GITHUB_STEP_SUMMARY: summary,
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      FAKE_GH_ARGS: join(bin, "args"),
+      FAKE_GH_STATUS: "behind",
+    }
+    try {
+      await mkdir(bin)
+      await writeFile(
+        join(bin, "gh"),
+        '#!/bin/sh\nprintf "%s " "$@" > "$FAKE_GH_ARGS"\necho "$FAKE_GH_STATUS"\n',
+        { mode: 0o755 },
+      )
+      const script = new URL("../../scripts/release-workflow.mjs", import.meta.url).pathname
+      const stdout = execFileSync(
+        process.execPath,
+        [script, "tag", "--tag", "v0.0.3", "--notes", notes],
+        {
+          cwd: dir,
+          env: { ...process.env, ...github, GITHUB_OUTPUT: output },
+          encoding: "utf8",
+        },
+      )
+      assert.equal(JSON.parse(stdout).sha256, A)
+      assert.equal(
+        await readFile(github.FAKE_GH_ARGS, "utf8"),
+        `api repos/owner/repo/compare/main...${head} --jq .status `,
+      )
+      assert.equal(await readFile(output, "utf8"), `sha256=${A}\ntitle=goppi 0.0.3\n`)
+      assert.equal(await readFile(notes, "utf8"), `goppi 0.0.3\n\nTarball SHA-256: ${A}\n`)
+      // The run summary starts with what the maintainer who pushed the tag hands over.
+      const header = (expected) =>
+        summaryHeader({
+          title: "Release v0.0.3",
+          rows: [
+            ["Repository", "owner/repo"],
+            ["Tag", "`v0.0.3`"],
+            ["Commit", `\`${head}\``],
+            ["Expected tarball SHA-256 (tag message)", expected],
+          ],
+          context: runContext(github),
+        })
+      assert.equal(await readFile(summary, "utf8"), header(`\`${A}\``))
+      // A refused tag exits 1 with the reason, writes no outputs and says why in the summary.
+      await rm(output)
+      await rm(summary)
+      repo.tag("v0.0.3", "goppi 0.0.3", "--force")
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [script, "tag", "--tag", "v0.0.3", "--notes", notes], {
+            cwd: dir,
+            env: { ...process.env, ...github, GITHUB_OUTPUT: output },
+            stdio: "pipe",
+          }),
+        (error) => error.status === 1 && /has no `Tarball SHA-256: /.test(error.stderr),
+      )
+      await assert.rejects(readFile(output), { code: "ENOENT" })
+      assert.equal(
+        await readFile(summary, "utf8"),
+        `${header("not read: the tag was refused")}- **Stopped:** the tag message has no \`Tarball SHA-256: <64 lowercase hex digits>\` line\n`,
+      )
+      // A well-formed tag on a commit main does not contain is refused the same way.
+      await rm(summary)
+      repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}`, "--force")
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [script, "tag", "--tag", "v0.0.3", "--notes", notes], {
+            cwd: dir,
+            env: { ...process.env, ...github, FAKE_GH_STATUS: "ahead", GITHUB_OUTPUT: output },
+            stdio: "pipe",
+          }),
+        (error) => error.status === 1 && /which main does not contain/.test(error.stderr),
+      )
+      await assert.rejects(readFile(output), { code: "ENOENT" })
+      assert.match(
+        await readFile(summary, "utf8"),
+        /not read: the tag was refused [^\n]*\n[\s\S]*- \*\*Stopped:\*\* v0\.0\.3 names [0-9a-f]{40}, which main does not contain \(GitHub compares it as "ahead"\)/,
+      )
+    } finally {
+      await rm(output, { force: true })
+      await rm(notes, { force: true })
+      await rm(summary, { force: true })
+      await rm(bin, { recursive: true, force: true })
+    }
+  })
+})
+
+test("the run summary header names the run and how to re-run its failed jobs", () => {
+  const context = runContext({
+    GITHUB_SERVER_URL: "https://github.example",
+    GITHUB_REPOSITORY: "owner/repo",
+    GITHUB_RUN_ID: "42",
+  })
+  assert.equal(
+    summaryHeader({ title: "Release v1.0.0", rows: [["Tag", "`v1.0.0`"]], context }),
+    [
+      "## Release v1.0.0",
+      "",
+      "| | |",
+      "| --- | --- |",
+      "| Tag | `v1.0.0` |",
+      "| Run | https://github.example/owner/repo/actions/runs/42 |",
+      "",
+      "If a job fails, re-run only the failed jobs with `gh run rerun 42 --failed --repo owner/repo`; a re-run publish job asks for the `npm` approval again.",
+      "",
+      "",
+    ].join("\n"),
+  )
+  // Outside GitHub Actions the command still reads as a template.
+  assert.equal(
+    runContext({}).runUrl,
+    "https://github.com/<owner>/<repository>/actions/runs/<run-id>",
+  )
+})
+
+test("the job summary line names the first failed step", () => {
+  const context = runContext({ GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: "42" })
+  const steps = {
+    checkout: { outcome: "success", conclusion: "success" },
+    tag: { outcome: "success", conclusion: "success" },
+    "full-gate": { outcome: "failure", conclusion: "failure" },
+    acceptance: { outcome: "skipped", conclusion: "skipped" },
+  }
+  const rerun = "`gh run rerun 42 --failed --repo owner/repo`"
+  assert.equal(
+    jobSummaryLine({ job: "Verify", status: "success", steps: {}, context }),
+    "\n**Verify: passed.**\n",
+  )
+  assert.equal(
+    jobSummaryLine({ job: "Verify", status: "failure", steps, context }),
+    `\n**Verify failed at step \`full-gate\`.** Re-run only the failed jobs with ${rerun}.\n`,
+  )
+  assert.equal(
+    jobSummaryLine({ job: "Verify", status: "failure", steps: {}, context }),
+    `\n**Verify failed.** Re-run only the failed jobs with ${rerun}.\n`,
+  )
+  assert.equal(
+    jobSummaryLine({ job: "Verify", status: "cancelled", steps: {}, context }),
+    `\n**Verify was cancelled.** Re-run only the failed jobs with ${rerun}.\n`,
+  )
+})
+
+test("each result has one summary line: the pack, npm, its read-back and the GitHub Release", () => {
+  const context = runContext({ GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: "42" })
+  const url = "https://github.com/owner/repo/releases/tag/v1.0.0"
+  const npm = { name: "x", version: "1.0.0", channel: "latest", sha256: A, registry_sha256: A }
+  const release = { tag: "v1.0.0", asset: "x-1.0.0.tgz", sha256: A, public: true }
+  assert.equal(
+    resultLine("pack", { package: "x-1.0.0.tgz", sha256: A, expected: true }, context),
+    `- Packed \`x-1.0.0.tgz\` with SHA-256 \`${A}\`: equals the expected SHA-256.\n`,
+  )
+  assert.match(
+    resultLine("pack", { package: "x", sha256: A, expected: false }, context),
+    /no expected SHA-256 was given/,
+  )
+  assert.equal(
+    resultLine("publish", { ...npm, npm: "publish", dry_run: false }, context),
+    `- npm: published \`x@1.0.0\` to \`latest\`.\n- npm read-back: the registry tarball's SHA-256 \`${A}\` equals the expected SHA-256.\n`,
+  )
+  assert.match(
+    resultLine("publish", { ...npm, npm: "skip", dry_run: false }, context),
+    /^- npm: skipped the publication; npm already had `x@1\.0\.0` with these bytes\.\n- npm read-back: /,
+  )
+  assert.match(
+    resultLine("publish", { ...npm, npm: "publish", dry_run: true }, context),
+    /^- npm \(plan\): the publish job would publish `x@1\.0\.0` to `latest`; `npm publish --dry-run` passed/,
+  )
+  assert.match(
+    resultLine("publish", { ...npm, npm: "skip", dry_run: true }, context),
+    /would skip the publication/,
+  )
+  assert.equal(
+    resultLine(
+      "github-release",
+      { ...release, actions: ["create", "verify"], latest: true, dry_run: false },
+      context,
+    ),
+    `- GitHub Release: create, then checked \`x-1.0.0.tgz\` (SHA-256 equals the expected one), marked latest: ${url}\n`,
+  )
+  assert.match(
+    resultLine(
+      "github-release",
+      { ...release, actions: ["verify", "undraft"], latest: false, dry_run: false },
+      context,
+    ),
+    /^- GitHub Release: undraft, then checked `x-1\.0\.0\.tgz` \(SHA-256 equals the expected one\), not marked latest: /,
+  )
+  assert.equal(
+    resultLine(
+      "github-release",
+      {
+        ...release,
+        actions: ["replace", "verify"],
+        deleted: [{ name: "x-1.0.0.tgz", id: "77" }],
+        public: false,
+        dry_run: false,
+      },
+      context,
+    ),
+    `- GitHub Release draft: deleted the unfinished upload \`x-1.0.0.tgz\` (id 77), replace, then checked \`x-1.0.0.tgz\` (SHA-256 equals the expected one); it stays a draft until npm serves the same bytes: ${url}\n`,
+  )
+  assert.equal(
+    resultLine(
+      "github-release",
+      { ...release, actions: ["create", "verify"], public: false, dry_run: false },
+      context,
+    ),
+    `- GitHub Release draft: create, then checked \`x-1.0.0.tgz\` (SHA-256 equals the expected one); it stays a draft until npm serves the same bytes: ${url}\n`,
+  )
+  assert.match(
+    resultLine("github-release", { ...release, actions: ["verify"], dry_run: false }, context),
+    /^- GitHub Release: already published; checked /,
+  )
+  assert.match(
+    resultLine("github-release", { ...release, actions: ["verify"], dry_run: true }, context),
+    /already has `x-1\.0\.0\.tgz` with these bytes; the publish job would change nothing/,
+  )
+  // The plan's read-only token cannot see a draft, so a planned create says so.
+  assert.equal(
+    resultLine(
+      "github-release",
+      { ...release, actions: ["create"], latest: true, dry_run: true },
+      context,
+    ),
+    `- GitHub Release (plan): the publish job would create ${url}, marked latest. This job's read-only token cannot see a draft Release; the publish job prepares the Release as a draft and checks its tarball before npm.\n`,
+  )
+  assert.equal(
+    resultLine(
+      "github-release",
+      { ...release, actions: ["upload", "undraft"], latest: false, dry_run: true },
+      context,
+    ),
+    `- GitHub Release (plan): the publish job would upload, undraft ${url}, not marked latest.\n`,
+  )
+})
+
+// The release workflow: what its check accepts, and the changes it must refuse.
+const workflowPath = ".github/workflows/release.yml"
+const releaseWorkflow = await read(workflowPath).catch(() => undefined)
+
+test("the release workflow starts from a tag push or a dry run and keeps decisions in the script", {
+  skip: releaseWorkflow === undefined && "the development tree checks its overlay copy",
+}, () => {
+  assertReleaseWorkflow(releaseWorkflow)
+})
+
+const replaceIn = (from, to) => (workflow) => {
+  assert.ok(workflow.includes(from), `the release workflow contains ${JSON.stringify(from)}`)
+  return workflow.replace(from, to)
+}
+const releaseMutations = [
+  ["a pull request trigger", replaceIn("on:\n", "on:\n  pull_request:\n")],
+  ["a required dispatch input", replaceIn("        required: false\n", "        required: true\n")],
+  [
+    "a write token for every job",
+    replaceIn("permissions:\n  contents: read\n", "permissions:\n  contents: write\n"),
+  ],
+  ["a publish job without the environment", replaceIn("    environment: npm\n", "")],
+  [
+    "a publish job on a manual run",
+    replaceIn(
+      "    if: github.event_name == 'push'\n    runs-on",
+      "    if: github.event_name != ''\n    runs-on",
+    ),
+  ],
+  [
+    "a plan job with the environment",
+    replaceIn(
+      "    needs: verify\n    runs-on: ubuntu-latest\n",
+      "    needs: verify\n    environment: npm\n    runs-on: ubuntu-latest\n",
+    ),
+  ],
+  [
+    "a plan job only on a manual run",
+    replaceIn(
+      "    needs: verify\n    runs-on: ubuntu-latest\n",
+      "    needs: verify\n    if: github.event_name == 'workflow_dispatch'\n    runs-on: ubuntu-latest\n",
+    ),
+  ],
+  [
+    "a publish job that does not wait for the plan",
+    replaceIn("    needs: [verify, plan]\n", "    needs: verify\n"),
+  ],
+  [
+    "a tag read that cannot ask GitHub about main",
+    // The first tag step's token, written without a template-like string literal.
+    replaceIn(
+      ["          GH_TOKEN: $", "{{ github.token }}\n          RELEASE_TAG"].join(""),
+      "          RELEASE_TAG",
+    ),
+  ],
+  [
+    "npm before the Release draft",
+    (workflow) => {
+      const draft = /^ {6}# Before npm, with a token[\s\S]*? --draft\n/m.exec(workflow)[0]
+      return workflow
+        .replace(draft, "")
+        .replace("      # Only after the registry", `${draft}      # Only after the registry`)
+    },
+  ],
+  [
+    "a draft step that makes the Release public",
+    replaceIn(
+      ' --notes "$RUNNER_TEMP/release-notes.md" --draft\n',
+      ' --notes "$RUNNER_TEMP/release-notes.md"\n',
+    ),
+  ],
+  [
+    "a plan job that publishes",
+    replaceIn(
+      ' --expected-sha256 "$PACKED_SHA256" --dry-run\n      - name: Plan the GitHub',
+      ' --expected-sha256 "$PACKED_SHA256"\n      - name: Plan the GitHub',
+    ),
+  ],
+  [
+    "a plan job that writes",
+    replaceIn(
+      "    needs: verify\n    runs-on: ubuntu-latest\n",
+      "    needs: verify\n    permissions:\n      contents: write\n    runs-on: ubuntu-latest\n",
+    ),
+  ],
+  [
+    "a tag push that only dry-runs",
+    replaceIn(
+      '--tag "$RELEASE_TAG"\n      # Only after',
+      '--tag "$RELEASE_TAG" --dry-run\n      # Only after',
+    ),
+  ],
+  [
+    "the tag read after the install",
+    (workflow) => {
+      const step = /^ {6}# Before anything is installed[\s\S]*?(?=^ {6}- id: install\n)/m.exec(
+        workflow,
+      )[0]
+      return workflow
+        .replace(step, "")
+        .replace("      - name: Pack one tarball\n", `${step}      - name: Pack one tarball\n`)
+    },
+  ],
+  [
+    "a pack without the tag's SHA-256",
+    replaceIn("steps.tag.outputs.sha256 || inputs.sha256", "inputs.sha256"),
+  ],
+  [
+    "the Release before npm",
+    (workflow) => {
+      const release =
+        /^ {6}# Only after the registry[\s\S]*?--notes "\$RUNNER_TEMP\/release-notes\.md"\n/m.exec(
+          workflow,
+        )[0]
+      return workflow
+        .replace(release, "")
+        .replace(
+          "      # Publishes unless npm already has",
+          `${release}      # Publishes unless npm already has`,
+        )
+    },
+  ],
+  [
+    "a direct npm publish",
+    replaceIn("      - name: Install zsh", "      - run: npm publish\n      - name: Install zsh"),
+  ],
+  [
+    "a direct GitHub Release",
+    replaceIn(
+      "      - name: Install zsh",
+      "      - run: gh release create v1\n      - name: Install zsh",
+    ),
+  ],
+  [
+    "a second pack",
+    replaceIn("      - name: Install zsh", "      - run: pnpm pack\n      - name: Install zsh"),
+  ],
+  ["a step without an ID", replaceIn("        id: zsh\n", "")],
+  [
+    "a summary step that runs only on success",
+    // The first summary step's condition, written without a template-like string literal.
+    replaceIn(["        if: $", "{{ !cancelled() }}\n"].join(""), ""),
+  ],
+  [
+    "a job without the summary step",
+    (workflow) =>
+      workflow.replace(
+        /\n {6}# Last, after a failure too[^\n]*\n {6}- name: Summarize the job\n(?: {8}.*\n)+(?=\n {2}publish:)/,
+        "\n",
+      ),
+  ],
+  [
+    "a hidden failure",
+    replaceIn(
+      "        run: node scripts/release-workflow.mjs acceptance\n",
+      "        run: node scripts/release-workflow.mjs acceptance || true\n",
+    ),
+  ],
+]
+
+for (const [name, mutate] of releaseMutations)
+  test(`the release workflow check refuses ${name}`, {
+    skip: releaseWorkflow === undefined && "the development tree checks its overlay copy",
+  }, () => {
+    const mutated = mutate(releaseWorkflow)
+    assert.notEqual(mutated, releaseWorkflow)
+    assert.throws(() => assertReleaseWorkflow(mutated), assert.AssertionError)
+  })
+
+test("every command of the release workflow parses: verify, plan, then publish", {
+  skip: releaseWorkflow === undefined && "the development tree checks its overlay copy",
+}, () => {
+  // Every script command in the workflow parses, with placeholder values for its variables.
+  const commands = [...releaseWorkflow.matchAll(/node scripts\/release-workflow\.mjs (.*)$/gm)].map(
+    (match) => match[1].replace(/"[^"]*"/g, "x").split(" "),
+  )
+  assert.deepEqual(
+    commands.map((args) => parseArguments(args).command),
+    [
+      ...["tag", "pack", "acceptance", "summary"],
+      ...["publish", "github-release", "summary"],
+      ...["tag", "github-release", "publish", "github-release", "summary"],
+    ],
+  )
+})

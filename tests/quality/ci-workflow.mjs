@@ -87,92 +87,67 @@ export function assertNoFailureTurnedGreen(workflow) {
 }
 
 /**
- * The release workflow publishes only what scripts/pack-release.mjs packs, the script the release
- * gate runs too, and only when it is the tarball the gate passed: the pack step runs that script
- * from the clean checkout before the tests and compares its SHA-256 with the `sha256` input, the
- * tests and the upload use that tarball, the publish step compares it again, and no other command
- * builds or packs. The pack and publish steps must be exactly these: checking only that their
- * lines exist would accept a removed `exit 1`, a dropped comparison or a `cp` over the tarball.
- * No other line of the workflow may name the runner's temporary directory, where the tarball is.
+ * The release workflow starts from an annotated `v*` tag push or, as a dry run, by hand, and
+ * keeps every decision in scripts/release-workflow.mjs, so its steps are plain commands that
+ * assertNoFailureTurnedGreen accepts. The checks pin what makes it safe:
+ * - the tag is read, with GitHub's token to ask whether main contains its commit, and its tarball
+ *   SHA-256 taken from its message, before anything is installed or packed; one pack from the
+ *   clean checkout, before the tests, must equal that SHA-256;
+ * - the plan job, on a tag push before the approval as on a manual run, has no environment and no
+ *   write permission, and passes `--dry-run` to every publishing command;
+ * - only the publish job, on a tag push, after the plan and behind the `npm` environment, may
+ *   write: OIDC for npm and `contents: write` for the GitHub Release, which it prepares as a draft
+ *   before npm and makes public only after the npm read-back;
+ * - every step has an ID and every job ends with the summary step, which runs after a failure too,
+ *   so the run summary names the step that stopped a job;
+ * - nothing else builds, packs, publishes or touches a GitHub Release.
  */
-export function assertReleasePacksWithScript(workflow) {
+export function assertReleaseWorkflow(workflow) {
   // A GitHub Actions expression, written without a template-like string literal.
   const expression = (inner) => ["$", "{{ ", inner, " }}"].join("")
-  assert.match(
-    workflow,
-    /^ {6}sha256:\n {8}description: .*release gate.*\n {8}required: true\n {8}type: string$/m,
-  )
+  assertNoFailureTurnedGreen(workflow)
   const code = (text) => text.replace(/^\s*#.*\n/gm, "")
-  const stepsOf = (job) => (workflowJobs(workflow).get(job) ?? "").split(/^(?= {6}- )/m).slice(1)
-  const verify = stepsOf("verify")
-  const publish = stepsOf("publish")
-  const index = (steps, pattern) => steps.findIndex((step) => pattern.test(step))
-  const packIndex = index(verify, /^ {6}- name: Pack one tarball$/m)
-  assert.ok(packIndex >= 0 && packIndex < index(verify, /^ {6}- name: Full gate$/m))
-  const pack = [
-    "      - name: Pack one tarball",
-    "        id: pack",
-    "        env:",
-    `          GATE_SHA256: ${expression("inputs.sha256")}`,
-    "        run: |",
-    '          if test -n "$(git status --porcelain --untracked-files=all)"; then',
-    "            git status --short >&2",
-    '            echo "the checkout is not clean before packing" >&2',
-    "            exit 1",
-    "          fi",
-    '          mkdir -p "$RUNNER_TEMP/package"',
-    '          packed="$(node scripts/pack-release.mjs --pack-destination "$RUNNER_TEMP/package")"',
-    `          package="$(node -p 'JSON.parse(process.argv[1]).name' "$packed")"`,
-    `          sha256="$(sha256sum "$RUNNER_TEMP/package/$package" | cut -d ' ' -f 1)"`,
-    '          echo "$packed" >> "$GITHUB_STEP_SUMMARY"',
-    '          if test "$sha256" != "$GATE_SHA256"; then',
-    '            echo "packed $package with SHA-256 $sha256, but the release gate passed $GATE_SHA256" >&2',
-    "            exit 1",
-    "          fi",
-    '          echo "package=$package" >> "$GITHUB_OUTPUT"',
-    '          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"',
-    "",
-  ].join("\n")
-  assert.equal(code(verify[packIndex]), pack)
-  const send = [
-    "      - name: Publish the verified bytes",
-    "        env:",
-    `          PACKAGE: ${expression("needs.verify.outputs.package")}`,
-    `          EXPECTED_SHA256: ${expression("needs.verify.outputs.sha256")}`,
-    `          RELEASE_TAG: ${expression("inputs.tag")}`,
-    "        run: |",
-    '          tarball="$RUNNER_TEMP/package/$PACKAGE"',
-    `          actual="$(sha256sum "$tarball" | cut -d ' ' -f 1)"`,
-    '          if test "$actual" != "$EXPECTED_SHA256"; then',
-    '            echo "tarball SHA-256 $actual does not match the verified $EXPECTED_SHA256" >&2',
-    "            exit 1",
-    "          fi",
-    `          version="$(tar -xzOf "$tarball" package/package.json | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')"`,
-    '          if test "v$version" != "$RELEASE_TAG"; then',
-    '            echo "tarball version $version does not match tag $RELEASE_TAG" >&2',
-    "            exit 1",
-    "          fi",
-    '          case "$version" in',
-    "            *-*) channel=next ;;",
-    "            *) channel=latest ;;",
-    "          esac",
-    '          npm publish "$tarball" --access public --tag "$channel"',
-    "",
-  ].join("\n")
-  const sendIndex = index(publish, /^ {6}- name: Publish the verified bytes$/m)
-  assert.equal(sendIndex, publish.length - 1)
-  assert.equal(code(publish[sendIndex]), send)
-  // Outside those two steps, only the tests, the upload and the download name the tarball's place.
-  const tarball = `${expression("runner.temp")}/package/${expression("steps.pack.outputs.package")}`
-  const rest = code(workflow).replace(code(verify[packIndex]), "").replace(send, "")
-  assert.deepEqual(
-    rest.split("\n").filter((line) => /RUNNER_TEMP|runner\.temp/.test(line)),
-    [
-      `          GOPPI_ACCEPTANCE_TARBALL: ${tarball}`,
-      `          path: ${tarball}`,
-      `          path: ${expression("runner.temp")}/package`,
-    ],
+  // Exactly two triggers: a tag push, and a manual dry run whose only input is optional.
+  assert.match(
+    code(workflow),
+    /^on:\n {2}push:\n {4}tags: \["v\*"\]\n {2}workflow_dispatch:\n {4}inputs:\n {6}sha256:\n {8}description: .+\n {8}required: false\n {8}type: string\n\npermissions:/m,
   )
+  assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m)
+  const jobs = workflowJobs(workflow)
+  assert.deepEqual([...jobs.keys()], ["verify", "plan", "publish"])
+  const stepsOf = (job) =>
+    code(jobs.get(job))
+      .split(/^(?= {6}- )/m)
+      .slice(1)
+  const index = (steps, pattern) => steps.findIndex((step) => pattern.test(step))
+  const script = "node scripts/release-workflow.mjs"
+
+  const verify = stepsOf("verify")
+  const tag = index(verify, /^ {6}- name: Read the release tag$/m)
+  const install = index(verify, /^ {8}run: pnpm install --frozen-lockfile --ignore-scripts$/m)
+  const pack = index(verify, /^ {6}- name: Pack one tarball$/m)
+  assert.ok(tag >= 0 && tag < install && install < pack)
+  assert.ok(pack < index(verify, /^ {6}- name: Full gate$/m))
+  assert.match(verify[tag], /^ {8}if: github\.event_name == 'push'$/m)
+  // The tag step asks GitHub whether main contains the tagged commit.
+  const tagStep = (step) => {
+    assert.ok(step.includes(`          GH_TOKEN: ${expression("github.token")}\n`))
+    assert.ok(step.includes(`          RELEASE_TAG: ${expression("github.ref_name")}\n`))
+    assert.ok(step.includes(`          ${script} tag --tag "$RELEASE_TAG" `))
+  }
+  tagStep(verify[tag])
+  assert.equal(
+    verify[pack],
+    [
+      "      - name: Pack one tarball",
+      "        id: pack",
+      "        env:",
+      `          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256 || inputs.sha256")}`,
+      `        run: ${script} pack --event "$GITHUB_EVENT_NAME" --destination "$RUNNER_TEMP/package" --expected-sha256 "$EXPECTED_SHA256"`,
+      "",
+    ].join("\n"),
+  )
+  const tarball = `${expression("runner.temp")}/package/${expression("steps.pack.outputs.package")}`
   const check =
     verify[index(verify, /^ {6}- name: Check the packed tarball as an installed package$/m)]
   assert.ok(check.includes(`          GOPPI_ACCEPTANCE_TARBALL: ${tarball}\n`))
@@ -181,7 +156,80 @@ export function assertReleasePacksWithScript(workflow) {
       `          GOPPI_ACCEPTANCE_TARBALL_SHA256: ${expression("steps.pack.outputs.sha256")}\n`,
     ),
   )
-  const upload = verify[index(verify, /uses: actions\/upload-artifact@/)]
-  assert.ok(upload.includes(`          path: ${tarball}\n`))
-  assert.equal([...code(workflow).matchAll(/\b(?:npm|pnpm|yarn) (?:run build|pack)\b/g)].length, 0)
+  assert.ok(
+    verify[index(verify, /uses: actions\/upload-artifact@/)].includes(
+      `          path: ${tarball}\n`,
+    ),
+  )
+
+  // Read only and before the approval, on a tag push as on a manual run: npm and the Release.
+  const plan = code(jobs.get("plan"))
+  assert.match(plan, /^ {4}needs: verify$/m)
+  assert.doesNotMatch(plan, /^ {4}(?:if|environment|permissions):/m)
+  const planned = [...plan.matchAll(new RegExp(`${script} (publish|github-release) .*$`, "gm"))]
+  assert.deepEqual(
+    planned.map((match) => match[1]),
+    ["publish", "github-release"],
+  )
+  for (const [command] of planned) assert.match(command, / --dry-run$/)
+
+  const publish = code(jobs.get("publish"))
+  assert.match(publish, /^ {4}needs: \[verify, plan\]$/m)
+  assert.match(publish, /^ {4}if: github\.event_name == 'push'$/m)
+  assert.match(publish, /^ {4}environment: npm$/m)
+  assert.match(publish, /^ {4}permissions:\n {6}contents: write\n {6}id-token: write\n {4}steps:$/m)
+  const publishSteps = stepsOf("publish")
+  const read = index(publishSteps, /^ {6}- name: Read the release tag$/m)
+  const draft = index(publishSteps, /^ {6}- name: Prepare the GitHub Release as a draft$/m)
+  const npm = index(publishSteps, /^ {6}- name: Publish the verified bytes to npm$/m)
+  const release = index(publishSteps, /^ {6}- name: Publish the GitHub Release$/m)
+  assert.ok(read >= 0 && read < draft && draft < npm && npm < release)
+  assert.equal(release, publishSteps.length - 2)
+  tagStep(publishSteps[read])
+  for (const step of [publishSteps[draft], publishSteps[npm], publishSteps[release]]) {
+    assert.ok(
+      step.includes(`          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256")}\n`),
+    )
+    assert.doesNotMatch(step, /--dry-run/)
+  }
+  assert.match(
+    publishSteps[draft],
+    new RegExp(`^ {8}run: ${script} github-release .* --draft$`, "m"),
+  )
+  assert.match(publishSteps[npm], new RegExp(`^ {8}run: ${script} publish `, "m"))
+  assert.match(publishSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
+  assert.doesNotMatch(publishSteps[release], /--draft/)
+
+  for (const [job, name] of [
+    ["verify", "Verify release tarball"],
+    ["plan", "Plan npm and the GitHub Release"],
+    ["publish", "Publish to npm and GitHub"],
+  ]) {
+    const steps = stepsOf(job)
+    for (const step of steps.slice(0, -1))
+      assert.match(step, /^ {6}- id: [\w-]+$|^ {8}id: [\w-]+$/m, step)
+    // The last step of a job, without the blank line that separates it from the next job.
+    assert.equal(
+      steps.at(-1).replace(/\n+$/, "\n"),
+      [
+        "      - name: Summarize the job",
+        `        if: ${expression("!cancelled()")}`,
+        "        env:",
+        `          JOB_STATUS: ${expression("job.status")}`,
+        `          STEPS: ${expression("toJSON(steps)")}`,
+        `        run: ${script} summary --job "${name}" --status "$JOB_STATUS" --steps "$STEPS"`,
+        "",
+      ].join("\n"),
+    )
+  }
+
+  // Only the release script packs, publishes or changes a GitHub Release.
+  assert.equal(
+    [
+      ...code(workflow).matchAll(
+        /\b(?:(?:npm|pnpm|yarn) (?:run build|pack|publish)|gh release|npm dist-tag)\b/g,
+      ),
+    ].length,
+    0,
+  )
 }

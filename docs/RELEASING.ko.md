@@ -4,11 +4,11 @@
 
 [English](RELEASING.md) · **한국어**
 
-릴리스는 손으로 합니다. 저장소 CI는 소스를 검증할 뿐 npm 패키지 게시, 태그 생성, GitHub Release 생성을
-하지 않습니다. 현재 체크아웃은 `0.0.2`를 아직 게시하지 않은 소스 후보로 제안합니다. 이 버전 문자열,
-초록 체크, 시험이나 draft PR 준비에 대한 이전 승인은 태그 push, npm 게시, GitHub Release, `latest`
-채널 사용을 승인하지 않습니다. 이런 외부 작업마다 명시적인 릴리스 권한이 필요합니다. 이 안내는 저장소
-공개 범위나 보안 설정을 바꾸지 않습니다.
+릴리스는 공개 저장소에 주석 `v*` 태그를 push하면 시작됩니다. 그 push부터 Release 워크플로(`release.yml`)가
+tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이 할 일은 `npm` 환경 승인 하나뿐입니다.
+저장소 CI는 소스를 검증할 뿐입니다. 버전 문자열, 초록 체크, 시험이나 draft PR 준비에 대한 이전 승인은
+태그 push를 승인하지 않습니다. 릴리스 태그 push는 외부 게시이므로 `latest` 채널 사용과 마찬가지로
+명시적인 릴리스 권한이 필요합니다. 이 안내는 저장소 공개 범위나 보안 설정을 바꾸지 않습니다.
 
 ## 한눈에
 
@@ -16,15 +16,20 @@
 1. 개발 저장소                 커밋 G에 대해 릴리스 관문 초록; result.json이 G와
                                package.sha256을 적음
 2. eosa 릴리스                 같은 버전의 PyPI eosa와 eosa-core
-3. 공개 저장소                 G의 스냅샷으로 만든 첫 커밋 P(같은 tree_digest);
-                               P를 pack하면 package.sha256이 나옴
-4. 태그 v<version> push        주석 태그, P에; GitHub Release 초안
-5. Release(release.yml) 실행   검증 job: 태그 체크아웃, 한 번 pack, SHA-256을 sha256 입력값과
-                               비교, 전체 관문과 인수 시험, 설치된 패키지로 tarball 확인
-6. 환경 npm 승인               승인자가 실행의 sha256을 result.json과, push한 태그를 P와 대조
-7. 게시 job                    같은 SHA-256 재확인, OIDC와 provenance로 npm publish
-8. npm에서 되읽기              레지스트리 tarball의 SHA-256이 시험한 바이트와 같음
-9. GitHub Release 공개         그 일치 확인과 같은 명령 안에서만
+3. 공개 저장소                 G의 스냅샷을 담은 커밋 P; P를 pack하면 package.sha256이 나옴
+4. 태그 v<version> push        주석 태그, main이 포함한 P에; 메시지에 다음 줄이 있음
+                               Tarball SHA-256: <package.sha256>
+   나머지는 Release 워크플로가 합니다:
+5. 검증 job                    태그를 읽고 그 줄 형식이 맞지 않거나 main이 그 커밋을 포함하지
+                               않으면 멈춤; 한 번 pack해 그 SHA-256을 요구; 전체 관문, 인수
+                               시험, 설치된 패키지로 tarball 확인
+6. 계획 job                    npm과 GitHub Release를 읽음; 그 버전의 다른 바이트, 지워진
+                               버전, 다른 tarball이 붙은 Release는 여기서 멈춤
+7. 환경 npm 승인               유일한 수동 단계
+8. 게시 job                    tarball을 붙인 GitHub Release를 초안으로 준비; OIDC와
+                               provenance로 npm publish, npm에 같은 바이트가 이미 있으면 건너뜀
+9. npm에서 되읽기              레지스트리 tarball의 SHA-256이 태그의 값과 같아야 함
+10. GitHub Release             그 일치 뒤에만, tarball을 붙이고 태그 메시지를 노트로 해서 공개
 ```
 
 [릴리스 관문](release/RELEASE_GATE.ko.md)의 `package.sha256`이 게시해도 되는 유일한 바이트를
@@ -32,23 +37,35 @@
 해시가 같다는 것은 올린 바이트와 보관한 바이트가 같다는 것만 보입니다. 어느 쪽도 서명이나 게시자에 대한
 독립 증명이 아닙니다. npm provenance는 릴리스 워크플로에서만 나옵니다.
 
-워크플로는 하이픈이 있는 버전(프리릴리스)을 npm `next` 채널에, 나머지 버전을 `latest`에 게시합니다.
-`0.0.2`에는 하이픈이 없으므로 그 실행은 `latest`에 게시하며, 실행을 시작하기 전에 안정판 `latest`
-권한이 필요합니다.
+워크플로는 하이픈이 있는 버전(프리릴리스)을 npm `next` 채널에 게시하고 그 GitHub Release를 latest가
+아닌 프리릴리스로 표시합니다. 나머지 버전은 `latest`에 게시하고, 최신 GitHub Release가 이미 더 높은
+버전이 아니면 최신 GitHub Release가 됩니다. 그래서 하이픈이 없는 버전의 태그를 push하기 전에 안정판
+`latest` 권한이 필요합니다.
 
 ## 한 번만 하는 설정
 
 | 설정 | 위치 | 값 |
 | --- | --- | --- |
-| npm Trusted Publisher | npmjs.com의 `@ntts9990/goppi` 패키지 설정 | Owner `ntts9990`, 저장소 `goppi`, 워크플로 `release.yml`, 환경 `npm` |
-| 환경 `npm` | 공개 저장소 설정, Environments | 필수 검토자 |
+| npm Trusted Publisher | npmjs.com의 `@ntts9990/goppi` 패키지 설정 | Owner `ntts9990`, 저장소 `goppi`, 워크플로 `release.yml`, 환경 `npm`; **Allowed actions**에서 **Allow npm publish** 선택 |
+| 환경 `npm` | 공개 저장소 설정, Environments | 필수 검토자: 게시마다 승인하는 유지관리자. **Deployment branches and tags**(필수): **Selected branches and tags**에 태그 규칙 `v*` 하나. **Protected branches only**는 태그를 하나도 허용하지 않아 모든 릴리스 실행을 거절하므로 고르지 않음 |
 | `main` 브랜치 규칙 | 공개 저장소 설정, Rulesets | 필수 상태 체크 `Quality / Linux`, `Full / Linux`, `Packed runtime / macOS`(유지관리자 결정(2026-12-09)). 첫 CI 실행이 이 체크를 보고한 뒤 추가 |
-| `v*` 태그 규칙 | 공개 저장소 설정, Rulesets | 갱신과 삭제 차단, 우회 대상 없음 |
+| `v*` 태그 규칙 `release-tags-protect` | 공개 저장소 설정, Rulesets | 대상 `refs/tags/v*`; 갱신과 삭제 차단, 우회 대상 없음 |
 | 비공개 취약점 신고 | 공개 저장소 보안 설정 | 켜고, 협업자가 아닌 계정에서 양식 확인 |
 
 저장소에는 npm 토큰을 두지 않습니다. npm은 패키지에 등록한 `release.yml`에서 짧게 사는 OIDC 자격으로
-온 게시만 받고, provenance를 자동으로 붙입니다. `main` 규칙 때문에 PR은 head에서 Linux quick·full
-관문과 macOS packed-runtime 체크가 통과한 뒤에만 merge됩니다.
+온 게시만 받고, provenance를 자동으로 붙입니다. Trusted Publisher는 `npm stage publish`를 언제나 할 수
+있지만, 이 워크플로가 실행하는 직접 `npm publish`에는 **Allow npm publish**가 필요합니다. 이것이 없으면
+npm은 게시 job을 `403 Forbidden ... OIDC permission denied for this action`으로 거절하며, `0.0.2`
+첫 게시 때 실제로 그랬습니다. `npm publish --dry-run`은 인증하지 않으므로 dry-run으로는 이 설정을 확인할
+수 없습니다.
+
+`npm` 환경의 검토자는 다시 실행한 job을 포함해 모든 게시 job을 승인합니다. dry-run은 이 환경을 쓰지
+않습니다. 검증 job과 게시 job은 `main`이 포함하지 않는 커밋의 태그를 거절하지만, 이 검사는 태그 커밋
+자신의 `release.yml`에서 돌고, `main` 밖의 커밋은 그 파일을 바꿀 수 있습니다. 경계는 환경입니다. `v*`
+규칙이 어느 브랜치에서 시작한 실행도 npm에 닿지 못하게 하고, 검토자는 `main`이 포함한 커밋의 태그만
+승인합니다([릴리스 단계](#릴리스-단계) 4단계). 태그 규칙은 push한 릴리스 태그를 옮기거나 지우지 못하게 하므로, 워크플로가 읽은 커밋과
+메시지가 승인한 그대로 남습니다. `main` 규칙 때문에 PR은 head에서 Linux quick·full 관문과 macOS
+packed-runtime 체크가 통과한 뒤에만 merge됩니다.
 
 공개 npm 릴리스에는 저장소 쓰기 권한 없이 쓸 수 있는 비공개 보안 신고 경로가 필요합니다.
 [보안 정책](../SECURITY.md)은 GitHub 비공개 취약점 신고를 안내하고 패키지에 들어 있으며, 두 README가
@@ -60,6 +77,35 @@ Issue는 비공개 신고 경로가 아닙니다.
 goppi와 짝 도구 eosa는 버전 번호를 함께 쓰고, goppi의 README, 고지문, 고정한 공통 증거 스키마 출처가
 `github.com/ntts9990/eosa`에 링크합니다. 그래서 eosa가 먼저입니다. 같은 버전의 PyPI `eosa`와
 `eosa-core`를 게시한 다음에만 goppi 공개 저장소와 npm `@ntts9990/goppi`를 공개합니다.
+
+## 태그 메시지
+
+릴리스 태그는 주석 태그(`git tag --annotate`)여야 합니다. 가벼운 태그에는 메시지가 없어 릴리스가
+멈춥니다. `scripts/release-workflow.mjs`는 다음 형식으로 메시지를 읽습니다.
+
+- 첫 줄은 GitHub Release 제목입니다. 예: `goppi 0.0.3`.
+- 정확히 한 줄이 `Tarball SHA-256: ` 뒤에 릴리스 관문 `package.sha256`의 소문자 16진수 64자리가 오고,
+  그 줄에는 다른 것이 없습니다.
+- 메시지 전체가 GitHub Release 본문입니다. 뒤에 붙은 PGP나 SSH 서명은 빠집니다.
+
+```text
+goppi 0.0.3
+
+Package: @ntts9990/goppi 0.0.3 (ntts9990-goppi-0.0.3.tgz)
+Tarball SHA-256: <합친 result.json의 package.sha256>
+
+Verification:
+- Release gate passed for the development commit.
+- CI on this commit passed: Quality / Linux, Full / Linux, Packed runtime / macOS.
+
+Companion release: eosa 0.0.3 and eosa-core 0.0.3 on PyPI.
+```
+
+메시지에 그런 줄이 없거나, SHA-256을 두 줄 이상에 적었거나, 그 줄처럼 시작하지만 형식이 다른 줄
+(`Tarball SHA256:`, 대문자 16진수, `sha256:` 접두어, 남는 공백)이 있으면 검증 job은 무엇을 설치하거나
+pack하기 전에 멈춥니다. 태그가 `package.json` 버전과 맞지 않거나, 체크아웃한 커밋을 가리키지 않거나,
+`main`이 포함하지 않는 커밋을 가리켜도 멈춥니다. GitHub가 `main...<커밋>`을 비교해 `identical`이나
+`behind`일 때만 통과합니다. `v0.0.2` 태그는 이미 이 형식을 따릅니다.
 
 ## 첫 릴리스 직전 확인
 
@@ -79,8 +125,7 @@ goppi와 짝 도구 eosa는 버전 번호를 함께 쓰고, goppi의 README, 고
 `package.sha256`이 P와 태그에서 만든 tarball과 같음)이 G와 P를 잇습니다. 아래 변수가 두 체크아웃에
 이어지도록 릴리스 내내 셸 하나를 씁니다.
 
-이 안내는 P가 공개 저장소의 루트 커밋인 첫 공개 버전 `0.0.2`를 다룹니다. 이 안내를 넣는 커밋처럼 공개
-`main`에 나중에 생긴 커밋은 그 P를 바꾸지 않습니다. 이후 버전은 그 버전을 담은 공개 `main`의 검토한
+첫 공개 버전 `0.0.2`는 공개 저장소의 루트 커밋에서 릴리스했습니다. 이후 버전은 그 버전을 담은 공개 `main`의 검토한
 커밋에서 릴리스합니다. `check-commit`은 루트 커밋을 요구하므로 거기에는 쓰지 않고, 그 커밋에서 pack한
 tarball SHA-256이 관문의 `package.sha256`과 같다는 것이 그 커밋을 G와 잇습니다.
 
@@ -164,8 +209,9 @@ export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_CO
 
 ### 릴리스 변수 설정
 
-공개 저장소 클론에서 P를 체크아웃합니다. 공개 `main`에는 나중 커밋이 있어 새로 clone한 HEAD는 P가
-아니므로, 루트 커밋으로 옮기고 HEAD에 부모가 없는지 확인합니다.
+공개 저장소 클론에서 P를 체크아웃합니다. 이후 버전의 P는 공개 `main`의 검토한 커밋이므로
+`git switch --detach <P>`를 실행하고 아래의 루트 커밋 확인과 `check-commit`은 건너뜁니다. 첫 버전의 P는
+루트 커밋이었으므로, 그리로 옮기고 HEAD에 부모가 없는지 확인합니다.
 
 ```sh
 git fetch origin
@@ -296,91 +342,93 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
 
 ## 릴리스 단계
 
-모든 단계는 위에서 정한 변수로, P에 있는 공개 클론에서 실행합니다.
+1~2단계는 위에서 정한 변수로, P에 있는 공개 클론에서 실행합니다. 나머지는 워크플로가 합니다.
 
 1. 릴리스 결정이 G, P, 이 tarball SHA-256을 적고 있는지, 같은 버전의 eosa가 PyPI에 있는지, `origin`이
    공개 저장소인지(`git remote get-url origin`) 확인합니다.
-2. P에 주석 태그를 만들고 메시지에 tarball SHA-256과 검증 요약을 넣은 뒤, 그 태그를 그대로 push합니다.
+2. 관문의 SHA-256을 넣은 [태그 메시지](#태그-메시지)를 파일로 쓰고, P에 주석 태그를 만들어 워크플로와
+   같은 읽기 스크립트로 확인한 뒤 그 태그를 그대로 push합니다. 확인은 태그가
+   `GOPPI_RELEASE_GATE_SHA256`을 적을 때만 출력하므로, 확인이 실패하면 push는 실행되지 않습니다.
 
    ```sh
-   git tag --annotate "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT"
-   git push origin "refs/tags/$GOPPI_RELEASE_TAG"
+   git tag --annotate --file <메시지 파일> "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT"
+   node scripts/release-workflow.mjs tag --tag "$GOPPI_RELEASE_TAG" --notes "$(mktemp)" | grep -F "\"sha256\":\"$GOPPI_RELEASE_GATE_SHA256\"" &&
+     git push origin "refs/tags/$GOPPI_RELEASE_TAG"
    ```
 
-3. 어느 릴리스 표면도 알리기 전에 태그와 첨부 바이트를 확인할 수 있도록 GitHub Release를 초안으로
-   만들고, GitHub에서 초안 첨부 파일을 내려받아 SHA-256이 보관한 후보와 같은지 확인합니다.
+3. push가 태그 커밋의 `release.yml`로 **Release**를 시작하므로, P에 이 워크플로가 있어야 합니다.
+   `gh run list --workflow release.yml --limit 1`이 보여 주는 실행을 `gh run watch`로 따라갑니다.
+   **Verify release tarball**은 태그를 읽어 [태그 메시지](#태그-메시지)의 문제가 있으면 멈추고,
+   `.nvmrc`의 정확한 Node 버전을 요구하며, 깨끗한 체크아웃에서 `scripts/pack-release.mjs`로 tarball
+   하나를 만들어 SHA-256이 태그의 값과 다르면 실패합니다. 이어서 전체 관문과 인수 시험 단계를 돌리고,
+   tarball을 설치된 패키지로 확인한 뒤 `npm-package` 산출물로 30일 보관합니다. `0.0.2`에서 이 job은
+   81분 걸렸습니다.
+
+   이어서 **Plan npm and the GitHub Release**가 누구에게 승인을 묻기 전에 몇 분 안에 읽기 전용
+   토큰으로 돕니다. npm에 그 버전의 다른 바이트가 있거나 그 버전이 지워졌으면, 또는 그 태그의 공개된
+   GitHub Release에 다른 tarball이 붙어 있으면 멈추고, 게시 job이 게시할 경우에는
+   `npm publish --dry-run`을 실행합니다. 이 토큰으로는 초안 Release가 보이지 않으므로 초안은 게시 job이
+   npm 전에 확인합니다.
+
+   실행 요약은 태그를 push한 유지관리자가 게시를 승인할 유지관리자에게 넘기는 정보입니다. 맨 위에
+   저장소, 태그, 커밋, 태그 메시지의 기대 tarball SHA-256, 실행 링크가 있고, 이어서 결과마다 한 줄이
+   있습니다. pack한 SHA-256, 계획, npm 게시 또는 건너뜀, 레지스트리 되읽기, GitHub Release 링크입니다. 실패한
+   job은 이유, 멈춘 단계, `gh run rerun <run-id> --failed` 명령을 덧붙입니다.
+4. 유지관리자가 `npm` 배포를 승인합니다(유지관리자 결정(2026-12-10)). 이 실행에서 유일한 수동
+   단계입니다. 검증 job은 태그가 적은 SHA-256일 때만 통과했고, 실행 요약에 pack한 SHA-256이 나옵니다.
+   push한 태그가 P를 가리키고 `main`이 P를 포함할 때, 곧 다음 명령이 `identical`이나 `behind`를
+   출력할 때 승인합니다.
 
    ```sh
-   if test "$GOPPI_RELEASE_PRERELEASE" = 1; then
-     gh release create "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_TARBALL" --draft --prerelease --latest=false --verify-tag --notes-from-tag
-   else
-     gh release create "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_TARBALL" --draft --verify-tag --notes-from-tag
-   fi
-   GOPPI_GH_READBACK_DIR="$(mktemp -d)"
-   gh release download "$GOPPI_RELEASE_TAG" --pattern "$GOPPI_RELEASE_PACKAGE" --dir "$GOPPI_GH_READBACK_DIR"
-   GOPPI_READBACK_TARBALL="$GOPPI_GH_READBACK_DIR/$GOPPI_RELEASE_PACKAGE"
-   export GOPPI_READBACK_TARBALL
-   node --input-type=module -e 'import { createHash } from "node:crypto"; import { readFile } from "node:fs/promises"; const digest = (bytes) => createHash("sha256").update(bytes).digest("hex"); const expected = digest(await readFile(process.env.GOPPI_RELEASE_TARBALL)); const actual = digest(await readFile(process.env.GOPPI_READBACK_TARBALL)); if (actual !== expected) throw new Error(`read-back SHA-256 mismatch: ${actual} != ${expected}`); console.log(actual)'
+   test "$(git ls-remote origin "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
    ```
 
-4. 공개 저장소의 GitHub Actions에서 **Release**(`release.yml`)를 손으로 실행합니다. `tag`에는 push한
-   태그를, `sha256`에는 합친 `result.json`의 `package.sha256`을 넣습니다. 실행을 시작하는 것은 검증이
-   아니라 외부 게시입니다.
-5. **Verify release tarball**을 기다립니다. 이 job은 태그를 체크아웃하고, `.nvmrc`의 정확한 Node
-   버전과 `package.json`에 맞는 태그를 요구하며, 깨끗한 체크아웃에서 `scripts/pack-release.mjs`로
-   tarball 하나를 만들어 SHA-256이 `sha256`과 다르면 실패합니다. 이어서 전체 관문과 인수 시험 단계를
-   돌리고, tarball을 설치된 패키지로 확인한 뒤 `npm-package` 산출물로 30일 보관합니다.
-6. 두 확인이 모두 맞을 때만 `npm` 배포를 승인합니다(유지관리자 결정(2026-12-10)).
-   - 통과한 **Verify release tarball** job의 step summary에 pack한 tarball의 JSON이 나옵니다. 그
-     `sha256`이 `GOPPI_RELEASE_GATE_SHA256`과 같아야 합니다. job은 그 값이 실행의 `sha256` 입력값과도
-     같을 때만 통과하므로, 입력값이 `result.json`과 맞았다는 뜻입니다.
-   - push한 태그가 P를 가리킵니다.
+5. 그다음 **Publish to npm and GitHub**가 더 입력 없이 끝까지 실행됩니다.
+   - 태그를 다시 읽어 산출물의 SHA-256이 태그 메시지의 값과 같은지, tarball 자신의
+     `package.json` 버전이 태그와 맞는지 확인합니다.
+   - npm 전에 GitHub Release를 초안으로 준비합니다. 없으면 태그에서 tarball을 붙이고 태그 메시지
+     첫 줄을 제목, 메시지 전체를 노트로 해서 초안을 만듭니다. 초안을 포함해 이미 있으면 붙은 tarball을
+     내려받아 같은 SHA-256인지 확인하고, tarball이 없으면 올립니다. 다른 tarball이 붙은 Release는
+     npm 전에 여기서 job을 멈춥니다.
+   - npm 11.5.1 이상을 요구합니다.
+   - npm에서 그 버전을 읽습니다. npm에 없으면 짧게 사는 OIDC 자격으로 [한눈에](#한눈에)의 채널에
+     `npm publish --access public`을 실행합니다. 같은 실행의 이전 시도로 npm에 같은 바이트가 이미 있으면
+     게시를 건너뜁니다. npm에 그 버전의 다른 바이트가 있으면 멈춥니다.
+   - 레지스트리 tarball을 되읽습니다. 새 버전이 퍼지는 동안 최대 5분 다시 시도하며, SHA-256이 같아야
+     합니다. 다르면 실패하고 Release는 초안으로 남습니다.
+   - 그 뒤에만 Release의 tarball을 다시 확인하고 Release를 공개합니다. 프리릴리스가 아니고 최신 GitHub
+     Release가 이미 더 높은 버전이 아니면 latest로 표시합니다.
+   - 상태가 `uploaded`인 첨부는 10초 간격으로 최대 세 번 내려받아 확인합니다. SHA-256이 태그의 값과
+     같아야 하고, GitHub가 digest를 보여 주면 그것도 같아야 합니다. GitHub 문서가 끝나지 않은 업로드로
+     적는 상태(`open`, `starter`)의 tarball을 지우고 다시 올리는 것은 초안 Release에서만, 그리고 지우기
+     직전에 다시 읽은 Release가 여전히 `draft`를 `true`로 보고할 때만 합니다. 업로드가 끝난 첨부는
+     digest가 있든 없든, 상태가 없거나 모르는 값인 첨부와 공개된 Release의 첨부는 어떤 경우에도 지우지
+     않습니다. 다른 바이트, 계속 실패하는 내려받기, 모르는 첨부 상태, 공개된 Release의 끝나지 않은
+     업로드는 job을 멈추고, 실행 요약에 유지관리자가 확인할 것을 적습니다. 이번 실행이 끝나지 않은
+     업로드를 지웠다면 나중에 멈추더라도 요약에 그 첨부(이름과 id)를 적습니다.
 
-     ```sh
-     test "$(git ls-remote origin "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && echo "tag $GOPPI_RELEASE_TAG names $GOPPI_RELEASE_COMMIT"
-     ```
+게시한 버전을 설치해 `goppi --version`을 확인하는 일은 이 워크플로 밖에서 합니다.
 
-7. **Publish to npm**은 npm 11.5.1 이상을 요구하고, 내려받은 산출물에서 같은 SHA-256을 확인하며,
-   tarball 자신의 `package.json`에서 버전을 읽어 태그와 같은지 확인한 뒤, 짧게 사는 OIDC 자격으로
-   [한눈에](#한눈에)의 채널에 `npm publish --access public`을 실행합니다.
-8. 레지스트리 tarball을 되읽어 내려받고 SHA-256이 다시 정확히 같은지 확인합니다. GitHub 초안은 그 일치
-   확인과 같은 `&&` 명령 안에서만 공개됩니다.
+### Dry run
 
-   ```sh
-   GOPPI_NPM_TARBALL_URL="$(npm view "@ntts9990/goppi@${GOPPI_RELEASE_VERSION}" dist.tarball)"
-   GOPPI_NPM_READBACK_DIR="$(mktemp -d)"
-   GOPPI_READBACK_TARBALL="$GOPPI_NPM_READBACK_DIR/$GOPPI_RELEASE_PACKAGE"
-   export GOPPI_NPM_TARBALL_URL GOPPI_NPM_READBACK_DIR GOPPI_READBACK_TARBALL
-   curl --fail --location --silent --show-error "$GOPPI_NPM_TARBALL_URL" --output "$GOPPI_READBACK_TARBALL"
-   node --input-type=module -e 'import { createHash } from "node:crypto"; import { readFile } from "node:fs/promises"; const digest = (bytes) => createHash("sha256").update(bytes).digest("hex"); const expected = digest(await readFile(process.env.GOPPI_RELEASE_TARBALL)); const actual = digest(await readFile(process.env.GOPPI_READBACK_TARBALL)); if (actual !== expected) throw new Error(`read-back SHA-256 mismatch: ${actual} != ${expected}`); console.log(actual)' &&
-     if test "$GOPPI_RELEASE_PRERELEASE" = 1; then
-       gh release edit "$GOPPI_RELEASE_TAG" --draft=false --prerelease --latest=false
-     else
-       gh release edit "$GOPPI_RELEASE_TAG" --draft=false --latest
-     fi
-   ```
-
-9. 레지스트리 메타데이터를 되읽고, 새 임시 소비자에 정확한 버전을 설치해 설치된 CLI가 의도한 버전을
-   보고하는지 확인합니다.
-
-   ```sh
-   npm view "@ntts9990/goppi@${GOPPI_RELEASE_VERSION}" version dist.tarball --json
-   GOPPI_RELEASE_SMOKE_DIR="$(mktemp -d)"
-   export GOPPI_RELEASE_SMOKE_DIR
-   (cd "$GOPPI_RELEASE_SMOKE_DIR" && npm init --yes)
-   (cd "$GOPPI_RELEASE_SMOKE_DIR" && npm install --ignore-scripts --no-audit --no-fund "@ntts9990/goppi@${GOPPI_RELEASE_VERSION}")
-   "$GOPPI_RELEASE_SMOKE_DIR/node_modules/.bin/goppi" --version
-   ```
-
-10. GitHub Release 태그가 `GOPPI_RELEASE_COMMIT`(P)을 가리키는지, 첨부 파일 해시가 보관한 tarball과
-    같은지, 릴리스 노트가 같은 버전, 커밋, 검증 범위, 알려진 한계를 적는지 확인합니다.
+dry-run은 태그 없이 브랜치에서 워크플로를 연습합니다. Actions 탭에서, 또는
+`gh workflow run release.yml --ref <브랜치>`로 그 브랜치에서 **Release**를 손으로 시작합니다. 필요하면
+`-f sha256=<기대 SHA-256>`을 줍니다. 같은 검증 job이 태그를 읽지 않고 브랜치 head에서 돌며, `sha256`
+입력을 주면 pack한 SHA-256과 같아야 합니다. 이어서 태그 push에서 승인 전에 도는 것과 같은 job인
+**Plan npm and the GitHub Release**가 pack한 tarball로 두 게시를 계획합니다. npm을 읽어 게시 job이
+게시할 때만 `npm publish --dry-run`을 실행하고, `v<version>`의 GitHub Release를 읽어 이미 붙은
+tarball의 SHA-256을 확인합니다. 환경을 쓰지 않고, 쓰기 권한이 없으며, 아무것도 게시하지 않습니다. 게시
+job은 없습니다. npm에 같은 바이트로 이미 있는 버전이면 `"npm":"skip"`을 보고하고, 다른 바이트면 태그
+push처럼 실패합니다. 읽기 전용 토큰으로는 보이지 않는 초안 Release와, 인증한 게시에서만 확인되는
+Trusted Publisher 설정은 보여 주지 않습니다.
 
 ### 워크플로 없이 게시
 
 워크플로가 기본 경로입니다. 로컬 게시는 같은 tarball과 같은 릴리스 관문 SHA-256을 쓰지만 npm
-provenance를 만들지 않으므로, 그런 패키지를 provenance가 붙었다고 설명하지 않습니다. 4~7단계 대신
-실행합니다. 확인과 `npm publish`는 한 `&&` 명령입니다. `GOPPI_RELEASE_GATE_SHA256`이 비었거나 다르면
-확인이 예외를 내고, `set -e`가 없는 셸에서도 `npm publish`는 실행되지 않습니다.
+provenance를 만들지 않으므로, 그런 패키지를 provenance가 붙었다고 설명하지 않습니다. 게시 job이 승인을
+기다리는 동안 실행하고 승인합니다. 그러면 job은 npm에서 그 바이트를 찾아 자기 게시를 건너뛰고, 되읽은 뒤
+GitHub Release를 만듭니다. 확인과 `npm publish`는 한 `&&` 명령입니다. `GOPPI_RELEASE_GATE_SHA256`이
+비었거나 다르면 확인이 예외를 내고, `set -e`가 없는 셸에서도 `npm publish`는 실행되지 않습니다.
 
 ```sh
 node --input-type=module -e 'import { createHash } from "node:crypto"; import { readFile } from "node:fs/promises"; const expected = process.env.GOPPI_RELEASE_GATE_SHA256 ?? ""; if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error("GOPPI_RELEASE_GATE_SHA256 is empty or not a SHA-256"); const actual = createHash("sha256").update(await readFile(process.env.GOPPI_RELEASE_TARBALL)).digest("hex"); if (actual !== expected) throw new Error(`tarball SHA-256 ${actual} does not match the release gate SHA-256 ${expected}`); console.log(actual)' &&
@@ -393,47 +441,65 @@ node --input-type=module -e 'import { createHash } from "node:crypto"; import { 
 goppi 버전이 필요한 수정에는 그 버전의 eosa가 먼저 PyPI에 있고, 두 README가 둘을 짝지어 적고, 새 tarball을
 고정한 eosa 커밋과 새로 초록인 릴리스 관문이 있어야 합니다.
 
-- **npm 게시 전 불일치.** 멈춥니다. 소스를 고치는 동안 GitHub Release는 초안으로 두고, 새 tarball을
-  만들어 검증합니다. 바뀐 바이트에 이전 검증 결과를 쓰지 않고, `sha256`을 실패한 실행의 오류 메시지나
-  step summary에서 가져오지 않습니다.
-- **Verify release tarball 실패.** 아무것도 게시되지 않았습니다. `package.json`과 맞지 않는 태그,
-  깨끗하지 않은 체크아웃, 입력값과 다른 SHA-256, 실패한 관문 단계는 모두 게시 job 전에 실행을
-  멈춥니다. `sha256` 입력값만 틀렸다면 `result.json`의 값으로 새 실행을 시작합니다. 그 밖에는 PR로
-  원인을 고칩니다. 그 수정은 자기 릴리스 관문이 초록이어야 하는 새 후보입니다.
-- **태그가 다른 커밋을 가리킴.** 나중에 잘못 승인되지 않도록 대기 중인 `npm` 배포를 거절합니다.
-  태그를 강제로 옮기지 않습니다.
-  - npm에 그 버전이 아직 없으면 버전을 지킵니다. `v*` 태그 규칙은 태그 삭제를 막고 우회 대상이 없으므로,
-    정정에는 기록한 유지관리자 결정이 필요합니다. 그다음 저장소 관리자가 그 정정에만 우회 대상을
-    추가하거나(또는 규칙을 끄고), 초안 GitHub Release와 원격 태그를 지운 뒤 규칙을
-    [한 번만 하는 설정](#한-번만-하는-설정)대로 되돌리고, 로컬 태그를 지웁니다. 그리고 릴리스 단계 2부터
-    P에서 다시 합니다.
+실행 요약은 job을 멈춘 단계와 이유를 적습니다. 실행의 실패한 job은 **Re-run failed jobs**로, 또는
+터미널에서 다시 시작합니다.
 
-    ```sh
-    gh release delete "$GOPPI_RELEASE_TAG" --yes
-    git push origin --delete "refs/tags/$GOPPI_RELEASE_TAG"
-    git tag -d "$GOPPI_RELEASE_TAG"
-    ```
+```sh
+gh run list --workflow release.yml --limit 5
+gh run rerun <run-id> --failed
+```
 
-  - npm에 그 버전이 이미 있으면 태그는 그대로 둡니다. 정정은 eosa와 함께 다음 버전으로,
-    [단계별 실행 위치](#단계별-실행-위치)에 적은 대로 공개 `main`의 커밋에서 릴리스합니다.
-- **`npm` 배포 거절.** 게시 job이 실행되지 않고 아무것도 게시되지 않습니다. 나중에 게시하려면 같은
-  태그와 `sha256`으로 새 실행을 시작합니다. 그 검증 job은 다시 pack하고 같은 SHA-256에 이르러야 합니다.
-- **Publish to npm 실패.** 먼저 npm에 그 버전이 있는지 확인합니다. 업로드가 받아들여졌다면
-  `npm view "@ntts9990/goppi@${GOPPI_RELEASE_VERSION}" version`이 버전을 출력합니다. 출력하면 다시
-  실행하지 말고 8단계 되읽기로 갑니다.
-  - Trusted Publisher 설정이 [한 번만 하는 설정](#한-번만-하는-설정)과 달라 npm이 OIDC 게시를
-    거부했거나 레지스트리가 일시적으로 실패했다면, 설정이 원인이면 고친 뒤 `npm-package` 산출물이 남아 있는 동안
-    같은 실행에서 **Re-run failed jobs**를 씁니다. 게시 job이 같은 산출물로 다시 실행되며 `npm` 승인을
-    다시 요청합니다.
-  - npm이 11.5.1보다 오래됐거나, 게시 job이 다른 SHA-256이나 태그와 맞지 않는 버전을 찾았다면 다시
-    실행하지 않습니다. 같은 Node, 산출물, 태그는 똑같이 실패합니다. 멈추고 npm 게시 전 불일치로 다뤄
-    소스를 고칩니다.
-- **이미 npm에 있는 버전.** npm은 같은 이름과 버전의 두 번째 게시를 unpublish 뒤에도 받지 않습니다.
-  고친 바이트에는 eosa와 함께 새 버전이 필요합니다.
-- **npm 되읽기 불일치, 또는 게시한 버전이 안전하지 않거나 쓸 수 없음.** GitHub Release는 되읽기 일치와
-  같은 명령 안에서만 공개되므로 초안으로 남습니다. npm 버전은 고친 바이트로 바꿀 수 없습니다. 그 버전을
-  deprecate하고, 고른 채널이 있었다면 기록한 정확한 대상으로 되돌리고, 새로 생긴 채널이었다면 지운 뒤,
-  eosa와 함께 고친 새 버전을 준비합니다.
+실패한 job만 같은 태그로, 게시 job이면 `npm-package` 산출물이 남아 있는 동안(30일) 같은 산출물로 다시
+실행합니다. 다시 실행한 게시 job은 `npm` 승인을 다시 요청합니다. 모든 단계는 다시 실행해도 안전합니다.
+npm에 같은 바이트가 있으면 게시를 건너뛰고, 있는 GitHub Release는 바꾸지 않고 확인만 합니다. 태그, 소스,
+바이트의 문제는 다시 실행으로 고쳐지지 않고 똑같이 실패합니다.
+
+- **태그 메시지 거절, 또는 Verify release tarball이 SHA-256, 버전, `main`이 포함하지 않는 커밋에서
+  실패.** 아무것도 게시되지
+  않았고 GitHub Release도 없습니다. 태그는 옮길 수 없으므로 정정은 새 태그입니다. 다음 버전으로 하거나,
+  npm에 그 버전이 아직 없을 때 기록한 유지관리자 결정으로 같은 버전을 씁니다. 같은 버전이면 저장소
+  관리자가 그 정정에만 `v*` 태그 규칙에 우회 대상을 추가하거나(또는 규칙을 끄고), 원격 태그를 지운 뒤
+  규칙을 [한 번만 하는 설정](#한-번만-하는-설정)대로 되돌리고, 로컬 태그를 지웁니다. 그리고 릴리스 단계
+  2부터 다시 합니다.
+
+  ```sh
+  git push origin --delete "refs/tags/$GOPPI_RELEASE_TAG"
+  git tag -d "$GOPPI_RELEASE_TAG"
+  ```
+
+  SHA-256은 실패한 실행의 오류 메시지나 step summary에서 가져오지 않고, 합친 `result.json`의
+  `package.sha256`에서만 가져옵니다.
+- **Verify release tarball의 관문 단계 실패.** 아무것도 게시되지 않았습니다. 먼저 실패를 읽습니다.
+  러너나 외부 서비스 때문이었다면 실패한 job을 다시 실행합니다. 다시 pack해 같은 SHA-256에 이르러야
+  합니다. 그 밖에는 PR로 원인을 고칩니다. 그 수정은 자기 릴리스 관문이 초록이어야 하는 새 후보이고 새
+  버전이 필요합니다.
+- **태그가 다른 커밋을 가리킴.** 나중에 잘못 승인되지 않도록 대기 중인 `npm` 배포를 거절합니다. 태그를
+  강제로 옮기지 않습니다. npm에 그 버전이 아직 없으면 첫 항목처럼 태그를 정정합니다. npm에 그 버전이
+  이미 있으면 태그는 그대로 두고, 정정은 eosa와 함께 다음 버전으로 공개 `main`의 커밋에서 릴리스합니다.
+- **게시 job이 승인을 묻지 않음: `not allowed to deploy to npm due to environment protection
+  rules`.** `npm` 환경이 그 태그를 허용하지 않습니다. 배포 브랜치와 태그를
+  [한 번만 하는 설정](#한-번만-하는-설정)대로 고친 뒤 실패한 job을 다시 실행합니다.
+- **Plan npm and the GitHub Release 실패.** 아무것도 게시되지 않았고 승인 요청도 없었습니다. 그 버전의
+  다른 바이트나 지워진 버전이 npm에 있는 경우와 다른 tarball이 붙은 공개 Release는 아래 항목입니다.
+  레지스트리나 GitHub의 일시적 실패라면 실패한 job을 다시 실행합니다.
+- **`npm` 배포를 거절했거나 제때 승인하지 않음.** 게시 job이 실패하고 아무것도 게시되지 않습니다.
+  나중에 게시하려면 실행이 30일이 지나기 전에 실패한 job을 다시 실행하고 승인합니다.
+- **Publish to npm and GitHub 실패.** 로그를 읽은 뒤:
+  - `403 Forbidden ... OIDC permission denied for this action`: Trusted Publisher에 **Allow npm
+    publish**가 없거나, owner, 저장소, 워크플로, 환경이 [한 번만 하는 설정](#한-번만-하는-설정)과
+    다릅니다. npmjs.com에서 고친 뒤 실패한 job을 다시 실행합니다.
+  - 레지스트리나 GitHub의 일시적 실패, 또는 npm이 업로드를 받은 뒤의 실패(되읽기 시간 초과, 마지막
+    GitHub Release 단계 실패): 실패한 job을 다시 실행합니다. 자기 초안을 찾고, npm에 그 바이트가
+    있으므로 게시를 건너뛰고, 되읽은 뒤 GitHub Release를 마칩니다.
+  - npm이 11.5.1보다 오래됐거나, tarball의 SHA-256이나 버전이 태그와 맞지 않거나,
+    `npm already has this version with SHA-256 ...`이면 다시 실행하지 않습니다. 같은 실행은 똑같이
+    실패합니다. npm 게시 전 불일치로 다뤄 소스를 고칩니다.
+- **다른 바이트로 이미 npm에 있거나 지워진 버전.** 계획 job이 승인 전에 멈춥니다. npm은 같은 이름과 버전의 두 번째 게시를 unpublish 뒤에도 받지
+  않습니다. 고친 바이트에는 eosa와 함께 새 버전이 필요합니다.
+- **npm 되읽기 불일치, 또는 게시한 버전이 안전하지 않거나 쓸 수 없음.** 되읽기가 맞지 않으면 실행은
+  GitHub Release를 만들지 않습니다. npm 버전은 고친 바이트로 바꿀 수 없습니다. 그 버전을 deprecate하고,
+  고른 채널이 있었다면 기록한 정확한 대상으로 되돌리고, 새로 생긴 채널이었다면 지운 뒤, eosa와 함께 고친
+  새 버전을 준비합니다.
 
   ```sh
   npm deprecate "@ntts9990/goppi@${GOPPI_RELEASE_VERSION}" "Deprecated after release verification failed; use the replacement named in the release notes."
@@ -444,6 +510,14 @@ goppi 버전이 필요한 수정에는 그 버전의 eosa가 먼저 PyPI에 있�
   fi
   ```
 
+- **이미 있는 GitHub Release에 다른 tarball이 붙어 있거나 그 tarball을 확인할 수 없음.** 공개된
+  Release면 계획 job이 승인 전에, 초안이면 게시 job이 npm 전에 멈추며, 어느 쪽도 업로드가 끝난 첨부를
+  지우지 않습니다. 실행 요약에 첨부 이름, 발견한 것(다른 바이트, 다른 digest, 세 번 실패한 내려받기,
+  모르는 첨부 상태, 공개된 Release의 끝나지 않은 업로드), 그리고 아무것도 지우지 않았다는 사실이나
+  이번 실행이 지운 끝나지 않은 초안 업로드가 나옵니다. 다른 것을 게시하기 전에 그 바이트가
+  어디서 왔는지 확인합니다. 첨부가 깨졌을 때만 손으로 지우고
+  (`gh release delete-asset "$GOPPI_RELEASE_TAG" <첨부 이름>`) 실패한 job을 다시 실행합니다. 내려받기가
+  실패했다면 먼저 Release 페이지에서 첨부를 확인하고, GitHub가 내려 줄 때 다시 실행합니다.
 - **공개한 GitHub Release에 문제가 있음.** 분명히 표시하고 대체 릴리스를 링크합니다. 저장소 불변성
   때문에 초안 상태나 첨부 파일을 바꿀 수 없으면 정정 노트나 대체 릴리스를 냅니다. 태그를 강제로 옮기거나,
   첨부 파일을 바꾸거나, 증거를 지우거나, 원래 바이트가 통과한 것처럼 보이게 하지 않습니다.
@@ -461,6 +535,7 @@ goppi 버전이 필요한 수정에는 그 버전의 eosa가 먼저 PyPI에 있�
 - [GitHub: Reviewing deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)
 - [GitHub: Manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 - [GitHub: Re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+- [GitHub CLI: `gh run rerun`](https://cli.github.com/manual/gh_run_rerun)
 - [GitHub: About rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
 - [GitHub: Configuring private vulnerability reporting for a repository](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
 - [GitHub: Managing releases in a repository](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)

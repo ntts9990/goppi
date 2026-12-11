@@ -378,7 +378,8 @@ The CI workflow has manual inputs for `quick`, `full` or `acceptance` on Linux, 
 optional macOS packed-runtime and Docker jobs. All expensive options
 are off by default. Run these for explicit cross-platform/release validation, not
 every edit. Manual execution is available after the workflow reaches the default
-branch. No workflow publishes packages, pushes commits, or requires write permission.
+branch. The CI workflow does not publish packages, push commits, or require write permission;
+only the release workflow publishes, as [the release guide](RELEASING.md) describes.
 Repository branch protection and account spending settings are not changed by these
 files. This policy reduces runner usage; it does not guarantee a zero Actions bill.
 
