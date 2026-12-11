@@ -340,27 +340,42 @@ export async function publish({
 /**
  * What a GitHub Release needs, given the existing release (undefined when there is none): create
  * it with the tarball, upload a missing tarball, check the attached tarball's SHA-256, and publish
- * a draft. Only a draft's tarball whose upload never completed (a state other than "uploaded") is
- * deleted and uploaded again. A completed upload is checked by its bytes, with or without a
- * digest, and never deleted; nothing attached to a published release is ever deleted. With
- * `draft`, the release is prepared and left a draft.
+ * a draft. Only a draft's tarball in a state GitHub documents as an unfinished upload ("open" or
+ * "starter") is deleted and uploaded again. A completed upload ("uploaded") is checked by its
+ * bytes, with or without a digest, and never deleted; nothing attached to a published release is
+ * ever deleted. A missing or unknown state stops, deleting nothing. With `draft`, the release is
+ * prepared and left a draft.
  */
 export function releaseActions(release, asset, { draft = false } = {}) {
   if (release === undefined) return ["create", "verify"]
   const attached = release.assets.find(({ name }) => name === asset)
   const actions = []
+  const byHand =
+    "nothing was deleted: a maintainer checks the asset on the Release page, deletes it by hand when it is broken and re-runs the failed jobs"
   if (attached === undefined) actions.push("upload")
-  else if (attached.state !== "uploaded") {
-    if (!release.isDraft)
+  else if (UNFINISHED_STATES.has(attached.state)) {
+    if (release.isDraft !== true)
       throw new ReleaseError(
-        `the published GitHub Release has ${asset} in state ${JSON.stringify(attached.state)}, an upload that never completed; nothing was deleted: a maintainer checks the asset on the Release page, deletes it by hand when it is broken and re-runs the failed jobs`,
+        `the published GitHub Release has ${asset} in state ${JSON.stringify(attached.state)}, an upload that never completed; ${byHand}`,
       )
     actions.push("replace")
-  }
+  } else if (attached.state !== "uploaded")
+    throw new ReleaseError(
+      `GitHub reports the unknown asset state ${JSON.stringify(attached.state ?? null)} for ${asset}; ${byHand}`,
+    )
   actions.push("verify")
   if (release.isDraft && !draft) actions.push("undraft")
   return actions
 }
+
+/** The asset states GitHub documents for an upload that has not completed. */
+const UNFINISHED_STATES = new Set(["open", "starter"])
+/** Downloads of an attached tarball, before a failure stops the run. */
+const DOWNLOAD_ATTEMPTS = 3
+const DOWNLOAD_DELAY_MS = 10_000
+
+/** An asset's numeric REST id from its API URL, or GitHub's node id. */
+const assetId = (asset) => /\/releases\/assets\/(\d+)$/.exec(asset?.apiUrl ?? "")?.[1] ?? asset?.id
 
 const STABLE = /^v(\d+)\.(\d+)\.(\d+)$/
 
@@ -400,6 +415,9 @@ export async function githubRelease({
   draft = false,
   dryRun = false,
   gh = ghCommand,
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+  downloadAttempts = DOWNLOAD_ATTEMPTS,
+  downloadDelayMs = DOWNLOAD_DELAY_MS,
 }) {
   const bytes = await verifiedTarball(tarball, expectedSha256)
   const { version } = tarballPackage(bytes)
@@ -429,35 +447,76 @@ export async function githubRelease({
     : undefined
   const latestFlags = prerelease ? ["--prerelease", "--latest=false"] : [`--latest=${latest}`]
   const done = []
-  for (const action of actions) {
+  // The assets this run deleted, so every later stop says what was deleted.
+  const deleted = []
+  const keep = () =>
+    `${
+      deleted.length === 0
+        ? "nothing was deleted"
+        : `this run deleted only unfinished uploads from the draft (${deleted.map(({ name, id }) => `${name}, id ${id}`).join("; ")})`
+    }: a maintainer checks where the attached bytes came from, deletes the asset by hand only when it is broken and re-runs the failed jobs`
+  try {
+    for (const action of actions) {
+      if ((await runAction(action)) !== "skipped") done.push(action)
+    }
+  } catch (error) {
+    if (!(error instanceof ReleaseError) || deleted.length === 0 || error.message.includes(keep()))
+      throw error
+    throw new ReleaseError(`${error.message}; ${keep()}`)
+  }
+  return {
+    tag: releaseTag,
+    asset,
+    sha256: expectedSha256,
+    actions: done,
+    deleted,
+    public: !draft || (existing !== undefined && !existing.isDraft),
+    latest,
+    dry_run: dryRun,
+  }
+
+  async function runAction(action) {
     if (action === "verify") {
       // A dry run checks an attached tarball; one a real run would create or upload is not there.
-      if (dryRun && actions.some((step) => ["create", "upload", "replace"].includes(step))) continue
+      if (dryRun && actions.some((step) => ["create", "upload", "replace"].includes(step)))
+        return "skipped"
       // Never deleted from here on: a mismatch or a failed check stops for a maintainer.
-      const keep =
-        "nothing was deleted: a maintainer checks where the attached bytes came from, deletes the asset by hand only when it is broken and re-runs the failed jobs"
       const dir = await mkdtemp(join(tmpdir(), "goppi-release-asset-"))
       try {
-        const download = gh(["release", "download", releaseTag, "--pattern", asset, "--dir", dir])
-        const bytes =
-          download.status === 0
-            ? await readFile(join(dir, asset)).catch(() => undefined)
-            : undefined
+        let download
+        let bytes
+        for (let attempt = 1; bytes === undefined && attempt <= downloadAttempts; attempt += 1) {
+          if (attempt > 1) await sleep(downloadDelayMs)
+          download = gh([
+            "release",
+            "download",
+            releaseTag,
+            "--pattern",
+            asset,
+            "--dir",
+            dir,
+            "--clobber",
+          ])
+          bytes =
+            download.status === 0
+              ? await readFile(join(dir, asset)).catch(() => undefined)
+              : undefined
+        }
         if (bytes === undefined)
           throw new ReleaseError(
-            `could not download ${asset} from the GitHub Release ${releaseTag} to check it (${download.stderr.trim() || "no file"}); ${keep}`,
+            `could not download ${asset} from the GitHub Release ${releaseTag} to check it after ${downloadAttempts} attempts (${download.stderr.trim() || "no file"}); ${keep()}`,
           )
         const attached = sha256(bytes)
         if (attached !== expectedSha256)
           throw new ReleaseError(
-            `the GitHub Release ${releaseTag} has ${asset} with SHA-256 ${attached}, not the verified ${expectedSha256}; ${keep}`,
+            `the GitHub Release ${releaseTag} has ${asset} with SHA-256 ${attached}, not the verified ${expectedSha256}; ${keep()}`,
           )
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
       if (digest && digest !== `sha256:${expectedSha256}`)
         throw new ReleaseError(
-          `the GitHub Release ${releaseTag} lists ${asset} with digest ${digest}, not sha256:${expectedSha256}; ${keep}`,
+          `the GitHub Release ${releaseTag} lists ${asset} with digest ${digest}, not sha256:${expectedSha256}; ${keep()}`,
         )
     } else if (!dryRun) {
       if (action === "create")
@@ -473,22 +532,23 @@ export async function githubRelease({
           notes,
           ...(draft ? ["--draft"] : latestFlags),
         ])
-      if (action === "replace") call(["release", "delete-asset", releaseTag, asset, "--yes"])
+      if (action === "replace") {
+        // Read the release again right before deleting: only a release that is still a draft
+        // (the boolean true) with the asset still unfinished loses that asset.
+        const now = viewRelease(releaseTag, gh)
+        const still = now?.assets.find(({ name }) => name === asset)
+        if (now?.isDraft !== true || !UNFINISHED_STATES.has(still?.state))
+          throw new ReleaseError(
+            `the GitHub Release ${releaseTag} is no longer a draft with ${asset} unfinished (draft: ${JSON.stringify(now?.isDraft ?? null)}, state: ${JSON.stringify(still?.state ?? null)}); ${keep()}`,
+          )
+        call(["release", "delete-asset", releaseTag, asset, "--yes"])
+        deleted.push({ name: asset, id: assetId(still) })
+      }
       if (action === "upload" || action === "replace")
         call(["release", "upload", releaseTag, tarball])
       if (action === "undraft")
         call(["release", "edit", releaseTag, "--draft=false", ...latestFlags])
     }
-    done.push(action)
-  }
-  return {
-    tag: releaseTag,
-    asset,
-    sha256: expectedSha256,
-    actions: done,
-    public: !draft || (existing !== undefined && !existing.isDraft),
-    latest,
-    dry_run: dryRun,
   }
 }
 
@@ -567,7 +627,8 @@ export function resultLine(command, result, context = runContext()) {
       return `- GitHub Release (plan): the publish job would ${result.actions.join(", ")} ${url}${latest}.${drafts}\n`
     }
     const changed = result.actions.filter((action) => action !== "verify")
-    const checked = `${changed.length === 0 ? "checked" : `${changed.join(", ")}, then checked`} ${code(result.asset)} (SHA-256 equals the expected one)`
+    const removed = (result.deleted ?? []).map(({ name, id }) => `${code(name)} (id ${id})`)
+    const checked = `${removed.length === 0 ? "" : `deleted the unfinished upload ${removed.join(", ")}, `}${changed.length === 0 ? "checked" : `${changed.join(", ")}, then checked`} ${code(result.asset)} (SHA-256 equals the expected one)`
     if (result.public)
       return `- GitHub Release: ${changed.length === 0 ? "already published; " : ""}${checked}${latest}: ${url}\n`
     return `- GitHub Release draft: ${checked}; it stays a draft until npm serves the same bytes: ${url}\n`

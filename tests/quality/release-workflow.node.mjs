@@ -571,9 +571,15 @@ test("only a lower stable version than the latest release is kept from being lat
   assert.equal(olderRelease("v0.0.3", "nightly"), false)
 })
 
-/** A gh that keeps one release in memory, answers `latest` as the latest release and records every call. */
-function fakeGh(release, files = {}, expectedTag = "v0.0.3", latest = undefined) {
+/**
+ * A gh that keeps one release in memory, answers `latest` as the latest release and records every
+ * call. An array of releases answers successive views of the tag, the last one from then on.
+ * `failures` makes the first downloads, or an upload, fail.
+ */
+function fakeGh(release, files = {}, expectedTag = "v0.0.3", latest = undefined, failures = {}) {
   const calls = []
+  const views = Array.isArray(release) ? [...release] : undefined
+  let downloadFailures = failures.downloads ?? 0
   const gh = (args) => {
     calls.push(args)
     const [, command, tag] = args
@@ -582,20 +588,27 @@ function fakeGh(release, files = {}, expectedTag = "v0.0.3", latest = undefined)
         ? { status: 1, stdout: "", stderr: "release not found" }
         : { status: 0, stdout: JSON.stringify({ tagName: latest }), stderr: "" }
     if (command === "view") {
-      if (release === "error") return { status: 1, stdout: "", stderr: "HTTP 502" }
-      return release === undefined
+      const current = views === undefined ? release : views.length > 1 ? views.shift() : views[0]
+      if (current === "error") return { status: 1, stdout: "", stderr: "HTTP 502" }
+      return current === undefined
         ? { status: 1, stdout: "", stderr: "release not found" }
-        : { status: 0, stdout: JSON.stringify(release), stderr: "" }
+        : { status: 0, stdout: JSON.stringify(current), stderr: "" }
     }
     if (command === "download") {
       const name = args[args.indexOf("--pattern") + 1]
       const dir = args[args.indexOf("--dir") + 1]
+      if (downloadFailures > 0) {
+        downloadFailures -= 1
+        return { status: 1, stdout: "", stderr: "HTTP 503" }
+      }
       if (files[name] === undefined) return { status: 1, stdout: "", stderr: "HTTP 502" }
       execFileSync("cp", [files[name], join(dir, name)])
       return { status: 0, stdout: "", stderr: "" }
     }
     assert.ok(["create", "upload", "edit", "delete-asset"].includes(command), command)
     assert.equal(tag, expectedTag)
+    if (command === "upload" && failures.upload)
+      return { status: 1, stdout: "", stderr: "HTTP 500" }
     return { status: 0, stdout: "", stderr: "" }
   }
   return { gh, calls }
@@ -636,6 +649,7 @@ test("the GitHub Release is created from the tag after npm, then its tarball is 
       asset: name,
       sha256: sha,
       actions: ["create", "verify"],
+      deleted: [],
       public: true,
       latest: true,
       dry_run: false,
@@ -739,18 +753,177 @@ test("a tarball whose upload never completed is deleted and uploaded again", asy
       title: "t",
       notes: join(dir, "n"),
     }
-    const { gh, calls } = fakeGh(
-      { isDraft: true, assets: [{ name, state: "starter", digest: null }] },
+    const apiUrl = "https://api.github.com/repos/o/r/releases/assets/123"
+    for (const state of ["starter", "open"]) {
+      const { gh, calls } = fakeGh(
+        { isDraft: true, assets: [{ name, state, digest: null, apiUrl, id: "RA_x" }] },
+        { [name]: file },
+      )
+      const result = await githubRelease({ ...args, draft: true, gh })
+      assert.deepEqual(result.actions, ["replace", "verify"])
+      // The release is read again right before the delete.
+      assert.deepEqual(
+        calls.slice(1, 4).map((call) => call.slice(0, 4)),
+        [
+          ["release", "view", "v0.0.3", "--json"],
+          ["release", "delete-asset", "v0.0.3", name],
+          ["release", "upload", "v0.0.3", file],
+        ],
+      )
+      assert.deepEqual(result.deleted, [{ name, id: "123" }])
+    }
+  })
+})
+
+test("an asset whose state is missing or unknown stops, deleting nothing", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+    }
+    for (const isDraft of [true, false])
+      for (const asset of [
+        { name },
+        { name, state: null },
+        { name, state: "Uploaded" },
+        { name, state: "failed" },
+      ]) {
+        assert.throws(
+          () => releaseActions({ isDraft, assets: [asset] }, name),
+          /GitHub reports the unknown asset state .* for ntts9990-goppi-0\.0\.3\.tgz; nothing was deleted/,
+        )
+        const fake = fakeGh({ isDraft, assets: [asset] }, { [name]: file })
+        await assert.rejects(
+          githubRelease({ ...args, draft: true, gh: fake.gh }),
+          /unknown asset state/,
+        )
+        assert.deepEqual(
+          fake.calls.map(([, command]) => command),
+          ["view"],
+        )
+      }
+  })
+})
+
+test("an unfinished upload is deleted only while a re-read shows the release is still a draft", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+    }
+    const starter = { name, state: "starter" }
+    for (const [now, why] of [
+      [{ isDraft: false, assets: [starter] }, /draft: false, state: "starter"/],
+      // A string is not the boolean true.
+      [{ isDraft: "true", assets: [starter] }, /draft: "true", state: "starter"/],
+      [{ isDraft: true, assets: [uploaded(name, sha)] }, /draft: true, state: "uploaded"/],
+      [{ isDraft: true, assets: [] }, /draft: true, state: null/],
+      [undefined, /draft: null, state: null/],
+    ]) {
+      const fake = fakeGh([{ isDraft: true, assets: [starter] }, now], { [name]: file })
+      await assert.rejects(githubRelease({ ...args, gh: fake.gh }), (error) => {
+        assert.ok(error instanceof ReleaseError)
+        assert.match(
+          error.message,
+          /is no longer a draft with ntts9990-goppi-0\.0\.3\.tgz unfinished/,
+        )
+        assert.match(error.message, why)
+        assert.match(error.message, /nothing was deleted/)
+        return true
+      })
+      assert.ok(
+        fake.calls.every(([, command]) => command !== "delete-asset" && command !== "upload"),
+      )
+    }
+  })
+})
+
+test("a stop after a delete names the deleted asset instead of saying nothing was deleted", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const other = join(dir, "other.tgz")
+    await writeFile(other, "other bytes")
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+      sleep: async () => {},
+    }
+    const starter = {
+      name,
+      state: "open",
+      apiUrl: "https://api.github.com/repos/o/r/releases/assets/77",
+    }
+    const deletedText = `this run deleted only unfinished uploads from the draft (${name}, id 77)`
+    // The upload after the delete fails.
+    const upload = fakeGh(
+      { isDraft: true, assets: [starter] },
       { [name]: file },
+      "v0.0.3",
+      undefined,
+      {
+        upload: true,
+      },
     )
-    assert.deepEqual((await githubRelease({ ...args, draft: true, gh })).actions, [
-      "replace",
-      "verify",
-    ])
-    assert.deepEqual(calls.slice(1, 3), [
-      ["release", "delete-asset", "v0.0.3", name, "--yes"],
-      ["release", "upload", "v0.0.3", file],
-    ])
+    await assert.rejects(githubRelease({ ...args, gh: upload.gh }), (error) => {
+      assert.match(error.message, /^gh release upload failed: HTTP 500; /)
+      assert.ok(error.message.includes(deletedText))
+      assert.doesNotMatch(error.message, /nothing was deleted/)
+      return true
+    })
+    // The bytes uploaded again read back differently.
+    const bytes = fakeGh({ isDraft: true, assets: [starter] }, { [name]: other })
+    await assert.rejects(githubRelease({ ...args, gh: bytes.gh }), (error) => {
+      assert.match(error.message, /with SHA-256 .*, not the verified /)
+      assert.ok(error.message.includes(deletedText))
+      assert.doesNotMatch(error.message, /nothing was deleted/)
+      return true
+    })
+  })
+})
+
+test("a completed upload is downloaded up to three times, ten seconds apart", async () => {
+  await withTarball("0.0.3", async ({ file, sha, dir }) => {
+    const name = "ntts9990-goppi-0.0.3.tgz"
+    const slept = []
+    const args = {
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      title: "t",
+      notes: join(dir, "n"),
+      draft: true,
+      sleep: async (ms) => {
+        slept.push(ms)
+      },
+    }
+    const release = { isDraft: true, assets: [uploaded(name, sha)] }
+    const flaky = fakeGh(release, { [name]: file }, "v0.0.3", undefined, { downloads: 2 })
+    assert.deepEqual((await githubRelease({ ...args, gh: flaky.gh })).actions, ["verify"])
+    assert.deepEqual(slept, [10_000, 10_000])
+    slept.length = 0
+    const down = fakeGh(release, { [name]: file }, "v0.0.3", undefined, { downloads: 3 })
+    await assert.rejects(
+      githubRelease({ ...args, gh: down.gh }),
+      /could not download ntts9990-goppi-0\.0\.3\.tgz from the GitHub Release v0\.0\.3 to check it after 3 attempts \(HTTP 503\); nothing was deleted/,
+    )
+    assert.deepEqual(slept, [10_000, 10_000])
+    assert.deepEqual(
+      down.calls.map(([, command]) => command),
+      ["view", "download", "download", "download"],
+    )
   })
 })
 
@@ -766,6 +939,7 @@ test("a completed upload is checked by its bytes and never deleted", async () =>
       title: "t",
       notes: join(dir, "n"),
       draft: true,
+      sleep: async () => {},
     }
     const noDigest = { name, state: "uploaded", digest: null }
     const run = async (release, files) => {
@@ -795,7 +969,7 @@ test("a completed upload is checked by its bytes and never deleted", async () =>
     assert.ok(unreadable instanceof ReleaseError)
     assert.match(
       unreadable.message,
-      /could not download ntts9990-goppi-0\.0\.3\.tgz from the GitHub Release v0\.0\.3 to check it \(HTTP 502\); nothing was deleted/,
+      /could not download ntts9990-goppi-0\.0\.3\.tgz from the GitHub Release v0\.0\.3 to check it after 3 attempts \(HTTP 502\); nothing was deleted/,
     )
     // A digest must match as well as the downloaded bytes.
     const listed = await run({ isDraft: true, assets: [uploaded(name, A)] }, { [name]: file })
@@ -1187,6 +1361,20 @@ test("each result has one summary line: the pack, npm, its read-back and the Git
       context,
     ),
     /^- GitHub Release: undraft, then checked `x-1\.0\.0\.tgz` \(SHA-256 equals the expected one\), not marked latest: /,
+  )
+  assert.equal(
+    resultLine(
+      "github-release",
+      {
+        ...release,
+        actions: ["replace", "verify"],
+        deleted: [{ name: "x-1.0.0.tgz", id: "77" }],
+        public: false,
+        dry_run: false,
+      },
+      context,
+    ),
+    `- GitHub Release draft: deleted the unfinished upload \`x-1.0.0.tgz\` (id 77), replace, then checked \`x-1.0.0.tgz\` (SHA-256 equals the expected one); it stays a draft until npm serves the same bytes: ${url}\n`,
   )
   assert.equal(
     resultLine(

@@ -163,9 +163,10 @@ Assign a release date only after explicit authority and the manual same-byte evi
   GitHub Release as a draft with the tarball and the tag message as notes, skips npm when it
   already has those exact bytes, reads the registry tarball back, and only then makes the Release
   public, marked latest unless a higher version already is. An existing Release's tarball is
-  downloaded and checked, and only a draft's tarball whose upload never completed is deleted and
-  uploaded again; other bytes or a failed check stop with nothing deleted, so re-running failed
-  jobs is safe.
+  downloaded and checked, with retries, and only a draft's tarball in a documented unfinished
+  upload state (`open` or `starter`) is deleted and uploaded again, after a re-read shows the
+  Release is still a draft; other bytes, a failed check or an unknown asset state stop with nothing
+  else deleted, and the summary names any asset the run deleted, so re-running failed jobs is safe.
   The run summary starts with the repository, tag, commit, expected SHA-256 and run link, adds one
   line per result, and names the step and reason of a failure with the
   `gh run rerun <run-id> --failed` command. A manual run is a dry run on a branch: the same
