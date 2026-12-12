@@ -1,20 +1,20 @@
 # Local native evaluation
 
-Native execution is the default for Node 24 or 26 on macOS and Linux. This unpublished source candidate
+Native execution is the default for Node 24 or 26 on macOS and Linux. Goppi `0.0.2`
 pins Pi 1.5.0 for new runs; Pi 0.84.4 and Pi 1.3.0 evidence remains readable but cannot start or resume work.
 This runtime eligibility does not mean every architecture or filesystem has been tested. WSL2 is
 an unverified compatibility path, and native Windows is unsupported.
-Until a public package is verified, build this checkout or use a maintainer-provided exact tarball
-as described in [Quickstart](QUICKSTART.en.md). The synthetic first journey needs no model key
-and makes no model/API call from a source checkout:
+Install the npm package `@ntts9990/goppi` or build this checkout as described in
+[Quickstart](QUICKSTART.en.md). The synthetic first journey needs no model key and makes no
+model/API call:
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run build
-node dist/cli.mjs try --human
+npm install -g @ntts9990/goppi@0.0.2
+goppi try --human
 ```
 
-A maintainer-provided exact tarball may be installed separately for package review. See
+From a source checkout, run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run build`
+and `node dist/cli.mjs try --human` instead. See
 [the detailed Korean quickstart](QUICKSTART.md) for explicit synthetic author, review, approve,
 import and evaluate steps; use [First evaluation](FIRST_OWN_EVALUATION.md) for your own cases.
 The native commands below assume the installed `goppi` binary; from a source checkout, use

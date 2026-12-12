@@ -5,11 +5,22 @@ body:
   - type: markdown
     attributes:
       value: "키, .env, 개인 평가셋, 원본 모델 출력, 전체 .goppi를 첨부하지 마세요. 보안 취약점은 SECURITY.md의 비공개 경로를 확인하세요."
+  - type: dropdown
+    id: install-source
+    attributes:
+      label: 설치 경로
+      options:
+        - npm 게시본 @ntts9990/goppi@0.0.2
+        - npm의 다른 버전(아래 칸에 버전을 적어주세요)
+        - 소스 체크아웃(아래 칸에 커밋을 적어주세요)
+        - 관리자가 준 미게시 후보 tarball(아래 칸에 SHA-256을 적어주세요)
+    validations:
+      required: true
   - type: textarea
     id: environment
     attributes:
-      label: 환경과 정확한 후보 버전
-      description: OS, Node, Docker 버전과 `goppi --version` 출력, 후보 tarball SHA-256 또는 커밋을 적어주세요. npm 0.0.1 placeholder와 구분해 주세요.
+      label: 환경과 정확한 버전
+      description: OS, Node, Docker 버전과 `goppi --version` 출력을 적어주세요. 소스 체크아웃은 커밋을, 미게시 후보 tarball은 SHA-256을 함께 적어주세요. npm 0.0.1 미리보기는 지원하지 않습니다.
     validations:
       required: true
   - type: textarea

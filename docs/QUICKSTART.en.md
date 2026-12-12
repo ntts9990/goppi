@@ -1,7 +1,7 @@
 # Quickstart: run Goppi and read the evidence
 
-This guide covers the shortest supported first use of the unpublished Goppi `0.0.2` source
-candidate. It runs a deterministic synthetic comparison without a model API key, stores the
+This guide covers the shortest supported first use of Goppi `0.0.2`, published on npm as
+`@ntts9990/goppi`. It runs a deterministic synthetic comparison without a model API key, stores the
 result locally, and shows how to read it. The result proves that this local workflow completed;
 it does not prove that a real agent, model, or harness improved.
 
@@ -12,24 +12,18 @@ it does not prove that a real agent, model, or harness improved.
   or those nvm and fnm install. Homebrew's `node` on macOS loads libnode from beside itself, so
   native execution refuses it (`NODE_EXECUTABLE_LOCATION_DEPENDENT`); `goppi doctor --human` checks it
 - For a source build: Node.js `26`, or `24.11.0` or newer on Node 24 (`.nvmrc` pins `26.14.0`), and pnpm `9.15.9`
-- Git and an internet connection for dependency installation
+- An internet connection to install the package; Git for a source build
 
-Goppi `0.0.2` has not been published to npm. Use a reviewed source checkout, or an exact candidate
-tarball and SHA-256 supplied directly by a maintainer. Do not assume that `npm install
-goppi` provides the behavior documented here.
-
-## Build the source candidate
-
-From a reviewed Goppi checkout:
+## Install from npm
 
 ```sh
 node --version
-pnpm --version
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run build
-node dist/cli.mjs --version
-node dist/cli.mjs try --human
+npm install -g @ntts9990/goppi@0.0.2
+goppi --version
+goppi try --human
 ```
+
+`goppi --version` prints `@ntts9990/goppi 0.0.2`. Install the scoped name `@ntts9990/goppi`.
 
 `try` creates a new `goppi-try/` directory below the current directory. A later identical call can
 reuse Goppi's completed example, but unrelated existing content, files, and symbolic links are
@@ -48,12 +42,12 @@ not 36 independent cases.
 
 ## Read the stored result
 
-Stay in the source checkout and run:
+From the directory where you ran `try`:
 
 ```sh
 cd goppi-try
-node ../dist/cli.mjs report --run try-1 --human
-node ../dist/cli.mjs run show --run try-1 --human
+goppi report --run try-1 --human
+goppi run show --run try-1 --human
 ```
 
 `run show --human` shows project-relative **Evidence locations to inspect** and separate
@@ -90,10 +84,28 @@ fixture's approval and cases must not be reused for real work. To assess one ext
 final message, follow the [one-case answer assessment guide](OPERATOR_ANSWER_ASSESSMENT.md) with a
 separately reviewed canonical private case spec and answer file.
 
+## Build from source
+
+From a reviewed Goppi checkout, build and run the same example with the built entry point:
+
+```sh
+node --version
+pnpm --version
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run build
+node dist/cli.mjs --version
+node dist/cli.mjs try --human
+cd goppi-try
+node ../dist/cli.mjs report --run try-1 --human
+```
+
+Do not combine source-checkout commands with a different installed package.
+
 ## Install a maintainer-provided candidate tarball
 
-Use this route only when a maintainer gives you both the exact `.tgz` file and its SHA-256. The
-tarball is not a public download and a version string alone does not identify its bytes.
+Use this route only to review an unreleased candidate, when a maintainer gives you both the exact
+`.tgz` file and its SHA-256. The tarball is not a public download and a version string alone does
+not identify its bytes.
 
 First calculate the checksum and compare it character for character with the supplied value:
 
@@ -152,8 +164,10 @@ you need its stronger resource boundary.
 The CLI and local stdio MCP server read the same stored evidence. MCP is read-only by default:
 
 ```sh
-node /absolute/path/to/goppi/dist/cli.mjs mcp --project /absolute/path/to/project
+goppi mcp --project /absolute/path/to/project
 ```
+
+From a source checkout, run `node /absolute/path/to/goppi/dist/cli.mjs mcp` with the same options.
 
 Use the project's actual path. Goppi always refuses a project path that is itself a symlink, and
 refuses an ancestor symlink whose directory entry is writable by the effective process. Static
@@ -166,7 +180,7 @@ run. They do not approve evaluation sets or start an evaluation. `--allow-execut
 explicit startup choice and still grants no merge or revert authority. See [MCP setup and trust
 boundaries](MCP.md) before enabling it.
 
-The selected runner for new `0.0.2` candidate work is Pi `1.5.0`. Pi `0.84.4` records remain
+The selected runner for new `0.0.2` work is Pi `1.5.0`. Pi `0.84.4` records remain
 readable, but unfinished Pi `0.84.4` work cannot start or resume under the new runner. Other AI
 clients may inspect Goppi evidence through the CLI or MCP; that does not make them supported
 evaluation runners.
