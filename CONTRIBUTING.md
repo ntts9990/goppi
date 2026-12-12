@@ -3,12 +3,11 @@
 Goppi는 [Apache License 2.0](LICENSE)으로 배포합니다. 별도로 명시하지 않는 한,
 프로젝트에 포함하려고 제출한 기여에도 같은 라이선스가 적용됩니다.
 
-Goppi의 현재 범위는 Apache-2.0 `0.0.2` 소스 후보입니다. 먼저 [첫 실행](docs/QUICKSTART.md)과
+Goppi의 현재 범위는 npm에 게시된 Apache-2.0 `@ntts9990/goppi` `0.0.2`입니다. 먼저 [첫 실행](docs/QUICKSTART.md)과
 [지원 범위](docs/SUPPORT_MATRIX.md)를 확인하세요.
 
-이 안내는 아직 공개하지 않은 `0.0.2` 소스 후보를 대상으로 합니다. GitHub Release와 npm 등록을
-확인하기 전에는 보관된 정확한 후보 tarball과 SHA-256을 기준으로 재현합니다.
-버그를 보고할 때는 `goppi --version` 출력과 tarball SHA-256 또는 커밋,
+버그를 보고할 때는 `goppi --version` 출력과 설치 경로(npm 게시본, 소스 커밋, 관리자가 준 후보
+tarball이면 그 SHA-256),
 OS·Node 버전(Docker 경로라면 Docker 버전도 포함), 실행 명령, 기대 결과와 실제 오류
 코드를 적어주세요. [GitHub Issues](https://github.com/ntts9990/goppi/issues/new/choose)의
 버그 양식을 사용합니다.

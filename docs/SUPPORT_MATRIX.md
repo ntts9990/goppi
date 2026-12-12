@@ -1,14 +1,14 @@
 # OSS candidate support matrix
 
-This policy covers the unpublished `0.0.2` source candidate. If a GitHub Release or npm package is not
-available in the environment where this document is read, install the verified candidate tarball.
-The candidate covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
+This policy covers Goppi `0.0.2`, published on npm as `@ntts9990/goppi`. Install that package or
+build the matching source; see [Quickstart](QUICKSTART.en.md).
+The release covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
 stored-run recovery, and `goppi try` onboarding. The `compare` user command is not wired or supported.
 Demo scenarios and future evaluation designs are not candidate prerequisites.
 
 | Surface | Supported runtime/platform | Compatibility policy |
 | --- | --- | --- |
-| SDK root facade | Node.js `24.x` or `26.x`, ESM only | The candidate's sole intended SDK entry point is `goppi`. The unpublished `0.0.2` candidate exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
+| SDK root facade | Node.js `24.x` or `26.x`, ESM only | The candidate's sole intended SDK entry point is `goppi`. The `0.0.2` package exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
 | CLI | Node.js `24.x` or `26.x` on macOS and Linux | CLI JSON and file artifacts are a `0.x` compatibility surface. `evalset inventory` requires Git `>=2.45`, reads source bytes only to derive metadata/digests, and never executes historical code. CLI surfaces must be versioned, documented, and exercised by a packed-package consumer before a release. |
 | One-case answer assessment | Node.js `24.x` or `26.x` on macOS/Linux; native local verifier | `goppi assessment` binds one strict UTF-8 final-message file to one reviewed binary case and two operator-declared controls. Preparation and review start no verifier or model; execution uses the captured unsandboxed CommonJS verifier with ordinary filesystem and network access. Goppi injects no model credentials. Reviewer and producer identities and source claims are unauthenticated declarations; the result has no comparative-effect claim. Historical `goppi.offline_answer_assessment.v1` show/export/verify/compare remains read-only compatible. |
 | Reviewed answer exchange | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi assessment export` writes a new private five-file exchange from a locally authenticated terminal reviewed assessment and, outside it, a private salt directory; the exchange carries only a salted commitment to the retained answer. `assessment verify-exchange` checks the portable content closure and, given both the retained answer and its salt directory, that commitment. Portable verification does not reauthenticate the project key or establish provenance, result quality, insurance coverage, payment authority or ROI. The historical `evalset export-assessment` path remains separate. No SDK root export, subpath or MCP tool is added. |
@@ -92,8 +92,9 @@ its analysis contract; unsupported syntax is reported as such. Runtime behavior 
 separately enforce strict durable schemas and default refusal.
 Real packed-consumer tests own SDK exports and deep-import or tarball exclusion checks.
 
-The candidate tarball is an allowlisted runtime/documentation artifact. Install only a verified
-maintainer-provided candidate tarball until publication is confirmed. See [Quickstart](QUICKSTART.en.md) and
+The package tarball is an allowlisted runtime/documentation artifact. Install the published npm
+package; install a maintainer-provided tarball only to review an unreleased candidate, after
+checking its SHA-256. See [Quickstart](QUICKSTART.en.md) and
 [the observed synthetic result](PREVIEW_EXAMPLE.md). Automated first-run checks
 are not evidence that a new user can finish unaided.
 

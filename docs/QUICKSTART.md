@@ -20,25 +20,17 @@ CLI와 MCP를 사용하는 다른 AI 클라이언트는 저장 근거를 읽을 
 
 ## 가장 빠른 시작: goppi try
 
-소스 체크아웃에서는 Node **26** 또는 Node 24의 **24.11.0 이상**(개발 기준 `.nvmrc`의 26.14.0)과 pnpm **9.15.9**로 먼저 빌드합니다. 아래 명령은
-별도 tarball이나 모델 키 없이 합성 예제를 실행합니다.
+npm에 게시된 `@ntts9990/goppi` `0.0.2`를 설치하고 합성 예제를 실행합니다. Node.js 24 또는 26이
+필요하며, 모델 키는 필요하지 않습니다. 설치할 Node.js 조건은 아래 [준비물](#사용할-패키지와-준비물)을
+확인하세요.
 
 ```sh
-git clone https://github.com/ntts9990/goppi.git
-cd goppi
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run build
-node dist/cli.mjs try --human
-```
-
-관리자가 후보 tarball과 SHA-256을 직접 제공한 패키지 검토자라면 아래
-[준비물](#사용할-패키지와-준비물)과 [1. 설치](#1-빈-디렉터리에-패키지-설치)를 마친 뒤,
-한 명령으로 2~5단계의 합성 예제 전체를 실행하고 결과 요약과 보고서 조회 명령을 봅니다.
-전체 보고서는 완료 후 출력된 `goppi report` 명령으로 확인합니다.
-
-```sh
+npm install -g @ntts9990/goppi@0.0.2
 goppi try --human
 ```
+
+`goppi try`는 아래 2~5단계의 합성 예제 전체를 한 명령으로 실행하고 결과 요약과 보고서 조회 명령을
+보여 줍니다. 전체 보고서는 완료 후 출력된 `goppi report` 명령으로 확인합니다.
 
 - 현재 디렉터리 아래의 새 `goppi-try/`에서 합성 예제를 만들고 실행합니다. 기존 파일과 심볼릭 링크는 거부합니다. `--dir`, `--scenario`, `--run`으로 대상과 실행 이름을 바꿀 수 있습니다.
 - Node 24 또는 26의 native 프로세스로 실행하며 모델 API 키 없이 사용할 수 있습니다. Pi 1.5.0은 패키지 의존성으로 포함되어 별도로 설치하지 않습니다.
@@ -52,16 +44,26 @@ goppi try --human
 방금 실행한 Node 진입점을 사용하므로 소스 빌드에도 전역 `goppi` 설치가 필요하지 않습니다.
 이 안내는 합성 결과 조회만을 위한 것이며 실제 평가나 모델 지출의 승인이 아닙니다.
 
+소스 체크아웃에서는 Node **26** 또는 Node 24의 **24.11.0 이상**(개발 기준 `.nvmrc`의 26.14.0)과
+pnpm **9.15.9**로 먼저 빌드하고, 설치한 `goppi` 대신 빌드한 진입점을 실행합니다.
+
+```sh
+git clone https://github.com/ntts9990/goppi.git
+cd goppi
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run build
+node dist/cli.mjs try --human
+```
+
 ## 사용할 패키지와 준비물
 
-이 안내의 버전은 **아직 npm에 공개하지 않은 `0.0.2` 소스 후보**입니다. 후보 tarball은
-공개 다운로드가 아니며 관리자가 파일과 SHA-256을 함께 전달한 검토자만 아래 설치 절차를
-사용합니다. `@latest`나 registry의 같은 버전 문자열이 이 후보와 같은 파일이라고 가정하지 마세요.
+이 안내는 npm에 게시된 `@ntts9990/goppi` **`0.0.2`**를 기준으로 합니다. 다른 버전을 설치했다면
+그 패키지에 포함된 문서를 따르세요.
 
 - macOS 또는 Linux, Node.js **24.x 또는 26.x**, npm. 설치본은 Node **26.14.0**, **24.20.0**과 지원 하한 **24.0.0**에서 확인했습니다. WSL2는 아직 검증하지 않은 호환 경로이며 native Windows는 지원하지 않습니다.
 - Node.js는 nodejs.org 공식 바이너리나 nvm·fnm이 설치한 것처럼 libnode를 실행 파일 안에 담은 것이어야 합니다. macOS Homebrew의 `node`는 libnode를 자기 옆에서 불러오므로 native 실행이 `NODE_EXECUTABLE_LOCATION_DEPENDENT`로 거부합니다. `goppi doctor --human`으로 확인할 수 있습니다.
 - 패키지 의존성 설치를 위한 인터넷 연결·디스크 여유.
-- 관리자가 제공한 검증된 후보 `.tgz` 파일과 SHA-256. 소스 빌드 경로에는 이 파일이 필요하지 않습니다. 예제에는 별도 Pi 설치나 모델 API 키가 필요하지 않습니다.
+- 예제에는 별도 Pi 설치나 모델 API 키가 필요하지 않습니다.
 
 모델 API 호출 없이 로컬 프로세스로 24개 합성 사례를 실행합니다. runner 72회와 verifier 최대 72회를 사용하며 실행 시간은 장비에 따라 달라집니다.
 
@@ -69,19 +71,18 @@ goppi try --human
 node --version
 ```
 
-Node의 major가 24인지 확인하세요. 실제 프로젝트의 준비 상태는 `goppi doctor --human`과 [native 실행 안내](LOCAL_NATIVE_EVALUATION.md)를 참고하세요.
+Node의 major가 24 또는 26인지 확인하세요. 실제 프로젝트의 준비 상태는 `goppi doctor --human`과 [native 실행 안내](LOCAL_NATIVE_EVALUATION.md)를 참고하세요.
 
 ## 1. 빈 디렉터리에 패키지 설치
 
-기존 하네스나 작업 디렉터리에 설치하지 않습니다. 이 절차는 관리자가 제공한 후보 tarball의
-**절대 경로**를 사용합니다. `npm init` 전 새 디렉터리 안에 있는지 확인하세요.
+기존 하네스나 작업 디렉터리에 설치하지 않습니다. `npm init` 전 새 디렉터리 안에 있는지 확인하세요.
 
 ```sh
 mkdir goppi-preview-consumer
 cd goppi-preview-consumer
 pwd
 npm init -y
-npm install --ignore-scripts --no-audit --no-fund /absolute/path/to/retained/ntts9990-goppi-0.0.2.tgz
+npm install --ignore-scripts --no-audit --no-fund @ntts9990/goppi@0.0.2
 export PATH="$PWD/node_modules/.bin:$PATH"
 mkdir example-project
 cd example-project
@@ -89,8 +90,10 @@ cd example-project
 
 이후 명령은 같은 터미널과 `example-project`에서 실행합니다. `goppi`를 찾을 수 없다면 위 `PATH`
 설정을 한 디렉터리를 확인하세요. 설치를 위해 전역 패키지나 원본 저장소의 `dist`를 참조하지 않습니다.
+관리자가 아직 게시하지 않은 후보 tarball과 SHA-256을 따로 준 경우에만, `shasum -a 256`(Linux는
+`sha256sum`)으로 값을 대조한 뒤 패키지 이름 대신 그 tarball의 절대 경로로 설치합니다.
 
-설치한 후보를 `goppi --version`으로 확인합니다. 현재 후보의 예상 출력은
+설치한 패키지를 `goppi --version`으로 확인합니다. 이 안내의 예상 출력은
 `@ntts9990/goppi 0.0.2`입니다. 이 명령은 프로젝트 초기화나 Docker 실행을 하지 않습니다.
 
 ```sh
@@ -128,7 +131,7 @@ goppi evalset draft --spec .goppi/examples/local/better/evalset-authoring.json -
 
 네 확인 항목은 `leakage_checklist` 객체 안에 있습니다. 확인하지 못한 항목을 실행 편의를 위해
 `true`로 바꾸지 마세요. **이 합성 예제의 검토를 실제 프로젝트의 승인으로 재사용하지 않습니다.**
-원본 템플릿 그대로 승인하면 `LOCAL_COMMAND_INPUT_INVALID`로 거부됩니다. 현재 후보는
+원본 템플릿 그대로 승인하면 `LOCAL_COMMAND_INPUT_INVALID`로 거부됩니다. 현재 버전은
 `reviewer_id`, ISO UTC `decided_at`, `leakage_checklist`를 검토하라는 안내를 함께 표시합니다.
 입력값 자체는 메시지에 표시하지 않습니다. JSON 문법·명령 형식 오류는 일반 안내로 구분되며,
 형식은 맞지만 승인 사례 목록이 초안과 다르면 `CASE_LIST_MISMATCH`가 유지됩니다.
