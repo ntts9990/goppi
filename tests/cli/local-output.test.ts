@@ -10,7 +10,7 @@ import { runCli } from "../../src/cli/run.js"
 
 describe("local CLI output", () => {
   it.each([
-    [["--help"], "d59c0deef502f33cefd7a3cec0e0d1137b4c2e4653095f43bb8e27ab69719298"],
+    [["--help"], "e873b697767e3522c1e7864cbc08906c2db0fbaeb4a71d8ec514df80a3c670ed"],
     [["run", "--help"], "2fd8822191b6b88d4e40682668b4ab1e55160d99b577b5e162a68be1517c36f8"],
     [["evalset", "--help"], "8e79fee7861f1d45de655bcdae931f93eac90a3084a5b670f9af137e6987f119"],
     [["baseline", "--help"], "b62f2a3b6349b0cfaec222fc2b732aaae6cf5748fdfad96e070a408261d8126b"],
@@ -111,7 +111,7 @@ describe("local CLI output", () => {
   it("renders the Pi delegation-evidence limitation in human output", async () => {
     const output = capture()
     const result = runResult("indeterminate", false, {
-      profile: "pi_1_5_0",
+      profile: "pi_1_8_0",
       limitations: [DELEGATION_CONDUCT_EVIDENCE_LIMITATION],
     })
 
@@ -217,7 +217,7 @@ function runResult(
   classification: "screened" | "confirmed" | "indeterminate" | "incomplete" | "rejected",
   declared = false,
   options: Readonly<{
-    profile?: "synthetic_conformance" | "pi_1_5_0"
+    profile?: "synthetic_conformance" | "pi_1_8_0"
     limitations?: readonly string[]
   }> = {},
 ) {

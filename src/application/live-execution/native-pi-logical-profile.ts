@@ -14,7 +14,7 @@ import {
   matchesPiProfileDescriptor,
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 const DigestPattern = /^sha256:[a-f0-9]{64}$/u
@@ -79,8 +79,8 @@ export type NativePiLogicalProfileV2Material = Readonly<
   Omit<NativePiLogicalProfileMaterial, "profile" | "version"> & {
     profile:
       | typeof PI_1_3_0_PROFILE_DESCRIPTOR.nativeProfile
-      | typeof PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile
-    version: typeof PI_1_3_0_PROFILE_DESCRIPTOR.version | typeof PI_1_5_0_PROFILE_DESCRIPTOR.version
+      | typeof PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile
+    version: typeof PI_1_3_0_PROFILE_DESCRIPTOR.version | typeof PI_1_8_0_PROFILE_DESCRIPTOR.version
   }
 >
 
@@ -103,12 +103,12 @@ export function createNativePiLogicalProfileIdentity(
   ) as NativePiLogicalProfileIdentity
 }
 
-/** Creates the selected Pi 1.5.0 identity for newly authored native execution metadata. */
+/** Creates the selected Pi 1.8.0 identity for newly authored native execution metadata. */
 export function createSelectedNativePiLogicalProfileIdentity(
   input: NativePiLogicalProfileInput,
 ): NativePiLogicalProfileV2Identity {
   return createLogicalIdentity(
-    PI_1_5_0_PROFILE_DESCRIPTOR,
+    PI_1_8_0_PROFILE_DESCRIPTOR,
     input,
   ) as NativePiLogicalProfileV2Identity
 }
@@ -166,7 +166,7 @@ function createLogicalIdentity(
   }
   const selected =
     matchesPiProfileDescriptor(descriptor, PI_1_3_0_PROFILE_DESCRIPTOR) ||
-    matchesPiProfileDescriptor(descriptor, PI_1_5_0_PROFILE_DESCRIPTOR)
+    matchesPiProfileDescriptor(descriptor, PI_1_8_0_PROFILE_DESCRIPTOR)
   if (!selected && !matchesPiProfileDescriptor(descriptor, PI_0_84_4_PROFILE_DESCRIPTOR)) {
     throw new TypeError("NATIVE_PI_PROFILE_DESCRIPTOR_MISMATCH")
   }

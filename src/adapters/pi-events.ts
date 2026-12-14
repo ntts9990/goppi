@@ -133,9 +133,9 @@ export class Pi13SystemMessageProjection extends PiSystemMessageProjection {
   }
 }
 
-export class Pi15SystemMessageProjection extends PiSystemMessageProjection {
+export class Pi18SystemMessageProjection extends PiSystemMessageProjection {
   constructor() {
-    super("goppi.pi_1_5_0.system_message.v1")
+    super("goppi.pi_1_8_0.system_message.v1")
   }
 }
 

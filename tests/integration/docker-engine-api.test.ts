@@ -248,7 +248,11 @@ testDocker(
         ...limits,
       })
       expect(remote).toEqual({ kind: "refused", code: "DOCKER_ENGINE_ENDPOINT_UNSUPPORTED" })
-      expect((await docker(["context", "show"])).trim()).toBe(session.binding.context_name)
+      // Asked the way Goppi asks, not through this process's environment: a runner that sets
+      // DOCKER_HOST makes a plain `docker context show` print `default` whatever is current.
+      const after = await captureDockerDaemonSession({ executable, ...limits })
+      if (after.kind !== "ready") throw new Error(after.code)
+      expect(after.session.binding.context_name).toBe(session.binding.context_name)
     } finally {
       await docker(["container", "rm", "--force", ...containers]).catch(() => undefined)
       await docker(["volume", "rm", "--force", volume]).catch(() => undefined)

@@ -1,4 +1,4 @@
-# Runner image: the pinned Pi 1.5.0 image plus the case material with every pinned
+# Runner image: the pinned Pi 1.8.0 image plus the case material with every pinned
 # test removed.
 #
 # Removal happens twice, because the pinned path exists twice. `verifier-tests/` holds
@@ -14,7 +14,7 @@
 # firewall allowlist restricts outbound access and egress-probe.sh passes.
 
 ARG CASES_BASE=goppi-cases-base
-ARG PI_IMAGE=goppi-pi:1.5.0
+ARG PI_IMAGE=goppi-pi:1.8.0
 
 FROM ${CASES_BASE} AS cases
 ARG PINNED_PATHS=""

@@ -7,7 +7,7 @@ import { renderApplicationCommand } from "../../src/application/command-presenta
 import { createLocalCommandPort } from "../../src/application/live-execution/command.js"
 import * as inventory from "../../src/application/live-execution/harness-snapshot.js"
 import { readNativePiBaseIdentityForProfile } from "../../src/application/live-execution/native-pi-identity.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const hook = vi.hoisted(() => ({
@@ -44,9 +44,9 @@ async function fixture(version: "v1" | "v2" = "v1") {
     version === "v2"
       ? {
           ...value.plan.runner,
-          profile: "pi_1_5_0" as const,
+          profile: "pi_1_8_0" as const,
           profile_identity_digest: (
-            await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+            await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
           ).base_profile_identity_digest,
           model: "glm-5.3-flash" as const,
           credential_environment_names: ["ZAI_API_KEY"],

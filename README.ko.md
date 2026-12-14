@@ -112,7 +112,7 @@ node ../dist/cli.mjs report --run try-1 --human
 | 운영체제 | macOS, Linux | native Windows는 거부, WSL2는 미검증 |
 | Node.js 버전 | 24.x·26.x의 모든 릴리스 | 25·27 등 다른 major: `NODE_VERSION_UNSUPPORTED` |
 | Node.js 빌드 | nodejs.org·nvm·fnm의 자체 완결 바이너리 | macOS Homebrew의 `node`: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| 평가 실행기 | 새 기준선·paired 실행에 Pi `1.5.0`, Claude Code는 opt-in 기준선 전용 미리보기 | 다른 에이전트는 CLI나 MCP로 근거를 읽을 수 있지만 평가 실행기는 아님 |
+| 평가 실행기 | 새 기준선·paired 실행에 Pi `1.8.0`, Claude Code는 opt-in 기준선 전용 미리보기 | 다른 에이전트는 CLI나 MCP로 근거를 읽을 수 있지만 평가 실행기는 아님 |
 | 격리 | native는 시간·출력 한도가 있는 신뢰하는 로컬 프로세스, 선택적 Docker 경로는 더 강한 자원 격리 | native 실행에는 메모리·CPU·PID·파일시스템·네트워크 격리가 없음, Docker도 호스트·운영자·daemon은 신뢰함 |
 
 알려진 제약:
@@ -174,7 +174,12 @@ Codex를 쓴다면 `goppi setup codex --human`으로 현재 저장소에 단일 
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
+
+`0.0.3`은 앞으로 호환성을 유지하는 최초 사양입니다(유지관리자 결정(2026-12-14)). `0.0.2` 및
+Pi `1.5.0` 기록과 이전 eosa 입력·봉인·해시·사례 ID를 포함한 이전 사양·기록과의 호환성 및
+마이그레이션은 보장 범위에 포함되지 않습니다. `0.0.3`에서 필요한 근거는 원본에서 다시 생성·봉인하세요.
 
 eosa의 [기준선 감사](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#audit-a-completed-goppi-baseline-as-common-evidence)나
 [짝지은 궤적 분석](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#compare-a-goppi-paired-trajectory)부터

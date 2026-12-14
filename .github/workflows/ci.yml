@@ -268,7 +268,7 @@ jobs:
       - name: Prepare the Docker host
         uses: ./.github/actions/docker-host-setup
       - name: Build the pinned Pi runtime without model credentials
-        run: bash docker/pi-1.5.0/build-and-inspect.sh
+        run: bash docker/pi-1.8.0/build-and-inspect.sh
       - name: Verify real Docker execution and recovery
         run: pnpm run test:docker --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=.vitest-durations/docker-${{ matrix.shard }}-${{ strategy.job-total }}.json
 
@@ -325,7 +325,7 @@ jobs:
       - name: Prepare the Docker host
         uses: ./.github/actions/docker-host-setup
       - name: Build the pinned Pi runtime without model credentials
-        run: bash docker/pi-1.5.0/build-and-inspect.sh
+        run: bash docker/pi-1.8.0/build-and-inspect.sh
       # The packed CLI prepares a policy and a grant, then `task run` refuses before any claim: no
       # credential is configured, so no provider is contacted and no grant is consumed.
       - name: Verify the installed task path up to the claim

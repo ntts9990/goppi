@@ -126,7 +126,7 @@ describe("baseline plan authoring command", () => {
       approved_draft: "approved-evalset-1",
       backend: "native",
       runner: {
-        profile: "pi_1_5_0",
+        profile: "pi_1_8_0",
         model: "glm-5.3-flash",
         ordinary_environment_names: [],
         credential_environment_names: ["ZAI_API_KEY"],

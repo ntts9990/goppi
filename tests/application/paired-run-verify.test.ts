@@ -162,7 +162,7 @@ describe("portable paired exchange verification", () => {
     )
     const bytes = pairedExecutionBytes({
       ...execution,
-      source: { ...execution.source, runner: { ...execution.source.runner, profile: "pi_1_5_0" } },
+      source: { ...execution.source, runner: { ...execution.source.runner, profile: "pi_1_8_0" } },
     })
     await writeFile(join(exchange, "execution.json"), bytes, { mode: 0o600 })
     await rewriteManifestClaim(exchange, "execution.json", bytes)
@@ -176,7 +176,7 @@ describe("portable paired exchange verification", () => {
       "deterministic_node_conformance",
       "pi_0_84_4",
       "pi_1_3_0",
-      "pi_1_5_0",
+      "pi_1_8_0",
     ] as const) {
       const exchange = await fixture()
       const schema = pairedExchangeSchemaBytes()
@@ -212,7 +212,7 @@ describe("portable paired exchange verification", () => {
     ).toBe(false)
   })
 
-  test.each(["pi_1_3_0", "pi_1_5_0"] as const)(
+  test.each(["pi_1_3_0", "pi_1_8_0"] as const)(
     "exports and verifies v1 from an authenticated terminal %s stored run",
     async (profile) => {
       const stored = await authenticatedPiStoredRun(profile)
@@ -784,8 +784,8 @@ describe("portable paired exchange verification", () => {
 })
 
 async function authenticatedPiStoredRun(
-  profile: "pi_0_84_4" | "pi_1_3_0" | "pi_1_5_0" = "pi_1_5_0",
-  resultProfile: "pi_0_84_4" | "pi_1_3_0" | "pi_1_5_0" = profile,
+  profile: "pi_0_84_4" | "pi_1_3_0" | "pi_1_8_0" = "pi_1_8_0",
+  resultProfile: "pi_0_84_4" | "pi_1_3_0" | "pi_1_8_0" = profile,
 ): Promise<{
   readonly root: string
   readonly project: string
@@ -848,7 +848,7 @@ async function authenticatedPiStoredRun(
       plan_id: "paired-pi13-export",
       runner: {
         ...authoring.runner,
-        profile: "pi_1_5_0",
+        profile: "pi_1_8_0",
         model: "glm-5.3-flash",
         credential_environment_names: ["ZAI_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
@@ -858,7 +858,7 @@ async function authenticatedPiStoredRun(
     { approvedDraftDigest: original.approved_draft, proposalDigest: original.proposal },
   )
   let plan = selectedPlan
-  if (profile !== "pi_1_5_0") {
+  if (profile !== "pi_1_8_0") {
     // Model already-stored profile identities; historical runtimes are never installed or executed.
     const { content_digest: _digest, ...payload } = selectedPlan
     const historicalPayload = {

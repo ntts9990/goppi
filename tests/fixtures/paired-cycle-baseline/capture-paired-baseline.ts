@@ -1,4 +1,4 @@
-// One-off capture of a Pi 1.5.0 baseline-discovery project at the exact base commit tree.
+// One-off capture of a Pi 1.8.0 baseline-discovery project at the exact base commit tree.
 import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -8,8 +8,9 @@ import {
   prepareBaselineDiscovery,
 } from "./src/application/baseline-discovery/service.js"
 import { initializeProject } from "./src/application/init.js"
+import { baselineFailureSource } from "./src/application/live-execution/baseline-failure-source-binding.js"
 import { readNativePiBaseIdentityForProfile } from "./src/application/live-execution/native-pi-identity.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "./src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "./src/application/live-execution/pi-profile-descriptor.js"
 import { importLocalProposal } from "./src/application/live-execution/proposal-import.js"
 import { storeLocalReference } from "./src/application/live-execution/references.js"
 import { canonicalJson } from "./src/content-addressing/canonical-json.js"
@@ -17,6 +18,7 @@ import { approveLocalEvalset, authorLocalEvalset } from "./src/evalset/local-aut
 import { assignSplit } from "./src/evalset/split.js"
 import { ensurePrivateProjectJsonTemplate } from "./src/project/artifacts.js"
 import { enrollProjectDataIdentity } from "./src/project/project-identity-store.js"
+import { CapturedStream } from "./src/runtime/captured-stream.js"
 import {
   type AnyNativeProcessRequest,
   calculateAnyNativeRequestDigest,
@@ -100,7 +102,7 @@ const executable = {
     .update(await readFile(process.execPath))
     .digest("hex")}`,
 }
-const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
 const verifierScript = [
   "const fs=require('node:fs');const r=JSON.parse(fs.readFileSync(0,'utf8'));const e=r.expected;",
   "const ok=r.task.assistant_output===JSON.parse(r.material.verifierBody).expected;",
@@ -115,7 +117,7 @@ const preparation = await prepareBaselineDiscovery({
     approved_draft: authored.draft.content_digest,
     backend: "native",
     runner: {
-      profile: "pi_1_5_0",
+      profile: "pi_1_8_0",
       executable,
       profile_identity_digest: identity.base_profile_identity_digest,
       model: "glm-5.3-flash",
@@ -209,7 +211,7 @@ const spec = {
   provider: { configuration_label: "reviewed-import" },
 }
 await ensurePrivateProjectJsonTemplate(root, SPEC_PATH, spec)
-const imported = await importLocalProposal(root, spec)
+const imported = await importLocalProposal(root, spec, baselineFailureSource)
 if (imported.kind !== "proposal") throw new Error("proposal declined")
 await storeLocalReference(root, "proposal", PROPOSAL_ALIAS, imported.artifact.content_digest)
 console.log(
@@ -228,6 +230,10 @@ function completedObservation(request: AnyNativeProcessRequest, stdout: string) 
   return {
     kind: "observed" as const,
     process: { kind: "completed" as const, exitCode: 0, stdout, stderr: "" },
+    output: {
+      stdout: CapturedStream.of(Buffer.from(stdout, "utf8")),
+      stderr: CapturedStream.EMPTY,
+    },
     cleanup: "complete" as const,
     receipt: sealNativeProcessReceipt({
       schema: "goppi.native_process_receipt.v1",

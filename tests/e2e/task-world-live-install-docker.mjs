@@ -29,7 +29,7 @@ const docker = process.env.GOPPI_DOCKER_EXECUTABLE ?? "docker"
 const testImage =
   process.env.GOPPI_DOCKER_IMAGE ??
   "node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e"
-const piImage = process.env.GOPPI_DOCKER_PI_IMAGE ?? "goppi-pi:1.5.0"
+const piImage = process.env.GOPPI_DOCKER_PI_IMAGE ?? "goppi-pi:1.8.0"
 const gatewayImage = process.env.GOPPI_DOCKER_GATEWAY_IMAGE ?? testImage
 /**
  * Plainly synthetic and low in entropy, yet long enough for the leak scan; it must reach no output.

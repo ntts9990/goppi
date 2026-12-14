@@ -12,6 +12,9 @@ draft PR does not authorize a tag push: pushing a release tag is an external pub
 use of the `latest` channel, requires explicit release authority. This guide does not change
 repository visibility or security settings.
 
+The first public release, `0.0.2`, was published to npm on 2026-12-10. The `0.0.3` candidate
+changes are tracked under `[0.0.3]` in the [changelog](../CHANGELOG.md).
+
 ## At a glance
 
 ```text
@@ -138,18 +141,19 @@ The snapshot's `tree_digest` (the build from G equals `check-commit` on P) and t
 (the gate's `package.sha256` equals the tarball packed from P and from the tag) tie G to P. Keep one
 shell for the whole release so the variables below carry across both checkouts.
 
-The first public version, `0.0.2`, was released from the public repository's root commit. A later
-version is released from the reviewed commit on the public `main` that carries it: `check-commit`
-does not apply there, because it requires a root commit, and the tarball SHA-256 packed from that
-commit, equal to the gate's `package.sha256`, ties it to G.
+The first public version, `0.0.2`, was released from the public repository's root commit. For a
+later version, submit the verified snapshot changes through a reviewed pull request to
+[`ntts9990/goppi`](https://github.com/ntts9990/goppi). P is the resulting reviewed commit on
+public `main`. The SHA-256 of the tarball packed from P must match the gate's `package.sha256`
+before recording P in the final release decision. Use `check-commit` for the first root commit.
 
 ### Freeze the candidate
 
 In the development repository, use a clean checkout of the reviewed commit. The manifest,
 changelog, support matrix, quickstart, native evaluation guide and security policy must agree on the
-intended version before packaging. The changelog's `0.0.2` entry remains marked candidate until the
-final same-byte release decision. Set its actual release date only in an authorized final notes
-commit, then repeat verification on that changed commit before packaging.
+intended version before packaging. Move the applicable unreleased notes into a versioned entry
+and set its release date in an authorized final notes commit, then repeat verification on that
+commit before packaging.
 
 Use Node `26.14.0` from `.nvmrc` and pnpm `9.15.9`, then record the output of these commands:
 
@@ -195,8 +199,28 @@ export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_CO
 
 The final gate runs name the eosa commit with `--eosa-ref`, and the gate's `eosa` check fails
 unless that commit pins this tarball's SHA-256; see [the eosa pin](release/RELEASE_GATE.md#eosa-pin).
-The gate installs eosa from that pinned commit. Pinning the PyPI release instead, once eosa is on
-PyPI, is a change to the gate code and needs a new gate run.
+The gate installs eosa from the pinned source commit in [`ntts9990/eosa`](https://github.com/ntts9990/eosa).
+PyPI already serves eosa and eosa-core `0.0.2`.
+
+#### Companion verification for 0.0.3
+
+`0.0.3` is the first specification for which forward compatibility is maintained (maintainer
+decision (2026-12-14)); compatibility with and migration from earlier specifications and records
+(including `0.0.2` and Pi `1.5.0` records) are outside the compatibility guarantee. eosa `0.0.3`
+changes its input format identifiers, four digest domain tags
+(`eosa.measurement_semantics.v1`, `eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`
+and `eosa.regression_case.v1`), the canonical JSON identifier `eosa-canonical-json/v1`,
+and the receipt predicate URI `urn:eosa:contract:receipt.v1`, and aligns with goppi's `pi_1_8_0`
+runner profile and `native_pi_1_8_lifecycle.v1` capture profile. Regenerate any needed evidence
+from its source under `0.0.3`. Verify old-input refusals in eosa's companion conformance tests.
+
+When preparing the versioned candidate, align the gate's expected eosa version and both Goppi
+README compatibility tables with `0.0.3`. Use the same full `--eosa-ref <commit>` in each gate
+run. This commit must declare eosa `0.0.3` and record the exact candidate tarball's SHA-256 in
+`goppi_tarball_sha256` of `fixtures/conformance/goppi-execution-v2/pins.json`. Record fresh eosa
+audit results for both paired export formats and confirm acceptance of the Goppi verifier report.
+Also verify the five-file answer exchange and inspect its common result with the matching
+companion version. Its historical UME-1 schema resource has its own byte pin.
 
 ### Confirm names and the companion release
 
@@ -372,14 +396,29 @@ rest.
 
 1. Confirm that the release decision names G, P and this tarball SHA-256, that eosa of the same
    version is on PyPI, and that `origin` is the public repository (`git remote get-url origin`).
-2. Write the [tag message](#tag-message) with the gate's SHA-256 to a file, create the annotated
-   tag on P, check it with the workflow's own reader and push that exact tag. The check prints the
-   tag only when it names `GOPPI_RELEASE_GATE_SHA256`, so the push never runs after a failed check:
+   Fetch `main` directly from the public repository and check that it contains the verified P.
 
    ```sh
-   git tag --annotate --file <message file> "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT"
-   node scripts/release-workflow.mjs tag --tag "$GOPPI_RELEASE_TAG" --notes "$(mktemp)" | grep -F "\"sha256\":\"$GOPPI_RELEASE_GATE_SHA256\"" &&
-     git push origin "refs/tags/$GOPPI_RELEASE_TAG"
+   GOPPI_RELEASE_PUBLIC_REMOTE=https://github.com/ntts9990/goppi.git
+   : "${GOPPI_RELEASE_COMMIT:?Set the verified public commit SHA}"
+   if ! git fetch --no-tags "$GOPPI_RELEASE_PUBLIC_REMOTE" refs/heads/main ||
+     ! test "$(git rev-parse HEAD)" = "$GOPPI_RELEASE_COMMIT" ||
+     ! git merge-base --is-ancestor "$GOPPI_RELEASE_COMMIT" FETCH_HEAD; then
+     echo "the verified commit must be checked out and reachable from public main" >&2
+     exit 1
+   fi
+   ```
+
+2. Write the [tag message](#tag-message) with the gate's SHA-256 to a file and set
+   `GOPPI_RELEASE_TAG_MESSAGE` to its path. Create the annotated tag on P and check it with the
+   workflow's reader. Push that exact tag to the public remote after the reader confirms
+   `GOPPI_RELEASE_GATE_SHA256`.
+
+   ```sh
+   git tag --annotate --file "$GOPPI_RELEASE_TAG_MESSAGE" "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT" &&
+     GOPPI_RELEASE_TAG_RESULT="$(GITHUB_REPOSITORY=ntts9990/goppi node scripts/release-workflow.mjs tag --tag "$GOPPI_RELEASE_TAG" --notes "$(mktemp)")" &&
+     printf '%s\n' "$GOPPI_RELEASE_TAG_RESULT" | grep -F "\"sha256\":\"${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}\"" &&
+     git push "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG"
    ```
 
 3. The push starts **Release** from the `release.yml` of the tagged commit, so P must carry this
@@ -408,7 +447,7 @@ rest.
    that is, when this prints `identical` or `behind`:
 
    ```sh
-   test "$(git ls-remote origin "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
+   test "$(git ls-remote "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
    ```
 
 5. **Publish to npm and GitHub** then runs to the end without further input:

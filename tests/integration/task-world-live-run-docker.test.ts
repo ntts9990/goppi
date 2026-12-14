@@ -136,7 +136,7 @@ async function grantedTask(
     schema: "goppi.task_world_execution_policy_input.v2",
     test_id: fixture.testId,
     pi_image_repo_digest: await repoDigest(
-      process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.5.0",
+      process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.8.0",
     ),
     gateway_image_repo_digest: await repoDigest(
       process.env["GOPPI_DOCKER_GATEWAY_IMAGE"] ?? TASK_WORLD_NODE_IMAGE,

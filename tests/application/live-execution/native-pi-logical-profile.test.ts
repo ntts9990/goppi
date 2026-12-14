@@ -47,13 +47,13 @@ describe("native Pi logical profile identity", () => {
     )
   })
 
-  it("gives selected Pi 1.5.0 a distinct v2 logical identity", () => {
+  it("gives selected Pi 1.8.0 a distinct v2 logical identity", () => {
     const legacy = createNativePiLogicalProfileIdentity(input("/workspace/one/harness"))
     const selected = createSelectedNativePiLogicalProfileIdentity(input("/workspace/one/harness"))
 
     expect(selected).toMatchObject({
       schema: "goppi.native_pi_logical_profile.v2",
-      material: { profile: "native_pi_1_5_0", version: "1.5.0" },
+      material: { profile: "native_pi_1_8_0", version: "1.8.0" },
     })
     expect(selected.logical_profile_identity_digest).not.toBe(
       legacy.logical_profile_identity_digest,

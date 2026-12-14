@@ -71,6 +71,7 @@ import {
   verifyDockerBoundReservationV3,
   verifyTaskWorldPiLiveJournal,
 } from "./docker-pi-live-journal.js"
+import { dockerContainerUserText, requestDockerUserNamespace } from "./docker-user-namespace.js"
 import {
   serializeTaskWorldPiCandidateOutput,
   type TaskWorldPiCandidateOutput,
@@ -4384,7 +4385,11 @@ function verifyTaskWorldMountCheckpoint(
     input["target"] !== "/work" ||
     input["rw"] !== true ||
     input["git_tmpfs"] !== "ro,nosuid,nodev,size=1048576,mode=0555" ||
-    input["user"] !== `${reservation.request.user.uid}:${reservation.request.user.gid}` ||
+    input["user"] !==
+      dockerContainerUserText(
+        reservation.request.user,
+        requestDockerUserNamespace(reservation.request),
+      ) ||
     input["network"] !== "none" ||
     input["readonly_rootfs"] !== true ||
     input["memory_bytes"] !== reservation.request.limits.memory_bytes ||
@@ -5169,7 +5174,7 @@ function verifyTaskWorldPiMountCheckpoint(
     volume_target: "/goppi/gateway",
     volume_rw: false,
     git_tmpfs: TASK_WORLD_PI_GIT_TMPFS,
-    user: `${request.candidate.user.uid}:${request.candidate.user.gid}`,
+    user: dockerContainerUserText(request.candidate.user, requestDockerUserNamespace(request)),
     network: "none",
     readonly_rootfs: true,
     memory_bytes: request.limits.candidate.memory_bytes,

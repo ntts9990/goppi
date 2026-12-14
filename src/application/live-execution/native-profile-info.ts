@@ -10,7 +10,7 @@ import {
 } from "./native-claude-preview.js"
 import { readNativePiBaseIdentityForProfile } from "./native-pi-identity.js"
 import { NativeAuthoringPiRunnerSchema } from "./native-plan-profiles.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "./pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "./pi-profile-descriptor.js"
 
 export const NativeProfileInfoSchema = z
   .object({
@@ -20,9 +20,9 @@ export const NativeProfileInfoSchema = z
     executable: z.object({ path: z.string(), content_digest: DigestSchema }).strict(),
     pi: z
       .object({
-        version: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.version),
-        runner_profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile),
-        native_profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile),
+        version: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.version),
+        runner_profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
+        native_profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile),
         base_profile_identity_digest: DigestSchema,
       })
       .strict(),
@@ -77,7 +77,7 @@ type NativePiRunnerInput = z.input<typeof NativeAuthoringPiRunnerSchema>
 /** Reads installation identities only; no project state or provider credentials are needed. */
 export async function readNativeProfileInfo(): Promise<z.infer<typeof NativeProfileInfoSchema>> {
   const [identity, inspectedExecutable] = await Promise.all([
-    readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR),
+    readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR),
     inspectNativeExecutable(process.execPath),
   ])
   return NativeProfileInfoSchema.parse({
@@ -89,9 +89,9 @@ export async function readNativeProfileInfo(): Promise<z.infer<typeof NativeProf
       content_digest: inspectedExecutable.contentDigest,
     },
     pi: {
-      version: PI_1_5_0_PROFILE_DESCRIPTOR.version,
-      runner_profile: PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile,
-      native_profile: PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile,
+      version: PI_1_8_0_PROFILE_DESCRIPTOR.version,
+      runner_profile: PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile,
+      native_profile: PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile,
       base_profile_identity_digest: identity.base_profile_identity_digest,
     },
     next_command: "goppi config plan seal --spec <plan-spec>",

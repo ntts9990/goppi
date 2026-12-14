@@ -59,12 +59,19 @@ it("refuses an invalid task, attempt or model identity", () => {
     { ...config, taskId: "task-other" },
     { ...config, attemptId: "pi-other" },
     { ...config, model: "unapproved" },
-    { ...config, candidateUid: 0 },
+    { ...config, candidateUid: -1 },
   ]) {
     expect(() => taskWorldPiGatewaySource(input as typeof config)).toThrow(
       "TASK_WORLD_PI_GATEWAY_CONFIG_INVALID",
     )
   }
+})
+
+it("hands the socket to container 0 only as a rootless daemon's host user", () => {
+  // A rootless daemon maps container 0 to the host user; the request owner admits it only there.
+  expect(taskWorldPiGatewaySource({ ...config, candidateUid: 0 })).toContain(
+    "const candidateUid = 0",
+  )
 })
 
 it("refuses unbounded request counts, body bytes and output tokens", () => {

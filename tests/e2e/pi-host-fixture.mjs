@@ -58,7 +58,7 @@ export async function assertInstalledPi15Closure(consumerRoot) {
     const metadata = JSON.parse(await readFile(metadataPath, "utf8"))
     assert.deepEqual(
       { name: metadata.name, version: metadata.version },
-      { name: `@earendil-works/${name}`, version: "1.5.0" },
+      { name: `@earendil-works/${name}`, version: "1.8.0" },
       `installed npm consumer must resolve ${name} at the selected Pi version`,
     )
   }

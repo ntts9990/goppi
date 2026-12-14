@@ -10,6 +10,9 @@ tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이
 태그 push를 승인하지 않습니다. 릴리스 태그 push는 외부 게시이므로 `latest` 채널 사용과 마찬가지로
 명시적인 릴리스 권한이 필요합니다. 이 안내는 저장소 공개 범위나 보안 설정을 바꾸지 않습니다.
 
+첫 공개 릴리스 `0.0.2`는 2026-12-10에 npm에 게시했습니다. `0.0.3` 후보 변경은
+[CHANGELOG](../CHANGELOG.md)의 `[0.0.3]`에 기록합니다.
+
 ## 한눈에
 
 ```text
@@ -125,16 +128,16 @@ pack하기 전에 멈춥니다. 태그가 `package.json` 버전과 맞지 않거
 `package.sha256`이 P와 태그에서 만든 tarball과 같음)이 G와 P를 잇습니다. 아래 변수가 두 체크아웃에
 이어지도록 릴리스 내내 셸 하나를 씁니다.
 
-첫 공개 버전 `0.0.2`는 공개 저장소의 루트 커밋에서 릴리스했습니다. 이후 버전은 그 버전을 담은 공개 `main`의 검토한
-커밋에서 릴리스합니다. `check-commit`은 루트 커밋을 요구하므로 거기에는 쓰지 않고, 그 커밋에서 pack한
-tarball SHA-256이 관문의 `package.sha256`과 같다는 것이 그 커밋을 G와 잇습니다.
+첫 공개 버전 `0.0.2`는 공개 저장소의 루트 커밋에서 릴리스했습니다. 이후 버전은 검증한 스냅샷 변경을
+[`ntts9990/goppi`](https://github.com/ntts9990/goppi)의 검토받는 PR로 제출합니다. 반영 후 공개
+`main`의 검토한 커밋이 P입니다. P에서 만든 tarball의 SHA-256이 관문의 `package.sha256`과 일치하면
+최종 릴리스 결정에 P를 기록합니다. `check-commit`은 첫 루트 커밋을 검사할 때 씁니다.
 
 ### 후보 고정
 
 개발 저장소에서 검토한 커밋의 깨끗한 체크아웃을 씁니다. pack 전에 manifest, changelog, support matrix,
-quickstart, native evaluation 안내, 보안 정책이 의도한 버전에 합의해야 합니다. changelog의 `0.0.2`
-항목은 최종 같은 바이트 릴리스 결정 전까지 candidate로 둡니다. 실제 릴리스 날짜는 승인된 최종 노트
-커밋에서만 적고, 그 바뀐 커밋에서 검증을 다시 한 뒤 pack합니다.
+quickstart, native evaluation 안내, 보안 정책이 의도한 버전에 합의해야 합니다. 승인된 최종 노트 커밋에서
+해당 미출시 변경을 버전 항목으로 옮기고 릴리스 날짜를 적습니다. 그 커밋에서 검증을 다시 한 뒤 pack합니다.
 
 `.nvmrc`의 Node `26.14.0`과 pnpm `9.15.9`를 쓰고 다음 명령의 출력을 남깁니다.
 
@@ -179,8 +182,26 @@ export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_CO
 
 최종 관문 실행은 `--eosa-ref`로 eosa 커밋을 적고, 관문의 `eosa` 검사는 그 커밋이 이 tarball의 SHA-256을
 고정하지 않으면 실패합니다. [eosa 고정값](release/RELEASE_GATE.ko.md#eosa-고정값)을 보세요. 관문은
-고정한 그 커밋에서 eosa를 설치합니다. eosa가 PyPI에 올라간 뒤 PyPI 릴리스를 고정하도록 바꾸는 것은 관문
-코드 변경이며 관문을 새로 실행해야 합니다.
+[`ntts9990/eosa`](https://github.com/ntts9990/eosa)의 해당 소스 커밋에서 eosa를 설치합니다.
+PyPI에는 이미 eosa와 eosa-core `0.0.2`가 공개되어 있습니다.
+
+#### 0.0.3 동반 검증
+
+`0.0.3`은 앞으로 호환성을 유지하는 최초 사양이며(유지관리자 결정(2026-12-14)), `0.0.2`와 Pi `1.5.0`
+기록을 포함한 이전 사양·기록과의 호환성 및 마이그레이션은 보장 범위에 포함되지 않습니다. eosa `0.0.3`은
+입력 형식 식별자, 네 다이제스트 도메인 태그(`eosa.measurement_semantics.v1`,
+`eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`, `eosa.regression_case.v1`),
+canonical JSON 식별자 `eosa-canonical-json/v1`, 영수증 predicate URI `urn:eosa:contract:receipt.v1`을
+바꾸고 goppi의 `pi_1_8_0` 실행기 프로필과 `native_pi_1_8_lifecycle.v1` 캡처 프로필에 맞춥니다.
+필요한 증거는 원본에서 `0.0.3`용으로 다시 만듭니다. 이전 입력이 거부되는지는 eosa의 동반 적합성
+시험에서 확인합니다.
+
+버전 후보를 준비할 때 관문이 기대하는 eosa 버전과 두 Goppi README의 호환 표를 `0.0.3`으로 맞춥니다.
+각 관문 실행에 같은 전체 eosa 커밋 SHA를 `--eosa-ref <commit>`으로 넘깁니다. 그 커밋은 eosa `0.0.3`을
+선언하고 `fixtures/conformance/goppi-execution-v2/pins.json`의 `goppi_tarball_sha256`에 후보 tarball의
+정확한 SHA-256을 기록해야 합니다. 두 paired export 형식의 새 eosa 감사 결과와 Goppi 검증기 보고의
+수락을 확인합니다. 파일 다섯 개의 답변 교환도 검증하고 같은 버전의 eosa로 공통 결과를 읽습니다.
+역사적 UME-1 스키마 리소스는 자체 바이트 고정값을 유지합니다.
 
 ### 이름과 짝 도구 릴리스 확인
 
@@ -345,15 +366,29 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
 1~2단계는 위에서 정한 변수로, P에 있는 공개 클론에서 실행합니다. 나머지는 워크플로가 합니다.
 
 1. 릴리스 결정이 G, P, 이 tarball SHA-256을 적고 있는지, 같은 버전의 eosa가 PyPI에 있는지, `origin`이
-   공개 저장소인지(`git remote get-url origin`) 확인합니다.
-2. 관문의 SHA-256을 넣은 [태그 메시지](#태그-메시지)를 파일로 쓰고, P에 주석 태그를 만들어 워크플로와
-   같은 읽기 스크립트로 확인한 뒤 그 태그를 그대로 push합니다. 확인은 태그가
-   `GOPPI_RELEASE_GATE_SHA256`을 적을 때만 출력하므로, 확인이 실패하면 push는 실행되지 않습니다.
+   공개 저장소인지(`git remote get-url origin`) 확인합니다. 공개 저장소에서 `main`을 직접 가져와
+   검증한 P가 그 브랜치에 있는지 확인합니다.
 
    ```sh
-   git tag --annotate --file <메시지 파일> "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT"
-   node scripts/release-workflow.mjs tag --tag "$GOPPI_RELEASE_TAG" --notes "$(mktemp)" | grep -F "\"sha256\":\"$GOPPI_RELEASE_GATE_SHA256\"" &&
-     git push origin "refs/tags/$GOPPI_RELEASE_TAG"
+   GOPPI_RELEASE_PUBLIC_REMOTE=https://github.com/ntts9990/goppi.git
+   : "${GOPPI_RELEASE_COMMIT:?Set the verified public commit SHA}"
+   if ! git fetch --no-tags "$GOPPI_RELEASE_PUBLIC_REMOTE" refs/heads/main ||
+     ! test "$(git rev-parse HEAD)" = "$GOPPI_RELEASE_COMMIT" ||
+     ! git merge-base --is-ancestor "$GOPPI_RELEASE_COMMIT" FETCH_HEAD; then
+     echo "the verified commit must be checked out and reachable from public main" >&2
+     exit 1
+   fi
+   ```
+
+2. 관문의 SHA-256을 넣은 [태그 메시지](#태그-메시지)를 파일로 쓰고 그 경로를
+   `GOPPI_RELEASE_TAG_MESSAGE`에 설정합니다. P에 주석 태그를 만들어 워크플로의 읽기 스크립트로
+   확인합니다. 스크립트가 `GOPPI_RELEASE_GATE_SHA256`을 확인하면 그 태그를 공개 원격에 push합니다.
+
+   ```sh
+   git tag --annotate --file "$GOPPI_RELEASE_TAG_MESSAGE" "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT" &&
+     GOPPI_RELEASE_TAG_RESULT="$(GITHUB_REPOSITORY=ntts9990/goppi node scripts/release-workflow.mjs tag --tag "$GOPPI_RELEASE_TAG" --notes "$(mktemp)")" &&
+     printf '%s\n' "$GOPPI_RELEASE_TAG_RESULT" | grep -F "\"sha256\":\"${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}\"" &&
+     git push "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG"
    ```
 
 3. push가 태그 커밋의 `release.yml`로 **Release**를 시작하므로, P에 이 워크플로가 있어야 합니다.
@@ -380,7 +415,7 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
    출력할 때 승인합니다.
 
    ```sh
-   test "$(git ls-remote origin "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
+   test "$(git ls-remote "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
    ```
 
 5. 그다음 **Publish to npm and GitHub**가 더 입력 없이 끝까지 실행됩니다.

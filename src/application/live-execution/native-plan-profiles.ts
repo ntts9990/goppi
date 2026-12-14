@@ -7,7 +7,7 @@ import { PI_THINKING_LEVELS } from "./pi-profile.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 const environmentNames = z
@@ -73,7 +73,7 @@ export const NativePiRunnerSchema = z.discriminatedUnion("profile", [
   z
     .object({
       ...nativePiRunnerFields,
-      profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile),
+      profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
     })
     .strict()
     .readonly(),
@@ -83,7 +83,7 @@ export const NativePiRunnerSchema = z.discriminatedUnion("profile", [
 export const NativeAuthoringPiRunnerSchema = z
   .object({
     ...nativePiRunnerFields,
-    profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile),
+    profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
   })
   .strict()
   .readonly()

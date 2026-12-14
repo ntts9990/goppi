@@ -28,10 +28,10 @@ export const PI_1_3_0_PROFILE_DESCRIPTOR = Object.freeze({
 } as const satisfies PiProfileDescriptor)
 
 /** Selected profile for new authoring and execution after its adapter gates pass. */
-export const PI_1_5_0_PROFILE_DESCRIPTOR = Object.freeze({
-  runnerProfile: "pi_1_5_0",
-  nativeProfile: "native_pi_1_5_0",
-  version: "1.5.0",
+export const PI_1_8_0_PROFILE_DESCRIPTOR = Object.freeze({
+  runnerProfile: "pi_1_8_0",
+  nativeProfile: "native_pi_1_8_0",
+  version: "1.8.0",
   readable: true,
   authorable: true,
   executable: true,
@@ -40,7 +40,7 @@ export const PI_1_5_0_PROFILE_DESCRIPTOR = Object.freeze({
 export const PI_PROFILE_DESCRIPTORS = Object.freeze([
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 ] as const)
 
 export type KnownPiProfileDescriptor = (typeof PI_PROFILE_DESCRIPTORS)[number]
@@ -57,8 +57,8 @@ export function isLegacyPiRunnerProfile(profile: string): profile is "pi_0_84_4"
   )
 }
 
-export function isExecutablePiRunnerProfile(profile: string): profile is "pi_1_5_0" {
-  return profile === PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile
+export function isExecutablePiRunnerProfile(profile: string): profile is "pi_1_8_0" {
+  return profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
 }
 
 export class LegacyPiRuntimeUnavailableError extends Error {
@@ -70,7 +70,7 @@ export class LegacyPiRuntimeUnavailableError extends Error {
   }
 }
 
-export function assertExecutablePiRunnerProfile(profile: string): asserts profile is "pi_1_5_0" {
+export function assertExecutablePiRunnerProfile(profile: string): asserts profile is "pi_1_8_0" {
   if (!isExecutablePiRunnerProfile(profile)) throw new LegacyPiRuntimeUnavailableError()
 }
 

@@ -10,8 +10,8 @@ import {
   inventoryHarness,
 } from "../../src/application/live-execution/harness-snapshot.js"
 import { materializePiProfileForDescriptor } from "../../src/application/live-execution/pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
-import { pi150AgentRunner } from "../../src/runner/pi-agent-runner.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { pi180AgentRunner } from "../../src/runner/pi-agent-runner.js"
 import { piTraceContext } from "../adapters/fixtures.js"
 
 const enabled = Reflect.get(process.env, "GOPPI_DOCKER_TESTS") === "1"
@@ -33,7 +33,7 @@ describeDocker("Pi profile Docker bytes", () => {
       await mkdir(directory, { mode: 0o700 })
       await chmod(directory, 0o700)
     }
-    const profile = materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+    const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
       model: "glm-5.3-flash",
       maxTokens: 64,
       systemPromptPaths: [],
@@ -77,7 +77,7 @@ describeDocker("Pi profile Docker bytes", () => {
         "ZAI_API_KEY=dummy-offline-key",
         "--entrypoint",
         profile.executable,
-        "goppi-pi:1.5.0",
+        "goppi-pi:1.8.0",
         ...profile.argv,
       ],
       { input: instruction, encoding: "utf8", timeout: 60_000 },
@@ -97,7 +97,7 @@ describeDocker("Pi profile Docker bytes", () => {
     expect(userEnd?.message?.content).toEqual([{ type: "text", text: instruction }])
     expect(events.at(-1)?.type).toBe("agent_settled")
     const abortController = new AbortController()
-    const controller = pi150AgentRunner.createCaptureController({
+    const controller = pi180AgentRunner.createCaptureController({
       maxSteps: 2,
       abortController,
     })
@@ -111,7 +111,7 @@ describeDocker("Pi profile Docker bytes", () => {
     // transport-level failure produced by the real Pi binary: the only assistant message ends
     // with `stopReason: "error"`, nothing completed, and the container still exits 0. It needs
     // no live provider to reproduce.
-    const parsed = pi150AgentRunner.parse({
+    const parsed = pi180AgentRunner.parse({
       context: piTraceContext,
       instruction,
       capture: captured,

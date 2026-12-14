@@ -31,6 +31,10 @@ import {
   inspectExactDockerImage,
 } from "../../runtime/docker-image-identity.js"
 import {
+  type DockerUserNamespace,
+  readDockerUserNamespace,
+} from "../../runtime/docker-user-namespace.js"
+import {
   isTaskWorldPiFixture,
   type TaskWorldPiFixtureStep,
 } from "../../runtime/task-world-pi-gateway-source.js"
@@ -161,10 +165,22 @@ export async function inspectTaskWorldExecutionReadinessWith(
   if (credential === "invalid") refusals.push("credential_invalid")
   if (request.provider.kind !== "fixture") refusals.push("provider_profile_not_enabled")
 
+  // The daemon's user namespace decides which container user owns the attempt copy.
+  const namespace =
+    policy === null || dockerExecutable === null
+      ? null
+      : await readTaskWorldDockerUserNamespace(dockerExecutable)
+  if (policy !== null && dockerExecutable !== null && namespace === null)
+    refusals.push("docker_unavailable")
   const inputs =
     policy === null
       ? null
-      : await attemptInputRefusals(request, policy, claim?.stored.claim !== null)
+      : await attemptInputRefusals(
+          request,
+          policy,
+          claim?.stored.claim !== null,
+          namespace ?? "host",
+        )
   if (inputs !== null) refusals.push(...inputs)
 
   const notChecked = { state: "not_checked", image_id: null } as const
@@ -283,9 +299,10 @@ async function attemptInputRefusals(
   request: TaskWorldPiAttemptRequest,
   policy: TaskWorldExecutionPolicy,
   claimed: boolean,
+  namespace: DockerUserNamespace,
 ): Promise<TaskWorldExecutionRefusal[]> {
   const refusals: TaskWorldExecutionRefusal[] = []
-  if (!taskWorldCandidateIdentitySupported(policy.candidate_uid, policy.candidate_gid))
+  if (!taskWorldCandidateIdentitySupported(policy.candidate_uid, policy.candidate_gid, namespace))
     refusals.push("candidate_identity_unsupported")
   const task = await (await openTaskWorldTaskStore(request.project_root, request.task_id)).inspect()
   if (task === null) return [...refusals, "request_invalid"]
@@ -323,6 +340,7 @@ async function attemptInputRefusals(
           workspaceIdentity: placeholder,
           controlsIdentity: placeholder,
           fixture: request.provider.steps,
+          userNamespace: namespace,
         }),
       ).ok
     } catch {
@@ -332,6 +350,21 @@ async function attemptInputRefusals(
     if (!valid) refusals.push("request_invalid")
   }
   return refusals
+}
+
+/**
+ * The pinned daemon's user namespace for a fixture attempt: the preclaim check and the run read it
+ * the same way, and the Docker owner refuses a request whose namespace is not the daemon's. Null:
+ * Docker gave no readable answer.
+ */
+export async function readTaskWorldDockerUserNamespace(
+  dockerExecutable: string,
+): Promise<DockerUserNamespace | null> {
+  const namespace = await readDockerUserNamespace({
+    executable: dockerExecutable,
+    timeoutMs: TASK_WORLD_PI_DOCKER_CLI_TIMEOUT_MS,
+  })
+  return namespace === "aborted" ? null : namespace
 }
 
 /** The policy fields an image check and the version probe read; every policy version has them. */

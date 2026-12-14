@@ -361,7 +361,7 @@ testDocker(
 )
 
 async function pinnedPiImage(): Promise<string> {
-  const name = process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.5.0"
+  const name = process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.8.0"
   const inspected = await docker(["image", "inspect", name, "--format", "{{json .RepoDigests}}"])
   const digests = JSON.parse(inspected.stdout) as unknown
   if (!Array.isArray(digests) || typeof digests[0] !== "string")

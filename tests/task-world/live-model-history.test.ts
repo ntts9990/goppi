@@ -58,15 +58,15 @@ const PROGRAM_FIELDS = {
   deadlineMs: 60_000 + 60_000,
 } as const
 
-/** Recorded before the switch (b51a1b9). */
+/** Recorded for Pi 1.8.0 (0.0.3 compatibility baseline). */
 const RECORDED = {
   gateway_source_digest: "sha256:c8c8767b6c1a43386e8993533336dabe4b5151d6d8b15cb5df6fd19e3875cf80",
   relay_source_digest: "sha256:4fa38a6e598dbc4487c94468f254952e6fcb9b65585167482199e21e4efd17ff",
-  policy_mac: "hmac-sha256:dba0d7ac5183475e09cbbb5d01b962c95aed110258831834bb6e6256633a7ebb",
-  policy_digest: "sha256:30bc6c2f6271f7c2bde7efa0471daf5f533caf1cfeffa4f93fb15e2c495a4b07",
-  grant_mac: "hmac-sha256:1ddfad178d716c6acba4594d92d56606069bab64dea3c74780e465287d7d3154",
-  grant_digest: "sha256:c93d6b662ace3149ced05d91421392297015237db7fa94b5c1eb1961a70eda13",
-  request_digest: "sha256:686fddc268691fb9f9dee08410e348382e37701f51260feae530c83e5f2d861a",
+  policy_mac: "hmac-sha256:62374ccb5c2a68eb28fb326d20b97ddd45b635c502d9a83ed6291d22b1bfb4c9",
+  policy_digest: "sha256:aa3345dd772a3af7c8f5457dc71e6631bfad62a5668593e4fe99e2d96b6e21f3",
+  grant_mac: "hmac-sha256:538a94237a437368f9d00cccc0c0fe31fd22d3243beb8f112c942e0b89904cda",
+  grant_digest: "sha256:c8676782c0bf78373b6f76917ef7e782c1a781cb33302bf4d2c828294d9e9c7d",
+  request_digest: "sha256:0503271925f0cc376bc724bd77fabcd842118e815424fb83958d243a83762dc2",
 } as const
 
 /** Seals a frozen record as its version did: MAC over its binding message, then its digest. */
@@ -107,9 +107,9 @@ function historicalPolicy(): Readonly<Record<string, unknown>> {
       allowed_new_paths: ["src/new.ts"],
       pi_image_repo_digest: PI_IMAGE,
       gateway_image_repo_digest: GATEWAY_IMAGE,
-      pi_version_claim: "declared_1_5_0_unverified",
+      pi_version_claim: "declared_1_8_0_unverified",
       image_identity: "declared_unverified",
-      tool_policy: "pi_1_5_0_local_tools_v1",
+      tool_policy: "pi_1_8_0_local_tools_v1",
       max_fresh_pi_attempts: 1,
       max_gateway_requests: 8,
       max_gateway_request_bytes: 64 * 1024,

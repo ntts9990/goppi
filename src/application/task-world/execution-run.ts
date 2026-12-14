@@ -20,6 +20,7 @@ import type {
   DockerAttemptSnapshot,
   TaskWorldPiAttemptObservation,
 } from "../../runtime/docker-store.js"
+import type { DockerUserNamespace } from "../../runtime/docker-user-namespace.js"
 import { openTaskWorldExecutionStore } from "../../runtime/task-world-execution-store.js"
 import type { TaskWorldPiFixtureStep } from "../../runtime/task-world-pi-gateway-source.js"
 import { openTaskWorldTaskStore } from "../../runtime/task-world-task-store.js"
@@ -45,6 +46,7 @@ import {
 } from "./execution-policy.js"
 import {
   inspectTaskWorldExecutionReadinessWith,
+  readTaskWorldDockerUserNamespace,
   type TaskWorldExecutionDependencies,
   TaskWorldPiAttemptRequestSchema,
 } from "./execution-preflight.js"
@@ -97,6 +99,10 @@ export async function runTaskWorldPiAttempt(
   )
   if (readiness.status !== "ready" || provider.kind !== "fixture" || dockerExecutable === null)
     return finish(readiness.refusals, "not_called", null)
+  // The request is made for the daemon's user namespace, read before the claim so an unreadable
+  // daemon consumes nothing. The Docker owner refuses container root on a rootful daemon.
+  const userNamespace = await readTaskWorldDockerUserNamespace(dockerExecutable)
+  if (userNamespace === null) return finish(["docker_unavailable"], "not_called", null)
   try {
     await claimTaskWorldExecutionGrant({
       project_root: request.project_root,
@@ -126,6 +132,7 @@ export async function runTaskWorldPiAttempt(
     if (stored.policy === null || stored.claim === null || task === null)
       throw new TypeError("TASK_WORLD_EXECUTION_EVIDENCE_MISSING")
     dockerRequest = prepareTaskWorldPiAttemptInputs({
+      userNamespace,
       projectRoot: request.project_root,
       policy: stored.policy,
       intent: task.intent,
@@ -249,6 +256,7 @@ function prepareTaskWorldPiAttemptInputs(
     claimDigest: string
     workspaceRoot: string
     fixture: readonly TaskWorldPiFixtureStep[]
+    userNamespace: DockerUserNamespace
   }>,
 ): TaskWorldPiDockerRequestV5 {
   const { policy, intent } = input
@@ -285,6 +293,7 @@ function prepareTaskWorldPiAttemptInputs(
     workspaceIdentity: taskWorldAttemptDirectoryIdentity(published.workspace),
     controlsIdentity: taskWorldAttemptDirectoryIdentity(published.sidecar),
     fixture: input.fixture,
+    userNamespace: input.userNamespace,
   })
   if (!validateTaskWorldPiDockerRequestV5(request).ok)
     throw new TypeError("TASK_WORLD_PI_REQUEST_INVALID")

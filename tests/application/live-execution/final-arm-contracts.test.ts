@@ -171,7 +171,7 @@ describe("final arm contracts", () => {
     const paidRunner = {
       ...fixture.input,
       privateCases: [],
-      runner: { ...fixture.input.runner, profile: "pi_1_5_0" },
+      runner: { ...fixture.input.runner, profile: "pi_1_8_0" },
     } as unknown as FinalArmVerifierPreflightInput<"H1", 1>
 
     expect(() => assertFinalArmVerifierRequestsAdmissible(paidRunner)).toThrow(

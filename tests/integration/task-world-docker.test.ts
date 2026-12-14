@@ -44,10 +44,16 @@ import {
   hasDockerAttemptState,
   openDockerAttemptReader,
 } from "../../src/runtime/docker-store.js"
+import {
+  dockerContainerUserText,
+  dockerUserNamespaceField,
+  requestDockerUserNamespace,
+} from "../../src/runtime/docker-user-namespace.js"
 import { taskWorldCalibrationLoaderSource } from "../../src/runtime/task-world-calibration-loader.js"
 import { scanTaskWorldWorkspace } from "../../src/runtime/task-world-workspace-reader.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
 import { recordStartHolds } from "./docker-start-holds.js"
+import { testDockerUserNamespace } from "./docker-user-namespace.js"
 import { REAL_DOCKER_LIMITS } from "./real-docker-limits.js"
 
 const execFileAsync = promisify(execFile)
@@ -839,7 +845,7 @@ describeDocker("task-world Docker source binding (real daemon)", () => {
       target: "/work",
       rw: true,
       git_tmpfs: "ro,nosuid,nodev,size=1048576,mode=0555",
-      user: `${request.user.uid}:${request.user.gid}`,
+      user: dockerContainerUserText(request.user, requestDockerUserNamespace(request)),
     })
     expect(stored?.receipt?.content_digest).toBe(observed.receipt.content_digest)
     expect(stored?.cleanup).toBe("removed")
@@ -1022,6 +1028,7 @@ async function createFixture(attemptId: string): Promise<
       },
       profile: "deterministic_two_file.v1",
       user,
+      ...dockerUserNamespaceField(await testDockerUserNamespace()),
       workspace: {
         source_kind: "candidate_workspace",
         source_provenance: "caller_supplied_unverified",

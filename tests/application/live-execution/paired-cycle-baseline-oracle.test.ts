@@ -42,7 +42,7 @@ afterEach(async () => {
   roots.clear()
 })
 
-describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () => {
+describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () => {
   it("projects, selects and authors the same bytes in two project roots", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T00:00:00.000Z") })
     const first = await observeReads(await materialize())
@@ -52,16 +52,16 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
     expect(first).toMatchInlineSnapshot(`
       {
         "changed_files": [
-          ".goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json",
-          ".goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json",
+          ".goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json",
+          ".goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json",
         ],
         "control_digests": {
-          "plan": "sha256:3c7d0b94a028beb6ec523cdf17cb6aa3450469fa3527373f08e9560f3dd7ec0f",
-          "preparation": "sha256:dec843b518b2fcf0db8aa62043a1dd44190c7fc52dbf3da7ab379fc1dc58208c",
-          "result": "sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa",
+          "plan": "sha256:713256cef9155479ca7d4b708ba55662bbefc5c650e50fd62896235bf2da2b81",
+          "preparation": "sha256:4247334f742e2a552df5f6dd4b27847e90c456b3d93dc04f84e3b535eb140c76",
+          "result": "sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e",
         },
         "draft": {
-          "draft_sha256": "sha256:48e6d53b8bc9b41e797b7f2991a56d8453ce632eb42798bad4ae3f7f06d1ff38",
+          "draft_sha256": "sha256:b242bf2c2d50aa80f4e3b12b3daeb4978c02af4516cc20d4415443150665bb20",
           "outcome": {
             "code": "COMMAND_COMPLETED",
             "data": {
@@ -69,9 +69,9 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
               "case_id": "aa-case-001",
               "draft_status": "created",
               "import_readiness": "not_checked",
-              "next_command": "goppi propose import --spec '.goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json' --human",
-              "output_path": ".goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json",
-              "proposal_id": "proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d",
+              "next_command": "goppi propose import --spec '.goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json' --human",
+              "output_path": ".goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json",
+              "proposal_id": "proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433",
               "review_fields": [
                 "failure_summary.evidence_strength",
                 "failure_summary.failure_code",
@@ -90,8 +90,8 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
               ],
               "run": "pi-baseline",
               "schema": "goppi.proposal_draft_result.v1",
-              "source_result_digest": "sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa",
-              "summary_id": "baseline-failure-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d",
+              "source_result_digest": "sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e",
+              "summary_id": "baseline-failure-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433",
             },
             "exit_code": 0,
             "status": "success",
@@ -104,9 +104,9 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
             "case_id": "aa-case-001",
             "draft_status": "existing_preserved",
             "import_readiness": "not_checked",
-            "next_command": "goppi propose import --spec '.goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json' --human",
-            "output_path": ".goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json",
-            "proposal_id": "proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d",
+            "next_command": "goppi propose import --spec '.goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json' --human",
+            "output_path": ".goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json",
+            "proposal_id": "proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433",
             "review_fields": [
               "failure_summary.evidence_strength",
               "failure_summary.failure_code",
@@ -125,8 +125,8 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
             ],
             "run": "pi-baseline",
             "schema": "goppi.proposal_draft_result.v1",
-            "source_result_digest": "sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa",
-            "summary_id": "baseline-failure-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d",
+            "source_result_digest": "sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e",
+            "summary_id": "baseline-failure-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433",
           },
           "exit_code": 0,
           "status": "success",
@@ -138,9 +138,9 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
             "case_id": "aa-case-001",
             "draft_status": "existing_preserved",
             "import_readiness": "not_checked",
-            "next_command": "goppi propose import --spec '.goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json' --human",
-            "output_path": ".goppi/authoring/proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d.json",
-            "proposal_id": "proposal-draft-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d",
+            "next_command": "goppi propose import --spec '.goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json' --human",
+            "output_path": ".goppi/authoring/proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433.json",
+            "proposal_id": "proposal-draft-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433",
             "review_fields": [
               "failure_summary.evidence_strength",
               "failure_summary.failure_code",
@@ -159,8 +159,8 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
             ],
             "run": "pi-baseline",
             "schema": "goppi.proposal_draft_result.v1",
-            "source_result_digest": "sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa",
-            "summary_id": "baseline-failure-44b776d1b185cdf4f0cc0d62d24f38071b641c3b521753cfb77961c2449d4b4d",
+            "source_result_digest": "sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e",
+            "summary_id": "baseline-failure-86d2e8cb0c921cd708070bccf0e013c66da56128ca7a31dffcca5f4cdffdd433",
           },
           "exit_code": 0,
           "status": "success",
@@ -168,7 +168,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
         "import": {
           "evidence_refs": [
             {
-              "digest": "sha256:e291ad037fbb5dffa627a0f179c30a8c4603cc73600cd2e0494771afb9716452",
+              "digest": "sha256:ace09c1b0057e1de2a9ee2deb809e2bfde0396582b92a37be6559d9808f8065a",
               "kind": "evidence",
             },
           ],
@@ -182,16 +182,16 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
                 "human_review": "required",
                 "merge_authorized": false,
               },
-              "manifest_digest": "sha256:d35e455020f8776c706634bab0459c1c05cdc855fc88252b5f434ba6fc9125dc",
-              "next_command": "goppi config plan draft --proposal sha256:d5368f6adcec010591766c8a56a72ee4f3827713bd06f715a3e77f2820281fa2 --run 'pi-baseline' --case 'aa-case-001' --repeats REVIEWED_REPEAT_COUNT --human",
-              "proposal_digest": "sha256:d5368f6adcec010591766c8a56a72ee4f3827713bd06f715a3e77f2820281fa2",
+              "manifest_digest": "sha256:f81becb975a7e018d09a2ba13702fd7cea0dec409082bf40ed8ec2414ac95d43",
+              "next_command": "goppi config plan draft --proposal sha256:eba80c1860cbaddbbb3fd4477aba566699208d39fe4638ff63f75ae48e54bbb6 --run 'pi-baseline' --case 'aa-case-001' --repeats REVIEWED_REPEAT_COUNT --human",
+              "proposal_digest": "sha256:eba80c1860cbaddbbb3fd4477aba566699208d39fe4638ff63f75ae48e54bbb6",
               "schema": "goppi.local_command_output.v1",
             },
             "exit_code": 0,
             "status": "success",
           },
           "root_cause_evidence_refs": [
-            "sha256:e291ad037fbb5dffa627a0f179c30a8c4603cc73600cd2e0494771afb9716452",
+            "sha256:ace09c1b0057e1de2a9ee2deb809e2bfde0396582b92a37be6559d9808f8065a",
           ],
         },
         "plan": {
@@ -206,24 +206,24 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
               "execution_started": false,
               "interval_method": "tango_score_interval",
               "model_contacted": false,
-              "next_action": "After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json' --human",
-              "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json' --human",
-              "output_path": ".goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json",
-              "plan_id": "paired-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25",
+              "next_action": "After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json' --human",
+              "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json' --human",
+              "output_path": ".goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json",
+              "plan_id": "paired-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695",
               "plan_sealed": false,
-              "proposal_digest": "sha256:d5368f6adcec010591766c8a56a72ee4f3827713bd06f715a3e77f2820281fa2",
+              "proposal_digest": "sha256:eba80c1860cbaddbbb3fd4477aba566699208d39fe4638ff63f75ae48e54bbb6",
               "repeats": 2,
               "review_fields": [
                 "measurement_policy",
                 "gate_policy",
               ],
               "schema": "goppi.paired_plan_draft_result.v1",
-              "source_result_digest": "sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa",
+              "source_result_digest": "sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e",
             },
             "exit_code": 0,
             "status": "success",
           },
-          "worksheet_sha256": "sha256:0944f3651e929ae3b19eea2b3aaaefec1cd824b0e1503ff1de83272f2519d2bc",
+          "worksheet_sha256": "sha256:f95f7192eb093a2656c18a83abe817f4d6d7b25fa4f34a31361250b4cca8d119",
         },
         "plan_again": {
           "code": "COMMAND_COMPLETED",
@@ -236,26 +236,26 @@ describe("paired-cycle baseline reads over the captured Pi 1.5.0 fixture", () =>
             "execution_started": false,
             "interval_method": "tango_score_interval",
             "model_contacted": false,
-            "next_action": "After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json' --human",
-            "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json' --human",
-            "output_path": ".goppi/authoring/native-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25.json",
-            "plan_id": "paired-plan-f30e281f0398a70289e782e815b76b7d29148194c8481ed48ea4704f88d41a25",
+            "next_action": "After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json' --human",
+            "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json' --human",
+            "output_path": ".goppi/authoring/native-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695.json",
+            "plan_id": "paired-plan-af5f8b18aec98bea5c8647649b72c2bde697af933f200959d31430d161aad695",
             "plan_sealed": false,
-            "proposal_digest": "sha256:d5368f6adcec010591766c8a56a72ee4f3827713bd06f715a3e77f2820281fa2",
+            "proposal_digest": "sha256:eba80c1860cbaddbbb3fd4477aba566699208d39fe4638ff63f75ae48e54bbb6",
             "repeats": 2,
             "review_fields": [
               "measurement_policy",
               "gate_policy",
             ],
             "schema": "goppi.paired_plan_draft_result.v1",
-            "source_result_digest": "sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa",
+            "source_result_digest": "sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e",
           },
           "exit_code": 0,
           "status": "success",
         },
         "projection": {
-          "canonical": "{"assignment_digest":"sha256:63caf5eadb5175cfb7d1ad785d8cf258683097688a6b2582dabcd07053c8328e","case_id":"aa-case-001","evalset_digest":"sha256:4d8a21273056bcc94d929526594d4f137492b5d27d8eb772e0bcf19ba9c6b9fc","harness_manifest":{"memory":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","middleware":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","skills":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","subagents":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","system_prompt":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","tool_descriptions":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","tool_implementations":"sha256:1dd71da18c5af27d01475bf30fd0a17a3bf22ab447fa5e258aafc3672a7bbd62"},"harness_version":"sha256:c93e4ef5b872e6af78a150ebaeb2daca9def4d33c9fe964d3b7d635c5af5792f","observation_id":"sha256:07881ccb96675d1ccfbf100e03cf804728f140af2eae01e71cab71ec02a3c3b7","observation_manifest_digest":"sha256:66a051563aad527fabe0e81a681f37c169701eda04b811e5a5659fb1204c6025","outcome":"binary_false","preparation_digest":"sha256:dec843b518b2fcf0db8aa62043a1dd44190c7fc52dbf3da7ab379fc1dc58208c","receipt_artifact_digest":"sha256:f767a682f2916316f3d0d92316f59fdaa800a5b988d67103557938f451fa019a","run_id":"sha256:249e20d7459da768c98d2503c28049fd485ccf29a11e55e8e72b2271557afe75","snapshot_source_digest":"sha256:3a677ab1a2beddcefc5139ffa18f96338c28dd690a3b319f9ad9227dacdf808e","source_result_digest":"sha256:61e466dcb4bbd54c8bd6e80129bc3d5c44be5e6d5309cd8dc8195d59ae5ff3aa","split_policy_digest":"sha256:384a2e70a22514213b88071c4d59eb6b4f17e6d34e2d3c6d5187a6337fd5e18c","verifier_digest":"sha256:c94f09853c9b246be2a57ac79fe9abe8a38d5210783711a51eed10a6d77b985e","verifier_id":"local-aa-verifier-v1","verifier_result_artifact_digest":"sha256:13f0b69ebb2b93a6071a7e9cc956fcd09b721977df62f8381c7ae54315d09c06"}",
-          "sha256": "sha256:a09c40c0d092df3d936f41af123b9608f3e4bbcb87f8af8fb160aa36e8eb34a6",
+          "canonical": "{"assignment_digest":"sha256:63caf5eadb5175cfb7d1ad785d8cf258683097688a6b2582dabcd07053c8328e","case_id":"aa-case-001","evalset_digest":"sha256:4d8a21273056bcc94d929526594d4f137492b5d27d8eb772e0bcf19ba9c6b9fc","harness_manifest":{"memory":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","middleware":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","skills":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","subagents":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","system_prompt":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","tool_descriptions":"sha256:2bc7316bf11cf1c22ebaae43f56418a02b137d30893333b1e8d4ef4a4535b9d7","tool_implementations":"sha256:1dd71da18c5af27d01475bf30fd0a17a3bf22ab447fa5e258aafc3672a7bbd62"},"harness_version":"sha256:c93e4ef5b872e6af78a150ebaeb2daca9def4d33c9fe964d3b7d635c5af5792f","observation_id":"sha256:8d03cf449805108906fbcbcc82ec82cda4fe7d4a006089c5d13aca3051491fc7","observation_manifest_digest":"sha256:b12074535303ac5729c108e63633dacd5400ed7212bc92d2018aa8bda55dfcfa","outcome":"binary_false","preparation_digest":"sha256:4247334f742e2a552df5f6dd4b27847e90c456b3d93dc04f84e3b535eb140c76","receipt_artifact_digest":"sha256:385d6fdc08767515e5ef08145e21170061f99563ab546521759245c6e435f7f5","run_id":"sha256:e924dc6ba4f82a01d7a6216de528da24ef8f9e2ee71e0749520dee5758aa247f","snapshot_source_digest":"sha256:3a677ab1a2beddcefc5139ffa18f96338c28dd690a3b319f9ad9227dacdf808e","source_result_digest":"sha256:0fa9cb502424693933067373f0638e7a71df4b32caa884e44fc70cab08ddcb2e","split_policy_digest":"sha256:384a2e70a22514213b88071c4d59eb6b4f17e6d34e2d3c6d5187a6337fd5e18c","verifier_digest":"sha256:c94f09853c9b246be2a57ac79fe9abe8a38d5210783711a51eed10a6d77b985e","verifier_id":"local-aa-verifier-v1","verifier_result_artifact_digest":"sha256:68078e9081508d64a8a36ab1457b01a3ca60dfc5c72e29c9b75cdf2c6705e948"}",
+          "sha256": "sha256:91f9194c73cb1da197a6bede31e3e9b66d9481c7f69d9d47d205f27e5bdf1856",
         },
         "selection": {
           "case_id": "aa-case-001",

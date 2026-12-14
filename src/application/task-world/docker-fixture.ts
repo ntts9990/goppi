@@ -13,6 +13,7 @@ import {
   createInventoryGitReadSession,
   readGitTopLevel,
 } from "../../evalset/git-read-runtime.js"
+import { resolveDockerExecutable } from "../../runtime/docker-cli.js"
 import {
   type DockerErrorCode,
   type DockerResourceLimits,
@@ -31,6 +32,11 @@ import {
   hasDockerAttemptState,
   openDockerAttemptReader,
 } from "../../runtime/docker-store.js"
+import {
+  dockerHostUserSupported,
+  dockerUserNamespaceField,
+  readDockerUserNamespace,
+} from "../../runtime/docker-user-namespace.js"
 import {
   scanTaskWorldWorkspace,
   TASK_WORLD_MAX_FILE_BYTES,
@@ -154,6 +160,20 @@ export async function runTaskWorldDockerFixture(
   const uid = process.getuid()
   const gid = process.getgid()
   if (uid <= 0 || gid <= 0) throw new TaskWorldDockerFixtureError("fixture_host_unsupported")
+  // A rootless daemon runs the candidate as container 0:0, the user that owns the workspace. An
+  // unreadable answer keeps the rootful form this diagnostic always used; the executor admits
+  // container root only after the daemon itself reports rootless.
+  const resolvedExecutable = resolveDockerExecutable(input.docker_executable)
+  const userNamespace =
+    (resolvedExecutable === null
+      ? null
+      : await readDockerUserNamespace({
+          executable: resolvedExecutable,
+          timeoutMs: input.limits.docker_cli_timeout_ms,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        }).then((value) => (value === "aborted" ? null : value))) ?? "host"
+  if (userNamespace === "rootless" && !dockerHostUserSupported({ uid, gid }, userNamespace))
+    throw new TaskWorldDockerFixtureError("fixture_host_unsupported")
 
   let sourceRoot: string
   try {
@@ -303,6 +323,7 @@ export async function runTaskWorldDockerFixture(
     limits: input.limits,
     profile: "deterministic_two_file.v1",
     user: { uid, gid },
+    ...dockerUserNamespaceField(userNamespace),
     workspace: {
       source_kind: "candidate_workspace",
       source_provenance: "caller_supplied_unverified",

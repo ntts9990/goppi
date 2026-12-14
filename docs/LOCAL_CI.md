@@ -466,7 +466,7 @@ all scenario assertions while avoiding a combined wall-clock limit; it does not 
 Docker job or weaken the runtime checks inside a scenario.
 
 The manual `Docker installed task run / Node 24 / Linux` job builds the pinned Pi runtime with
-`docker/pi-1.5.0/build-and-inspect.sh` and runs `pnpm run test:e2e:task-run:docker`: the packed
+`docker/pi-1.8.0/build-and-inspect.sh` and runs `pnpm run test:e2e:task-run:docker`: the packed
 tarball, installed in a fresh project, creates a task, seals and calibrates its acceptance test on
 the real daemon, and prepares a live policy and a grant. Then `task run` refuses before any claim,
 first with no credential and then with an unusable one. No provider is contacted and no grant is
@@ -512,7 +512,7 @@ receipt.
 
 Every stage but `test:native` packs the checkout and installs the tarball into a temporary
 project with `npm install --ignore-scripts`, which downloads its dependencies, among them the
-pinned Pi 1.5.0 packages, from the public npm registry. No stage calls a model provider:
+pinned Pi 1.8.0 packages, from the public npm registry. No stage calls a model provider:
 `test:e2e:pi-install` runs Pi against a loopback fixture provider behind a guard that refuses
 other hosts, and `test:e2e:pi-host` fails if the Pi host reaches its provider authentication.
 No stage needs Docker (the checks that mention it use a missing Docker executable), zsh, a

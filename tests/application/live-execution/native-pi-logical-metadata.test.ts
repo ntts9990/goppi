@@ -8,7 +8,7 @@ import {
 } from "../../../src/application/live-execution/native-pi-logical-metadata.js"
 import { materializeNativePiProfileForDescriptor } from "../../../src/application/live-execution/native-pi-profile.js"
 import type { NativeHarnessSnapshot } from "../../../src/application/live-execution/native-snapshot.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { enrollProjectDataIdentity } from "../../../src/project/project-identity-store.js"
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`
@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 async function fixture(root: string, helperDigest = digest("b")) {
-  const profile = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
     harnessRoot: root,
     model: "glm-5.3-flash",
     maxTokens: 100,
@@ -60,7 +60,7 @@ it("binds snapshot closure while keeping location-specific launch identities sep
   expect(first?.logical_profile).toEqual(moved?.logical_profile)
   expect(first?.logical_profile).toMatchObject({
     schema: "goppi.native_pi_logical_profile.v2",
-    material: { profile: "native_pi_1_5_0", version: "1.5.0" },
+    material: { profile: "native_pi_1_8_0", version: "1.8.0" },
   })
   expect(first?.launch_profile_identity_digest).not.toBe(moved?.launch_profile_identity_digest)
   const changed = projectNativePiLogicalProfiles(await fixture("/first/harness", digest("f")))[0]

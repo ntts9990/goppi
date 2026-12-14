@@ -40,7 +40,7 @@ import {
   createClaudePreviewRunner,
 } from "../../src/application/live-execution/native-claude-preview.js"
 import { readNativePiBaseIdentityForProfile } from "../../src/application/live-execution/native-pi-identity.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { readRestoredBaselineObservation } from "../../src/application/observations/archive.js"
 import { PendingBaselineAnswerMetadataListSchema } from "../../src/application/observations/pending-query.js"
 import {
@@ -557,7 +557,7 @@ describe("product baseline discovery", () => {
   it("executes a Pi baseline-v2 runner and verifier from the content-addressed cache", async () => {
     const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
     roots.push(fixture.root)
-    const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+    const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
     const alias = "pi-cache-v2"
     const plan = {
       schema: "goppi.baseline_discovery_plan_authoring.v2" as const,
@@ -565,7 +565,7 @@ describe("product baseline discovery", () => {
       approved_draft: fixture.authored.draft.content_digest,
       backend: "native" as const,
       runner: {
-        profile: "pi_1_5_0" as const,
+        profile: "pi_1_8_0" as const,
         executable: fixture.plan.runner.executable,
         profile_identity_digest: identity.base_profile_identity_digest,
         model: "glm-5.3-flash" as const,
@@ -613,7 +613,7 @@ describe("product baseline discovery", () => {
     })
     expect(result).toMatchObject({
       schema: "goppi.baseline_discovery_result.v2",
-      runner_profile: "pi_1_5_0",
+      runner_profile: "pi_1_8_0",
       support_scope: "existing_pi",
       status: "complete",
       observed_true: preparation.approved.explore_case_ids.length,
@@ -1374,7 +1374,7 @@ describe("product baseline discovery", () => {
   it("does not consume a valid Pi grant when credentials are unavailable or malformed", async () => {
     const fixture = await createNativeAaFixture()
     roots.push(fixture.root)
-    const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+    const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
     const alias = "missing-credential"
     const plan = {
       schema: "goppi.baseline_discovery_plan_authoring.v2" as const,
@@ -1382,7 +1382,7 @@ describe("product baseline discovery", () => {
       approved_draft: fixture.authored.draft.content_digest,
       backend: "native" as const,
       runner: {
-        profile: "pi_1_5_0" as const,
+        profile: "pi_1_8_0" as const,
         executable: fixture.plan.runner.executable,
         profile_identity_digest: identity.base_profile_identity_digest,
         model: "glm-5.3-flash" as const,

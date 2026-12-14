@@ -1429,7 +1429,7 @@ async function piProject(
   const spec = {
     ...authoring,
     runner: {
-      profile: "pi_1_5_0",
+      profile: "pi_1_8_0",
       image_repo_digest: PLAN_IMAGE,
       network: "bridge",
       credential_environment_names: ["GLM_API_KEY"],

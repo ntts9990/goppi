@@ -45,6 +45,12 @@ import {
 } from "./task-live.js"
 import { runTaskTestCli } from "./task-test.js"
 import type { WorldCliContext } from "./world.js"
+import {
+  draftRequestFromOptions,
+  SOURCE_ROOT_HELP,
+  SOURCE_ROOT_USAGE,
+  takeSourceRootOptions,
+} from "./world-draft-options.js"
 
 /**
  * A task command's terminal. `signalSource` replaces the process signals in tests, and `live`
@@ -55,7 +61,7 @@ export type TaskCliContext = WorldCliContext &
   Readonly<{ signalSource?: SignalSource; live?: TaskWorldLiveHostDependencies }>
 
 const USAGE = [
-  "Usage: goppi task create [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text>",
+  `Usage: goppi task create [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE}`,
   "       --include <base-file-or-directory/> [--include <more>]... --scope-digest <sha256:digest>",
   "       --project <separate-evidence-directory> --workspace-root <separate-directory> [--task <opaque-id>] [--human]",
   "       goppi task show --project <evidence-directory> --task <id> [--human|--json-envelope [--paths-offset <n>]]",
@@ -86,6 +92,7 @@ const USAGE = [
   "Resume verifies an intact workspace after an interrupted create, even if the source is gone. A partial or missing workspace is left intact for inspection.",
   "Create generates an opaque task ID. --task retries only an existing ID; list recovers IDs after interrupted output. Generated IDs do not encode the private reference fix.",
   "Start with goppi world select-files, inspect its operator-only output, and pass its content_digest as --scope-digest.",
+  `Create only: ${SOURCE_ROOT_HELP}`,
   "",
 ].join("\n")
 const OPTIONS = new Set([
@@ -143,12 +150,15 @@ export async function runTaskCli(
     context.stdout(USAGE)
     return 0
   }
-  const parsed = parseOptions(argv.slice(1))
-  if (parsed === null) return usageError(context, argv.includes("--human"))
+  const taken = takeSourceRootOptions(argv.slice(1))
+  const parsed = taken === null ? null : parseOptions(taken.argv)
+  if (taken === null || parsed === null) return usageError(context, argv.includes("--human"))
+  const { sourceRoots } = taken
   const { values, includes, human, envelope, privateView } = parsed
   const pathsOffset = values.get("--paths-offset")
   if (
     values.get("--project") === undefined ||
+    (action !== "create" && sourceRoots.length !== 0) ||
     (!["recover", "evaluate", "policy", "run"].includes(action) && values.has("--docker")) ||
     (envelope && !["list", "show", "check", "result"].includes(action)) ||
     (privateView && (action !== "result" || human || envelope || pathsOffset !== undefined)) ||
@@ -409,14 +419,7 @@ export async function runTaskCli(
       workspace_root: values.get("--workspace-root"),
       selection: {
         schema: "goppi.task_world_candidate_scope_request.v1",
-        draft: {
-          schema: "goppi.task_world_draft_request.v1",
-          repository_path: values.get("--repo") ?? context.cwd,
-          fix_commit: values.get("--fix"),
-          problem: values.get("--problem"),
-          action: values.get("--action"),
-          expected: values.get("--expected"),
-        },
+        draft: draftRequestFromOptions(values, sourceRoots, context.cwd),
         include: includes,
       },
       expected_scope_digest: values.get("--scope-digest"),

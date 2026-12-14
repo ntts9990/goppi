@@ -39,14 +39,14 @@ const explicitPackageFiles = new Set([
   "resources/codex/goppi-assessment/SKILL.md",
   "resources/operator-answer-exchange/evidence_result.v1.schema.json",
   "THIRD_PARTY_NOTICES.md",
-  "docker/pi-1.5.0/.dockerignore",
-  "docker/pi-1.5.0/Dockerfile",
-  "docker/pi-1.5.0/THIRD_PARTY_NOTICES.txt",
-  "docker/pi-1.5.0/build-and-inspect.sh",
-  "docker/pi-1.5.0/package.json",
-  "docker/pi-1.5.0/package-lock.json",
-  "docker/pi-1.5.0/verify-closure.mjs",
-  "docker/pi-1.5.0/verify-model-catalog.mjs",
+  "docker/pi-1.8.0/.dockerignore",
+  "docker/pi-1.8.0/Dockerfile",
+  "docker/pi-1.8.0/THIRD_PARTY_NOTICES.txt",
+  "docker/pi-1.8.0/build-and-inspect.sh",
+  "docker/pi-1.8.0/package.json",
+  "docker/pi-1.8.0/package-lock.json",
+  "docker/pi-1.8.0/verify-closure.mjs",
+  "docker/pi-1.8.0/verify-model-catalog.mjs",
 ])
 /**
  * The build entries and their declarations: what package.json declares (exports, types, bin,
@@ -162,6 +162,10 @@ try {
   assert.throws(
     () => check([], { "docs/MCP.md": "[gone](GONE.md)" }),
     /docs\/MCP\.md links outside the package: GONE\.md/,
+  )
+  assert.throws(
+    () => check([], { "docs/LOCAL_DOCKER_EVALUATION.md": "[CI](LOCAL_CI.md#github-cost-policy)" }),
+    /docs\/LOCAL_DOCKER_EVALUATION\.md links outside the package: LOCAL_CI\.md#github-cost-policy/,
   )
   // A new shared chunk under any name passes, also through a runtime entry's parent path. A
   // declaration names a chunk by its JavaScript specifier, as tsdown writes it, and TypeScript

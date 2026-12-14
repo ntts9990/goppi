@@ -3,20 +3,20 @@ import { describe, expect, it } from "vitest"
 import {
   materializePiProfile,
   materializePiProfileForDescriptor,
-  PI_1_5_0_PROFILE_ID,
-  PI_1_5_0_VERSION,
+  PI_1_8_0_PROFILE_ID,
+  PI_1_8_0_VERSION,
   PiProfileError,
 } from "../../src/application/live-execution/pi-profile.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
   PI_PROFILE_DESCRIPTORS,
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 
 describe("Pi 0.84.4 profile", () => {
-  it("keeps the legacy profile readable while selecting 1.5.0 for future authoring", () => {
+  it("keeps the legacy profile readable while selecting 1.8.0 for future authoring", () => {
     expect(PI_0_84_4_PROFILE_DESCRIPTOR).toEqual({
       runnerProfile: "pi_0_84_4",
       nativeProfile: "native_pi_0_84_4",
@@ -25,10 +25,10 @@ describe("Pi 0.84.4 profile", () => {
       authorable: false,
       executable: false,
     })
-    expect(PI_1_5_0_PROFILE_DESCRIPTOR).toEqual({
-      runnerProfile: "pi_1_5_0",
-      nativeProfile: "native_pi_1_5_0",
-      version: "1.5.0",
+    expect(PI_1_8_0_PROFILE_DESCRIPTOR).toEqual({
+      runnerProfile: "pi_1_8_0",
+      nativeProfile: "native_pi_1_8_0",
+      version: "1.8.0",
       readable: true,
       authorable: true,
       executable: true,
@@ -44,10 +44,10 @@ describe("Pi 0.84.4 profile", () => {
     expect(PI_PROFILE_DESCRIPTORS).toEqual([
       PI_0_84_4_PROFILE_DESCRIPTOR,
       PI_1_3_0_PROFILE_DESCRIPTOR,
-      PI_1_5_0_PROFILE_DESCRIPTOR,
+      PI_1_8_0_PROFILE_DESCRIPTOR,
     ])
-    expect(PI_1_5_0_PROFILE_ID).toBe("pi_1_5_0")
-    expect(PI_1_5_0_VERSION).toBe("1.5.0")
+    expect(PI_1_8_0_PROFILE_ID).toBe("pi_1_8_0")
+    expect(PI_1_8_0_VERSION).toBe("1.8.0")
   })
 
   it("keeps the legacy materialization bytes unchanged", () => {
@@ -64,8 +64,8 @@ describe("Pi 0.84.4 profile", () => {
     )
   })
 
-  it("materializes the selected Pi 1.5.0 model controls and argv", () => {
-    const profile = materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  it("materializes the selected Pi 1.8.0 model controls and argv", () => {
+    const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
       model: "glm-5.3-flash",
       thinkingLevel: "high",
       maxTokens: 4096,
@@ -75,8 +75,8 @@ describe("Pi 0.84.4 profile", () => {
     })
 
     expect(profile).toMatchObject({
-      profile: "pi_1_5_0",
-      version: "1.5.0",
+      profile: "pi_1_8_0",
+      version: "1.8.0",
       executable: "/bin/sh",
       environmentNames: ["ZAI_API_KEY"],
     })

@@ -98,8 +98,8 @@ export type FixtureOptions = Readonly<{
   ])[]
   /** Stored runner attempt ids a resume replayed as missing, sealed as `resume_replays`. */
   resumeReplays?: readonly string[]
-  /** Override for historical-result coverage; new fixtures default to Pi 1.5.0. */
-  profile?: "pi_0_84_4" | "pi_1_3_0" | "pi_1_5_0" | "synthetic_conformance"
+  /** Override for historical-result coverage; new fixtures default to Pi 1.8.0. */
+  profile?: "pi_0_84_4" | "pi_1_3_0" | "pi_1_8_0" | "synthetic_conformance"
   /** A Pi runner block, which is the only one that declares a model and a thinking level. */
   runner?: "conformance" | "pi"
   /** Omitted on purpose when absent: a plan may legally not declare one. */
@@ -251,7 +251,7 @@ export async function createRunProject(options: FixtureOptions = {}): Promise<Ru
   )?.stage_input_digest
   const common = {
     reservation,
-    profile: options.profile ?? ("pi_1_5_0" as const),
+    profile: options.profile ?? ("pi_1_8_0" as const),
     observations: (options.attempts ?? []).map((spec, index) =>
       attemptObservation(
         spec,
@@ -338,7 +338,7 @@ function planAuthoring(options: FixtureOptions): unknown {
       : {
           ...authoring,
           runner: {
-            profile: "pi_1_5_0",
+            profile: "pi_1_8_0",
             image_repo_digest: `goppi-cases@${DIGEST}`,
             executable: "/bin/sh",
             network: "bridge",

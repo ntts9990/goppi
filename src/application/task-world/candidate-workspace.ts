@@ -35,7 +35,7 @@ import {
 import { createTaskWorldDraft } from "./draft.js"
 import {
   createTaskWorldRepository,
-  readVerifiedTaskWorldBaseBlob,
+  readVerifiedTaskWorldBaseBlobs,
   TaskWorldMaterializeError,
   validateOutputPath,
   verifyTaskWorldReferenceIsolation,
@@ -223,13 +223,12 @@ export function materializeTaskWorldCandidateWorkspace(
   try {
     createTaskWorldDirectory(output)
     created = true
-    for (const file of scope.files) {
-      const bytes = readVerifiedTaskWorldBaseBlob(
-        sourceRoot,
-        file.blob_oid,
-        file.size_bytes,
-        session,
-      )
+    const blobs = readVerifiedTaskWorldBaseBlobs(
+      sourceRoot,
+      scope.files.map((file) => ({ ...file, oid: file.blob_oid, size: file.size_bytes })),
+      session,
+    )
+    for (const { file, bytes } of blobs) {
       const sha256 = `sha256:${createHash("sha256").update(bytes).digest("hex")}`
       if (sha256 !== file.sha256) throw new TaskWorldCandidateWorkspaceError("scope_mismatch")
       writeTaskWorldBaseFile(output, file.path, bytes, file.mode)

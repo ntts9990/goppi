@@ -22,7 +22,7 @@ import type { TransportWaitRecord } from "../../../src/application/live-executio
 
 type PolicyLedger = Parameters<typeof rolloutRefusal>[0]["budgetLedger"]
 type PolicyRunner = LocalDockerCyclePlan["runner"]
-type PiPolicyRunner = Extract<PolicyRunner, { readonly profile: "pi_1_5_0" }>
+type PiPolicyRunner = Extract<PolicyRunner, { readonly profile: "pi_1_8_0" }>
 
 function ledger(overrides: Partial<PolicyLedger> = {}): PolicyLedger {
   return {
@@ -38,7 +38,7 @@ function ledger(overrides: Partial<PolicyLedger> = {}): PolicyLedger {
 
 function piRunner(overrides: Partial<PiPolicyRunner> = {}): PiPolicyRunner {
   return {
-    profile: "pi_1_5_0",
+    profile: "pi_1_8_0",
     image_repo_digest: `node@sha256:${"a".repeat(64)}`,
     executable: "/bin/sh",
     network: "bridge",

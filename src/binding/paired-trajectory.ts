@@ -30,19 +30,19 @@ export const PAIRED_TRAJECTORY_LIMITS = Object.freeze({
 })
 
 export const PAIRED_TRAJECTORY_CAPTURE_PROFILE = "native_pi_1_3_lifecycle.v1" as const
-export const PAIRED_TRAJECTORY_CAPTURE_PROFILE_PI_1_5 = "native_pi_1_5_lifecycle.v1" as const
+export const PAIRED_TRAJECTORY_CAPTURE_PROFILE_PI_1_8 = "native_pi_1_8_lifecycle.v1" as const
 export const PairedTrajectoryCaptureProfileSchema = z.enum([
   PAIRED_TRAJECTORY_CAPTURE_PROFILE,
-  PAIRED_TRAJECTORY_CAPTURE_PROFILE_PI_1_5,
+  PAIRED_TRAJECTORY_CAPTURE_PROFILE_PI_1_8,
 ])
 export type PairedTrajectoryCaptureProfile = z.infer<typeof PairedTrajectoryCaptureProfileSchema>
 
 export function pairedTrajectoryCaptureProfileForRunner(
-  profile: "pi_1_3_0" | "pi_1_5_0",
+  profile: "pi_1_3_0" | "pi_1_8_0",
 ): PairedTrajectoryCaptureProfile {
   return profile === "pi_1_3_0"
     ? PAIRED_TRAJECTORY_CAPTURE_PROFILE
-    : PAIRED_TRAJECTORY_CAPTURE_PROFILE_PI_1_5
+    : PAIRED_TRAJECTORY_CAPTURE_PROFILE_PI_1_8
 }
 
 export const PairedTrajectoryUnitIdentitySchema = z
@@ -74,7 +74,7 @@ export const PairedTrajectorySourceContextSchema = z
     split_policy_digest: DigestSchema,
     assignment_digest: DigestSchema,
     config_digest: DigestSchema,
-    runner_profile: z.enum(["pi_1_3_0", "pi_1_5_0"]),
+    runner_profile: z.enum(["pi_1_3_0", "pi_1_8_0"]),
     runner_model: BoundedIdentifierSchema,
     runner_base_identity_digest: DigestSchema,
     verifier_profile_identity_digest: DigestSchema,

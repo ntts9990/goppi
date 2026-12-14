@@ -31,7 +31,7 @@ import {
 import * as controlStoreModule from "../../src/application/baseline-discovery/verifier-control-store.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
 import { readNativePiBaseIdentityForProfile } from "../../src/application/live-execution/native-pi-identity.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import {
   type AnyNativeProcessRequest,
   calculateAnyNativeRequestDigest,
@@ -2221,7 +2221,7 @@ function acquire(context: Awaited<ReturnType<typeof activityContext>>, instanceI
 async function preparedFixture(alias: string) {
   const fixture = await createNativeAaFixture()
   roots.push(fixture.root)
-  const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+  const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
   const preparation = await prepareBaselineDiscovery({
     projectRoot: fixture.root,
     alias,
@@ -2231,7 +2231,7 @@ async function preparedFixture(alias: string) {
       approved_draft: fixture.authored.draft.content_digest,
       backend: "native",
       runner: {
-        profile: "pi_1_5_0",
+        profile: "pi_1_8_0",
         executable: fixture.plan.runner.executable,
         profile_identity_digest: identity.base_profile_identity_digest,
         model: "glm-5.3-flash",

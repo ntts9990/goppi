@@ -680,7 +680,7 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
                   splitPolicyDigest: stageRequest.approved.partition.split_policy_digest,
                   assignmentDigest: stageRequest.approved.partition.assignment_digest,
                   configDigest: config.content_digest,
-                  runnerProfile: "pi_1_5_0",
+                  runnerProfile: "pi_1_8_0",
                   runnerModel: trajectoryRunner.model,
                   runnerBaseIdentityDigest: trajectoryRunner.profile_identity_digest,
                   verifier: trajectoryPlan.verifier,

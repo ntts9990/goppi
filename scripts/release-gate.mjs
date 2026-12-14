@@ -30,19 +30,22 @@ const usage =
 const MINUTE = 60_000
 
 /**
- * The companion analysis tool that must read goppi's exports. eosa is not on PyPI yet, so the gate
- * installs this exact commit of its source repository, whose package declares this version. When
- * eosa is published, pin the PyPI release instead and keep the version. `--eosa-ref` replaces the
- * commit for one run: eosa pins goppi's tarball, so a new tarball needs a new eosa commit, and
- * passing it breaks the cycle of each source pinning the other.
+ * eosa is published on PyPI. The gate installs the source commit from ntts9990/eosa so it can
+ * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.3`),
+ * while `commit` remains the last released `0.0.2` baseline so neither source has to pin the other
+ * first; pass the confirmed eosa `0.0.3` commit explicitly with `--eosa-ref` on every run.
  */
 export const EOSA_PIN = Object.freeze({
-  version: "0.0.2",
-  repository: "https://github.com/ntts9990/underwrite",
+  version: "0.0.3",
+  repository: "https://github.com/ntts9990/eosa",
   commit: "b4557d79b9ab92331a17b34253f763ba0e0ffad7",
 })
 
-/** The file at the eosa commit whose `goppi_tarball_sha256` names the goppi tarball it tests. */
+/**
+ * The file at the eosa commit whose `goppi_tarball_sha256` (bare 64-hex SHA-256) names the goppi
+ * tarball it tests. The gate compares only this `goppi-execution-v2` pins file, not eosa's
+ * `tests/fixtures/goppi-trajectory-pi15/pins.json`, which pins a different tarball in `sha256:` form.
+ */
 export const EOSA_TARBALL_PINS = "fixtures/conformance/goppi-execution-v2/pins.json"
 
 /** Every check the gate runs, in order. Titles appear in the table. */
@@ -89,6 +92,7 @@ export function parseArguments(rawArgs) {
     quality: "ci",
     nodes: [],
     eosa: EOSA_PIN,
+    eosaRefExplicit: false,
     partial: false,
     out: undefined,
     repo: gateCheckout,
@@ -108,6 +112,7 @@ export function parseArguments(rawArgs) {
       const commit = value()
       if (!/^[0-9a-f]{40}$/.test(commit)) throw new UsageError(usage)
       options.eosa = Object.freeze({ ...EOSA_PIN, commit })
+      options.eosaRefExplicit = true
     } else if (arg === "--out") options.out = value()
     else if (arg === "--repo") options.repo = value()
     else if (arg === "--only") {
@@ -147,9 +152,26 @@ export function mergeResults(results) {
   if (results.length < 2) throw new UsageError("merge needs at least two results")
   for (const result of results)
     if (result.schema !== RESULT_SCHEMA) throw new UsageError(`not a ${RESULT_SCHEMA} result`)
+  const hasManifest = (result) => result.options?.snapshot_manifest != null
+  const missingManifest = (result) =>
+    result.checks?.some(
+      (check) =>
+        check.id === "public-tree" &&
+        typeof check.reason === "string" &&
+        check.reason.includes("has no public snapshot manifest"),
+    )
+  const crossRepo = results.some(hasManifest) && results.some(missingManifest)
   const commits = new Set(results.map((result) => result.commit))
   if (commits.size !== 1 || commits.has(undefined))
-    throw new UsageError(`results are for different commits: ${[...commits].join(", ")}`)
+    throw new UsageError(
+      crossRepo
+        ? `results are for different commits (${[...commits].join(", ")}): cannot merge a snapshot or public repository run with a development repository run; run both Linux and macOS release gates on the same development repository commit`
+        : `results are for different commits: ${[...commits].join(", ")}; merge only runs of the same candidate commit (a snapshot or rehearsal root commit cannot be merged with a development commit)`,
+    )
+  if (crossRepo)
+    throw new UsageError(
+      "cannot merge a snapshot or public repository run (no public snapshot manifest) with a development repository run; run both Linux and macOS release gates on the same development repository commit",
+    )
   // Results combine only when the same gate judged the same bytes against the same eosa.
   const same = (label, values) => {
     const distinct = new Set(values.map((value) => JSON.stringify(value)))
@@ -166,6 +188,8 @@ export function mergeResults(results) {
     "eosa pin",
     results.map((result) => result.eosa_pin),
   )
+  if (results.some((result) => result.options?.eosa_ref_explicit !== true))
+    throw new UsageError("every merged result must name its eosa commit explicitly with --eosa-ref")
   const packages = results.map((result) => result.package).filter((value) => value != null)
   if (packages.length > 0) same("package tarball", packages)
   const manifests = results
@@ -285,6 +309,9 @@ function cell(text) {
 }
 
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure", "action_required"])
+// GitHub records a job that hits its timeout as `cancelled`, so earlier attempts of a rerun treat
+// `cancelled` alongside failures to keep a rerun-hidden timeout visible as a warning.
+const RERUN_FAILED_CONCLUSIONS = new Set([...FAILED_CONCLUSIONS, "cancelled"])
 const SHARD_JOB = /^(?:Product tests \/ Linux|Full \/ Linux \/ product tests) \(\d+\/\d+\)$/
 const MERGED_JOBS = ["Product tests / Linux", "Full / Linux"]
 
@@ -301,13 +328,15 @@ export function evaluateCiRuns(entries) {
     earlier
       .map(({ attempt, jobs }) => ({
         attempt,
-        failed: jobs.filter((job) => FAILED_CONCLUSIONS.has(job.conclusion)),
+        failed: jobs.filter((job) => RERUN_FAILED_CONCLUSIONS.has(job.conclusion)),
       }))
       .filter(({ failed }) => failed.length > 0)
       .map(
         ({ attempt, failed }) =>
           `CI run ${run.id} attempt ${attempt} of ${run.run_attempt} failed ${failed
-            .map((job) => job.name)
+            .map((job) =>
+              job.conclusion === "failure" ? job.name : `${job.name} (${job.conclusion})`,
+            )
             .join(", ")} before a rerun; a flaky job is not fixed by rerunning it`,
       ),
   )
@@ -962,6 +991,46 @@ export function eosaPinProblem(pinsText, sha256, pin) {
   return undefined
 }
 
+/** The pip direct-reference requirements for `pin.repository` at `pin.commit`. */
+export function eosaPipRequirements(pin) {
+  const requirement = `git+${pin.repository}@${pin.commit}`
+  return [`eosa-core @ ${requirement}#subdirectory=packages/eosa-core`, `eosa @ ${requirement}`]
+}
+
+/**
+ * Why the installed eosa packages reported by `pip freeze` do not match `pin`, or undefined when
+ * both `eosa` and `eosa-core` were installed from `pin.repository` at `pin.commit`.
+ */
+export function eosaInstalledProblem(pipFreezeText, pin) {
+  const expectedRepo = pin.repository.replace(/\.git$/, "")
+  const lines = pipFreezeText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  for (const [label, pattern, subdirectory] of [
+    [
+      "eosa-core",
+      /^eosa[-_]core\s+@\s+git\+([^@#\s]+)@([0-9a-f]{40})(?:#([^\s]+))?$/i,
+      "packages/eosa-core",
+    ],
+    ["eosa", /^eosa\s+@\s+git\+([^@#\s]+)@([0-9a-f]{40})(?:#([^\s]+))?$/i, undefined],
+  ]) {
+    const match = lines.map((line) => pattern.exec(line)).find((found) => found !== null)
+    if (match === undefined)
+      return `pip freeze does not report ${label} installed from git at commit ${pin.commit}`
+    const repo = match[1].replace(/\.git$/, "")
+    const commit = match[2]
+    const fragment = match[3] ?? ""
+    if (repo !== expectedRepo)
+      return `installed ${label} came from ${repo}, expected ${expectedRepo}`
+    if (commit !== pin.commit)
+      return `installed ${label} is at commit ${commit}, expected ${pin.commit}`
+    if (subdirectory !== undefined && !fragment.split("&").includes(`subdirectory=${subdirectory}`))
+      return `installed ${label} did not come from subdirectory ${subdirectory}`
+  }
+  return undefined
+}
+
 async function checkEosa(gate, context, options) {
   const pin = options.eosa
   // eosa tests one goppi tarball; a pin for other bytes says nothing about this one.
@@ -1010,7 +1079,6 @@ async function checkEosa(gate, context, options) {
   const venvSetup = await gate.run("eosa", ["python3", "-m", "venv", venv])
   if (venvSetup.code !== 0)
     return { status: "not_checked", reason: describe("python3 -m venv", venvSetup) }
-  const requirement = `git+${pin.repository}@${pin.commit}`
   const pip = await gate.run(
     "eosa",
     [
@@ -1020,13 +1088,15 @@ async function checkEosa(gate, context, options) {
       "install",
       "--disable-pip-version-check",
       "--no-input",
-      `eosa-core @ ${requirement}#subdirectory=packages/eosa-core`,
-      `eosa @ ${requirement}`,
+      ...eosaPipRequirements(pin),
     ],
     { timeoutMs: 10 * MINUTE },
   )
   if (pip.code !== 0) return { status: "failed", reason: describe("pip install eosa", pip) }
   const freeze = await gate.run("eosa", [join(venv, "bin", "python"), "-m", "pip", "freeze"])
+  if (freeze.code !== 0) return { status: "failed", reason: describe("pip freeze", freeze) }
+  const installedProblem = eosaInstalledProblem(freeze.stdout, pin)
+  if (installedProblem !== undefined) return { status: "failed", reason: installedProblem }
   const eosa = join(venv, "bin", "eosa")
   const version = await gate.run("eosa", [eosa, "--version"])
   if (version.stdout.trim() !== `eosa ${pin.version}`)
@@ -1179,7 +1249,7 @@ export function homebrewVerdict({ exitCode, failureCode, written, listed, versio
 }
 
 const DOCKER_STEPS = Object.freeze([
-  ["sh", "docker/pi-1.5.0/build-and-inspect.sh"],
+  ["sh", "docker/pi-1.8.0/build-and-inspect.sh"],
   ["pnpm", "run", "test:docker"],
   ["pnpm", "run", "test:e2e:docker"],
   ["pnpm", "run", "test:e2e:task-run:docker"],
@@ -1371,6 +1441,7 @@ async function runGate(options) {
       partial: options.partial,
       only: options.only ?? null,
       snapshot_manifest: context.snapshotManifest ?? null,
+      eosa_ref_explicit: options.eosaRefExplicit,
       nodes: SUPPORTED_NODE_MAJORS.map((major) => nodeForMajor(major, options)?.version ?? null),
     },
     eosa_pin: options.eosa,

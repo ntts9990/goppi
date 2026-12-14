@@ -71,7 +71,7 @@ export function transportWaitSeconds(runner: Runner): number {
   if (
     runner.profile !== "pi_0_84_4" &&
     runner.profile !== "pi_1_3_0" &&
-    runner.profile !== "pi_1_5_0"
+    runner.profile !== "pi_1_8_0"
   )
     return PI_DEFAULT_TRANSPORT_WAIT_SECONDS
   return runner.transport_wait_seconds ?? PI_DEFAULT_TRANSPORT_WAIT_SECONDS
@@ -81,7 +81,7 @@ export function transportWaitTotalSeconds(runner: Runner): number {
   if (
     runner.profile !== "pi_0_84_4" &&
     runner.profile !== "pi_1_3_0" &&
-    runner.profile !== "pi_1_5_0"
+    runner.profile !== "pi_1_8_0"
   )
     return PI_DEFAULT_TRANSPORT_WAIT_TOTAL_SECONDS
   return runner.transport_wait_total_seconds ?? PI_DEFAULT_TRANSPORT_WAIT_TOTAL_SECONDS
@@ -91,7 +91,7 @@ export function maxConsecutiveTransportFailures(runner: Runner): number {
   if (
     runner.profile !== "pi_0_84_4" &&
     runner.profile !== "pi_1_3_0" &&
-    runner.profile !== "pi_1_5_0"
+    runner.profile !== "pi_1_8_0"
   )
     return PI_DEFAULT_MAX_CONSECUTIVE_TRANSPORT_FAILURES
   return runner.max_consecutive_transport_failures ?? PI_DEFAULT_MAX_CONSECUTIVE_TRANSPORT_FAILURES
@@ -101,7 +101,7 @@ export function maxTransportFailures(runner: Runner): number {
   if (
     runner.profile !== "pi_0_84_4" &&
     runner.profile !== "pi_1_3_0" &&
-    runner.profile !== "pi_1_5_0"
+    runner.profile !== "pi_1_8_0"
   )
     return PI_DEFAULT_MAX_TRANSPORT_FAILURES
   return runner.max_transport_failures ?? PI_DEFAULT_MAX_TRANSPORT_FAILURES

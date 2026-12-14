@@ -16,6 +16,10 @@ import {
   validateTaskWorldPiDockerRequestV5,
 } from "../../runtime/docker-contracts.js"
 import {
+  type DockerUserNamespace,
+  dockerUserNamespaceField,
+} from "../../runtime/docker-user-namespace.js"
+import {
   TASK_WORLD_PI_GATEWAY_HELD_KEY,
   type TaskWorldPiFixtureStep,
   taskWorldPiExchangeV2RequestGatewaySource,
@@ -105,7 +109,10 @@ export type TaskWorldPiRequestParts = Readonly<{
     modelsSha256: string
     settingsSha256: string
   }>
+  /** The host user that owns the attempt copy. */
   user: Readonly<{ uid: number; gid: number }>
+  /** The daemon's user namespace; absent means rootful, and the request carries no field. */
+  userNamespace?: DockerUserNamespace
   candidateImage: string
   gatewayImage: string
   fixture: readonly TaskWorldPiFixtureStep[]
@@ -134,10 +141,12 @@ export function assembleTaskWorldPiRequest(
     deadline_ms: parts.gateway.deadlineMs,
   }
   const profile = parts.profile ?? "pi_socket_v2"
+  const namespaceField = dockerUserNamespaceField(parts.userNamespace ?? "host")
   const gatewaySourceFields = {
     task_id: parts.taskId,
     attempt_id: parts.attemptId,
     model: parts.model,
+    ...namespaceField,
     candidate: { user: parts.user },
     gateway: { ...gateway, fixture: parts.fixture },
   }
@@ -152,6 +161,7 @@ export function assembleTaskWorldPiRequest(
     claim_digest: parts.claimDigest,
     instruction_digest: parts.instructionDigest,
     model: parts.model,
+    ...namespaceField,
     stdin: {
       content: parts.instruction,
       max_bytes: STDIN_MAX_BYTES,
@@ -220,6 +230,8 @@ export function taskWorldPiRequestForPolicy(
     workspaceIdentity: TaskWorldWorkspaceIdentity
     controlsIdentity: TaskWorldWorkspaceIdentity
     fixture: readonly TaskWorldPiFixtureStep[]
+    /** The pinned daemon's user namespace; the candidate runs as container 0:0 when rootless. */
+    userNamespace?: DockerUserNamespace
   }>,
 ): TaskWorldPiDockerRequestV5 {
   const { policy } = input
@@ -246,6 +258,7 @@ export function taskWorldPiRequestForPolicy(
       settingsSha256: controls.settings_sha256,
     },
     user: { uid: policy.candidate_uid, gid: policy.candidate_gid },
+    ...(input.userNamespace === undefined ? {} : { userNamespace: input.userNamespace }),
     candidateImage: policy.pi_image_repo_digest,
     gatewayImage: policy.gateway_image_repo_digest,
     fixture: input.fixture,

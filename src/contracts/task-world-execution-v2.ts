@@ -55,7 +55,7 @@ const GRANT_BINDING_DOMAIN = "goppi:task-world-execution-grant-host-binding:v2"
  * Every model a live policy v3 may name, oldest first and append-only; the last is the live model.
  * A new policy names the live model and `task run` starts no other. This list is the only place
  * Goppi names a live model: a model switch appends one entry here, and the model must also be in
- * the pinned Pi image's catalog (`docker/pi-1.5.0/verify-model-catalog.mjs`). A policy naming an
+ * the pinned Pi image's catalog (`docker/pi-1.8.0/verify-model-catalog.mjs`). A policy naming an
  * earlier model stays readable and verifiable, but never runs.
  */
 export const TASK_WORLD_LIVE_MODELS = ["glm-5.3-flash"] as const

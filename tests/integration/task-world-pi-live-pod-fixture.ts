@@ -79,32 +79,66 @@ type UpstreamHost = Readonly<{ listen: string; dial: string; route: string }>
 
 let upstreamHost: Promise<UpstreamHost> | undefined
 
+const HOST_GATEWAY_PROBE_NAME = "goppi-upstream-probe"
+
 /**
- * Where a container on a non-internal bridge reaches this host. A native Linux daemon's default
- * bridge gateway is an address of this host even while no container is attached (so it is absent
- * from `os.networkInterfaces()`), and the upstream listens there for the relay to dial. Docker
- * Desktop's gateway lives in its VM, which instead forwards `host.docker.internal` to loopback.
- * `route` names the choice, for a failure message.
+ * Where a container reaches this host, asked of the daemon itself: a throwaway container started
+ * with `--add-host <probe>:host-gateway` reports the address the daemon resolves `host-gateway` to,
+ * and the relay dials that address directly. The relay's own create arguments stay the product's.
+ * - Rootful Linux: the default bridge gateway, an address of this host, so the upstream listens
+ *   there (traffic to it does not reach a loopback listener).
+ * - Rootless Linux: the address set by `host-gateway-ips`, for example rootlesskit's 10.0.2.1,
+ *   which forwards to this host's loopback; Docker Desktop forwards its host-gateway the same way.
+ *   This host cannot listen on that address, so the upstream listens on 127.0.0.1.
+ * No other daemon's interfaces decide the route. `route` names the choice, for a failure message.
  */
 async function resolveUpstreamHost(): Promise<UpstreamHost> {
-  const gateway = (
-    await docker([
-      "network",
-      "inspect",
-      "bridge",
-      "--format",
-      "{{range .IPAM.Config}}{{println .Gateway}}{{end}}",
-    ])
-  )
-    .split("\n")
-    .find((address) => isIPv4(address))
-  return gateway !== undefined && (await canListen(gateway))
-    ? { listen: gateway, dial: gateway, route: `upstream route: bridge gateway ${gateway}` }
+  const gateway = await daemonHostGateway()
+  return (await canListen(gateway))
+    ? {
+        listen: gateway,
+        dial: gateway,
+        route: `upstream route: host-gateway ${gateway}, an address of this host`,
+      }
     : {
         listen: "127.0.0.1",
-        dial: "host.docker.internal",
-        route: `upstream route: host.docker.internal to loopback (this host cannot listen on the bridge gateway ${gateway ?? "(none)"})`,
+        dial: gateway,
+        route: `upstream route: host-gateway ${gateway} to loopback (this host cannot listen on ${gateway}; the daemon must forward it to loopback)`,
       }
+}
+
+/** The IPv4 address the daemon resolves `host-gateway` to, read from a probe's /etc/hosts. */
+async function daemonHostGateway(): Promise<string> {
+  const hosts = await docker([
+    "run",
+    "--rm",
+    // A `goppi-` name, so the self-hosted CI cleanup removes a probe that a killed run left.
+    "--name",
+    `${HOST_GATEWAY_PROBE_NAME}-${process.pid}`,
+    "--pull",
+    "never",
+    "--add-host",
+    `${HOST_GATEWAY_PROBE_NAME}:host-gateway`,
+    "--entrypoint",
+    "node",
+    await repoDigest(process.env["GOPPI_DOCKER_GATEWAY_IMAGE"] ?? TASK_WORLD_NODE_IMAGE),
+    "-e",
+    'process.stdout.write(require("node:fs").readFileSync("/etc/hosts", "utf8"))',
+  ])
+  const gateway = hostGatewayFromHosts(hosts)
+  if (gateway === undefined)
+    throw new Error(`upstream route: the daemon resolved no IPv4 host-gateway\n${hosts}`)
+  return gateway
+}
+
+/** The IPv4 address /etc/hosts gives the probe name, if any. */
+export function hostGatewayFromHosts(hosts: string): string | undefined {
+  for (const line of hosts.split("\n")) {
+    const [address, ...names] = line.trim().split(/\s+/u)
+    if (address !== undefined && isIPv4(address) && names.includes(HOST_GATEWAY_PROBE_NAME))
+      return address
+  }
+  return undefined
 }
 
 /** Whether this host can listen on `address`, which only an address of its own allows. */
@@ -175,7 +209,7 @@ export async function createLivePodFixture(
     controlsIdentity: identity(controls),
     modelsSha256: sha256(models),
     settingsSha256: sha256(settings),
-    candidateImage: await repoDigest(process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.5.0"),
+    candidateImage: await repoDigest(process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.8.0"),
     gatewayImage: await repoDigest(
       process.env["GOPPI_DOCKER_GATEWAY_IMAGE"] ?? TASK_WORLD_NODE_IMAGE,
     ),

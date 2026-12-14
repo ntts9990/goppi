@@ -16,7 +16,7 @@ describe("native public trust boundary", () => {
       "WSL2",
       "LOCAL_DOCKER_EVALUATION.md",
       "outcome_unknown_after_start",
-      "0.84.4",
+      "1.8.0",
     ])
       expect(guide).toContain(phrase)
     expect(guide).toContain("trusted local")

@@ -96,12 +96,12 @@ afterAll(async () => {
 
 describe("paired exchange v1 stays the default with unchanged bytes", () => {
   it("keeps the current v1 schema bytes of both inner contracts", () => {
-    // Recorded from the unchanged v1 implementation before v2 was added.
+    // Recorded for Pi 1.8.0 (0.0.3 compatibility baseline).
     expect(sha256(pairedExchangeSchemaBytes())).toBe(
-      "e083e91c53652c9f5b7f0847123f147fd4a62bb09a8bf6aaa6d625b7e5f1242c",
+      "ceec340b3bcb8cdf750f6ec00aab440dfe527a673d65375d5a1c097b9dd15c8a",
     )
     expect(sha256(trajectorySchemaBytes())).toBe(
-      "0dbde3bae61f2ff15f1df420f9ea09cb2b39f4141c11606f6ef97eacba10ca23",
+      "deb84e4b465302e143e5f9b583fd429fac3fb18b69fbeac7414366fce5dcf6ea",
     )
   })
 
@@ -384,7 +384,7 @@ describe("paired exchange v2", () => {
       model: "glm-5.3-flash",
       thinking_level: "max",
       thinking_level_source: "runner_default",
-      profile: "pi_1_5_0",
+      profile: "pi_1_8_0",
       identity_assurance: "declared",
     })
     expect(executionSource["assignment_binding"]).toEqual({
@@ -548,10 +548,10 @@ describe("paired exchange v2", () => {
     expect(parse("deterministic_node_conformance", none)).toBe(true)
     expect(parse("deterministic_node_conformance", { ...none, model: "glm-5.3-flash" })).toBe(false)
     const declared = source["runner_declaration"] as Json
-    expect(parse("pi_1_5_0", declared)).toBe(true)
-    expect(parse("pi_1_5_0", { ...declared, model: null })).toBe(false)
-    expect(parse("pi_1_5_0", { ...declared, identity_assurance: "verified" })).toBe(false)
-    expect(parse("pi_1_5_0", { ...declared, model: "api_key-glm" })).toBe(false)
+    expect(parse("pi_1_8_0", declared)).toBe(true)
+    expect(parse("pi_1_8_0", { ...declared, model: null })).toBe(false)
+    expect(parse("pi_1_8_0", { ...declared, identity_assurance: "verified" })).toBe(false)
+    expect(parse("pi_1_8_0", { ...declared, model: "api_key-glm" })).toBe(false)
   })
 
   it("refuses at export a trajectory context whose runner differs from the declaration", async () => {

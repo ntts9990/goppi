@@ -12,7 +12,7 @@ import {
   inventoryHarness,
 } from "../../src/application/live-execution/harness-snapshot.js"
 import { materializePiProfileForDescriptor } from "../../src/application/live-execution/pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 
 const describeDocker =
   Reflect.get(process.env, "GOPPI_DOCKER_TESTS") === "1" ? describe : describe.skip
@@ -108,7 +108,7 @@ async function runScenario(
       await mkdir(directory, { mode: 0o700 })
       await chmod(directory, 0o700)
     }
-    const profile = materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+    const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
       model: "glm-5.3-flash",
       maxTokens: 64,
       systemPromptPaths: [],
@@ -192,7 +192,7 @@ async function runScenario(
         "ZAI_API_KEY=fixture-local-key",
         "--entrypoint",
         profile.executable,
-        "goppi-pi:1.5.0",
+        "goppi-pi:1.8.0",
         ...argv,
       ],
       { stdio: ["pipe", "pipe", "pipe"] },

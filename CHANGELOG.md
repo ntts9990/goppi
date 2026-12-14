@@ -9,11 +9,259 @@ limitations rather than omitted.
 
 ## [Unreleased]
 
-This section describes source changes that have not been published as a GitHub Release or npm
-package. The `0.0.2` entry below is the first public release candidate, not a dated or approved
-publication; changes in this section are part of that candidate until it is released.
-Assign a release date only after explicit authority and the manual same-byte evidence in
-[the release guide](docs/RELEASING.md); a passing test run does not publish or approve a release.
+Changes after `0.0.3` are recorded here.
+
+## [0.0.3] - candidate
+
+The source declares `0.0.3` for local candidate verification. No matching GitHub Release or npm
+package is claimed until explicit release authorization and the manual same-byte verification in
+[the release guide](docs/RELEASING.md).
+
+### Compatibility baseline and companion compatibility
+
+- `0.0.3` is the first specification for which forward compatibility is maintained (maintainer
+  decision (2026-12-14)). Compatibility with and migration from earlier specifications and records
+  (including `0.0.2`, pre-`0.0.3` Pi `1.5.0` records, and eosa `0.0.2` inputs, seals, hashes and
+  case IDs) are outside the compatibility guarantee. Regenerate and seal any evidence needed under
+  `0.0.3` from its source.
+- eosa `0.0.3` changes its input format identifiers, four digest domain tags
+  (`eosa.measurement_semantics.v1`, `eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`
+  and `eosa.regression_case.v1`), the canonical JSON identifier `eosa-canonical-json/v1`,
+  and the receipt predicate URI `urn:eosa:contract:receipt.v1`, and aligns paired trajectory
+  inspection with goppi's `pi_1_8_0` runner profile and `native_pi_1_8_lifecycle.v1` capture
+  profile.
+- Both READMEs pair goppi `0.0.3` with eosa `0.0.3`, and `scripts/release-gate.mjs` expects eosa
+  `0.0.3` while keeping its default commit at the `0.0.2` baseline so neither repository pins an
+  unconfirmed commit in source. Verify goppi `0.0.3` with the matching eosa `0.0.3` commit from
+  `https://github.com/ntts9990/eosa` using `--eosa-ref <commit>`, where
+  `fixtures/conformance/goppi-execution-v2/pins.json` records this exact candidate tarball's
+  `goppi_tarball_sha256`, and check both paired formats and the companion's acceptance of the goppi
+  verifier report. The existing goppi exchange schema identifiers and the historical UME-1 resource
+  pin are separate contracts. See [the release guide](docs/RELEASING.md).
+
+### Added
+
+- `goppi world draft` can search source outside `src/` (maintainer decision (2026-12-12)): repeat
+  `--source-root <dir>` to name monorepo directories such as `apps` or `packages`. The option is
+  shared by `world draft`, `materialize`, `exposure`, `delta`, `predict`, `select-files`,
+  `make-workspace`, `check-docker` and `task create`, and `world predict` accepts a source file under
+  the same roots. The draft request `goppi.task_world_draft_request.v1` gains the optional field
+  `source_roots` (1 to 16 relative directories, deduplicated and sorted); repository-wide `.`, parent
+  or absolute paths, and held names (tests, verifiers, fixtures, hidden, private, dot-prefixed,
+  non-ASCII) are refused. With roots, `search_scope` reports
+  `profile: "source_roots_excluding_tests_and_verifiers"` and `source_roots`. The test, verifier and
+  fixture exclusions and the search limits are unchanged. Without the option, the draft output and its
+  digests are byte-identical to before.
+
+### Changed
+
+- Upgrade the selected Pi runtime from `1.5.0` to `1.8.0` (`@earendil-works/pi-coding-agent`
+  `1.8.0`, runner profile `pi_1_8_0`, native profile `native_pi_1_8_0`, trajectory capture profile
+  `native_pi_1_8_lifecycle.v1`, system-message digest domain `goppi.pi_1_8_0.system_message.v1`,
+  task-world `declared_1_8_0_unverified` / `pi_1_8_0_local_tools_v1`, and Docker bootstrap
+  `docker/pi-1.8.0/` producing `goppi-pi:1.8.0`) following a maintainer decision (2026-12-14). This
+  removes the transitive `minimatch` high (`GHSA-cf2h-pxjq-68xw`), `cross-spawn` critical/high
+  (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`), `ws` high
+  (`GHSA-37g9-w4hg-h9qr`) and moderate advisories from the downstream npm install tree, development
+  lockfile and Docker Pi image (`minimatch` `11.0.9`, `cross-spawn` `7.1.2`, `ws` `8.23.2`,
+  `protobufjs` `7.6.6`, `undici` `8.12.4`). One low-severity advisory remains on pinned
+  `minimatch` `11.0.9` (`GHSA-3924-r96c-gp9w`). Compatibility with and migration from `pi_1_5_0`
+  records are not provided.
+- A release starts from an annotated `v*` tag push instead of a manual run (maintainer decision
+  (2026-12-11)). The tag message names the tarball SHA-256 on one `Tarball SHA-256:` line, which
+  the release workflow reads before it installs or packs anything, and the tagged commit must be on
+  `main`; approving the `npm` environment, which admits only `v*` tags, is the only manual step
+  left. Before that approval a read-only plan job stops when npm has other bytes for the version or
+  removed it, or a published GitHub Release has another tarball. The publish job prepares the
+  GitHub Release as a draft with the tarball and the tag message as notes, skips npm when it
+  already has those exact bytes, reads the registry tarball back, and only then makes the Release
+  public, marked latest unless a higher version already is. An existing Release's tarball is
+  downloaded and checked, with retries, and only a draft's tarball in a documented unfinished
+  upload state (`open` or `starter`) is deleted and uploaded again, after a re-read shows the
+  Release is still a draft; other bytes, a failed check or an unknown asset state stop with nothing
+  else deleted, and the summary names any asset the run deleted, so re-running failed jobs is safe.
+  The run summary starts with the repository, tag, commit, expected SHA-256 and run link, adds one
+  line per result, and names the step and reason of a failure with the
+  `gh run rerun <run-id> --failed` command. A manual run is a dry run on a branch: the same
+  verification and plan with `npm publish --dry-run`, without the environment, a publication or a
+  GitHub Release. The decisions are in `scripts/release-workflow.mjs` with unit tests, and the public workflow policy
+  allows `contents: write`, like `id-token: write`, only in a job behind an environment. See
+  [the release guide](docs/RELEASING.md).
+- Restructure both READMEs around install, features, supported environments, MCP, eosa compatibility
+  and documentation links, and move longer workflow, coding-task-world and execution-boundary
+  guides into bilingual documents (`docs/WORKFLOWS.md`, `docs/WORKFLOWS.ko.md`,
+  `docs/TASK_WORLD.md`, `docs/TASK_WORLD.ko.md`, `docs/EXECUTION_BOUNDARIES.md` and
+  `docs/EXECUTION_BOUNDARIES.ko.md`).
+- Update packaged guides (`docs/QUICKSTART.md`, `docs/QUICKSTART.en.md`, `docs/SUPPORT_MATRIX.md`,
+  `docs/LOCAL_NATIVE_EVALUATION.md`, `docs/PRODUCT_CONTRACT.md`, `SECURITY.md`,
+  `CONTRIBUTING.md`, `docs/TASK_QUICKSTART.md`) and the bug report form to install the scoped npm
+  package `@ntts9990/goppi`, keep source builds and maintainer-provided candidate tarballs
+  separate, and align packaged version references with `0.0.3`. Add regression coverage in
+  `tests/docs/published-install.test.ts`.
+- Retire remaining active legacy companion-name references across documentation, third-party
+  notices, experiments and the release gate, pointing `EOSA_PIN.repository` to
+  `https://github.com/ntts9990/eosa`.
+
+### Fixed
+
+- `goppi world draft|materialize|exposure|delta --help` now prints the world command usage and
+  exits 0 instead of returning `world_usage_invalid` (exit 3), and a rejected `--fix` value names
+  the option and explains how to pass the full hexadecimal commit ID.
+- `goppi world exposure` and `world materialize` now read base Git blobs through one validated
+  batch session (`git cat-file --batch`), keep validated batch framing outside the 64 MiB inventory
+  output payload budget, and report the structured `limit` object (`name`, `value`, `limit`) when
+  exiting 3 with `resource_limit`, while preserving successful output and receipts.
+- Detect rootless Docker daemons (user-namespace mapping) and run bind-mounted task-world
+  candidates as container root on rootless daemons where UID 61000 cannot access host-mapped bind
+  mounts, while preserving UID 61000 isolation on standard daemons and tmpfs live workspaces.
+- Tighten `scripts/release-gate.mjs` and `scripts/pack-release.mjs`: require explicit
+  `--eosa-ref` (`options.eosa_ref_explicit: true`) when merging gate results, refuse
+  different-commit or cross-repository merges (snapshot/public run paired with a development run),
+  keep earlier-attempt `cancelled` CI jobs visible alongside failures as rerun warnings, verify
+  `pip freeze` reports both `eosa-core` and `eosa` installed from the pinned repository and commit,
+  compare only `fixtures/conformance/goppi-execution-v2/pins.json` for the tarball pin, and harden
+  PAX header bounds and parent-directory path checks in `scripts/pack-release.mjs`.
+- Keep `docs/LOCAL_DOCKER_EVALUATION.md` free of repository-only relative links outside the
+  packaged document set, and enforce packaged link closure in
+  `tests/e2e/package-content-allowlist.mjs`.
+- Isolate `world materialize` Git test fixtures from global, system, `HOME` and XDG Git config
+  (with CRLF and tree-mismatch coverage), and support BSD `stat` alongside GNU `stat` plus
+  pre- and post-symlink system-endpoint rejection in the development CI Docker socket ownership
+  check.
+
+### Verification and limits
+
+- Final `0.0.3` evidence must identify the exact development candidate commit, retained tarball
+  SHA-256, confirmed `--eosa-ref` commit and verification scope; results for earlier candidate
+  bytes do not establish verification of changed bytes. Synthetic tests establish workflow
+  mechanics, not real-user adoption, model improvement or independent producer provenance.
+- Run-wide storage and memory are not pre-reserved; normal queries retain their documented
+  per-artifact and total-read limits.
+
+### Known limitations
+
+These limitations from `0.0.2` remain in `0.0.3`:
+
+- Task views (`task show`, `task check`, `task result` and MCP `goppi_get_task`) read a task's
+  calibration and run records more than once, so they slow down as calibration runs accumulate.
+- Task, calibration, attempt and Docker evidence checks do not yet tie a positive answer to the
+  exact files read in that one call. If another process replaces an evidence directory at the same
+  path while goppi reads it, goppi may answer from a mix of old and new files instead of refusing.
+  Do not change a project's `.goppi/` directory while a goppi command is using it.
+- Two goppi processes running `goppi cycle` with the same `--run` alias at the same time are not
+  kept apart: the second does not refuse while the first is still running. Run one cycle per alias
+  at a time.
+- When stored runs are graded again without running the agent again, with missing grades filled in
+  or a different grader, criterion, judge model or prompt version, or a changed human review
+  decision, goppi does not yet record which of these changed. A score that moves this way can look
+  like an agent improvement; compare only runs graded the same way.
+- Native execution does not run with a Node.js that loads libnode from a path relative to its own
+  location, such as Homebrew's `node` on macOS; use a self-contained Node.js 24 or 26 from
+  nodejs.org, nvm or fnm. `goppi try` and `goppi doctor` report `NODE_EXECUTABLE_LOCATION_DEPENDENT`,
+  while `goppi cycle` still records the refused attempts as missing without naming the cause.
+
+## [0.0.2] - 2026-12-10
+
+The first public release is available as [GitHub Release v0.0.2](https://github.com/ntts9990/goppi/releases/tag/v0.0.2)
+and npm `@ntts9990/goppi@0.0.2`.
+
+### Release identity
+
+- `0.0.2` is the first public version, published from a new public repository that starts from
+  a reviewed source snapshot without earlier development history, following a maintainer
+  decision (2026-12-08). npm already holds the `0.0.1` preview, so the first public version is `0.0.2`.
+  The earlier `0.1.0` candidate number was never published and is withdrawn.
+- goppi and its companion analysis tool eosa are released together
+  with the same version number: goppi `0.0.2` works with eosa `0.0.2` (maintainer decision
+  (2026-12-08)). The READMEs, policy and documentation links use the eosa name.
+- The operator-answer and reviewed-answer exchanges now pin eosa's common evidence schema at eosa commit
+  `36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a`, whose identifier is
+  `urn:eosa:contract:evidence_result.v1` (maintainer decision (2026-12-08)). The profile changed in
+  place because no release carried the exchange commands, and the reviewed-answer `schemas.json`
+  digest moved with it: an exchange exported with an earlier pin, such as
+  commit `048daf268b63ba67c8c0ad54e3c29c01b14b11fe` with its earlier schema identifier,
+  is refused; export it again from the stored assessment.
+- Security reports go through GitHub private vulnerability reporting instead of a personal e-mail
+  address.
+- Correct the third-party notice for the MCP server: its package manifests declare Apache-2.0, and
+  its LICENSE file describes the MIT-to-Apache-2.0 transition.
+
+### Changed
+
+- Use the current scoped baseline export and comprehensive observation storage inspection by default.
+  Retire `--format v1/v2` from these commands; existing serialized schema IDs remain unchanged.
+  Baseline exports include private scope metadata by default and omit answer bodies unless requested.
+- Present execution-bound evaluation evidence through bilingual first-use guidance, a local CLI,
+  and read-only-by-default agent access. Submitted answers, baseline observations and paired runs
+  retain separate meanings; no result grants merge or revert authority.
+- Select Pi `1.5.0` for new baseline and paired execution, while keeping Pi `0.84.4` and `1.3.0` records
+  readable but not executable. Claude remains an opt-in baseline preview; Docker is explicit.
+- Generate a private pending review worksheet when drafting an evalset, including ordered case IDs
+  and a digest-bound next command. Repeated drafting preserves user edits; actual review remains required.
+- Generate one private, source-bound, unfinished proposal template from an authenticated binary-false
+  baseline case. Case discovery and template creation start no model run and confer no approval or
+  import readiness; repeated drafting preserves reviewed author edits.
+- Retain bounded native Pi execution traces beside their bound paired outcomes and automatically
+  export one directory containing paired results and trajectory coverage. Historical missing capture
+  remains explicit, and the verifier recognizes both the new handoff and old bare paired files.
+  Portable integrity checks do not authenticate the producer or prove the private projection.
+
+### Fixed
+
+- Align doctor readiness with native execution's macOS/Linux admission policy while preserving
+  historical receipt schemas. Mark WSL2 compatibility as unverified and clarify CLI-client authority.
+- Reconcile native verifier policy and concurrent completion, preserve fresh-checkout local
+  preflight, and bound supported evidence and authoring reads without changing sealed bytes.
+- Refuse oversized native reservation/receipt envelopes before publishing records the normal
+  reader cannot reopen; report deterministic `STATE_TOO_LARGE` as non-retryable.
+- Project only required Docker container identity and terminal fields so large accepted argv
+  cannot make post-execution inspection discard successfully captured output.
+- Limit the package to runtime files and user-facing documents, add an English first-use guide,
+  and validate the exact Pi `1.5.0` installed closure before execution.
+- Keep manual Docker CI and active transport/resume tests aligned with the selected Pi runtime.
+- Include the private security-reporting policy in the installed package and link both READMEs
+  to it.
+
+### Verification and limits
+
+- Final `0.0.2` evidence must identify the exact source commit, retained tarball and verification
+  scope; results for earlier candidate bytes do not establish verification of changed bytes.
+  Synthetic tests establish workflow mechanics, not real-user adoption, model improvement or
+  independent producer provenance.
+- Run-wide storage and memory are not pre-reserved; normal queries retain their documented
+  per-artifact and total-read limits. Private security reporting uses the route named in the
+  packaged policy; naming it does not claim that the route was tested by an outside reporter.
+
+### Known limitations
+
+These are planned for `0.0.3`:
+
+- Task views (`task show`, `task check`, `task result` and MCP `goppi_get_task`) read a task's
+  calibration and run records more than once, so they slow down as calibration runs accumulate.
+- Task, calibration, attempt and Docker evidence checks do not yet tie a positive answer to the
+  exact files read in that one call. If another process replaces an evidence directory at the same
+  path while goppi reads it, goppi may answer from a mix of old and new files instead of refusing.
+  Do not change a project's `.goppi/` directory while a goppi command is using it.
+- Two goppi processes running `goppi cycle` with the same `--run` alias at the same time are not
+  kept apart: the second does not refuse while the first is still running. Run one cycle per alias
+  at a time.
+- When stored runs are graded again without running the agent again, with missing grades filled in
+  or a different grader, criterion, judge model or prompt version, or a changed human review
+  decision, goppi does not yet record which of these changed. A score that moves this way can look
+  like an agent improvement; compare only runs graded the same way.
+- Native execution does not run with a Node.js that loads libnode from a path relative to its own
+  location, such as Homebrew's `node` on macOS; use a self-contained Node.js 24 or 26 from
+  nodejs.org, nvm or fnm. This defect has been in every source version with native execution, from
+  the first public source (`0.1.0-alpha.1`) on; the npm `0.0.1` preview held only a README, LICENSE
+  and `package.json`. `0.0.2` names the cause in `goppi try` and `goppi doctor`, while `goppi cycle`
+  still records the refused attempts as missing without naming it. Copying such a Node.js's engine
+  library beside the private copy and pinning its digest is planned for `0.0.3` (maintainer decision
+  (2026-12-09)).
+
+
+## [Pre-0.0.2 development log]
+
+Detailed development entries recorded prior to the `0.0.2` release:
 
 ### Added
 
@@ -154,26 +402,6 @@ Assign a release date only after explicit authority and the manual same-byte evi
 
 ### Changed
 
-- A release starts from an annotated `v*` tag push instead of a manual run (maintainer decision
-  (2026-12-11)). The tag message names the tarball SHA-256 on one `Tarball SHA-256:` line, which
-  the release workflow reads before it installs or packs anything, and the tagged commit must be on
-  `main`; approving the `npm` environment, which admits only `v*` tags, is the only manual step
-  left. Before that approval a read-only plan job stops when npm has other bytes for the version or
-  removed it, or a published GitHub Release has another tarball. The publish job prepares the
-  GitHub Release as a draft with the tarball and the tag message as notes, skips npm when it
-  already has those exact bytes, reads the registry tarball back, and only then makes the Release
-  public, marked latest unless a higher version already is. An existing Release's tarball is
-  downloaded and checked, with retries, and only a draft's tarball in a documented unfinished
-  upload state (`open` or `starter`) is deleted and uploaded again, after a re-read shows the
-  Release is still a draft; other bytes, a failed check or an unknown asset state stop with nothing
-  else deleted, and the summary names any asset the run deleted, so re-running failed jobs is safe.
-  The run summary starts with the repository, tag, commit, expected SHA-256 and run link, adds one
-  line per result, and names the step and reason of a failure with the
-  `gh run rerun <run-id> --failed` command. A manual run is a dry run on a branch: the same
-  verification and plan with `npm publish --dry-run`, without the environment, a publication or a
-  GitHub Release. The decisions are in `scripts/release-workflow.mjs` with unit tests, and the public workflow policy
-  allows `contents: write`, like `id-token: write`, only in a job behind an environment. See
-  [the release guide](docs/RELEASING.md).
 - Support Node.js 24 and 26, following a maintainer decision (2026-12-08) to support the newest
   LTS line. `package.json` engines are `^24.0.0 || ^26.0.0`, matching the runtime gate; `goppi
   doctor`, `init`, `try` and the local example still refuse other majors, such as 25 or a 27
@@ -1378,103 +1606,6 @@ Assign a release date only after explicit authority and the manual same-byte evi
   repository's `.git` under the overrides, and Git still parses the workspace's index, packs and
   commit-graph.
 
-## [0.0.2] - candidate (unpublished)
-
-The source declares `0.0.2` for review. No matching GitHub Release or npm package is claimed.
-The prior alpha entry remains historical; these notes describe the reviewed candidate tree.
-
-### Release identity
-
-- `0.0.2` is the first public version, published from a new public repository that starts from
-  a reviewed source snapshot without earlier development history, following a maintainer
-  decision (2026-12-08). npm already holds the `0.0.1` preview, so the first public version is `0.0.2`.
-  The earlier `0.1.0` candidate number was never published and is withdrawn.
-- goppi and its companion analysis tool eosa are released together
-  with the same version number: goppi `0.0.2` works with eosa `0.0.2` (maintainer decision
-  (2026-12-08)). The READMEs, policy and documentation links use the eosa name.
-- The operator-answer and reviewed-answer exchanges now pin eosa's common evidence schema at eosa commit
-  `36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a`, whose identifier is
-  `urn:eosa:contract:evidence_result.v1` (maintainer decision (2026-12-08)). The profile changed in
-  place because no release carried the exchange commands, and the reviewed-answer `schemas.json`
-  digest moved with it: an exchange exported with an earlier pin, such as
-  commit `048daf268b63ba67c8c0ad54e3c29c01b14b11fe` with its earlier schema identifier,
-  is refused; export it again from the stored assessment.
-- Security reports go through GitHub private vulnerability reporting instead of a personal e-mail
-  address.
-- Correct the third-party notice for the MCP server: its package manifests declare Apache-2.0, and
-  its LICENSE file describes the MIT-to-Apache-2.0 transition.
-
-### Changed
-
-- Use the current scoped baseline export and comprehensive observation storage inspection by default.
-  Retire `--format v1/v2` from these commands; existing serialized schema IDs remain unchanged.
-  Baseline exports include private scope metadata by default and omit answer bodies unless requested.
-- Present execution-bound evaluation evidence through bilingual first-use guidance, a local CLI,
-  and read-only-by-default agent access. Submitted answers, baseline observations and paired runs
-  retain separate meanings; no result grants merge or revert authority.
-- Select Pi `1.5.0` for new baseline and paired execution, while keeping Pi `0.84.4` and `1.3.0` records
-  readable but not executable. Claude remains an opt-in baseline preview; Docker is explicit.
-- Generate a private pending review worksheet when drafting an evalset, including ordered case IDs
-  and a digest-bound next command. Repeated drafting preserves user edits; actual review remains required.
-- Generate one private, source-bound, unfinished proposal template from an authenticated binary-false
-  baseline case. Case discovery and template creation start no model run and confer no approval or
-  import readiness; repeated drafting preserves reviewed author edits.
-- Retain bounded native Pi execution traces beside their bound paired outcomes and automatically
-  export one directory containing paired results and trajectory coverage. Historical missing capture
-  remains explicit, and the verifier recognizes both the new handoff and old bare paired files.
-  Portable integrity checks do not authenticate the producer or prove the private projection.
-
-### Fixed
-
-- Align doctor readiness with native execution's macOS/Linux admission policy while preserving
-  historical receipt schemas. Mark WSL2 compatibility as unverified and clarify CLI-client authority.
-- Reconcile native verifier policy and concurrent completion, preserve fresh-checkout local
-  preflight, and bound supported evidence and authoring reads without changing sealed bytes.
-- Refuse oversized native reservation/receipt envelopes before publishing records the normal
-  reader cannot reopen; report deterministic `STATE_TOO_LARGE` as non-retryable.
-- Project only required Docker container identity and terminal fields so large accepted argv
-  cannot make post-execution inspection discard successfully captured output.
-- Limit the package to runtime files and user-facing documents, add an English first-use guide,
-  and validate the exact Pi `1.5.0` installed closure before execution.
-- Keep manual Docker CI and active transport/resume tests aligned with the selected Pi runtime.
-- Include the private security-reporting policy in the installed package and link both READMEs
-  to it.
-
-### Verification and limits
-
-- Final `0.0.2` evidence must identify the exact source commit, retained tarball and verification
-  scope; results for earlier candidate bytes do not establish verification of changed bytes.
-  Synthetic tests establish workflow mechanics, not real-user adoption, model improvement or
-  independent producer provenance.
-- Run-wide storage and memory are not pre-reserved; normal queries retain their documented
-  per-artifact and total-read limits. Private security reporting uses the route named in the
-  packaged policy; naming it does not claim that the route was tested by an outside reporter.
-
-### Known limitations
-
-These are planned for `0.0.3`:
-
-- Task views (`task show`, `task check`, `task result` and MCP `goppi_get_task`) read a task's
-  calibration and run records more than once, so they slow down as calibration runs accumulate.
-- Task, calibration, attempt and Docker evidence checks do not yet tie a positive answer to the
-  exact files read in that one call. If another process replaces an evidence directory at the same
-  path while goppi reads it, goppi may answer from a mix of old and new files instead of refusing.
-  Do not change a project's `.goppi/` directory while a goppi command is using it.
-- Two goppi processes running `goppi cycle` with the same `--run` alias at the same time are not
-  kept apart: the second does not refuse while the first is still running. Run one cycle per alias
-  at a time.
-- When stored runs are graded again without running the agent again, with missing grades filled in
-  or a different grader, criterion, judge model or prompt version, or a changed human review
-  decision, goppi does not yet record which of these changed. A score that moves this way can look
-  like an agent improvement; compare only runs graded the same way.
-- Native execution does not run with a Node.js that loads libnode from a path relative to its own
-  location, such as Homebrew's `node` on macOS; use a self-contained Node.js 24 or 26 from
-  nodejs.org, nvm or fnm. This defect has been in every source version with native execution, from
-  the first public source (`0.1.0-alpha.1`) on; the npm `0.0.1` preview held only a README, LICENSE
-  and `package.json`. `0.0.2` names the cause in `goppi try` and `goppi doctor`, while `goppi cycle`
-  still records the refused attempts as missing without naming it. Copying such a Node.js's engine
-  library beside the private copy and pinning its digest is planned for `0.0.3` (maintainer decision
-  (2026-12-09)).
 
 ## [0.1.0-alpha.1] - OSS alpha
 

@@ -9,9 +9,39 @@ acceptance, gate, merge, payment or deployment decision.
 
 ## Historical operator-answer profile v1
 
-The common contract is pinned to a public commit of the companion tool eosa: [`36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a`](https://github.com/ntts9990/eosa/commit/36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a), file [`contracts/evidence_result.v1.schema.json`](https://github.com/ntts9990/eosa/blob/36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a/contracts/evidence_result.v1.schema.json), identifier `urn:eosa:contract:evidence_result.v1`, raw SHA-256 `871b3967641728aae20974368e382fb1b571b1432b873e704ad1aae52e645245`. The copied [schema fixture](https://github.com/ntts9990/goppi/blob/main/fixtures/conformance/operator-answer-exchange/ume1-schema.json) preserves those exact bytes. All five generated immutable conformance members are narrowly excluded from Biome formatting because reformatting any one changes its raw hash and breaks the closure; the profile tests guard each byte sequence. The snapshot input and README remain formatted normally. The separate eosa count/coordinate invariant helper was added at commit [`3db31dd60d33422f323a8f19a4a74deff85db573`](https://github.com/ntts9990/eosa/commit/3db31dd60d33422f323a8f19a4a74deff85db573); its file SHA-256 at that commit is `d8ad3ff1077d8f4954d46d0bf8c345771a63ccbb4bd950ac6bcb982495683bdb`. The source and license attribution are in [third-party notices](../THIRD_PARTY_NOTICES.md). Goppi owns the profile below, not eosa's common contract. The pin moved to this commit after the project was renamed from underwrite (maintainer decision (2026-12-08)); no release carried the exchange commands, so the profile changed in place and an exchange made with the earlier `urn:underwrite:contract:evidence_result.v1` pin is refused. Export it again from the stored assessment.
+The common contract uses eosa's
+[`contracts/evidence_result.v1.schema.json`](https://github.com/ntts9990/eosa/blob/36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a/contracts/evidence_result.v1.schema.json)
+at commit `36f6ace6d9cf2c2a278feb0cf56b26fb42c90b6a`, with identifier
+`urn:eosa:contract:evidence_result.v1` and raw SHA-256
+`871b3967641728aae20974368e382fb1b571b1432b873e704ad1aae52e645245`. The
+[schema fixture](https://github.com/ntts9990/goppi/blob/main/fixtures/conformance/operator-answer-exchange/ume1-schema.json)
+preserves those exact bytes. Biome excludes the five immutable conformance members because
+reformatting changes their raw hashes and breaks the closure. The profile tests guard each
+byte sequence. The snapshot input and README use ordinary formatting.
 
-The installed runtime copy at `resources/operator-answer-exchange/evidence_result.v1.schema.json` has the same pinned bytes. That exact file is excluded from Biome formatting; the source/installed resource tests and runtime hash assertion enforce the pin instead.
+The separate eosa count and coordinate invariant helper was added at commit
+[`3db31dd60d33422f323a8f19a4a74deff85db573`](https://github.com/ntts9990/eosa/commit/3db31dd60d33422f323a8f19a4a74deff85db573),
+with file SHA-256 `d8ad3ff1077d8f4954d46d0bf8c345771a63ccbb4bd950ac6bcb982495683bdb`.
+[Third-party notices](../THIRD_PARTY_NOTICES.md) record the source and license attribution.
+Goppi owns this profile and eosa owns the common contract. The 2026-12-08 pin change
+preceded the first release of the exchange commands. Verification refuses exchanges made
+with the earlier `urn:underwrite:contract:evidence_result.v1` pin from commit
+`048daf268b63ba67c8c0ad54e3c29c01b14b11fe`. Export them again from the stored assessment.
+
+The installed runtime copy at `resources/operator-answer-exchange/evidence_result.v1.schema.json`
+has the same pinned bytes. The source and installed resource tests and the runtime hash
+assertion enforce the pin. That file is excluded from Biome formatting.
+
+`0.0.3` is the first specification for which forward compatibility is maintained (maintainer
+decision (2026-12-14)); compatibility with and migration from earlier specifications and records
+are outside the compatibility guarantee. Use matching Goppi and eosa `0.0.3` versions for
+companion inspection. eosa `0.0.3` changes input format identifiers, four digest domain tags
+(`eosa.measurement_semantics.v1`, `eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`
+and `eosa.regression_case.v1`), the canonical JSON identifier `eosa-canonical-json/v1`, and the
+receipt predicate URI `urn:eosa:contract:receipt.v1`. Regenerate inputs and seals needed under
+`0.0.3` from source evidence. For a companion release pair, verify the Goppi candidate's
+five-file exchange and check that the matching eosa version accepts its pinned common-result
+member. That schema pin identifies the resource used by the Goppi exchange profiles.
 
 ### Source and authority boundary
 
@@ -70,8 +100,7 @@ generator change cannot invalidate an exchange already written. It reads exactly
 regular files: a directory that also holds the salt file, or any other entry, is
 `REVIEWED_ANSWER_VERIFY_INPUT_INVALID`. An exchange in the superseded G0 shape, which recorded the
 answer's plain SHA-256 and length, is `REVIEWED_ANSWER_VERIFY_EXCHANGE_INVALID`, as is any changed
-member byte. This profile changed in place with the common schema pin above: an exchange written
-with an earlier pin, such as `urn:underwrite:contract:evidence_result.v1`, is also
+member byte. An exchange written with the superseded common schema pin described above is also
 `REVIEWED_ANSWER_VERIFY_EXCHANGE_INVALID`; export it again from the stored assessment.
 
 ### Source commitment
@@ -203,10 +232,11 @@ goppi assessment verify-exchange \
   --human
 ```
 
-Optional eosa inspection requires a separately installed eosa CLI; it is not bundled with Goppi.
-Use eosa `0.0.2`, which is released with this version of Goppi. Before using this step, confirm your installed CLI advertises `inspect-result --view actions` and accepts the
-pinned `evidence_result.v1` schema. This reads the common-result member only; it does not verify
-Goppi's five-file closure or the insurance packet:
+Optional eosa inspection uses a separately installed CLI. For the released Goppi `0.0.2`,
+use eosa `0.0.2`. For Goppi `0.0.3`, verify the matching eosa `0.0.3` release pair. Before using
+this step, confirm the installed CLI advertises `inspect-result --view actions` and accepts
+the pinned `evidence_result.v1` schema. The command reads only the common-result member.
+Goppi verifies the five-file closure separately.
 
 ```sh
 eosa inspect-result --help

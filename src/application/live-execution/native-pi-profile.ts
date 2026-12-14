@@ -21,12 +21,12 @@ import {
   type KnownPiProfileDescriptor,
   matchesPiProfileDescriptor,
   PI_0_84_4_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 /** Legacy alias retained so sealed 0.84.4 native plans and their bytes do not change. */
 export const NATIVE_PI_PROFILE_ID = PI_0_84_4_PROFILE_DESCRIPTOR.nativeProfile
-export const NATIVE_PI_1_5_0_PROFILE_ID = PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile
+export const NATIVE_PI_1_8_0_PROFILE_ID = PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile
 export type AnyNativePiProfileMaterialization =
   | Awaited<ReturnType<typeof materializeNativePiProfile>>
   | Awaited<ReturnType<typeof materializeNativePiProfileForDescriptor>>
@@ -73,13 +73,13 @@ export async function materializeNativePiProfileForDescriptor(
   input: NativePiProfileInput,
   verifiedBase?: NativePiBaseIdentity,
 ) {
-  if (!matchesPiProfileDescriptor(descriptor, PI_1_5_0_PROFILE_DESCRIPTOR)) {
+  if (!matchesPiProfileDescriptor(descriptor, PI_1_8_0_PROFILE_DESCRIPTOR)) {
     throw new PiProfileError(
       "LEGACY_PI_RUNTIME_UNAVAILABLE",
       "Historical native Pi profiles are readable evidence only and cannot author a new profile",
     )
   }
-  return materializeNativePiProfileUnchecked(PI_1_5_0_PROFILE_DESCRIPTOR, input, verifiedBase)
+  return materializeNativePiProfileUnchecked(PI_1_8_0_PROFILE_DESCRIPTOR, input, verifiedBase)
 }
 
 async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiProfileDescriptor>(

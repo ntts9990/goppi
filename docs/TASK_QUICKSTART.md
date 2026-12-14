@@ -8,8 +8,8 @@
 **이 문서는 참가자 모집이나 실제 비용 지출의 승인이 아니다.** 별도 제공되는 첫 사용 프로토콜과
 키/비용·자료 처리 결정을 봉인한 뒤에만 참가자에게 적용한다. M5가 요구하는 권리 확인된 재생 사례와
 정확한 명령도 별도 제공·봉인되어야 한다. 현재 준비된 재생 자료는 없으므로 이를 마련하기 전에는 모집하지
-않고 M5 재생 항목을 완료로 표시하지 않는다. 공식 npm
-`goppi` 설치·배포 경로는 별도 공개 전 관문이다. 아래 tarball 설치는 그 경로를 완료한 증거가 아니다.
+않고 M5 재생 항목을 완료로 표시하지 않는다. 이 문서의 과제 경로는 npm 게시본
+`@ntts9990/goppi`가 아니라 관리자가 제공한 후보 tarball 설치본을 기준으로 기록했다.
 관찰 전에 참가자에게 후보 tarball과 동일한 SHA-256을 전달해, 작성자 도움 없이 설치 파일을 확인할 수
 있게 한다.
 
@@ -40,7 +40,7 @@
   참가자가 동의하기 전에는 참가자에게 키나 비용을 요구하지 않는다. 어떤 실행 옵션에도
   키를 쓰지 않는다.
 - **goppi 설치본.** 이 문서는 tarball 설치를 예로 든다. 받은 파일의 SHA-256을 받은 값과 맞춰 본다
-  (`shasum -a 256 ntts9990-goppi-0.0.2.tgz`).
+  (`shasum -a 256 ntts9990-goppi-0.0.3.tgz`).
 - **Docker 이미지 두 개.** 1절에서 만든다.
   - 시험과 gateway가 쓰는 Node 이미지
   - Pi 이미지. 설치한 패키지의 빌드 스크립트가 만든다.
@@ -68,14 +68,14 @@ npm --version
 mkdir -p ~/goppi-first-use && cd ~/goppi-first-use
 cd "$(pwd -P)"
 npm init -y
-npm install /absolute/path/to/ntts9990-goppi-0.0.2.tgz
-npx --no-install goppi --version   # @ntts9990/goppi 0.0.2
+npm install /absolute/path/to/ntts9990-goppi-0.0.3.tgz
+npx --no-install goppi --version   # @ntts9990/goppi 0.0.3
 docker pull node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
-bash node_modules/@ntts9990/goppi/docker/pi-1.5.0/build-and-inspect.sh
+bash node_modules/@ntts9990/goppi/docker/pi-1.8.0/build-and-inspect.sh
 ```
 
 - `npx --no-install`은 이 폴더에 설치한 goppi만 쓴다. 레지스트리에서 같은 이름을 내려받지 않는다.
-- 빌드 스크립트는 `goppi-pi:1.5.0`을 만들고 다음을 확인한다: Pi 1.5.0, Node v24.20.0, 의존 폐포, 모델
+- 빌드 스크립트는 `goppi-pi:1.8.0`을 만들고 다음을 확인한다: Pi 1.8.0, Node v24.20.0, 의존 폐포, 모델
   카탈로그(`glm-5.3-flash` 포함).
 - 스크립트의 마지막 출력 `{"image_repo_digest":"goppi-pi@sha256:…",…}`의 값이 정책의
   `pi_image_repo_digest`다.
@@ -545,7 +545,7 @@ task policy JSON의 limits.exchange_budget_bytes는 같은 고정 524288바이�
     `~/.local/state/goppi/authorizations`
   - 키와 소비 기록이 들어 있다.
   - 재시도를 위해 지우거나 되돌리지 않는다.
-- **Docker 이미지.** `goppi-pi:1.5.0`과 Node 이미지다. 끝난 뒤 지워도 된다(`docker image rm`).
+- **Docker 이미지.** `goppi-pi:1.8.0`과 Node 이미지다. 끝난 뒤 지워도 된다(`docker image rm`).
 - **정리되지 않은 확인 자원.** `task policy`의 확인이 강제 종료됐다면 남을 수 있다. 이름이
   `goppi-capability-<id>-workspace`·`-holder`인 볼륨과 컨테이너다. 그 이름만
   `docker container rm --force`와 `docker volume rm`으로 지운다.

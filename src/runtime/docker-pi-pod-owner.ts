@@ -84,6 +84,7 @@ import {
   type TaskWorldPiScanFailure,
   type TaskWorldPiVolumeRemoval,
 } from "./docker-store.js"
+import { admitDockerUserNamespace } from "./docker-user-namespace.js"
 import {
   validTaskWorldPiControlsSource,
   validTaskWorldWorkspaceSource,
@@ -194,6 +195,17 @@ export async function executeTaskWorldPiPod(
   if (sourceError !== null) return unavailable(sourceError, false)
   const executable = context.executable
   if (executable === null) return unavailable("DOCKER_UNAVAILABLE", true)
+  // Container root (a rootless-form request) is admitted only on a rootless daemon.
+  const admission = await admitDockerUserNamespace({
+    executable,
+    request: validated.request,
+    user: validated.request.candidate.user,
+    timeoutMs: validated.request.limits.docker_cli_timeout_ms,
+    ...(optionSnapshot.signal === undefined ? {} : { signal: optionSnapshot.signal }),
+  })
+  if (admission === "aborted") return unavailable("ABORTED", false)
+  if (admission === "unavailable") return unavailable("DOCKER_UNAVAILABLE", true)
+  if (admission === "mismatch") return unavailable("MOUNT_POLICY_MISMATCH", false)
   return executeTaskWorldPiReserved(
     store,
     executable,

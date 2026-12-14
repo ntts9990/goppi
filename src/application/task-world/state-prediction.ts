@@ -76,7 +76,10 @@ export function createTaskWorldStatePrediction(input: unknown): TaskWorldStatePr
     throw new TaskWorldStateError("source_binding_invalid")
 
   const source = exposure.files.find((file) => file.path === request.state.source_path)
-  if (source === undefined || !isCandidateContextSourcePath(source.path))
+  if (
+    source === undefined ||
+    !isCandidateContextSourcePath(source.path, request.draft.source_roots)
+  )
     throw new TaskWorldStateError("source_not_candidate_visible")
   let bytes: Buffer
   try {

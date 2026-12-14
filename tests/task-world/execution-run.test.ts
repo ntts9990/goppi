@@ -35,6 +35,7 @@ import {
   cleanupExecutionFixtures,
   cli,
   disposeExecutionSnapshot,
+  exchangeFor,
   expectNoGrantOrClaim,
   expectOneTaskResult,
   freshDirectory,
@@ -42,6 +43,7 @@ import {
   GATEWAY_IMAGE,
   grantFor,
   killedOwnerAttempt,
+  ledgerFor,
   mcpGetTask,
   PI_IMAGE,
   PI_IMAGE_ID,
@@ -121,7 +123,7 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     expect(probeCreates(await ready.fake.calls())).toBe(0)
   }, 120_000)
 
-  it("refuses a Pi version other than 1.5.0 and reuses the probe record when repeated", async () => {
+  it("refuses a Pi version other than 1.8.0 and reuses the probe record when repeated", async () => {
     const ready = await snapshotPolicy({ piVersionStdout: "1.4.9\n" })
     const grant = grantFor(ready.policy)
     const first = await inspectTaskWorldExecutionReadiness(ready.request(grant))
@@ -134,8 +136,8 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
       },
     })
     expect(first.checks.pi_version.probe_attempt_id).toMatch(/^pv-[a-f0-9]{32}$/u)
-    // Even an image that would now print 1.5.0 is not re-run: the sealed record answers.
-    await ready.fake.configure({ piVersionStdout: "1.5.0\n" })
+    // Even an image that would now print 1.8.0 is not re-run: the sealed record answers.
+    await ready.fake.configure({ piVersionStdout: "1.8.0\n" })
     const second = await inspectTaskWorldExecutionReadiness(ready.request(grant))
     expect(second).toMatchObject({
       refusals: ["pi_version_mismatch"],
@@ -177,14 +179,14 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     const [made, reused] = await Promise.all([first, second])
     expect(made).toMatchObject({
       status: "ready",
-      checks: { pi_version: { state: "observed", observed: "1.5.0", probe_record: "created" } },
+      checks: { pi_version: { state: "observed", observed: "1.8.0", probe_record: "created" } },
     })
     expect(reused).toMatchObject({
       status: "ready",
       checks: {
         pi_version: {
           state: "observed",
-          observed: "1.5.0",
+          observed: "1.8.0",
           probe_record: "reused",
           probe_attempt_id: made.checks.pi_version.probe_attempt_id,
         },
@@ -195,7 +197,7 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
   }, 120_000)
 
   it("treats a probe over its output cap as a version mismatch, not a retry", async () => {
-    const ready = await snapshotPolicy({ piVersionStdout: `1.5.0\n${"x".repeat(5_000)}` })
+    const ready = await snapshotPolicy({ piVersionStdout: `1.8.0\n${"x".repeat(5_000)}` })
     const grant = grantFor(ready.policy)
     for (const record of ["created", "reused"] as const)
       expect(await inspectTaskWorldExecutionReadiness(ready.request(grant))).toMatchObject({
@@ -516,7 +518,7 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
       checks: {
         pi_version: {
           state: "observed",
-          observed: "1.5.0",
+          observed: "1.8.0",
           probe_record: "created",
           probe_attempt_id: taskWorldPiVersionProbe(ready.policy, 1).attempt_id,
         },
@@ -525,7 +527,7 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     expect(probeCreates(await ready.fake.calls())).toBe(2)
     expect(await inspectTaskWorldExecutionReadiness(ready.request(grant))).toMatchObject({
       status: "ready",
-      checks: { pi_version: { probe_record: "reused", observed: "1.5.0" } },
+      checks: { pi_version: { probe_record: "reused", observed: "1.8.0" } },
     })
     expect(probeCreates(await ready.fake.calls())).toBe(2)
     // A probe that never concludes is bounded: the check refuses permanently instead of retrying.
@@ -763,5 +765,53 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
       await inspectTaskWorldExecutionReadiness(ready.request(grantFor(ready.policy))),
     ).toMatchObject({ refusals: ["candidate_identity_unsupported"] })
     await expectNoGrantOrClaim(ready)
+  }, 120_000)
+
+  it("runs the candidate as container 0:0 on a rootless daemon, where only the effective group maps", async () => {
+    const ready = await snapshotPolicy({
+      collector: "ok",
+      candidateStdout: '{"type":"agent_settled"}\n',
+      candidateWrite: { path: "src/state.js", content: "export const state = 'pending'\n" },
+    })
+    await ready.fake.configure({
+      daemonSecurityOptions: ["name=seccomp,profile=builtin", "name=rootless"],
+      ledger: ledgerFor(ready.policy),
+      exchange: exchangeFor(ready.policy),
+    })
+    const grant = grantFor(ready.policy)
+    // Rootless maps container gid 0 to the effective group alone: a supplementary one is refused.
+    const groups = vi.spyOn(process, "getgroups").mockReturnValue([ready.policy.candidate_gid])
+    const egid = vi.spyOn(process, "getegid").mockReturnValue(ready.policy.candidate_gid + 1)
+    expect(await inspectTaskWorldExecutionReadiness(ready.request(grant))).toMatchObject({
+      refusals: ["candidate_identity_unsupported"],
+    })
+    expect(await runTaskWorldPiAttempt(ready.request(grant))).toMatchObject({
+      execution: "not_called",
+      refusals: ["candidate_identity_unsupported"],
+    })
+    groups.mockRestore()
+    egid.mockRestore()
+    await expectNoGrantOrClaim(ready)
+    expect(await runTaskWorldPiAttempt(ready.request(grant))).toMatchObject({
+      execution: "observed",
+      refusals: [],
+      outcome: "completed",
+      cleanup: "removed",
+    })
+    const candidate = (await ready.fake.calls()).find(
+      (call) => call.argv[0] === "create" && call.argv.includes("dev.goppi.role=candidate"),
+    )
+    expect(candidate?.argv[candidate.argv.indexOf("--user") + 1]).toBe("0:0")
+    const journal = await (await openDockerAttemptReader(ready.fixture.projectRoot)).inspect(
+      ready.policy.attempt_id,
+    )
+    // The request still names the host user that owns the copy, and the namespace it ran under.
+    expect(journal?.reservation).toMatchObject({
+      request: {
+        user_namespace: "rootless",
+        candidate: { user: { uid: ready.policy.candidate_uid, gid: ready.policy.candidate_gid } },
+      },
+    })
+    expect(journal?.mountCheck).toMatchObject({ user: "0:0" })
   }, 120_000)
 })

@@ -7,8 +7,13 @@ import { promisify } from "node:util"
 
 import { afterAll, describe, expect, it } from "vitest"
 
+import {
+  TASK_WORLD_LIVE_CANDIDATE_GID,
+  TASK_WORLD_LIVE_CANDIDATE_UID,
+} from "../../src/contracts/task-world-execution-v2.js"
 import { resolveDockerExecutable } from "../../src/runtime/docker-cli.js"
 import { DOCKER_CREATE_WITHOUT_PULL } from "../../src/runtime/docker-container-ops.js"
+import { hostIdForContainerId } from "../../src/runtime/docker-user-namespace.js"
 import {
   collectTaskWorldWorkspaceVolume,
   createTaskWorldWorkspaceVolume,
@@ -73,7 +78,7 @@ async function candidate(
     "--label",
     `dev.goppi.test=${labels["dev.goppi.test"]}`,
     "--user",
-    "61000:61000",
+    `${TASK_WORLD_LIVE_CANDIDATE_UID}:${TASK_WORLD_LIVE_CANDIDATE_GID}`,
     "--network",
     "none",
     "--read-only",
@@ -187,17 +192,34 @@ describeDocker("bounded candidate workspace volume on a real Docker daemon", () 
       const edit = await candidate(
         names.volume,
         `const mounts=fs.readFileSync("/proc/mounts","utf8").split("\\n").filter((l)=>l.includes(" /work "));
-console.log(JSON.stringify({uid:process.getuid(),mounts,state:fs.readFileSync("src/state.js","utf8")}));
+const maps={uid:fs.readFileSync("/proc/self/uid_map","utf8"),gid:fs.readFileSync("/proc/self/gid_map","utf8")};
+console.log(JSON.stringify({uid:process.getuid(),gid:process.getgid(),maps,mounts,state:fs.readFileSync("src/state.js","utf8")}));
 fs.writeFileSync("src/state.js","export const state = 'fixed'\\n");fs.writeFileSync("NOTES.md","candidate\\n");`,
       )
       expect(edit.exitCode).toBe(0)
-      const seen = JSON.parse(edit.output) as { uid: number; mounts: string[]; state: string }
-      expect(seen.uid).toBe(61_000)
+      const seen = JSON.parse(edit.output) as {
+        uid: number
+        gid: number
+        maps: { uid: string; gid: string }
+        mounts: string[]
+        state: string
+      }
+      expect(seen.uid).toBe(TASK_WORLD_LIVE_CANDIDATE_UID)
+      expect(seen.gid).toBe(TASK_WORLD_LIVE_CANDIDATE_GID)
       expect(seen.state).toBe("export const state = 'broken'\n")
       // The workspace is the tmpfs volume, not a host bind (`fakeowner` on Docker Desktop).
       expect(seen.mounts).toHaveLength(1)
+      // /proc/mounts prints tmpfs uid=/gid= as host IDs: the candidate IDs themselves on a rootful
+      // daemon, their subordinate IDs on a rootless one. The container's own maps give both.
+      const hostUid = hostIdForContainerId(seen.maps.uid, TASK_WORLD_LIVE_CANDIDATE_UID)
+      const hostGid = hostIdForContainerId(seen.maps.gid, TASK_WORLD_LIVE_CANDIDATE_GID)
+      expect(hostUid).not.toBeNull()
+      expect(hostGid).not.toBeNull()
       expect(seen.mounts[0]).toMatch(
-        /^tmpfs \/work tmpfs rw,nosuid,nodev,.*size=131076k,nr_inodes=10002,mode=700,uid=61000,gid=61000/u,
+        new RegExp(
+          `^tmpfs /work tmpfs rw,nosuid,nodev,.*size=131076k,nr_inodes=10002,mode=700,uid=${hostUid},gid=${hostGid}(?:,|\\s)`,
+          "u",
+        ),
       )
 
       // The candidate is gone; the holder kept the data.

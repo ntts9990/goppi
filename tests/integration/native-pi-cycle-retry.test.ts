@@ -31,7 +31,7 @@ afterEach(async () => {
   roots.clear()
 })
 
-describe("Pi 1.5.0 transport faults through one native application attempt", () => {
+describe("Pi 1.8.0 transport faults through one native application attempt", () => {
   it.each(["rate_limit", "failure", "drop_before_headers", "drop_after_partial"] as const)(
     "keeps %s on its original attempt when the run resumes",
     async (mode) => {
@@ -171,7 +171,7 @@ describe("Pi 1.5.0 transport faults through one native application attempt", () 
       expect(observations.filter((item) => item.operation === "runner")).toMatchObject([
         {
           receipt: { attempt_id: attemptId },
-          // Both loopback usage chunks, as the real Pi 1.5.0 binary reported them.
+          // Both loopback usage chunks, as the real Pi 1.8.0 binary reported them.
           usage: { input_tokens: 56, output_tokens: 12, total_tokens: 68 },
         },
       ])
@@ -249,7 +249,7 @@ async function faultPlan(
   root: string,
   original: Awaited<ReturnType<typeof preparePairedTrajectoryCycleFixture>>["plan"],
 ) {
-  if (original.runner.profile !== "pi_1_5_0") throw new Error("fixture requires Pi 1.5.0")
+  if (original.runner.profile !== "pi_1_8_0") throw new Error("fixture requires Pi 1.8.0")
   const {
     content_digest: _digest,
     measurement_policy_digest: _measurement,

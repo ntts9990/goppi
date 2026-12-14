@@ -36,8 +36,8 @@ try {
   const piVersion = JSON.parse(
     await readFile(join(consumer.piPackageRoot, "package.json"), "utf8"),
   ).version
-  assert.equal(piVersion, "1.5.0")
-  // Given a packed native project and the actual selected Pi 1.5.0 extension host.
+  assert.equal(piVersion, "1.8.0")
+  // Given a packed native project and the actual selected Pi 1.8.0 extension host.
   const project = join(root, "evaluate")
   const fixture = await preparePolicyProject({
     goppiBin: consumer.goppiBin,

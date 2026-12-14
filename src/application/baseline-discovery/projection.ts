@@ -90,7 +90,7 @@ export const BaselineRunnerContextSchema = z
       "deterministic_node_conformance",
       "pi_0_84_4",
       "pi_1_3_0",
-      "pi_1_5_0",
+      "pi_1_8_0",
       "claude_code_2_1_283_preview",
     ]),
     support_scope: z.enum(["deterministic_conformance", "existing_pi", "preview_protocol"]),
@@ -379,7 +379,7 @@ export function baselineRunnerContext(source: AuthenticatedBaselineControlSource
       source.result.runner_profile !== profile ||
       (profile === "pi_0_84_4" && source.result.support_scope !== "existing_pi") ||
       (profile === "pi_1_3_0" && source.result.support_scope !== "existing_pi") ||
-      (profile === "pi_1_5_0" && source.result.support_scope !== "existing_pi") ||
+      (profile === "pi_1_8_0" && source.result.support_scope !== "existing_pi") ||
       (profile === "claude_code_2_1_283_preview" &&
         source.result.support_scope !== "preview_protocol")
     )
@@ -415,7 +415,7 @@ export function validateBaselineExchangeReceiptV2(
         parsed.data.runner_provider_outage !== undefined)) ||
     ((runnerProfile === "pi_0_84_4" ||
       runnerProfile === "pi_1_3_0" ||
-      runnerProfile === "pi_1_5_0") &&
+      runnerProfile === "pi_1_8_0") &&
       ((usage !== undefined && "runner_reported_cost_usd" in usage) ||
         (unknown !== undefined && "runner_reported_cost_usd" in unknown.lower_bound))) ||
     (runnerProfile === "claude_code_2_1_283_preview" &&
@@ -441,7 +441,7 @@ export function expectedBaselineProfileIdentity(
   if (
     preparation.runner_material.profile === "pi_0_84_4" ||
     preparation.runner_material.profile === "pi_1_3_0" ||
-    preparation.runner_material.profile === "pi_1_5_0"
+    preparation.runner_material.profile === "pi_1_8_0"
   ) {
     const profile = preparation.runner_material.profiles[caseId]
     if (profile === undefined) throw invalid()

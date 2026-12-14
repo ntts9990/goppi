@@ -150,8 +150,8 @@ const legacyProfileSchema = z
 
 const selectedProfileSchema = z
   .object({
-    profile: z.literal("native_pi_1_5_0"),
-    version: z.literal("1.5.0"),
+    profile: z.literal("native_pi_1_8_0"),
+    version: z.literal("1.8.0"),
     ...profileFields,
   })
   .strict()
@@ -268,7 +268,7 @@ const preparationPayloadV2Schema = z
         .readonly(),
       z
         .object({
-          profile: z.literal("pi_1_5_0"),
+          profile: z.literal("pi_1_8_0"),
           profiles: z.record(z.string().min(1), selectedProfileSchema).readonly(),
         })
         .strict()
@@ -413,7 +413,7 @@ const resultPayloadV2Schema = z
     plan_digest: DigestSchema,
     preparation_digest: DigestSchema,
     grant_consumption_digest: DigestSchema,
-    runner_profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_5_0", "claude_code_2_1_283_preview"]),
+    runner_profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0", "claude_code_2_1_283_preview"]),
     support_scope: z.enum(["existing_pi", "preview_protocol"]),
     status: z.enum(["complete", "partial"]),
     terminal_reason: z.enum(["completed", "budget", "partial"]),

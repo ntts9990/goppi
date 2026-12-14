@@ -14,6 +14,7 @@ import {
   type TaskWorldPiGatewayCheck,
   type TaskWorldPiMountCheckpoint,
 } from "./docker-store.js"
+import { dockerContainerUserText, requestDockerUserNamespace } from "./docker-user-namespace.js"
 import {
   taskWorldPiExchangeCollectorSource,
   taskWorldPiGatewaySourceDigest,
@@ -125,7 +126,7 @@ export function taskWorldPiCandidateCreateArgv(
     reservation.container_name,
     ...labels,
     "--user",
-    `${request.candidate.user.uid}:${request.candidate.user.gid}`,
+    dockerContainerUserText(request.candidate.user, requestDockerUserNamespace(request)),
     "--interactive",
     "--read-only",
     "--network",
@@ -300,7 +301,7 @@ export function checkTaskWorldPiCandidateInspection(
   const configuredWorkspace = find(configured, "Target", "/work")
   const configuredControls = find(configured, "Target", "/goppi/controls")
   const configuredVolumeEntry = find(configured, "Target", "/goppi/gateway")
-  const user = `${request.candidate.user.uid}:${request.candidate.user.gid}`
+  const user = dockerContainerUserText(request.candidate.user, requestDockerUserNamespace(request))
   const environment = Array.isArray(config["Env"]) ? config["Env"] : []
   const tmpfs = host["Tmpfs"]
   if (

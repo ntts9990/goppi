@@ -9,10 +9,11 @@ import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-p
 import { isSupportedTaskWorldPath } from "../../contracts/task-world-path.js"
 import { findTrustedGitExecutable } from "../../evalset/git-executable.js"
 import {
-  executeReadOnlyGitBufferProcess,
   executeReadOnlyGitProcess,
   GitHistoryImportError,
   GitHistoryImportErrorCode,
+  type ResourceLimitExceeded,
+  readGitBlobBatch,
 } from "../../evalset/git-read-process.js"
 import {
   canonicalizeGitRepositoryPath,
@@ -60,16 +61,20 @@ export type TaskWorldMaterializeErrorCode =
 export class TaskWorldMaterializeError extends Error {
   readonly code: TaskWorldMaterializeErrorCode
   readonly partialOutputDirectory: string | undefined
+  /** The tree limit a `resource_limit` stopped at; a Git read limit stays on the cause. */
+  readonly limit: ResourceLimitExceeded | undefined
 
   constructor(
     code: TaskWorldMaterializeErrorCode,
     partialOutputDirectory?: string,
     cause?: unknown,
+    limit?: ResourceLimitExceeded,
   ) {
     super(code, cause === undefined ? undefined : { cause })
     this.name = "TaskWorldMaterializeError"
     this.code = code
     this.partialOutputDirectory = partialOutputDirectory
+    this.limit = limit
   }
 }
 
@@ -117,16 +122,15 @@ export function inspectTaskWorldExposure(input: unknown): TaskWorldExposureRecei
   const requestedRepo = canonicalizeGitRepositoryPath(request.repository_path)
   const sourceRoot = canonicalizeGitRepositoryPath(readGitTopLevel(requestedRepo, session))
   const tree = readSupportedTaskWorldTree(sourceRoot, draft.agent.base_commit, session)
-  const files = tree.files.map((file) => {
-    const bytes = readVerifiedBlob(sourceRoot, file, session)
-    return {
+  const files = readVerifiedTaskWorldBaseBlobs(sourceRoot, tree.files, session).map(
+    ({ file, bytes }) => ({
       path: file.path,
       mode: file.mode,
       blob_oid: file.oid,
       sha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
       size_bytes: file.size,
-    }
-  })
+    }),
+  )
   const withoutDigest = {
     schema: "goppi.task_world_exposure.v1" as const,
     base_commit: draft.agent.base_commit,
@@ -164,10 +168,8 @@ export function materializeTaskWorld(input: unknown): TaskWorldWorkspaceReceipt 
   try {
     createTaskWorldDirectory(output)
     created = true
-    for (const file of tree.files) {
-      const bytes = readVerifiedBlob(sourceRoot, file, session)
+    for (const { file, bytes } of readVerifiedTaskWorldBaseBlobs(sourceRoot, tree.files, session))
       writeTaskWorldBaseFile(output, file.path, bytes, file.mode)
-    }
     if (existsSync(join(output, ".git"))) {
       throw new TaskWorldMaterializeError("unsupported_tree_entry")
     }
@@ -266,7 +268,7 @@ function parseSupportedTree(
 ): Readonly<{ files: readonly TreeFile[]; byteCount: number }> {
   const entries = output.split("\0").filter((entry) => entry.length > 0)
   if (entries.length > MAX_FILE_COUNT) {
-    throw new TaskWorldMaterializeError("resource_limit")
+    throwTreeLimit("task_world_file_count", entries.length, MAX_FILE_COUNT)
   }
   let byteCount = 0
   const seen = new Set<string>()
@@ -281,23 +283,47 @@ function parseSupportedTree(
       throw new TaskWorldMaterializeError("unsupported_tree_entry")
     }
     seen.add(parsed.path)
-    if (parsed.size > MAX_BLOB_BYTES) throw new TaskWorldMaterializeError("resource_limit")
+    if (parsed.size > MAX_BLOB_BYTES)
+      throwTreeLimit("task_world_blob_bytes", parsed.size, MAX_BLOB_BYTES)
     byteCount += parsed.size
     if (!Number.isSafeInteger(byteCount) || byteCount > MAX_TREE_BYTES) {
-      throw new TaskWorldMaterializeError("resource_limit")
+      throwTreeLimit("task_world_tree_bytes", byteCount, MAX_TREE_BYTES)
     }
     return { mode: parsed.mode, oid: parsed.oid, size: parsed.size, path: parsed.path }
   })
   return { files, byteCount }
 }
 
-function readBlob(
+function throwTreeLimit(name: string, value: number, limit: number): never {
+  throw new TaskWorldMaterializeError("resource_limit", undefined, undefined, {
+    name,
+    value,
+    limit,
+  })
+}
+
+function throwBlobReadFailure(): never {
+  throw new TaskWorldMaterializeError("blob_read_failed")
+}
+
+/**
+ * Reads base blobs through one Git process, in the order given, and returns each only after its
+ * byte count and recomputed Git object ID match the tree entry that named it.
+ */
+export function readVerifiedTaskWorldBaseBlobs<
+  File extends Readonly<{ oid: string; size: number }>,
+>(
   repository: string,
-  oid: string,
+  files: readonly File[],
   session: ReturnType<typeof createInventoryGitReadSession>,
-): Buffer {
+): { file: File; bytes: Buffer }[] {
+  let blobs: Buffer[]
   try {
-    return executeReadOnlyGitBufferProcess(repository, ["cat-file", "blob", oid], session)
+    blobs = readGitBlobBatch(
+      repository,
+      files.map((file) => file.oid),
+      session,
+    )
   } catch (cause) {
     if (
       cause instanceof GitHistoryImportError &&
@@ -306,27 +332,17 @@ function readBlob(
       throw cause
     throw new TaskWorldMaterializeError("blob_read_failed", undefined, cause)
   }
-}
-
-function readVerifiedBlob(
-  repository: string,
-  file: TreeFile,
-  session: ReturnType<typeof createInventoryGitReadSession>,
-): Buffer {
-  return readVerifiedTaskWorldBaseBlob(repository, file.oid, file.size, session)
-}
-
-export function readVerifiedTaskWorldBaseBlob(
-  repository: string,
-  oid: string,
-  size: number,
-  session: ReturnType<typeof createInventoryGitReadSession>,
-): Buffer {
-  const bytes = readBlob(repository, oid, session)
-  if (bytes.byteLength !== size || gitBlobOid(bytes, oid.length) !== oid) {
-    throw new TaskWorldMaterializeError("blob_read_failed")
-  }
-  return bytes
+  if (blobs.length !== files.length) throwBlobReadFailure()
+  return files.map((file, index) => {
+    const bytes = blobs[index]
+    if (
+      bytes === undefined ||
+      bytes.byteLength !== file.size ||
+      gitBlobOid(bytes, file.oid.length) !== file.oid
+    )
+      throwBlobReadFailure()
+    return { file, bytes }
+  })
 }
 
 function gitBlobOid(bytes: Buffer, length: number): string {

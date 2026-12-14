@@ -8,15 +8,22 @@ import { TaskWorldDraftError } from "../application/task-world/draft.js"
 import { TaskWorldMaterializeError } from "../application/task-world/materialize.js"
 import { printableJsonString } from "../project/display-text.js"
 import type { WorldCliContext } from "./world.js"
+import {
+  draftRequestFromOptions,
+  SOURCE_ROOT_HELP,
+  SOURCE_ROOT_USAGE,
+  takeSourceRootOptions,
+} from "./world-draft-options.js"
 
 const USAGE = [
-  "Usage: goppi world make-workspace [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text>",
+  `Usage: goppi world make-workspace [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE}`,
   "       --include <base-file-or-directory/> [--include <more>]... --scope-digest <sha256:digest> --output <new-absolute-directory> [--human]",
   "",
   "Creates a separate Git workspace with only the selected base blobs. First run world select-files and copy its content_digest to --scope-digest.",
   "The derived Git tree is not the original base tree. The source remote and reference fix object are absent.",
   "This does not review file contents, clear answer leakage, authorize candidate access, run an agent, or establish host isolation.",
   "Default output is one JSON receipt; --human prints a short summary and remaining checks.",
+  SOURCE_ROOT_HELP,
   "",
 ].join("\n")
 
@@ -36,8 +43,10 @@ export function runWorldMakeWorkspaceCli(argv: readonly string[], context: World
     context.stdout(USAGE)
     return 0
   }
-  const parsed = parseOptions(argv)
-  if (parsed === null) return usageError(context, argv.includes("--human"))
+  const taken = takeSourceRootOptions(argv)
+  const parsed = taken === null ? null : parseOptions(taken.argv)
+  if (taken === null || parsed === null) return usageError(context, argv.includes("--human"))
+  const { sourceRoots } = taken
   const { values, includes, human } = parsed
   if (
     ["--fix", "--problem", "--action", "--expected", "--scope-digest", "--output"].some(
@@ -51,14 +60,7 @@ export function runWorldMakeWorkspaceCli(argv: readonly string[], context: World
       schema: "goppi.task_world_candidate_workspace_request.v1",
       selection: {
         schema: "goppi.task_world_candidate_scope_request.v1",
-        draft: {
-          schema: "goppi.task_world_draft_request.v1",
-          repository_path: values.get("--repo") ?? context.cwd,
-          fix_commit: values.get("--fix"),
-          problem: values.get("--problem"),
-          action: values.get("--action"),
-          expected: values.get("--expected"),
-        },
+        draft: draftRequestFromOptions(values, sourceRoots, context.cwd),
         include: includes,
       },
       expected_scope_digest: values.get("--scope-digest"),

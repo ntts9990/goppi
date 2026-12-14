@@ -15,7 +15,7 @@ import { sealApplicationCommandResult } from "../../src/application/command-cont
 import { renderApplicationCommand } from "../../src/application/command-presentation.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
 import { readNativePiBaseIdentityForProfile } from "../../src/application/live-execution/native-pi-identity.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
 import {
   type AnyNativeProcessRequest,
@@ -571,7 +571,7 @@ describe("prepared baseline verifier controls", () => {
     const fixture = await createNativeAaFixture()
     roots.push(fixture.root)
     await enrollProjectDataIdentity(fixture.root)
-    const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+    const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
     const alias = "control-baseline"
     const preparation = await prepareBaselineDiscovery({
       projectRoot: fixture.root,
@@ -582,7 +582,7 @@ describe("prepared baseline verifier controls", () => {
         approved_draft: fixture.authored.draft.content_digest,
         backend: "native",
         runner: {
-          profile: "pi_1_5_0",
+          profile: "pi_1_8_0",
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
           model: "glm-5.3-flash",
