@@ -30,7 +30,7 @@ describe("exact Docker image identity", () => {
   })
 
   it.each([
-    { label: "tag plus digest", requested: `goppi-pi:1.5.0@${digest}` },
+    { label: "tag plus digest", requested: `goppi-pi:1.8.0@${digest}` },
     { label: "registry spelling", requested: `docker.io/library/goppi-pi@${digest}` },
     { label: "another repository", requested: `other@${digest}` },
   ])("rejects a $label reference whose digest suffix alone matches", async ({ requested }) => {

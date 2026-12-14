@@ -209,6 +209,7 @@ type TaskWorldPiExchangeV2SourceFields = Readonly<{
   task_id: unknown
   attempt_id: unknown
   model: unknown
+  user_namespace?: unknown
   candidate: unknown
   gateway: unknown
 }>
@@ -223,7 +224,8 @@ export function taskWorldPiExchangeV2GatewaySource(
     !TASK_WORLD_PI_ATTEMPT_ID_PATTERN.test(input.attemptId) ||
     (input.model !== "glm-5.3-flash" && input.model !== "glm-5.3") ||
     !Number.isSafeInteger(input.candidateUid) ||
-    input.candidateUid < 1 ||
+    // 0 only as the container user a rootless daemon maps to the host user.
+    input.candidateUid < 0 ||
     input.candidateUid > 2_147_483_647 ||
     !Number.isSafeInteger(input.maxRequests) ||
     input.maxRequests < 1 ||
@@ -358,11 +360,17 @@ export function taskWorldPiExchangeV2GatewaySource(
   return source
 }
 
+/**
+ * The gateway hands its socket to the container user the candidate runs as: the request's host
+ * user, or 0 on a rootless daemon. A request without `user_namespace` maps exactly as before.
+ */
 export function taskWorldPiExchangeV2RequestGatewaySource(
   fields: Readonly<{
     task_id: string
     attempt_id: string
     model: TaskWorldPiExchangeV2GatewayInput["model"]
+    /** Present only for a rootless daemon, where the candidate runs as container 0:0. */
+    user_namespace?: "rootless"
     candidate: Readonly<{ user: Readonly<{ uid: number }> }>
     gateway: Readonly<{
       max_requests: number
@@ -378,7 +386,7 @@ export function taskWorldPiExchangeV2RequestGatewaySource(
     taskId: fields.task_id,
     attemptId: fields.attempt_id,
     model: fields.model,
-    candidateUid: fields.candidate.user.uid,
+    candidateUid: fields.user_namespace === "rootless" ? 0 : fields.candidate.user.uid,
     maxRequests: fields.gateway.max_requests,
     maxRequestBytes: fields.gateway.max_request_bytes,
     maxOutputTokens: fields.gateway.max_output_tokens,
@@ -388,6 +396,7 @@ export function taskWorldPiExchangeV2RequestGatewaySource(
 }
 
 export function validatePiSocketV2DerivedFields(input: TaskWorldPiExchangeV2SourceFields): boolean {
+  if (input.user_namespace !== undefined && input.user_namespace !== "rootless") return false
   const candidate = asRecord(input.candidate)
   const gateway = asRecord(input.gateway)
   const user = candidate === null ? null : asRecord(candidate["user"])
@@ -421,6 +430,7 @@ export function validatePiSocketV2DerivedFields(input: TaskWorldPiExchangeV2Sour
           task_id: input.task_id,
           attempt_id: input.attempt_id,
           model: input.model,
+          ...(input.user_namespace === "rootless" ? { user_namespace: "rootless" as const } : {}),
           candidate: { user: { uid: user["uid"] as number } },
           gateway: {
             max_requests: gateway["max_requests"] as number,

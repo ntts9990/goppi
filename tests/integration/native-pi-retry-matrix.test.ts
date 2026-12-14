@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { materializeNativePiProfileForDescriptor } from "../../src/application/live-execution/native-pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { exerciseNativePiTransport } from "../e2e/native-pi-transport.mjs"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
@@ -12,7 +12,7 @@ const launcherPath = join(root, "src/runtime/native-pi-launcher-v3.ts")
 let settings: Readonly<{ content: string; sha256: string }>
 
 beforeAll(async () => {
-  const profile = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
     harnessRoot: root,
     model: "glm-5.3-flash",
     maxTokens: 64,
@@ -44,7 +44,7 @@ describe("sealed native Pi retry controls against loopback faults", () => {
         bindInstalledEvents: false,
       })
       expect(result).toMatchObject({
-        pi_version: "1.5.0",
+        pi_version: "1.8.0",
         control_settings_digest: settings.sha256,
         loopback_requests: requests,
         terminal_event: "agent_settled",

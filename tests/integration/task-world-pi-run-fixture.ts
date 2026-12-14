@@ -708,7 +708,7 @@ export function grantFor(policy: TaskWorldExecutionPolicy) {
 }
 
 function piImageName(): string {
-  return process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.5.0"
+  return process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.8.0"
 }
 
 /** The pinned reference: a runner that pulls the image by digest has no local tag to resolve. */

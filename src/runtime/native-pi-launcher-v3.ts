@@ -1,4 +1,4 @@
-/** Pi 1.5.0 launcher is separate because the 0.84.4 launcher bytes bind historical identity. */
+/** Pi 1.8.0 launcher is separate because the 0.84.4 launcher bytes bind historical identity. */
 import { createHash } from "node:crypto"
 import { constants } from "node:fs"
 import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises"
@@ -8,7 +8,7 @@ import { z } from "zod"
 
 const MaterialSchema = z
   .object({
-    version: z.literal("1.5.0"),
+    version: z.literal("1.8.0"),
     model: z.enum(["glm-5.3-flash", "glm-5.3"]),
     thinkingLevel: z.enum(["low", "high", "max"]),
     modelsContent: z.string(),

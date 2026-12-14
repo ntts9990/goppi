@@ -277,12 +277,12 @@ function validateSourceBindings(
     preparation.approved.assignment_digest !== failure.assignment_digest ||
     preparation.harness.harness_version !== failure.harness_version ||
     canonicalJson(preparation.harness.manifest) !== canonicalJson(failure.harness_manifest) ||
-    plan.runner.profile !== "pi_1_5_0" ||
+    plan.runner.profile !== "pi_1_8_0" ||
     !NativeAuthoringPiRunnerSchema.safeParse(plan.runner).success ||
     preparation.schema !== "goppi.baseline_discovery_preparation.v2" ||
-    preparation.runner_material.profile !== "pi_1_5_0" ||
+    preparation.runner_material.profile !== "pi_1_8_0" ||
     result.schema !== "goppi.baseline_discovery_result.v2" ||
-    result.runner_profile !== "pi_1_5_0"
+    result.runner_profile !== "pi_1_8_0"
   )
     throw new PairedPlanDraftError("PAIRED_PLAN_DRAFT_SOURCE_INVALID")
 }

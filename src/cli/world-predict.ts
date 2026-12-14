@@ -7,15 +7,23 @@ import {
 } from "../application/task-world/state-prediction.js"
 import { printableJsonString } from "../project/display-text.js"
 import type { WorldCliContext } from "./world.js"
+import {
+  draftRequestFromOptions,
+  SOURCE_ROOT_HELP,
+  SOURCE_ROOT_USAGE,
+  takeSourceRootOptions,
+} from "./world-draft-options.js"
 
 const USAGE = [
-  "Usage: goppi world predict [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text>",
+  `Usage: goppi world predict [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE}`,
   "       --state <name> [--before <value>] --after <value> --source <base-source-path> --line <number> --observe <how-to-check> [--human]",
   "",
   "Records your draft prediction about one state value after the action. It does not run the action or an acceptance test.",
   "The source line is checked against the base Git blob. That proves the bytes exist, not that your state interpretation is correct.",
   "Omit --before when the starting value is unknown. No prediction or test is approved by this command.",
   "Default output is one JSON line. --human prints a short explanation.",
+  "--source must be a source file under the searched roots (src/ unless --source-root names others).",
+  SOURCE_ROOT_HELP,
   "",
 ].join("\n")
 
@@ -38,8 +46,10 @@ export function runWorldPredictCli(argv: readonly string[], context: WorldCliCon
     context.stdout(USAGE)
     return 0
   }
-  const parsed = parseOptions(argv)
-  if (parsed === null) return usageError(context, argv.includes("--human"))
+  const taken = takeSourceRootOptions(argv)
+  const parsed = taken === null ? null : parseOptions(taken.argv)
+  if (taken === null || parsed === null) return usageError(context, argv.includes("--human"))
+  const { sourceRoots } = taken
   const { values, human } = parsed
   const required = [
     "--fix",
@@ -58,14 +68,7 @@ export function runWorldPredictCli(argv: readonly string[], context: WorldCliCon
   try {
     const prediction = createTaskWorldStatePrediction({
       schema: "goppi.task_world_state_request.v1",
-      draft: {
-        schema: "goppi.task_world_draft_request.v1",
-        repository_path: values.get("--repo") ?? context.cwd,
-        fix_commit: values.get("--fix"),
-        problem: values.get("--problem"),
-        action: values.get("--action"),
-        expected: values.get("--expected"),
-      },
+      draft: draftRequestFromOptions(values, sourceRoots, context.cwd),
       state: {
         name: values.get("--state"),
         before: values.get("--before") ?? null,

@@ -99,7 +99,7 @@ describeDocker(
       // A first check records the version probe, so both runs reach the claim race itself.
       expect(await ready.inspectReadiness(grant, writeFixture)).toMatchObject({
         status: "ready",
-        checks: { pi_version: { observed: "1.5.0" } },
+        checks: { pi_version: { observed: "1.8.0" } },
       })
       const results = await Promise.all([
         ready.run(grant, writeFixture),

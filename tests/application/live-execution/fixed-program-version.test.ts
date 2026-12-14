@@ -44,24 +44,24 @@ describe("fixed program version", () => {
     [
       "a Docker Pi run with one candidate call",
       "docker",
-      "pi_1_5_0",
+      "pi_1_8_0",
       [{}, { candidate_call_digest: DIGEST }],
       true,
     ],
-    ["a Docker Pi run without candidate calls", "docker", "pi_1_5_0", [{}], false],
-    ["a native Pi run", "native", "pi_1_5_0", [{ candidate_call_digest: DIGEST }], false],
+    ["a Docker Pi run without candidate calls", "docker", "pi_1_8_0", [{}], false],
+    ["a native Pi run", "native", "pi_1_8_0", [{ candidate_call_digest: DIGEST }], false],
   ] as const)("knows whether %s starts a fixed program", (_name, backend, profile, cases, uses) => {
     expect(runUsesFixedPrograms({ backend, runnerProfile: profile, cases })).toBe(uses)
   })
 
   it("records the current version for a run that starts a fixed program, and null otherwise", () => {
-    const pi = { backend: "docker", runnerProfile: "pi_1_5_0" } as const
+    const pi = { backend: "docker", runnerProfile: "pi_1_8_0" } as const
     expect(fixedProgramVersionToRecord({ ...pi, cases: [{ candidate_call_digest: DIGEST }] })).toBe(
       FIXED_PROGRAM_VERSION,
     )
     expect(fixedProgramVersionToRecord({ ...pi, cases: [{}] })).toBeNull()
     expect(
-      fixedProgramVersionToRecord({ backend: "native", runnerProfile: "pi_1_5_0", cases: [] }),
+      fixedProgramVersionToRecord({ backend: "native", runnerProfile: "pi_1_8_0", cases: [] }),
     ).toBeNull()
   })
 

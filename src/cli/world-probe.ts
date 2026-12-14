@@ -24,9 +24,15 @@ import {
   shellSingleQuote,
 } from "../project/display-text.js"
 import type { WorldCliContext } from "./world.js"
+import {
+  draftRequestFromOptions,
+  SOURCE_ROOT_HELP,
+  SOURCE_ROOT_USAGE,
+  takeSourceRootOptions,
+} from "./world-draft-options.js"
 
 const PROBE_USAGE = [
-  "Usage: goppi world check-docker [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text>",
+  `Usage: goppi world check-docker [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE}`,
   "       --project <evidence-directory> --workspace-root <separate-directory> --image <repo@sha256:digest>",
   "       --existing <base-file> --added <new-file> [--attempt <id>] [--docker <executable>] [--human]",
   "       goppi world show-attempt --project <evidence-directory> --attempt <id> [--human]",
@@ -37,6 +43,7 @@ const PROBE_USAGE = [
   "Check runs a fixed, model-free two-file Docker diagnostic. It does not run an agent or test, approve a change, or seal a final result.",
   "A failed attempt may leave a workspace and Docker journal. Reuse its ID only to inspect; start a new attempt with a new ID.",
   "Show-observation replays an immutable local model-free record without the source or workspace. It is not an agent run or acceptance result.",
+  SOURCE_ROOT_HELP,
   "Default output is one JSON line. --human prints a short status. Only show-check supports --json-envelope: it prints the same agent result (goppi.agent_result.v1) as its MCP tool.",
   "",
 ].join("\n")
@@ -65,11 +72,17 @@ export async function runWorldProbeCli(
     context.stdout(PROBE_USAGE)
     return 0
   }
-  const parsed = parseOptions(argv, action)
-  if (parsed === null) return usageError(context, argv.includes("--human"))
+  const taken = takeSourceRootOptions(argv)
+  const parsed = taken === null ? null : parseOptions(taken.argv, action)
+  if (taken === null || parsed === null) return usageError(context, argv.includes("--human"))
+  const { sourceRoots } = taken
   const { values, human, envelope } = parsed
   const projectRoot = values.get("--project")
-  if (projectRoot === undefined || (envelope && action === "check-docker"))
+  if (
+    projectRoot === undefined ||
+    (envelope && action === "check-docker") ||
+    (action !== "check-docker" && sourceRoots.length !== 0)
+  )
     return usageError(context, human)
   if (action === "show-check") {
     const attemptId = values.get("--attempt")
@@ -177,14 +190,7 @@ export async function runWorldProbeCli(
   try {
     const outcome = await runTaskWorldDockerFixture(
       {
-        draft: {
-          schema: "goppi.task_world_draft_request.v1",
-          repository_path: values.get("--repo") ?? context.cwd,
-          fix_commit: values.get("--fix") ?? "",
-          problem: values.get("--problem") ?? "",
-          action: values.get("--action") ?? "",
-          expected: values.get("--expected") ?? "",
-        },
+        draft: draftRequestFromOptions(values, sourceRoots, context.cwd),
         project_root: projectRoot,
         workspace_root: values.get("--workspace-root") ?? "",
         attempt_id: attemptId,

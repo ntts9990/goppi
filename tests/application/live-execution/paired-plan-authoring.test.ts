@@ -22,7 +22,7 @@ import {
   authorPairedPlanDraft,
   isPairedPlanCliCaseId,
 } from "../../../src/application/live-execution/paired-plan-authoring.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { importLocalProposal } from "../../../src/application/live-execution/proposal-import.js"
 import { storeLocalReference } from "../../../src/application/live-execution/references.js"
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
@@ -610,13 +610,13 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
   const runAlias = `paired-plan-${crypto.randomUUID()}`
   const identity =
     profile === "pi"
-      ? await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+      ? await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
       : undefined
   const runner =
     identity === undefined
       ? fixture.plan.runner
       : {
-          profile: "pi_1_5_0" as const,
+          profile: "pi_1_8_0" as const,
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
           model: "glm-5.3-flash" as const,

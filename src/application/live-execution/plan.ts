@@ -23,7 +23,7 @@ import { PI_THINKING_LEVELS } from "./pi-profile.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 export type { LocalDockerCycleCaseImage } from "./case-images.js"
@@ -172,7 +172,7 @@ export const HistoricalPi13DockerRunnerSchema = z
 export const PiDockerRunnerSchema = z
   .object({
     ...PiRunnerFields,
-    profile: z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile),
+    profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
   })
   .strict()
   .readonly()

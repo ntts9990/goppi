@@ -197,7 +197,7 @@ function isSupportedTrajectorySchemaBytes(
     return false
   return (
     document.profile === PAIRED_TRAJECTORY_CAPTURE_PROFILE &&
-    document.units.every((unit) => unit.context?.runner_profile !== "pi_1_5_0")
+    document.units.every((unit) => unit.context?.runner_profile !== "pi_1_8_0")
   )
 }
 
@@ -498,7 +498,7 @@ function validateTrajectoryBindings(
 
 function expectedCaptureProfile(paired: AnyPairedClosure) {
   const profile = paired.execution.source.runner.profile
-  return profile === "pi_1_3_0" || profile === "pi_1_5_0"
+  return profile === "pi_1_3_0" || profile === "pi_1_8_0"
     ? pairedTrajectoryCaptureProfileForRunner(profile)
     : PAIRED_TRAJECTORY_CAPTURE_PROFILE
 }

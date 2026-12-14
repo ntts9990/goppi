@@ -201,7 +201,7 @@ describe("one-directory paired trajectory handoff", () => {
     if (paired.format !== "v1") throw new Error("expected the frozen v1 fixture")
     const document = PairedTrajectoryDocumentSchema.parse({
       ...JSON.parse(await readFile(join(trajectoryRoot, "trajectory.json"), "utf8")),
-      profile: "native_pi_1_5_lifecycle.v1",
+      profile: "native_pi_1_8_lifecycle.v1",
     })
     const manifest = PairedTrajectoryManifestSchema.parse(
       JSON.parse(await readFile(join(trajectoryRoot, "manifest.json"), "utf8")),
@@ -223,18 +223,18 @@ describe("one-directory paired trajectory handoff", () => {
         ...f.paired.execution,
         source: {
           ...f.paired.execution.source,
-          runner: { ...f.paired.execution.source.runner, profile: "pi_1_5_0" as const },
+          runner: { ...f.paired.execution.source.runner, profile: "pi_1_8_0" as const },
         },
       },
     }
     const trajectory = prepareTrajectoryExchange(paired, f.units)
-    expect(trajectory.document.profile).toBe("native_pi_1_5_lifecycle.v1")
+    expect(trajectory.document.profile).toBe("native_pi_1_8_lifecycle.v1")
     expect(trajectory.document.units.every((unit) => unit.capture_profile === null)).toBe(true)
   })
   it("rejects a recomputed handoff that claims a Pi 1.5 profile for Pi 1.3 source evidence", async () => {
     const f = await fixture()
     await rewriteDocument(f, (document) => {
-      document.profile = "native_pi_1_5_lifecycle.v1"
+      document.profile = "native_pi_1_8_lifecycle.v1"
     })
     await expect(verifyPairedRunExchange({ inputRoot: f.output })).rejects.toMatchObject({
       code: "PAIRED_VERIFY_EXCHANGE_INVALID",

@@ -42,7 +42,7 @@ import { PI_DEFAULT_THINKING_LEVEL } from "../../src/application/live-execution/
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import type { LocalRunResult } from "../../src/application/live-execution/run-store.js"
 import type { VerifierEvidenceBundle } from "../../src/binding/types.js"
@@ -1166,7 +1166,7 @@ function buildPolicyRows(plan: LocalCyclePlan): readonly PolicyRow[] {
   if (
     plan.runner.profile === PI_0_84_4_PROFILE_DESCRIPTOR.runnerProfile ||
     plan.runner.profile === PI_1_3_0_PROFILE_DESCRIPTOR.runnerProfile ||
-    plan.runner.profile === PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile
+    plan.runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
   ) {
     rows.push(
       { label: "runner model", value: measured(plan.runner.model) },

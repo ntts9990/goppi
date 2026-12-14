@@ -16,7 +16,7 @@ import { PI_THINKING_LEVELS } from "./pi-profile.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 type Profile =
@@ -28,7 +28,7 @@ const LaunchMaterialSchema = z
     version: z.union([
       z.literal(PI_0_84_4_PROFILE_DESCRIPTOR.version),
       z.literal(PI_1_3_0_PROFILE_DESCRIPTOR.version),
-      z.literal(PI_1_5_0_PROFILE_DESCRIPTOR.version),
+      z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.version),
     ]),
     model: z.enum(["glm-5.3-flash", "glm-5.3"]),
     thinkingLevel: z.enum(PI_THINKING_LEVELS),
@@ -67,8 +67,8 @@ export function projectNativePiLogicalProfiles(input: {
           ? PI_0_84_4_PROFILE_DESCRIPTOR
           : profile.profile === PI_1_3_0_PROFILE_DESCRIPTOR.nativeProfile
             ? PI_1_3_0_PROFILE_DESCRIPTOR
-            : profile.profile === PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile
-              ? PI_1_5_0_PROFILE_DESCRIPTOR
+            : profile.profile === PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile
+              ? PI_1_8_0_PROFILE_DESCRIPTOR
               : undefined
       const item = cases.get(caseId)
       if (

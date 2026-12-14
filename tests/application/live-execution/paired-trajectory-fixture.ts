@@ -12,7 +12,7 @@ import {
   loadLocalNativeCyclePlan,
   storeLocalNativeCyclePlan,
 } from "../../../src/application/live-execution/native-plan.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { LocalProposalImportSpecSchema } from "../../../src/application/live-execution/proposal-import.js"
 import { resolveLocalReference } from "../../../src/application/live-execution/references.js"
 import type { PackageMeasurement } from "../../../src/application/package-measurement.js"
@@ -124,12 +124,12 @@ export async function preparePairedTrajectoryCycleFixture(
       rollout_budget: { ...proposal.rollout_budget, max_runs: 200, max_cost_usd: 200 },
     }),
   )
-  const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+  const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
   const executableDigest = `sha256:${createHash("sha256")
     .update(await readFile(process.execPath))
     .digest("hex")}`
   const piRunner = {
-    profile: "pi_1_5_0",
+    profile: "pi_1_8_0",
     executable: { path: process.execPath, content_digest: executableDigest },
     profile_identity_digest: identity.base_profile_identity_digest,
     model: "glm-5.3-flash",

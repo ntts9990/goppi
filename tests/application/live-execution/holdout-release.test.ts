@@ -12,7 +12,7 @@ import {
   readHoldoutExposureReceipt,
 } from "../../../src/application/live-execution/holdout-exposure.js"
 import { materializePiProfileForDescriptor } from "../../../src/application/live-execution/pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { createLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
 import {
   executeLocalDockerStage,
@@ -358,7 +358,7 @@ async function releaseFixture(options: {
       proposal: "proposal",
       runner: pi
         ? {
-            profile: "pi_1_5_0",
+            profile: "pi_1_8_0",
             image_repo_digest: IMAGE,
             network: "bridge",
             credential_environment_names: ["GLM_API_KEY"],
@@ -419,7 +419,7 @@ async function releaseFixture(options: {
       variant === "baseline" ? request.patch.parent.manifest : request.patch.candidate.manifest,
     files: [],
   })
-  const profile = materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
     model: "glm-5.3-flash",
     maxTokens: 64,
     systemPromptPaths: [],

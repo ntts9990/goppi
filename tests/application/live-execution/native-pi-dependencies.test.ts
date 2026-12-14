@@ -12,7 +12,7 @@ import { materializeNativePiProfileForDescriptor } from "../../../src/applicatio
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 
 const companions = ["pi-agent-core", "pi-ai", "pi-client", "pi-protocol", "pi-tui"] as const
@@ -169,27 +169,27 @@ describe("native Pi installed dependency identities", () => {
     }
   })
 
-  it("binds the exact Pi 1.5.0 first-party closure including pi-schema", async () => {
+  it("binds the exact Pi 1.8.0 first-party closure including pi-schema", async () => {
     const root = await mkdtemp(join(tmpdir(), "native-pi-v3-"))
     try {
       const sdkRoot = join(root, "node_modules/@earendil-works/pi-coding-agent")
       const launcherPath = join(root, "launcher.mjs")
       await writeFile(launcherPath, "export const launcher = 'v3'")
-      await packageFixture(sdkRoot, "pi-coding-agent", "sdk", "1.5.0")
+      await packageFixture(sdkRoot, "pi-coding-agent", "sdk", "1.8.0")
       for (const name of v3Companions) {
         await packageFixture(
           join(sdkRoot, "node_modules/@earendil-works", name),
           name,
           "nested",
-          "1.5.0",
+          "1.8.0",
         )
       }
-      const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR, {
+      const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR, {
         sdkRoot,
         launcherPath,
       })
       const profile = await materializeNativePiProfileForDescriptor(
-        PI_1_5_0_PROFILE_DESCRIPTOR,
+        PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot: "/tmp/harness",
           model: "glm-5.3-flash",
@@ -201,8 +201,8 @@ describe("native Pi installed dependency identities", () => {
         },
         identity,
       )
-      expect(profile).toMatchObject({ profile: "native_pi_1_5_0", version: "1.5.0" })
-      expect(JSON.parse(profile.argv[1] ?? "")).toMatchObject({ version: "1.5.0" })
+      expect(profile).toMatchObject({ profile: "native_pi_1_8_0", version: "1.8.0" })
+      expect(JSON.parse(profile.argv[1] ?? "")).toMatchObject({ version: "1.8.0" })
       expect(profile.profile_identity_digest).not.toBe(identity.base_profile_identity_digest)
       expect(v3Companions).toContain("pi-schema")
     } finally {
@@ -210,51 +210,51 @@ describe("native Pi installed dependency identities", () => {
     }
   })
 
-  it("keeps the base identity digest of a fixed synthetic Pi 1.5.0 closure", async () => {
+  it("keeps the base identity digest of a fixed synthetic Pi 1.8.0 closure", async () => {
     const root = await mkdtemp(join(tmpdir(), "native-pi-v3-fixed-"))
     try {
       const sdkRoot = join(root, "node_modules/@earendil-works/pi-coding-agent")
       const launcherPath = join(root, "launcher.mjs")
       await writeFile(launcherPath, "export const launcher = 'v3'")
-      await packageFixture(sdkRoot, "pi-coding-agent", "sdk", "1.5.0")
+      await packageFixture(sdkRoot, "pi-coding-agent", "sdk", "1.8.0")
       for (const name of v3Companions)
         await packageFixture(
           join(sdkRoot, "node_modules/@earendil-works", name),
           name,
           "nested",
-          "1.5.0",
+          "1.8.0",
         )
-      const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR, {
+      const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR, {
         sdkRoot,
         launcherPath,
       })
-      // Recorded from the identity reader before its stable file read moved to a shared owner.
+      // Recorded from the identity reader for the fixed synthetic Pi 1.8.0 closure.
       expect(identity.base_profile_identity_digest).toBe(
-        "sha256:a97ddb61e0d30cdcf34b12d6182aa1d3b4b697c20d1abd390ce6fd079e246442",
+        "sha256:595ada2eaec6dd7cc602019dc2c659eb316574aeb71d59b0db5aee4c4948a6b9",
       )
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   })
 
-  it("rejects a mixed-version Pi 1.5.0 first-party closure", async () => {
+  it("rejects a mixed-version Pi 1.8.0 first-party closure", async () => {
     const root = await mkdtemp(join(tmpdir(), "native-pi-v2-mixed-"))
     try {
       const sdkRoot = join(root, "node_modules/@earendil-works/pi-coding-agent")
       const launcherPath = join(root, "launcher.mjs")
       await writeFile(launcherPath, "export const launcher = 'v3'")
-      await packageFixture(sdkRoot, "pi-coding-agent", "sdk", "1.5.0")
+      await packageFixture(sdkRoot, "pi-coding-agent", "sdk", "1.8.0")
       for (const name of v3Companions) {
         await packageFixture(
           join(sdkRoot, "node_modules/@earendil-works", name),
           name,
           "nested",
-          name === "pi-mcp" ? "1.0.1" : "1.5.0",
+          name === "pi-mcp" ? "1.0.1" : "1.8.0",
         )
       }
 
       await expect(
-        readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR, {
+        readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR, {
           sdkRoot,
           launcherPath,
         }),

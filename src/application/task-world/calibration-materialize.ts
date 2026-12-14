@@ -36,7 +36,7 @@ import {
   writeTaskWorldAttemptFile,
   writeTaskWorldCalibrationTest,
 } from "../../runtime/task-world-workspace-writer.js"
-import { readVerifiedTaskWorldBaseBlob, type TreeFile } from "./materialize.js"
+import { readVerifiedTaskWorldBaseBlobs, type TreeFile } from "./materialize.js"
 
 export class TaskWorldCalibrationMaterializeError extends Error {
   readonly code = "calibration_workspace_incomplete"
@@ -63,15 +63,13 @@ export function readTaskWorldCalibrationControlFiles(
   }>,
 ): TaskWorldAttemptCopyFile[] {
   const selected = new Map(input.treeFiles.map((file) => [file.path, file]))
-  const files = input.task.selected_files.map((expected) => {
+  const treeFiles = input.task.selected_files.map((expected) => {
     const file = selected.get(expected.path)
     if (file === undefined) throw new TypeError("CALIBRATION_SELECTED_FILE_MISSING")
-    const bytes = readVerifiedTaskWorldBaseBlob(
-      input.sourceRoot,
-      file.oid,
-      file.size,
-      input.session,
-    )
+    return file
+  })
+  const blobs = readVerifiedTaskWorldBaseBlobs(input.sourceRoot, treeFiles, input.session)
+  const files = blobs.map(({ file, bytes }) => {
     const sha256 = `sha256:${createHash("sha256").update(bytes).digest("hex")}`
     return {
       copy: { path: file.path, mode: file.mode, bytes },
@@ -223,14 +221,12 @@ export function publishTaskWorldIsolatedTestInput(
 export function readTaskWorldSelectedBaseFiles(
   intent: TaskWorldTaskIntent,
 ): TaskWorldAttemptCopyFile[] {
-  const session = createInventoryGitReadSession()
-  return intent.selected_files.map((file) => {
-    const bytes = readVerifiedTaskWorldBaseBlob(
-      intent.workspace_path,
-      file.blob_oid,
-      file.size_bytes,
-      session,
-    )
+  const blobs = readVerifiedTaskWorldBaseBlobs(
+    intent.workspace_path,
+    intent.selected_files.map((file) => ({ ...file, oid: file.blob_oid, size: file.size_bytes })),
+    createInventoryGitReadSession(),
+  )
+  return blobs.map(({ file, bytes }) => {
     if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== file.sha256)
       throw new TypeError("TASK_WORLD_PI_BASE_BLOB_MISMATCH")
     return { path: file.path, mode: file.mode, bytes }

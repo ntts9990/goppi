@@ -16,6 +16,8 @@ export type FakeDockerPiConfig = {
   journal: string
   /** Stable daemon identity used by the bound-session pre/post checks. */
   daemonEngineId?: string
+  /** `docker info` SecurityOptions; `name=rootless` makes the fake a rootless daemon. */
+  daemonSecurityOptions?: readonly string[]
   daemonContext?: string
   /** Retargets the named command after its pre-check so the session's post-check rejects it. */
   retargetEngineOnCommand?: string
@@ -39,7 +41,7 @@ export type FakeDockerPiConfig = {
   mutatePath?: string
   killParentOnCandidateCreate?: boolean
   renameGatewayOnStart?: boolean
-  /** stdout of a v1 `pi --version` probe container (default `1.5.0\n`). */
+  /** stdout of a v1 `pi --version` probe container (default `1.8.0\n`). */
   piVersionStdout?: string
   /**
    * A v4 test accepts when this workspace file contains `includes`. An isolated-judge test's
@@ -349,6 +351,7 @@ function fakeDockerShellConfig(config: FakeDockerPiConfig): string {
   return [
     `DAEMON_CONTEXT=${shellQuote(config.daemonContext ?? "default")}`,
     `ENGINE_ID_JSON=${shellQuote(JSON.stringify(config.daemonEngineId ?? "fake-engine"))}`,
+    `SECURITY_OPTIONS_JSON=${shellQuote(JSON.stringify(config.daemonSecurityOptions ?? ["name=seccomp,profile=builtin"]))}`,
     `RETARGET_ORDINAL=${shellQuote(typeof config.retargetEngineOnInfo === "number" ? String(config.retargetEngineOnInfo) : "")}`,
     `RETARGET_JOURNAL_FILE=${shellQuote(journalFile)}`,
     "",
@@ -370,6 +373,8 @@ PATH="/usr/bin:/bin\${PATH:+:$PATH}"
 case "$1" in
 info)
   . ${shellQuote(shellConfigPath)}
+  # The user namespace read is not an Engine ID read: answer it without logging an ordinal.
+  if [ "$3" = '{{json .SecurityOptions}}' ]; then printf '%s\\n' "$SECURITY_OPTIONS_JSON"; exit 0; fi
   marker="$$:$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')"
   printf '%s\\n' "$marker" >> ${info}
   if [ -n "$RETARGET_ORDINAL" ] && [ "$(awk -v m="$marker" '$0 == m { print NR; exit }' ${info})" -ge "$RETARGET_ORDINAL" ]; then : > ${retargeted}; fi
@@ -980,7 +985,7 @@ if (argv[0] === "start") {
     }
     if (probe) {
       c.exitCode = 0
-      done(config.piVersionStdout ?? "1.5.0\\n")
+      done(config.piVersionStdout ?? "1.8.0\\n")
     }
     if (config.candidateWrite && c.workspace) writeFileSync(join(c.workspace, config.candidateWrite.path), config.candidateWrite.content)
     for (const [path, content] of Object.entries(c.workspace ? config.candidateFiles ?? {} : {})) {

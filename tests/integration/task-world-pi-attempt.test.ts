@@ -18,6 +18,7 @@ import { scanTaskWorldWorkspace } from "../../src/runtime/task-world-workspace-r
 import { taskWorldPiRequest } from "../runtime/task-world-pi-request-fixture.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
 import { recordStartHolds } from "./docker-start-holds.js"
+import { testDockerUserNamespace } from "./docker-user-namespace.js"
 import { TASK_WORLD_NODE_IMAGE } from "./task-world-task-fixture.js"
 
 // The provider credentials this build's one profile's gateway holds, none, unless a test stands
@@ -663,6 +664,7 @@ async function createPiFixture(options: PiFixtureOptions) {
     modelsSha256: sha256(models),
     settingsSha256: sha256(settings),
     user,
+    userNamespace: await testDockerUserNamespace(),
     candidateImage: options.candidateImage ?? (await repoDigest(piImageName())),
     gatewayImage: options.gatewayImage ?? (await repoDigest(gatewayImageName())),
     fixture: options.fixture,
@@ -756,7 +758,7 @@ function sha256(value: string): string {
 }
 
 function piImageName(): string {
-  return process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.5.0"
+  return process.env["GOPPI_DOCKER_PI_IMAGE"] ?? "goppi-pi:1.8.0"
 }
 
 /** The pinned reference: a runner that pulls the image by digest has no local tag to resolve. */

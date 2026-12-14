@@ -149,6 +149,10 @@ const taskWorldRuntimePorts = new Set([
   // The live read model takes a v6 journal's outcome dimensions from the journal's one projection.
   "runtime/docker-pi-live-journal.ts",
   "runtime/docker-store.ts",
+  // A fixture attempt reads the daemon's user namespace (rootless or not) through its one owner,
+  // which runs `docker info` via the reviewed CLI owner, and maps the workspace owner to the
+  // container user by the same rule the executors apply.
+  "runtime/docker-user-namespace.ts",
   // The patch seal rechecks the Pi controls with the v5 owner's own read-only controls check.
   "runtime/docker-workspace-source.ts",
   "runtime/task-world-git-process.ts",

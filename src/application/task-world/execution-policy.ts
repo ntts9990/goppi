@@ -38,6 +38,10 @@ import {
 } from "../../contracts/task-world-task.js"
 import { isMissing } from "../../project/private-filesystem.js"
 import { type DockerDaemonBinding, hasDockerAttemptState } from "../../runtime/docker-store.js"
+import {
+  type DockerUserNamespace,
+  dockerHostUserSupported,
+} from "../../runtime/docker-user-namespace.js"
 import { openTaskWorldAcceptanceStore } from "../../runtime/task-world-acceptance-store.js"
 import { openTaskWorldCalibrationStore } from "../../runtime/task-world-calibration-store.js"
 import {
@@ -196,11 +200,18 @@ export function taskWorldTaskReadyForExecution(view: TaskWorldTaskView | null): 
 /**
  * This process creates the attempt copy and hands it to the candidate user, so the candidate
  * must be this user with a nonzero group it belongs to. Policy preparation and the preclaim
- * check apply the same rule, so no policy is sealed that this host could never run.
+ * check apply the same rule, so no policy is sealed that this host could never run. The policy
+ * records this host identity; on a rootless daemon the candidate runs as container 0:0, which is
+ * this user, so there the group must be the effective group (`dockerHostUserSupported`). Policy
+ * preparation does not contact Docker and checks the rootful form; the preclaim check knows the
+ * daemon and passes its namespace.
  */
-export function taskWorldCandidateIdentitySupported(uid: number, gid: number): boolean {
-  const groups = [process.getegid?.(), ...(process.getgroups?.() ?? [])]
-  return uid >= 1 && uid === process.geteuid?.() && gid >= 1 && groups.includes(gid)
+export function taskWorldCandidateIdentitySupported(
+  uid: number,
+  gid: number,
+  namespace: DockerUserNamespace = "host",
+): boolean {
+  return dockerHostUserSupported({ uid, gid }, namespace)
 }
 
 /**
@@ -335,14 +346,14 @@ export async function prepareTaskWorldExecutionPolicy(
     allowed_new_paths: [...request.allowed_new_paths].sort(),
     pi_image_repo_digest: request.pi_image_repo_digest,
     gateway_image_repo_digest: request.gateway_image_repo_digest,
-    pi_version_claim: "declared_1_5_0_unverified",
+    pi_version_claim: "declared_1_8_0_unverified",
     image_identity: "declared_unverified",
     model: request.model,
     candidate_uid: uid,
     candidate_gid: workspace.gid,
     gateway_source_digest: taskWorldPiGatewaySourceDigest(gatewaySource),
     network_profile: "none_unix_socket_v1",
-    tool_policy: "pi_1_5_0_local_tools_v1",
+    tool_policy: "pi_1_8_0_local_tools_v1",
     max_fresh_pi_attempts: 1,
     max_gateway_requests: request.max_gateway_requests,
     max_gateway_request_bytes: request.max_gateway_request_bytes,

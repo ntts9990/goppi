@@ -84,7 +84,7 @@ import {
   isLegacyPiRunnerProfile,
   isPiRunnerProfile,
   LegacyPiRuntimeUnavailableError,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
   PI_PROFILE_DESCRIPTORS,
 } from "../live-execution/pi-profile-descriptor.js"
 import { resolveLocalReference } from "../live-execution/references.js"
@@ -193,7 +193,7 @@ export async function prepareBaselineDiscovery(input: {
   await validateExecutables(plan)
   const verifiedBase = isExecutablePiRunnerProfile(plan.runner.profile)
     ? await verifyNativePiBaseIdentityForProfile(
-        PI_1_5_0_PROFILE_DESCRIPTOR,
+        PI_1_8_0_PROFILE_DESCRIPTOR,
         plan.runner.profile_identity_digest,
       )
     : undefined
@@ -564,7 +564,7 @@ export async function executeBaselineDiscovery(input: {
   await validateExecutables(plan)
   if (isExecutablePiRunnerProfile(plan.runner.profile))
     await verifyNativePiBaseIdentityForProfile(
-      PI_1_5_0_PROFILE_DESCRIPTOR,
+      PI_1_8_0_PROFILE_DESCRIPTOR,
       plan.runner.profile_identity_digest,
     )
   const approved = await loadApprovedEvalset(
@@ -771,7 +771,7 @@ export async function executeBaselineDiscovery(input: {
       ? new Map(Object.entries(preparation.profiles))
       : preparation.runner_material.profile === "pi_0_84_4" ||
           preparation.runner_material.profile === "pi_1_3_0" ||
-          preparation.runner_material.profile === "pi_1_5_0"
+          preparation.runner_material.profile === "pi_1_8_0"
         ? new Map(Object.entries(preparation.runner_material.profiles))
         : undefined
   const result = await executeLocalArm({
@@ -1506,14 +1506,14 @@ async function buildProfiles(
     string,
     Awaited<ReturnType<typeof materializeNativePiProfileForDescriptor>>
   >()
-  if (plan.runner.profile !== PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile) return profiles
+  if (plan.runner.profile !== PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile) return profiles
   const paths = resourcePaths(plan, inventory)
   const absolute = (path: string) => join(harnessRoot, path.slice("harness/".length))
   for (const evalCase of cases) {
     profiles.set(
       evalCase.case_id,
       await materializeNativePiProfileForDescriptor(
-        PI_1_5_0_PROFILE_DESCRIPTOR,
+        PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot,
           model: plan.runner.model,
@@ -1541,7 +1541,7 @@ function profileControls(
   const controls = new Map<string, GeneratedHarnessControl>()
   for (const profile of profiles.values()) {
     const id = calculateLengthPrefixedSha256([
-      profile.profile === PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile
+      profile.profile === PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile
         ? "goppi:native-pi-controls:v2"
         : "goppi:native-pi-controls:v1",
       profile.controlFiles.models.content,
@@ -1558,7 +1558,7 @@ function profileControls(
 }
 
 function createPiControls(
-  profile: "pi_1_5_0",
+  profile: "pi_1_8_0",
   model: "glm-5.3-flash" | "glm-5.3",
   cases: readonly { budget: { max_tokens: number } }[],
 ): readonly GeneratedHarnessControl[] {
@@ -1566,7 +1566,7 @@ function createPiControls(
   for (const item of cases) {
     const files = createNativePiControlFiles({ model, maxTokens: item.budget.max_tokens })
     const id = calculateLengthPrefixedSha256([
-      profile === PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile
+      profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
         ? "goppi:native-pi-controls:v2"
         : "goppi:native-pi-controls:v1",
       files.models.content,

@@ -1,19 +1,19 @@
 # OSS candidate support matrix
 
-This policy covers the unpublished `0.0.2` source candidate. If a GitHub Release or npm package is not
-available in the environment where this document is read, install the verified candidate tarball.
-The candidate covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
+This policy covers Goppi `0.0.3`, published on npm as `@ntts9990/goppi`. Install that package or
+build the matching source; see [Quickstart](QUICKSTART.en.md).
+The release covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
 stored-run recovery, and `goppi try` onboarding. The `compare` user command is not wired or supported.
 Demo scenarios and future evaluation designs are not candidate prerequisites.
 
 | Surface | Supported runtime/platform | Compatibility policy |
 | --- | --- | --- |
-| SDK root facade | Node.js `24.x` or `26.x`, ESM only | The candidate's sole intended SDK entry point is `goppi`. The unpublished `0.0.2` candidate exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
+| SDK root facade | Node.js `24.x` or `26.x`, ESM only | The candidate's sole intended SDK entry point is `goppi`. The `0.0.3` package exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
 | CLI | Node.js `24.x` or `26.x` on macOS and Linux | CLI JSON and file artifacts are a `0.x` compatibility surface. `evalset inventory` requires Git `>=2.45`, reads source bytes only to derive metadata/digests, and never executes historical code. CLI surfaces must be versioned, documented, and exercised by a packed-package consumer before a release. |
 | One-case answer assessment | Node.js `24.x` or `26.x` on macOS/Linux; native local verifier | `goppi assessment` binds one strict UTF-8 final-message file to one reviewed binary case and two operator-declared controls. Preparation and review start no verifier or model; execution uses the captured unsandboxed CommonJS verifier with ordinary filesystem and network access. Goppi injects no model credentials. Reviewer and producer identities and source claims are unauthenticated declarations; the result has no comparative-effect claim. Historical `goppi.offline_answer_assessment.v1` show/export/verify/compare remains read-only compatible. |
 | Reviewed answer exchange | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi assessment export` writes a new private five-file exchange from a locally authenticated terminal reviewed assessment and, outside it, a private salt directory; the exchange carries only a salted commitment to the retained answer. `assessment verify-exchange` checks the portable content closure and, given both the retained answer and its salt directory, that commitment. Portable verification does not reauthenticate the project key or establish provenance, result quality, insurance coverage, payment authority or ROI. The historical `evalset export-assessment` path remains separate. No SDK root export, subpath or MCP tool is added. |
 | Local A/A CLI | Node.js `24.x` or `26.x` on macOS/Linux; native and explicit Docker backends | Installed `goppi aa` runs conformance-only pairs with frozen enrollment, authenticated observations and offline replay; it does not establish statistical calibration or authorize confirmation/merge/revert. |
-| Pi extension | Pi `1.5.0`, host Node.js `24.x` or `26.x`; acceptance on the `.nvmrc` version | Real Pi resource loading and slash-command dispatch are exercised through native evaluation, visible reports, cancellation, shutdown and fresh-session recovery. Pi `0.84.4` and `1.3.0` records remain readable, not executable. |
+| Pi extension | Pi `1.8.0`, host Node.js `24.x` or `26.x`; acceptance on the `.nvmrc` version | Real Pi resource loading and slash-command dispatch are exercised through native evaluation, visible reports, cancellation, shutdown and fresh-session recovery. `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)); compatibility with and migration from earlier specifications and records (including `0.0.2` and Pi `1.5.0`) are outside the guarantee. |
 | Claude evaluated runner | Opt-in native baseline preview; Claude Code `2.1.283`, `claude-sonnet-4-20250514` | The actual CLI and product prepare/execute path are verified against a sandboxed loopback provider. System-prompt and memory content are supported; environment tools, native paired-cycle selection and Docker are not. Real provider authentication, billing and output quality remain unverified. |
 | OMP | Structural capability compatibility only, same legacy `pi` manifest | The package contains no OMP-specific branch, adapter or runtime import. A structural host test registers five commands. OMP-native execution and equivalent trust semantics are not claimed. |
 | Codex skill setup | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi setup codex` installs into a repository whose root and `.agents` directories other users cannot write. On Linux it also accepts group write for the account's user private group (login.defs `USERGROUPS_ENAB`: not root, UID equal to GID, named after the account in `/etc/group`, no other member), the default Ubuntu umask-002 shape; anything it cannot decide is refused with a `chmod go-w` fix. It reads no POSIX ACL and no account source but `/etc/group`. That rule is tested with injected account data; `goppi setup codex` has not yet been checked on a real Ubuntu host. See [answer assessment](OPERATOR_ANSWER_ASSESSMENT.md). |
@@ -48,11 +48,11 @@ Before freezing a release candidate, audit both selected production closures fro
 
 ```sh
 pnpm audit --prod --audit-level=low
-npm --prefix docker/pi-1.5.0 audit --omit=dev --audit-level=low
+npm --prefix docker/pi-1.8.0 audit --omit=dev --audit-level=low
 ```
 
-The Pi Docker closure check also pins the full Pi 1.5.0 first-party package roster and patched
-Undici/Minimatch versions. A clean audit is dependency evidence only; platform acceptance and the
+The Pi Docker closure check also pins the full Pi 1.8.0 first-party package roster and patched
+Undici/Minimatch/Cross-Spawn versions. A clean audit is dependency evidence only; platform acceptance and the
 exact release tarball still require their separate gates.
 
 ## Stability invariants
@@ -92,8 +92,9 @@ its analysis contract; unsupported syntax is reported as such. Runtime behavior 
 separately enforce strict durable schemas and default refusal.
 Real packed-consumer tests own SDK exports and deep-import or tarball exclusion checks.
 
-The candidate tarball is an allowlisted runtime/documentation artifact. Install only a verified
-maintainer-provided candidate tarball until publication is confirmed. See [Quickstart](QUICKSTART.en.md) and
+The package tarball is an allowlisted runtime/documentation artifact. Install the published npm
+package; install a maintainer-provided tarball only to review an unreleased candidate, after
+checking its SHA-256. See [Quickstart](QUICKSTART.en.md) and
 [the observed synthetic result](PREVIEW_EXAMPLE.md). Automated first-run checks
 are not evidence that a new user can finish unaided.
 
@@ -111,7 +112,7 @@ registry or dynamic plugin surface. Additional agent runners remain an explicit 
 decision rather than an unversioned public SDK commitment.
 
 The internal AgentRunner port separates event interpretation from native/Docker
-process execution. Pi 1.5.0 is selected for new work; Pi 0.84.4 and 1.3.0 evidence remains read-only. Deterministic conformance retains its
+process execution. Pi 1.8.0 is selected for new work; `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)), and compatibility with pre-`0.0.3` records is outside the guarantee. Deterministic conformance retains its
 plain-process path. Claude Code has an opt-in `claude_code_2_1_283_preview` profile
 in the current baseline-discovery path. Preparation records an actual, credential-free version
 probe and binds supported frozen harness content into a generated system-prompt
@@ -224,7 +225,7 @@ Native is trusted local execution on macOS/Linux with host filesystem and host n
 Timeout/grace and bounded input/output are enforced; memory, CPU, PID and network isolation are not.
 POSIX process-group cleanup cannot contain descendants that escape into another session/group.
 Native win32 is refused. WSL2 may use the Linux path but remains an unverified compatibility route.
-Pi 1.5.0 is bundled with the install; model credentials are requested only for a selected real
+Pi 1.8.0 is bundled with the install; model credentials are requested only for a selected real
 model-backed execution. Receipts and replay authenticate local
 process observations, not remote attestation or statistical independence. A controller's ambiguous
 started attempt is recorded as `outcome_unknown_after_start` and is not executed again.

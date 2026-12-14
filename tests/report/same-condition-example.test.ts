@@ -345,7 +345,7 @@ describe("same-condition example: what it refuses", () => {
 
     expect(() =>
       buildSameConditionPage({ generatedAt: GENERATED_AT, approval: APPROVAL, runs }),
-    ).toThrow(/seals runner profile `pi_1_5_0`/u)
+    ).toThrow(/seals runner profile `pi_1_8_0`/u)
   })
 
   it("refuses when sealing the plan reported that a model was contacted", async () => {

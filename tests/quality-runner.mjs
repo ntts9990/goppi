@@ -46,6 +46,7 @@ import {
   writeQualityReceipt,
 } from "../scripts/quality-receipt.mjs"
 import { assertNoFailureTurnedGreen, workflowJobs } from "./quality/ci-workflow.mjs"
+import { workflowRunners } from "./quality/workflow-runners.mjs"
 
 const qualityScript = fileURLToPath(new URL("../scripts/quality.mjs", import.meta.url))
 const nativeAcceptanceScript = fileURLToPath(
@@ -591,33 +592,34 @@ test("no CI job or step turns a failed or skipped check into a green run", async
   assertNoFailureTurnedGreen(workflow)
 })
 
-test("CI jobs run on one pinned Linux image and one pinned macOS image", async () => {
+test("GitHub-hosted CI jobs run on one pinned Linux image or one pinned macOS image", async () => {
   const workflow = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")
-  const runners = [...workflowJobs(workflow).values()].map(
-    (job) => /^ {4}runs-on: (.+)$/m.exec(job)?.[1],
-  )
   // A new image changes test results and measured times, so moving to one changes every job on
-  // that OS together, plus a new measurement (docs/LOCAL_CI.md). The development workflow names the
-  // image once with a YAML anchor; the public one, which may not use anchors, names it in each job.
-  const anchored = runners.find((runner) => runner?.startsWith("&linux-runner "))
-  const resolved = runners.map((runner) =>
-    runner === "*linux-runner"
-      ? anchored?.slice("&linux-runner ".length)
-      : runner?.replace(/^&linux-runner /u, ""),
+  // that OS together, plus a new measurement (docs/LOCAL_CI.md). The development workflow runs its
+  // Linux check jobs on a self-hosted runner and its macOS check in a manual workflow of its own
+  // (covered by development CI tests); the public snapshot build refuses a self-hosted
+  // runner in the public one.
+  const hosted = [...workflowRunners(workflow).values()].filter(
+    (runner) => !runner?.startsWith("[self-hosted,"),
   )
-  assert.deepEqual([...new Set(resolved)].sort(), ["macos-26", "ubuntu-26.04"])
+  for (const runner of hosted) assert.ok(["macos-26", "ubuntu-26.04"].includes(runner), runner)
 })
 
 test("the macOS CI job selects its tests through a package script", async () => {
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
-  const workflow = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")
-  assert.match(
-    workflowJobs(workflow).get("runtime-macos"),
-    /^\s+run: pnpm run test:native:runtime$/m,
+  const directory = new URL("../.github/workflows/", import.meta.url)
+  const workflows = await Promise.all(
+    (await readdir(directory))
+      .filter((name) => name.endsWith(".yml"))
+      .map((name) => readFile(new URL(name, directory), "utf8")),
   )
+  // The public CI workflow has the job; the development repository keeps it in a manual workflow.
+  const macos = workflows.flatMap((workflow) => workflowJobs(workflow).get("runtime-macos") ?? [])
+  assert.equal(macos.length, 1)
+  assert.match(macos[0], /^\s+run: pnpm run test:native:runtime$/m)
   assert.match(manifest.scripts["test:native:runtime"], /^vitest run /)
-  // Package scripts own the test selections; the workflow only names them.
-  assert.doesNotMatch(workflow, /vitest run/)
+  // Package scripts own the test selections; the workflows only name them.
+  for (const workflow of workflows) assert.doesNotMatch(workflow, /vitest run/)
 })
 
 test("every Docker CI job prepares its host with one local action", async () => {

@@ -30,7 +30,7 @@ import {
   materializePiProfile,
   materializePiProfileForDescriptor,
 } from "../../../src/application/live-execution/pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import {
   type LocalDockerCyclePlan,
   PI_DEFAULT_MAX_CONSECUTIVE_TRANSPORT_FAILURES,
@@ -1586,7 +1586,7 @@ describe("endpoint failure cost accounting", () => {
   })
 
   /**
-   * Pi 1.5.0 exits 0 after "Connection error.", but nothing in its contract promises that. A
+   * Pi 1.8.0 exits 0 after "Connection error.", but nothing in its contract promises that. A
    * release that exits non-zero still needs the same transport classification, so a container
    * that exited on its own is still parsed for a transport failure.
    */
@@ -1695,11 +1695,11 @@ describe("endpoint failure cost accounting", () => {
   })
 
   /**
-   * The current Pi 1.5.0 shape, pinned: a transport failure settles at exit 0 in a completed
+   * The current Pi 1.8.0 shape, pinned: a transport failure settles at exit 0 in a completed
    * container. If a Pi upgrade changes that, this is the test that says so, and the non-zero
    * case above is what keeps the run going regardless.
    */
-  it("pins the exit-0 transport shape Pi 1.5.0 produces", async () => {
+  it("pins the exit-0 transport shape Pi 1.8.0 produces", async () => {
     const fixture = await piFixture()
     const facts: PairedProcessFact[] = []
 
@@ -3471,15 +3471,15 @@ async function piFixture(
     },
     files: [],
   }
-  const profile = materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
     model: "glm-5.3-flash",
     maxTokens: 1_024,
     systemPromptPaths: [],
     extensionPaths: [],
     skillPaths: [],
   })
-  const runner: Extract<LocalDockerCyclePlan["runner"], { profile: "pi_1_5_0" }> = {
-    profile: "pi_1_5_0",
+  const runner: Extract<LocalDockerCyclePlan["runner"], { profile: "pi_1_8_0" }> = {
+    profile: "pi_1_8_0",
     image_repo_digest: IMAGE,
     executable: "/bin/sh",
     network: "bridge",
@@ -3584,7 +3584,7 @@ function piExecutor(
     transportCaseIds?: readonly string[]
     transportStderr?: string
     /**
-     * How a transport-failed container ends. Pi 1.5.0 exits 0; `exit_1` is what a release that
+     * How a transport-failed container ends. Pi 1.8.0 exits 0; `exit_1` is what a release that
      * exits non-zero on a network error would do, and `timeout` is a container the runtime
      * killed while its stream happened to end in the same provider error.
      */

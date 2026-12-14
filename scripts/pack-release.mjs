@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
-import { delimiter, dirname, join, resolve } from "node:path"
+import { delimiter, dirname, join, posix, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gunzipSync } from "node:zlib"
 
@@ -34,9 +34,16 @@ function paxRecords(data) {
     const space = data.indexOf(0x20, offset)
     const digits = space === -1 ? "" : data.subarray(offset, space).toString("latin1")
     const length = /^[1-9]\d*$/.test(digits) ? Number(digits) : 0
+    if (
+      space === -1 ||
+      length === 0 ||
+      offset + length > data.length ||
+      space + 1 >= offset + length
+    )
+      throw new Error(`malformed pax header record at byte ${offset}`)
     const record = data.subarray(space + 1, offset + length)
     const equals = record.indexOf(0x3d)
-    if (offset + length > data.length || record.at(-1) !== 0x0a || equals < 1)
+    if (record.at(-1) !== 0x0a || equals < 1)
       throw new Error(`malformed pax header record at byte ${offset}`)
     records.set(
       record.subarray(0, equals).toString("utf8"),
@@ -104,7 +111,7 @@ export function tarEntries(gzipped) {
  * the paths Git tracks there. Each entry must be a regular file under `package/` with mode 0644
  * or 0755, executable exactly when its source file is, and tracked by Git or build output, and
  * package.json must be byte for byte the source's. `pnpm pack`, for example, rewrites
- * package.json and drops the executable bit of docker/pi-1.5.0/build-and-inspect.sh, and a build
+ * package.json and drops the executable bit of docker/pi-1.8.0/build-and-inspect.sh, and a build
  * under umask 077 writes files that npm packs as 0600.
  */
 export async function tarballProblems(entries, sourceDir, tracked) {
@@ -119,7 +126,14 @@ export async function tarballProblems(entries, sourceDir, tracked) {
       problems.push(`${entry.path} is outside package/`)
       continue
     }
-    const path = entry.path.slice("package/".length)
+    const rawPath = entry.path.slice("package/".length)
+    const path = posix.normalize(rawPath)
+    if (path === "." || path === ".." || path.startsWith("../") || path.startsWith("/")) {
+      problems.push(`${entry.path} is outside package/`)
+      continue
+    }
+    if (rawPath.split("/").includes(".."))
+      problems.push(`${entry.path} contains a parent-directory segment`)
     if (entry.type !== "0") {
       problems.push(`${path} is not a regular file`)
       continue

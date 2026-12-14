@@ -20,7 +20,7 @@ import {
   type PairedExecutionInput,
 } from "../../../src/application/live-execution/paired-execution.js"
 import { materializePiProfileForDescriptor } from "../../../src/application/live-execution/pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { createLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
 import {
   ProducerFailurePayloadSchema,
@@ -1682,7 +1682,7 @@ async function stageFixture(
 function piContext(
   fixture: Awaited<ReturnType<typeof stageFixture>>,
 ): Omit<LocalDockerStageContext, "execute"> {
-  const profile = materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
     model: "glm-5.3-flash",
     maxTokens: 64,
     systemPromptPaths: [],
@@ -1694,7 +1694,7 @@ function piContext(
     plan: {
       ...fixture.context.plan,
       runner: {
-        profile: "pi_1_5_0",
+        profile: "pi_1_8_0",
         image_repo_digest: IMAGE,
         executable: "/bin/sh",
         network: "bridge",

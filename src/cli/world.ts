@@ -6,7 +6,17 @@ import {
   materializeTaskWorld,
   TaskWorldMaterializeError,
 } from "../application/task-world/materialize.js"
-import { GitHistoryImportError, GitHistoryImportErrorCode } from "../evalset/git-read-process.js"
+import {
+  findResourceLimitExceeded,
+  GitHistoryImportError,
+  GitHistoryImportErrorCode,
+} from "../evalset/git-read-process.js"
+import {
+  draftRequestFromOptions,
+  SOURCE_ROOT_HELP,
+  SOURCE_ROOT_USAGE,
+  takeSourceRootOptions,
+} from "./world-draft-options.js"
 
 export type WorldCliContext = Readonly<{
   cwd: string
@@ -15,10 +25,10 @@ export type WorldCliContext = Readonly<{
 }>
 
 const USAGE = [
-  "Usage: goppi world draft [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> [--view agent|review|probe|acceptance]",
-  "       goppi world materialize [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> --output <new-absolute-directory>",
-  "       goppi world exposure [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text>",
-  "       goppi world delta [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> --workspace <base-workspace-directory>",
+  `Usage: goppi world draft [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE} [--view agent|review|probe|acceptance]`,
+  `       goppi world materialize [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE} --output <new-absolute-directory>`,
+  `       goppi world exposure [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE}`,
+  `       goppi world delta [--repo <path>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE} --workspace <base-workspace-directory>`,
   "       goppi world predict --help      Record a draft state prediction against base source bytes",
   "       goppi world select-files --help List the candidate-visible base file draft",
   "       goppi world make-workspace --help Create a selected base Git workspace",
@@ -27,7 +37,12 @@ const USAGE = [
   "       goppi world show-observation --help Replay a stored model-free observation",
   "       goppi world show-check --help Read a saved Docker check and its observation state",
   "",
+  "<commit> is a hexadecimal commit ID of 7 to 64 digits; pass the full ID, as from git rev-parse HEAD.",
+  "Revision names such as HEAD or a branch are not resolved, so a repeated request cannot move to another commit.",
+  "",
   "Prints a read-only draft as JSON. The default agent view contains base-only material.",
+  "The draft searches src/ for relevant files unless --source-root names other directories.",
+  SOURCE_ROOT_HELP,
   "Use --view review for the operator draft containing the held reference fix.",
   "Use --view probe or --view acceptance for independently digest-bound test sketches.",
   "Never give the review view to the evaluated agent.",
@@ -38,7 +53,11 @@ const USAGE = [
   "",
 ].join("\n")
 
-export function runWorldCli(argv: readonly string[], context: WorldCliContext): 0 | 3 {
+const FIX_COMMIT_MESSAGE =
+  '--fix takes a hexadecimal commit ID of 7 to 64 digits. Revision names such as HEAD or a branch are not resolved, so a repeated request cannot move to another commit. Pass the full ID: --fix "$(git rev-parse HEAD)".'
+
+export function runWorldCli(input: readonly string[], context: WorldCliContext): 0 | 3 {
+  let argv = input
   if (argv.length === 0 || (argv.length === 1 && argv[0] === "--help")) {
     context.stdout(USAGE)
     return 0
@@ -52,6 +71,14 @@ export function runWorldCli(argv: readonly string[], context: WorldCliContext): 
   ) {
     return usageError(context)
   }
+  if (argv.length === 2 && argv[1] === "--help") {
+    context.stdout(USAGE)
+    return 0
+  }
+  const taken = takeSourceRootOptions(argv)
+  if (taken === null) return usageError(context)
+  const { sourceRoots } = taken
+  argv = taken.argv
   const options = new Map<string, string>()
   for (let index = 1; index < argv.length; index += 2) {
     const key = argv[index]
@@ -98,14 +125,7 @@ export function runWorldCli(argv: readonly string[], context: WorldCliContext): 
   const view = options.get("--view") ?? "agent"
   if (!["agent", "review", "probe", "acceptance"].includes(view)) return usageError(context)
   try {
-    const draftRequest = {
-      schema: "goppi.task_world_draft_request.v1",
-      repository_path: options.get("--repo") ?? context.cwd,
-      fix_commit: options.get("--fix"),
-      problem: options.get("--problem"),
-      action: options.get("--action"),
-      expected: options.get("--expected"),
-    }
+    const draftRequest = draftRequestFromOptions(options, sourceRoots, context.cwd)
     if (action === "materialize") {
       const receipt = materializeTaskWorld({
         schema: "goppi.task_world_materialize_request.v1",
@@ -150,17 +170,26 @@ export function runWorldCli(argv: readonly string[], context: WorldCliContext): 
       cause instanceof TaskWorldDeltaError ||
       cause instanceof GitHistoryImportError
     ) {
+      const code =
+        cause instanceof z.ZodError
+          ? "world_request_invalid"
+          : cause instanceof GitHistoryImportError
+            ? cause.code === GitHistoryImportErrorCode.resource_limit
+              ? "resource_limit"
+              : "git_read_failed"
+            : cause.code
+      const limit = code === "resource_limit" ? findResourceLimitExceeded(cause) : undefined
       context.stderr(
         `${JSON.stringify({
           error: {
-            code:
-              cause instanceof z.ZodError
-                ? "world_request_invalid"
-                : cause instanceof GitHistoryImportError
-                  ? cause.code === GitHistoryImportErrorCode.resource_limit
-                    ? "resource_limit"
-                    : "git_read_failed"
-                  : cause.code,
+            code,
+            ...(cause instanceof z.ZodError &&
+            cause.issues.some((issue) => issue.path.at(-1) === "fix_commit")
+              ? { option: "--fix", message: FIX_COMMIT_MESSAGE }
+              : {}),
+            ...(limit === undefined
+              ? {}
+              : { limit: { name: limit.name, value: limit.value, limit: limit.limit } }),
             ...(cause instanceof TaskWorldMaterializeError &&
             cause.partialOutputDirectory !== undefined
               ? { partial_output_directory: cause.partialOutputDirectory }

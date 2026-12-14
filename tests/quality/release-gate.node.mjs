@@ -22,7 +22,9 @@ import {
   documentFindings,
   EOSA_PIN,
   EOSA_TARBALL_PINS,
+  eosaInstalledProblem,
   eosaPinProblem,
+  eosaPipRequirements,
   evaluateCiRuns,
   exitCodeOf,
   goppiContainers,
@@ -64,6 +66,7 @@ function run(statuses, host = { platform: "linux", arch: "x64", node: "26.14.0" 
     partial: true,
     host,
     gate: { commit: "c".repeat(40), clean: true, separate_checkout: false },
+    options: { eosa_ref_explicit: true },
     eosa_pin: EOSA_PIN,
     package: packed,
     checks,
@@ -108,10 +111,13 @@ test("skipping a check is explicit and never a pass", () => {
   assert.throws(() => parseArguments(["--quality=none"]), UsageError)
   assert.throws(() => parseArguments(["--node"]), UsageError)
   assert.equal(parseArguments([]).eosa, EOSA_PIN)
+  assert.equal(parseArguments([]).eosaRefExplicit, false)
+  assert.equal(parseArguments(["--eosa-ref", EOSA_PIN.commit]).eosaRefExplicit, true)
   assert.deepEqual(parseArguments(["--eosa-ref", "f".repeat(40)]).eosa, {
     ...EOSA_PIN,
     commit: "f".repeat(40),
   })
+  assert.equal(parseArguments(["--eosa-ref", "f".repeat(40)]).eosaRefExplicit, true)
   // A full commit, which pip and a shallow fetch both take.
   for (const ref of ["f".repeat(8), "main", "F".repeat(40)])
     assert.throws(() => parseArguments(["--eosa-ref", ref]), UsageError, ref)
@@ -158,7 +164,7 @@ test("merge refuses a check it does not know instead of dropping it from the ver
 test("merge refuses results judged with different snapshot manifests", () => {
   const withManifest = (blob) => ({
     ...run({}),
-    options: { snapshot_manifest: { path: "release/x/manifest.json", blob } },
+    options: { ...run({}).options, snapshot_manifest: { path: "release/x/manifest.json", blob } },
   })
   assert.throws(
     () => mergeResults([withManifest("a".repeat(40)), withManifest("b".repeat(40))]),
@@ -167,6 +173,119 @@ test("merge refuses results judged with different snapshot manifests", () => {
   assert.equal(
     mergeResults([withManifest("a".repeat(40)), withManifest("a".repeat(40))]).verdict,
     "pass",
+  )
+})
+
+test("result.json records whether --eosa-ref was explicit, and merge refuses implicit refs", async () => {
+  const implicit = { ...run({}), options: { eosa_ref_explicit: false } }
+  const missingFlag = { ...run({}), options: {} }
+  const noOptions = { ...run({}) }
+  delete noOptions.options
+  for (const bad of [implicit, missingFlag, noOptions]) {
+    assert.throws(
+      () => mergeResults([run({}), bad]),
+      (error) => error instanceof UsageError && /--eosa-ref/.test(error.message),
+    )
+    assert.throws(
+      () => mergeResults([bad, run({})]),
+      (error) => error instanceof UsageError && /--eosa-ref/.test(error.message),
+    )
+  }
+  assert.equal(mergeResults([run({}), run({})]).verdict, "pass")
+  await withRoot(async (root) => {
+    const { repo } = await candidateRepository(root)
+    const defaultOut = join(root, "default")
+    await runGateProcess(["--repo", repo, "--only", "docs", "--out", defaultOut])
+    const defaultResult = JSON.parse(await readFile(join(defaultOut, "result.json"), "utf8"))
+    assert.deepEqual(defaultResult.eosa_pin, EOSA_PIN)
+    assert.equal(defaultResult.options.eosa_ref_explicit, false)
+
+    const explicitOut = join(root, "explicit")
+    await runGateProcess([
+      "--repo",
+      repo,
+      "--only",
+      "docs",
+      "--eosa-ref",
+      EOSA_PIN.commit,
+      "--out",
+      explicitOut,
+    ])
+    const explicitResult = JSON.parse(await readFile(join(explicitOut, "result.json"), "utf8"))
+    assert.deepEqual(explicitResult.eosa_pin, EOSA_PIN)
+    assert.equal(explicitResult.options.eosa_ref_explicit, true)
+    // Merging the real result.json outputs refuses the default-pin run and accepts two explicit runs.
+    const cleanGate = { commit: "c".repeat(40), clean: true, separate_checkout: true }
+    assert.throws(
+      () =>
+        mergeResults([
+          { ...defaultResult, gate: cleanGate },
+          { ...explicitResult, gate: cleanGate },
+        ]),
+      (error) => error instanceof UsageError && /--eosa-ref/.test(error.message),
+    )
+    const mergedExplicit = mergeResults([
+      { ...explicitResult, gate: cleanGate },
+      { ...explicitResult, gate: cleanGate },
+    ])
+    assert.equal(
+      mergedExplicit.runs.every((entry) => entry.options.eosa_ref_explicit),
+      true,
+    )
+  })
+})
+
+test("merge refuses combining a snapshot or public repository run with a development repository run", () => {
+  const devMac = {
+    ...run({}, { platform: "darwin", arch: "arm64", node: "26.14.0" }),
+    commit: "a".repeat(40),
+    gate: { commit: "a".repeat(40), clean: true, separate_checkout: false },
+    options: {
+      eosa_ref_explicit: true,
+      snapshot_manifest: { path: "release/x/manifest.json", blob: "9".repeat(40) },
+    },
+  }
+  const snapshotBase = run(
+    { docker: "not_checked", "homebrew-node": "not_checked", "public-tree": "not_checked" },
+    { platform: "linux", arch: "x64", node: "26.14.0" },
+  )
+  const snapshotLinux = {
+    ...snapshotBase,
+    commit: "b".repeat(40),
+    gate: { commit: "b".repeat(40), clean: true, separate_checkout: false },
+    options: { eosa_ref_explicit: true, snapshot_manifest: null },
+    checks: snapshotBase.checks.map((check) =>
+      check.id === "public-tree"
+        ? {
+            ...check,
+            reason:
+              "this tree has no public snapshot manifest; run the gate in the development repository",
+          }
+        : check,
+    ),
+  }
+  // A rehearsal/snapshot root commit cannot merge with a development candidate commit.
+  assert.throws(
+    () => mergeResults([snapshotLinux, devMac]),
+    (error) =>
+      error instanceof UsageError &&
+      /different commits.*cannot merge a snapshot or public repository run with a development repository run/.test(
+        error.message,
+      ),
+  )
+  // Different commits without public-tree details still explain that snapshot root commits cannot merge.
+  assert.throws(
+    () => mergeResults([run({}), { ...run({}), commit: "b".repeat(40) }]),
+    (error) =>
+      error instanceof UsageError &&
+      /snapshot or rehearsal root commit cannot be merged/.test(error.message),
+  )
+  // Even with a matching commit string, a no-manifest snapshot run cannot mix with a dev run.
+  assert.throws(
+    () => mergeResults([{ ...snapshotLinux, commit: devMac.commit, gate: devMac.gate }, devMac]),
+    (error) =>
+      error instanceof UsageError &&
+      /cannot merge a snapshot or public repository run/.test(error.message),
   )
 })
 
@@ -310,6 +429,55 @@ test("the CI runs of a commit pass only with a finished full run and no failed j
   assert.match(rerun.warnings[0], /CI run 8 attempt 1 of 2 failed Packed runtime/)
 })
 
+test("cancelled and timed_out jobs in earlier rerun attempts appear as warnings", () => {
+  const cancelledRerun = evaluateCiRuns([
+    {
+      run: { ...ciRun(9), run_attempt: 2 },
+      jobs: fullJobs,
+      earlier: [
+        {
+          attempt: 1,
+          jobs: [
+            job("Quality / Linux", "success"),
+            job("Docker integration / Node 26 / Linux (2/5)", "cancelled"),
+          ],
+        },
+      ],
+    },
+  ])
+  assert.equal(cancelledRerun.status, "passed")
+  assert.match(
+    cancelledRerun.warnings?.[0] ?? "",
+    /CI run 9 attempt 1 of 2 failed Docker integration \/ Node 26 \/ Linux \(2\/5\) \(cancelled\) before a rerun/,
+  )
+
+  const timedOutRerun = evaluateCiRuns([
+    {
+      run: { ...ciRun(10), run_attempt: 2 },
+      jobs: fullJobs,
+      earlier: [
+        {
+          attempt: 1,
+          jobs: [job("Product tests / Linux (3/8)", "timed_out")],
+        },
+      ],
+    },
+  ])
+  assert.equal(timedOutRerun.status, "passed")
+  assert.match(
+    timedOutRerun.warnings?.[0] ?? "",
+    /CI run 10 attempt 1 of 2 failed Product tests \/ Linux \(3\/8\) \(timed_out\) before a rerun/,
+  )
+
+  // A standalone cancelled run (not an earlier rerun attempt) stays non-failing without a warning.
+  const standaloneCancelled = evaluateCiRuns([
+    { run: ciRun(11, "cancelled"), jobs: [job("Quality / Linux", "cancelled")] },
+    { run: ciRun(1), jobs: fullJobs },
+  ])
+  assert.equal(standaloneCancelled.status, "passed")
+  assert.equal(standaloneCancelled.warnings, undefined)
+})
+
 test("the documents agree with the package today, and a drift is reported", async () => {
   const texts = {
     pkg: JSON.parse(await read("package.json")),
@@ -346,7 +514,7 @@ test("only goppi's own containers block the Docker gate", () => {
   const lines = [
     JSON.stringify({ Names: "postgres-1", Image: "postgres:17", Labels: "com.docker.compose=1" }),
     JSON.stringify({ Names: "a", Image: "node:24", Labels: "dev.goppi.managed=true" }),
-    JSON.stringify({ Names: "b", Image: "goppi-pi:1.5.0", Labels: "" }),
+    JSON.stringify({ Names: "b", Image: "goppi-pi:1.8.0", Labels: "" }),
   ]
   assert.deepEqual(
     goppiContainers(lines).map((container) => container.Names),
@@ -508,6 +676,13 @@ test("the quality check reads every CI run of the commit through gh", async () =
     jobs: fullJobs,
     attempts: { 1: [...fullJobs, job("Product tests / Linux (2/8)", "failure")] },
   }
+  const retriedCancelled = {
+    run: { ...ciRun(9), run_attempt: 2 },
+    jobs: fullJobs,
+    attempts: {
+      1: [...fullJobs, job("Docker integration / Node 26 / Linux (2/5)", "cancelled")],
+    },
+  }
   const many = [
     { run: ciRun(1), jobs: fullJobs },
     { run: ciRun(2), jobs: quickJobs },
@@ -515,6 +690,12 @@ test("the quality check reads every CI run of the commit through gh", async () =
   ]
   cases.push(
     [[retried], "passed", {}, /attempt 1 of 2 failed Product tests \/ Linux \(2\/8\)/],
+    [
+      [retriedCancelled],
+      "passed",
+      {},
+      /attempt 1 of 2 failed Docker integration \/ Node 26 \/ Linux \(2\/5\) \(cancelled\)/,
+    ],
     // The failed run is on the second page.
     [many, "failed", { pageSize: 2 }],
     // A listing that ends before its total is not read whole.
@@ -690,7 +871,7 @@ const commit = (dir) => {
 async function smallPackage(root) {
   const dir = join(root, "package")
   await mkdir(join(dir, "notes"), { recursive: true })
-  await mkdir(join(dir, "docker", "pi-1.5.0"), { recursive: true })
+  await mkdir(join(dir, "docker", "pi-1.8.0"), { recursive: true })
   const step = (name) => `node record-step.mjs ${name}`
   const manifest = {
     name: "x",
@@ -719,7 +900,7 @@ const actual = tarball && createHash("sha256").update(readFileSync(tarball)).dig
 appendFileSync(process.env.STEP_LOG, JSON.stringify({ step: process.argv[2], tarball, actual, expected: process.env.GOPPI_ACCEPTANCE_TARBALL_SHA256 }) + "\\n")
 `,
   )
-  await writeFile(join(dir, "docker", "pi-1.5.0", "build-and-inspect.sh"), `${step("sh")}\n`)
+  await writeFile(join(dir, "docker", "pi-1.8.0", "build-and-inspect.sh"), `${step("sh")}\n`)
   await writeFile(join(dir, "notes", "a.md"), "a\n")
   await writeFile(join(dir, "run.sh"), "#!/bin/sh\n")
   await chmod(join(dir, "run.sh"), 0o755)
@@ -920,6 +1101,45 @@ test("the tarball check names every way a packed file can differ from the source
   })
 })
 
+test("tarballProblems normalizes paths before the dist/ check and refuses parent-directory segments", async () => {
+  await withRoot(async (root) => {
+    const dir = await smallPackage(root)
+    const source = await readFile(join(dir, "package.json"))
+    // An untracked file that exists on disk so stat() succeeds if the tracked-file check is skipped.
+    await writeFile(join(dir, "notes", "left-behind.md"), "untracked\n")
+    await mkdir(join(dir, "dist"), { recursive: true })
+    await writeFile(join(dir, "dist", "index.js"), "export {}\n")
+    const file = (path, mode = 0o644, data = Buffer.from("")) => ({ path, type: "0", mode, data })
+    const tracked = new Set(["package.json", "run.sh", "notes/a.md"])
+    assert.deepEqual(
+      await tarballProblems(
+        [
+          file("package/package.json", 0o644, source),
+          file("package/dist/../notes/left-behind.md"),
+          file("package/dist/../package.json", 0o644, Buffer.from("{}")),
+          file("package/dist/../../outside.md"),
+          file("package/dist/.."),
+          file("package//etc/passwd"),
+          file("package/dist/../notes/a.md"),
+          file("package/dist/./index.js"),
+        ],
+        dir,
+        tracked,
+      ),
+      [
+        "notes/left-behind.md is neither tracked by Git nor build output",
+        "package.json differs from the source",
+        "package//etc/passwd is outside package/",
+        "package/dist/.. is outside package/",
+        "package/dist/../../outside.md is outside package/",
+        "package/dist/../notes/a.md contains a parent-directory segment",
+        "package/dist/../notes/left-behind.md contains a parent-directory segment",
+        "package/dist/../package.json contains a parent-directory segment",
+      ],
+    )
+  })
+})
+
 /**
  * A gzipped tar archive of ustar headers. `size` writes a header size other than the data's, as an
  * entry whose pax header holds its real size has.
@@ -970,6 +1190,19 @@ test("the tarball reader applies pax path and size records and refuses what it c
   for (const [entries, error] of [
     [[{ name: "PaxHeader/x", type: "x", data: "99 path=package/x\n" }], /malformed pax header/],
     [[{ name: "PaxHeader/x", type: "x", data: "path=package/x\n" }], /malformed pax header/],
+    // Trailing bytes with no space after a valid record must throw rather than loop forever.
+    [
+      [{ name: "PaxHeader/x", type: "x", data: `${paxRecord("path", "package/x")}junk` }],
+      /malformed pax header/,
+    ],
+    // Zero-length record after a valid record must throw.
+    [
+      [{ name: "PaxHeader/x", type: "x", data: `${paxRecord("path", "package/x")}0 a=b\n` }],
+      /malformed pax header/,
+    ],
+    // Exact stated length with no trailing newline (T5 mutation) must throw.
+    [[{ name: "PaxHeader/x", type: "x", data: "17 path=package/x" }], /malformed pax header/],
+    [[{ name: "PaxHeader/x", type: "x", data: "18 path=package/x!" }], /malformed pax header/],
     [
       [{ name: "PaxHeader/x", type: "x", data: paxRecord("size", "-1") }, { name: "package/a" }],
       /malformed pax size/,
@@ -1056,10 +1289,23 @@ test("the gate installs the release script's tarball and records its SHA-256, co
   })
 })
 
+test("the eosa pin uses the canonical repository for default and explicit commits", () => {
+  for (const args of [[], ["--eosa-ref", "f".repeat(40)]])
+    assert.equal(parseArguments(args).eosa.repository, "https://github.com/ntts9990/eosa")
+})
+
 test("eosa's pin must name the gate's tarball", () => {
   const pin = { ...EOSA_PIN, commit: "f".repeat(40) }
   const pins = (sha) => JSON.stringify({ goppi_tarball_sha256: sha })
   assert.equal(eosaPinProblem(pins("d".repeat(64)), "d".repeat(64), pin), undefined)
+  assert.equal(
+    eosaPinProblem(
+      JSON.stringify({ schema: "example.fixture-pins.v1", goppi_tarball_sha256: "d".repeat(64) }),
+      "d".repeat(64),
+      pin,
+    ),
+    undefined,
+  )
   assert.match(
     eosaPinProblem(pins("e".repeat(64)), "d".repeat(64), pin),
     /^eosa commit f{40} pins goppi tarball e{64} in .*, but the gate packed d{64}; pass the eosa commit that pins this tarball with --eosa-ref$/,
@@ -1144,6 +1390,201 @@ test("the eosa check fails unless the given eosa commit pins the gate's tarball,
         status: "not_checked",
         reason: "no installed goppi passed its Quickstart",
       },
+    )
+  })
+})
+
+/**
+ * Extend `smallPackage` with a minimal `goppi` CLI and Quickstart README lines so `install-node-*`
+ * passes and `checkEosa` proceeds through `pip install` and `audit-trajectory`.
+ */
+async function runnableSmallPackage(root) {
+  const dir = await smallPackage(root)
+  const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"))
+  manifest.bin = { goppi: "./cli.mjs" }
+  manifest.files = [...manifest.files, "cli.mjs"]
+  await writeFile(join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
+  await writeFile(
+    join(dir, "README.md"),
+    "The first two result lines are exactly:\n\n```text\nQuickstart line 1\nQuickstart line 2\n```\n",
+  )
+  await writeFile(
+    join(dir, "cli.mjs"),
+    `#!/usr/bin/env node
+import { mkdirSync } from "node:fs"
+const args = process.argv.slice(2)
+if (args[0] === "--version") console.log("x 1.0.0")
+else if (args[0] === "--help") console.log("goppi <command> [options]\\n  try\\n")
+else if (args[0] === "try") {
+  mkdirSync("goppi-try", { recursive: true })
+  console.log("Quickstart line 1\\nQuickstart line 2")
+} else if (args[0] === "report") process.exit(0)
+else if (args[0] === "run" && args[1] === "export-paired") console.log(JSON.stringify({ status: "success" }))
+else process.exit(1)
+`,
+  )
+  await chmod(join(dir, "cli.mjs"), 0o755)
+  commit(dir)
+  return dir
+}
+
+/**
+ * A fake `python3` on PATH that creates a fake venv, logs the exact `pip install` arguments to
+ * `PIP_LOG`, echoes the installed requirements (or `FAKE_FREEZE_OVERRIDE`) from `pip freeze`, and
+ * creates a fake `eosa` CLI that returns valid trajectory reviews.
+ */
+async function fakePython(root) {
+  const bin = join(root, "pybin")
+  await mkdir(bin)
+  const fakeVenvPython = `#!${process.execPath}
+const { chmodSync, readFileSync, writeFileSync } = require("node:fs")
+const { dirname, join } = require("node:path")
+const args = process.argv.slice(2)
+const venvBin = dirname(process.argv[1])
+const state = join(venvBin, "installed.txt")
+if (args[0] === "-m" && args[1] === "pip" && args[2] === "install") {
+  if (process.env.PIP_LOG) writeFileSync(process.env.PIP_LOG, JSON.stringify(args) + "\\n")
+  const reqs = args.slice(3).filter((arg) => !arg.startsWith("--"))
+  writeFileSync(state, reqs.join("\\n") + "\\n")
+  const eosaBin = join(venvBin, "eosa")
+  writeFileSync(eosaBin, ${JSON.stringify(
+    `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args[0] === "--version") console.log("eosa ${EOSA_PIN.version}")
+else if (args[0] === "audit-trajectory") {
+  const exchange = args[args.indexOf("--exchange") + 1] ?? ""
+  const schema = exchange.endsWith("export-v2")
+    ? "goppi_trajectory_review.v4"
+    : "goppi_trajectory_review.v3"
+  console.log(JSON.stringify({
+    schema,
+    state: "analyzed",
+    trust_scope: {
+      verifier_report_state: "report_accepted",
+      content_closure: "verifier_reported_valid",
+      verifier_source: "operator_configured_executable",
+    },
+    populations: { paired_rows: 2 },
+  }))
+} else process.exit(1)
+`,
+  )})
+  chmodSync(eosaBin, 0o755)
+} else if (args[0] === "-m" && args[1] === "pip" && args[2] === "freeze") {
+  process.stdout.write(process.env.FAKE_FREEZE_OVERRIDE ?? readFileSync(state, "utf8"))
+} else {
+  process.exit(1)
+}
+`
+  await writeFile(
+    join(bin, "python3"),
+    `#!${process.execPath}
+const { chmodSync, mkdirSync, writeFileSync } = require("node:fs")
+const { join } = require("node:path")
+const args = process.argv.slice(2)
+if (args[0] === "-c") {
+  console.log("3.12")
+} else if (args[0] === "-m" && args[1] === "venv") {
+  const venvBin = join(args[2], "bin")
+  mkdirSync(venvBin, { recursive: true })
+  const py = join(venvBin, "python")
+  writeFileSync(py, ${JSON.stringify(fakeVenvPython)})
+  chmodSync(py, 0o755)
+} else {
+  process.exit(1)
+}
+`,
+  )
+  await chmod(join(bin, "python3"), 0o755)
+  return bin
+}
+
+test("the eosa check installs the --eosa-ref commit via pip and verifies pip freeze matches it", async () => {
+  const customPin = { ...EOSA_PIN, commit: "f".repeat(40) }
+  assert.deepEqual(eosaPipRequirements(customPin), [
+    `eosa-core @ git+${EOSA_PIN.repository}@${"f".repeat(40)}#subdirectory=packages/eosa-core`,
+    `eosa @ git+${EOSA_PIN.repository}@${"f".repeat(40)}`,
+  ])
+  const goodFreeze = [
+    `eosa @ git+${EOSA_PIN.repository}@${"f".repeat(40)}`,
+    `eosa-core @ git+${EOSA_PIN.repository}@${"f".repeat(40)}#subdirectory=packages/eosa-core`,
+  ].join("\n")
+  assert.equal(eosaInstalledProblem(goodFreeze, customPin), undefined)
+  assert.equal(
+    eosaInstalledProblem(goodFreeze.replace("eosa-core", "eosa_core"), customPin),
+    undefined,
+  )
+  assert.match(
+    eosaInstalledProblem(goodFreeze.replaceAll("f".repeat(40), EOSA_PIN.commit), customPin),
+    /installed eosa-core is at commit .* expected f{40}/,
+  )
+  assert.match(
+    eosaInstalledProblem(
+      [
+        `eosa @ git+${EOSA_PIN.repository}@${EOSA_PIN.commit}`,
+        `eosa-core @ git+${EOSA_PIN.repository}@${"f".repeat(40)}#subdirectory=packages/eosa-core`,
+      ].join("\n"),
+      customPin,
+    ),
+    /installed eosa is at commit .* expected f{40}/,
+  )
+  assert.match(
+    eosaInstalledProblem("eosa==0.0.2\neosa-core==0.0.2\n", customPin),
+    /pip freeze does not report eosa-core installed from git/,
+  )
+
+  await withRoot(async (root) => {
+    const dir = await runnableSmallPackage(root)
+    const reference = join(root, "reference")
+    await mkdir(reference)
+    const pack = packWithScript(dir, reference)
+    assert.equal(pack.status, 0, pack.stderr)
+    const { sha256 } = JSON.parse(pack.stdout)
+    const eosa = await fakeEosa(root, [sha256])
+    const ref = eosa.commits[0]
+    assert.notEqual(ref, EOSA_PIN.commit)
+    const pybin = await fakePython(root)
+    const major = Number(process.versions.node.split(".")[0])
+
+    const pipLog = join(root, "pip-args.json")
+    const out = join(root, "out")
+    await runGateProcess(
+      ["--repo", dir, "--only", `install-node-${major},eosa`, "--eosa-ref", ref, "--out", out],
+      { bin: pybin, env: { ...eosa.env, PIP_LOG: pipLog } },
+    )
+    const result = JSON.parse(await readFile(join(out, "result.json"), "utf8"))
+    const eosaCheck = result.checks.find((check) => check.id === "eosa")
+    assert.equal(eosaCheck.status, "passed", eosaCheck.reason)
+    const pipArgs = JSON.parse(await readFile(pipLog, "utf8"))
+    for (const expected of eosaPipRequirements({ ...EOSA_PIN, commit: ref }))
+      assert.ok(pipArgs.includes(expected), `pip args missing ${expected}: ${pipArgs.join(" ")}`)
+    assert.ok(
+      !pipArgs.some((arg) => arg.includes(EOSA_PIN.commit)),
+      `pip args fell back to default pin: ${pipArgs.join(" ")}`,
+    )
+
+    // If pip installed the default pin instead of --eosa-ref, pip freeze verification fails eosa.
+    const mismatchOut = join(root, "mismatch")
+    const wrongFreeze = `${eosaPipRequirements(EOSA_PIN).join("\n")}\n`
+    await runGateProcess(
+      [
+        "--repo",
+        dir,
+        "--only",
+        `install-node-${major},eosa`,
+        "--eosa-ref",
+        ref,
+        "--out",
+        mismatchOut,
+      ],
+      { bin: pybin, env: { ...eosa.env, FAKE_FREEZE_OVERRIDE: wrongFreeze } },
+    )
+    const mismatchResult = JSON.parse(await readFile(join(mismatchOut, "result.json"), "utf8"))
+    const mismatchCheck = mismatchResult.checks.find((check) => check.id === "eosa")
+    assert.equal(mismatchCheck.status, "failed", mismatchCheck.reason)
+    assert.match(
+      mismatchCheck.reason,
+      new RegExp(`installed eosa-core is at commit ${EOSA_PIN.commit}, expected ${ref}`),
     )
   })
 })

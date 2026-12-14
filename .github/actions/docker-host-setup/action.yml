@@ -3,9 +3,12 @@ description: Use the containerd image store on this runner and pull the pinned L
 runs:
   using: composite
   steps:
-    - name: Configure the containerd image store
-      # Classic Docker stores do not retain RepoDigests for local builds.
-      # Configure this ephemeral runner before pulling/building any test image.
+    - name: Configure the containerd image store on a GitHub-hosted runner
+      # Classic Docker stores do not retain RepoDigests for local builds. A GitHub-hosted runner is
+      # discarded after its job, so the job may start its own daemon with that store. A
+      # self-hosted runner's daemon belongs to its host, which sets the store up once
+      # (docs/LOCAL_CI.md); no job changes it.
+      if: runner.environment == 'github-hosted'
       uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
       with:
         daemon-config: |

@@ -31,7 +31,7 @@ import {
   claudeCodeAgentRunner,
   createClaudeAgentExecutionPlan,
 } from "../../runner/claude-agent-runner.js"
-import { pi150AgentRunner } from "../../runner/pi-agent-runner.js"
+import { pi180AgentRunner } from "../../runner/pi-agent-runner.js"
 import type { CapturedOutput, CapturedStream } from "../../runtime/captured-stream.js"
 import type { CredentialLeakScanResult } from "../../security/credential-leak-scan.js"
 import { scanForCredentialLeak } from "../../security/credential-leak-scan.js"
@@ -136,7 +136,7 @@ import {
 import {
   assertExecutablePiRunnerProfile,
   isPiRunnerProfile,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 import type { ProducerFailureWritePayload } from "./producer-failure-checkpoint.js"
 import type {
@@ -1416,13 +1416,13 @@ function agentRuntime<A extends string, P extends number>(
   if (
     profile.profile !==
       (input.backend === "native"
-        ? PI_1_5_0_PROFILE_DESCRIPTOR.nativeProfile
-        : PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile) ||
-    profile.version !== PI_1_5_0_PROFILE_DESCRIPTOR.version
+        ? PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile
+        : PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile) ||
+    profile.version !== PI_1_8_0_PROFILE_DESCRIPTOR.version
   )
     throw new LocalDockerStageError("EXECUTION_CONFLICT")
   return {
-    adapter: pi150AgentRunner,
+    adapter: pi180AgentRunner,
     executable: profile.executable,
     argv: profile.argv,
     privateEnvironmentNames: profile.environmentNames,

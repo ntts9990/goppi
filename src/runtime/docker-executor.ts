@@ -105,6 +105,11 @@ import {
   type TaskWorldMountCheckpoint,
 } from "./docker-store.js"
 import {
+  admitDockerUserNamespace,
+  dockerContainerUserText,
+  requestDockerUserNamespace,
+} from "./docker-user-namespace.js"
+import {
   sameCalibrationTestFile,
   validTaskWorldWorkspaceSource,
 } from "./docker-workspace-source.js"
@@ -576,6 +581,17 @@ async function executeReservedInSession(
       !validTaskWorldWorkspaceSource({ projectRoot, workspaceRoot }, request, true)
     )
       return unavailable("WORKSPACE_SOURCE_INVALID", false)
+    // Container root (a rootless-form request) is admitted only on a rootless daemon.
+    const admission = await admitDockerUserNamespace({
+      executable: dockerExecutable,
+      request,
+      user: request.user,
+      timeoutMs: request.limits.docker_cli_timeout_ms,
+      ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    })
+    if (admission === "aborted") return unavailable("ABORTED", false)
+    if (admission === "unavailable") return unavailable("DOCKER_UNAVAILABLE", true)
+    if (admission === "mismatch") return unavailable("MOUNT_POLICY_MISMATCH", false)
     snapshotSource = request.workspace.canonical_path
   }
   if (request.schema === "goppi.docker_process_request.v4") {
@@ -2098,7 +2114,7 @@ function createContainer(
       ...ownedLabelArgs(request.attempt_id, requestDigest, ownerInstance, projectScopeId),
       "--user",
       request.schema === "goppi.docker_process_request.v3"
-        ? `${request.user.uid}:${request.user.gid}`
+        ? dockerContainerUserText(request.user, requestDockerUserNamespace(request))
         : "65532:65532",
       "--interactive",
       "--read-only",
@@ -2388,7 +2404,8 @@ async function inspectTaskWorldContainer(
       workspaceMount["Type"] !== "bind" ||
       workspaceMount["Source"] !== request.workspace.canonical_path ||
       workspaceMount["RW"] !== true ||
-      config["User"] !== `${request.user.uid}:${request.user.gid}` ||
+      config["User"] !==
+        dockerContainerUserText(request.user, requestDockerUserNamespace(request)) ||
       config["WorkingDir"] !== "/work" ||
       host["ReadonlyRootfs"] !== true ||
       host["NetworkMode"] !== "none" ||
@@ -2415,7 +2432,7 @@ async function inspectTaskWorldContainer(
       target: "/work",
       rw: true,
       git_tmpfs: "ro,nosuid,nodev,size=1048576,mode=0555",
-      user: `${request.user.uid}:${request.user.gid}`,
+      user: dockerContainerUserText(request.user, requestDockerUserNamespace(request)),
       network: "none",
       readonly_rootfs: true,
       memory_bytes: request.limits.memory_bytes,

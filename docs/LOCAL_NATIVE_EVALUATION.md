@@ -1,20 +1,20 @@
 # Local native evaluation
 
-Native execution is the default for Node 24 or 26 on macOS and Linux. This unpublished source candidate
-pins Pi 1.5.0 for new runs; Pi 0.84.4 and Pi 1.3.0 evidence remains readable but cannot start or resume work.
+Native execution is the default for Node 24 or 26 on macOS and Linux. Goppi `0.0.3`
+pins Pi 1.8.0 for new runs; `0.0.3` is the first forward-compatibility baseline, and compatibility with earlier specifications and records is outside the guarantee.
 This runtime eligibility does not mean every architecture or filesystem has been tested. WSL2 is
 an unverified compatibility path, and native Windows is unsupported.
-Until a public package is verified, build this checkout or use a maintainer-provided exact tarball
-as described in [Quickstart](QUICKSTART.en.md). The synthetic first journey needs no model key
-and makes no model/API call from a source checkout:
+Install the npm package `@ntts9990/goppi` or build this checkout as described in
+[Quickstart](QUICKSTART.en.md). The synthetic first journey needs no model key and makes no
+model/API call:
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run build
-node dist/cli.mjs try --human
+npm install -g @ntts9990/goppi@0.0.3
+goppi try --human
 ```
 
-A maintainer-provided exact tarball may be installed separately for package review. See
+From a source checkout, run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run build`
+and `node dist/cli.mjs try --human` instead. See
 [the detailed Korean quickstart](QUICKSTART.md) for explicit synthetic author, review, approve,
 import and evaluate steps; use [First evaluation](FIRST_OWN_EVALUATION.md) for your own cases.
 The native commands below assume the installed `goppi` binary; from a source checkout, use
@@ -32,7 +32,7 @@ A sealed plan binds executable/profile bytes, verifier argv, bounded execution l
 cases, proposal, repeats, measurement and gate policies. An executable change requires a new plan.
 For Pi, the sealed runner's `profile_identity_digest` identifies the package launcher, public SDK
 runtime/JSON print protocol, and package manifests plus complete `dist` trees of the seven pinned
-first-party Pi 1.5.0 implementation packages. Seal and preparation verify these bytes; drift returns
+first-party Pi 1.8.0 implementation packages. Seal and preparation verify these bytes; drift returns
 `NATIVE_PI_PROFILE_IDENTITY_MISMATCH` before workspace publication or credential acquisition.
 This base identity is independent of aliases and case budgets. Each prepared case separately binds
 its model, controls and absolute frozen-harness resource paths into the execution profile identity.
@@ -56,7 +56,7 @@ approval, observe a baseline failure, then import one bounded proposal using
 [First evaluation](FIRST_OWN_EVALUATION.md) for your own cases. After importing a proposal bound
 to an authenticated baseline failure, use its returned `config plan draft` command with the exact
 baseline run/case and an explicit reviewed repeat count. That command authenticates the imported
-proposal and Pi 1.5.0 baseline controls, then copies the approved draft, runner, verifier and
+proposal and Pi 1.8.0 baseline controls, then copies the approved draft, runner, verifier and
 resource limits into a new private mode-0600 worksheet. It supplies the invariant stable
 paired-binary policy shape and all three gate stage names while leaving consequential thresholds
 and stage claim/effect lists `null`, so review and complete them before sealing. The optional

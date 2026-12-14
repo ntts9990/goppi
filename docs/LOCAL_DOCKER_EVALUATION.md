@@ -302,7 +302,7 @@ draft해 이전 노출과 맞추려면 `.goppi/authoring/private/candidate-call-
 
 ## Pi에서 사용하기
 
-호스트 검증 대상은 **Pi 1.5.0 / Node 26.14.0**(또는 24.20.0)이다. 기존 Pi 0.84.4·1.3.0 기록은 읽을 수 있지만 새 실행이나
+호스트 검증 대상은 **Pi 1.8.0 / Node 26.14.0**(또는 24.20.0)이다. 기존 Pi 0.84.4·1.3.0 기록은 읽을 수 있지만 새 실행이나
 재개에는 사용하지 않는다. goppi 저장소에서 빌드한 뒤, 평가할 프로젝트를
 작업 디렉터리로 하여 확장을 로드한다. 아래 경로는 실제 goppi 저장소의 절대 경로로 바꾼다.
 
@@ -340,7 +340,7 @@ terminal receipt를 재사용하고, 복원할 수 없는 출력은 결측으로
 공백이 있는 인자는 따옴표로 묶을 수 있다. 인자는 literal로 전달되며 환경변수·명령·glob을 확장하지 않는다.
 이 경로는 모델에게 평가 실행이나 채택 결정을 자동 위임하지 않고, 결과 메시지도 새 모델 turn을 시작하지 않는다.
 
-Docker 경로의 실제 호스트 검증은 `pnpm run test:e2e:pi-host:docker`로 재현한다. 임시 소비자에 goppi 패키지와 Pi 1.5.0을
+Docker 경로의 실제 호스트 검증은 `pnpm run test:e2e:pi-host:docker`로 재현한다. 임시 소비자에 goppi 패키지와 Pi 1.8.0을
 설치하고, 실제 Pi resource loader와 session command dispatch를 통해 합성 평가·조회·취소·재개·종료를
 실행한다. 로컬 Docker가 필요하며 유료 모델 호출은 하지 않는다. 기본 native 호스트 검증은
 `pnpm run test:e2e:pi-host`이며 Docker가 필요하지 않다. 합성 quickstart의 Docker 검증은
@@ -351,12 +351,13 @@ Docker 경로의 실제 호스트 검증은 `pnpm run test:e2e:pi-host:docker`�
 Pi 런타임은 패키지에 포함된 다음 스크립트로 준비한다.
 
 ```sh
-bash /설치경로/goppi/docker/pi-1.5.0/build-and-inspect.sh
+bash /설치경로/goppi/docker/pi-1.8.0/build-and-inspect.sh
 ```
 
-격리된 작은 빌드 context에서 Node 24와 Pi **1.5.0**을 lockfile로 설치하고 실제로 조회 가능한 RepoDigest를 출력한다.
-로컬 빌드의 RepoDigest를 기록하는 이미지 저장소가 필요하다. GitHub의 Linux 검사는
-공식 Docker setup action을 고정해 containerd 이미지 저장소를 켠 뒤 빌드한다.
+격리된 작은 빌드 context에서 Node 24와 Pi **1.8.0**을 lockfile로 설치하고 실제로 조회 가능한 RepoDigest를 출력한다.
+로컬 빌드의 RepoDigest를 기록하는 이미지 저장소가 필요하다. GitHub 호스트 러너의 Linux 검사는
+공식 Docker setup action을 고정해 containerd 이미지 저장소를 켠 뒤 빌드한다. 개발 저장소의 셀프 호스트 러너는
+호스트가 미리 켜 둔 저장소를 확인만 한다.
 설정 방법은 [Docker의 GitHub Actions 안내](https://docs.docker.com/build/ci/github-actions/multi-platform/)와
 [containerd 이미지 저장소 문서](https://docs.docker.com/engine/storage/containerd/)를 참고한다.
 RepoDigest가 없을 때 image ID로 대신하여 검증을 통과시키지 않는다.
@@ -367,7 +368,7 @@ Pi 계획의 runner 필드는 다음 형태다.
 
 ```json
 {
-  "profile": "pi_1_5_0",
+  "profile": "pi_1_8_0",
   "image_repo_digest": "실제 빌드에서 출력된 repository@sha256:digest",
   "executable": "/bin/sh",
   "network": "bridge",

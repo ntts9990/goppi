@@ -8,15 +8,22 @@ import { TaskWorldDraftError } from "../application/task-world/draft.js"
 import { TaskWorldMaterializeError } from "../application/task-world/materialize.js"
 import { printableJsonString } from "../project/display-text.js"
 import type { WorldCliContext } from "./world.js"
+import {
+  draftRequestFromOptions,
+  SOURCE_ROOT_HELP,
+  SOURCE_ROOT_USAGE,
+  takeSourceRootOptions,
+} from "./world-draft-options.js"
 
 const USAGE = [
-  "Usage: goppi world select-files [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text>",
+  `Usage: goppi world select-files [--repo <source-repo>] --fix <commit> --problem <text> --action <text> --expected <text> ${SOURCE_ROOT_USAGE}`,
   "       --include <base-file-or-directory/> [--include <more>]... [--human]",
   "",
   "Lists the exact base files a candidate could receive. Directories end with /; recognized test, verifier, fixture, hidden, private, and non-ASCII paths are withheld.",
   "This operator-only review draft names withheld paths. Do not pass it to the candidate; it is not a workspace or approval.",
   "Inspect included file contents and agent access before any run.",
   "Default output is one JSON line with the included manifest, blocked paths, and full base exposure digest.",
+  SOURCE_ROOT_HELP,
   "",
 ].join("\n")
 
@@ -27,8 +34,10 @@ export function runWorldSelectFilesCli(argv: readonly string[], context: WorldCl
     context.stdout(USAGE)
     return 0
   }
-  const parsed = parseOptions(argv)
-  if (parsed === null) return usageError(context, argv.includes("--human"))
+  const taken = takeSourceRootOptions(argv)
+  const parsed = taken === null ? null : parseOptions(taken.argv)
+  if (taken === null || parsed === null) return usageError(context, argv.includes("--human"))
+  const { sourceRoots } = taken
   const { values, includes, human } = parsed
   if (
     ["--fix", "--problem", "--action", "--expected"].some((key) => values.get(key) === undefined) ||
@@ -38,14 +47,7 @@ export function runWorldSelectFilesCli(argv: readonly string[], context: WorldCl
   try {
     const scope = createTaskWorldCandidateScope({
       schema: "goppi.task_world_candidate_scope_request.v1",
-      draft: {
-        schema: "goppi.task_world_draft_request.v1",
-        repository_path: values.get("--repo") ?? context.cwd,
-        fix_commit: values.get("--fix"),
-        problem: values.get("--problem"),
-        action: values.get("--action"),
-        expected: values.get("--expected"),
-      },
+      draft: draftRequestFromOptions(values, sourceRoots, context.cwd),
       include: includes,
     })
     if (human) {

@@ -13,7 +13,7 @@ import {
   matchesPiProfileDescriptor,
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 const V1_PACKAGES = [
@@ -81,7 +81,7 @@ export async function readNativePiBaseIdentityForProfile(
   const launcherName =
     descriptor.runnerProfile === PI_1_3_0_PROFILE_DESCRIPTOR.runnerProfile
       ? "native-pi-launcher-v2"
-      : descriptor.runnerProfile === PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile
+      : descriptor.runnerProfile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
         ? "native-pi-launcher-v3"
         : "native-pi-launcher"
   const launcherPath =
@@ -200,9 +200,9 @@ function nativePiIdentityContract(descriptor: KnownPiProfileDescriptor): NativeP
       packages: V2_PACKAGES,
     }
   }
-  if (matchesPiProfileDescriptor(descriptor, PI_1_5_0_PROFILE_DESCRIPTOR)) {
+  if (matchesPiProfileDescriptor(descriptor, PI_1_8_0_PROFILE_DESCRIPTOR)) {
     return {
-      descriptor: PI_1_5_0_PROFILE_DESCRIPTOR,
+      descriptor: PI_1_8_0_PROFILE_DESCRIPTOR,
       digestDomain: "goppi:native-pi-runtime:v2",
       implementation: "sdk_print_runtime_v2",
       packages: V3_PACKAGES,

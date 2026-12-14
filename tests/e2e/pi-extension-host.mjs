@@ -48,7 +48,7 @@ try {
   const piVersion = JSON.parse(
     await readFile(join(consumer.piPackageRoot, "package.json"), "utf8"),
   ).version
-  assert.equal(piVersion, "1.5.0")
+  assert.equal(piVersion, "1.8.0")
   const sdk = await import(pathToFileURL(join(consumer.consumerRoot, "pi-host-sdk.mjs")).href)
   authGuard = sdk.guardModelRuntimeAuth()
 

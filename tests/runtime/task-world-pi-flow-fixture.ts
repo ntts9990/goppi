@@ -23,6 +23,7 @@ import {
   createDockerAttemptStore,
   type DockerAttemptStore,
 } from "../../src/runtime/docker-store.js"
+import type { DockerUserNamespace } from "../../src/runtime/docker-user-namespace.js"
 import { scanTaskWorldWorkspace } from "../../src/runtime/task-world-workspace-reader.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
 import { rebindDockerOwnerScopeFixture } from "./docker-owner-scope-fixture.js"
@@ -94,7 +95,11 @@ export function startsOf(calls: readonly FakeDockerPiCall[]) {
  */
 export async function podFixture(
   config: Omit<FakeDockerPiConfig, "journal">,
-  options: Readonly<{ dockerCliTimeoutMs?: number; workloadTimeoutMs?: number }> = {},
+  options: Readonly<{
+    dockerCliTimeoutMs?: number
+    workloadTimeoutMs?: number
+    userNamespace?: DockerUserNamespace
+  }> = {},
 ) {
   const uid = process.getuid?.() ?? 1
   const gid = process.getgid?.() ?? 1
@@ -132,6 +137,7 @@ export async function podFixture(
     modelsSha256: sha256(await readFile(join(controls, "models.json"), "utf8")),
     settingsSha256: sha256(await readFile(join(controls, "settings.json"), "utf8")),
     user: { uid, gid },
+    ...(options.userNamespace === undefined ? {} : { userNamespace: options.userNamespace }),
     candidateImage: CANDIDATE_IMAGE,
     gatewayImage: GATEWAY_IMAGE,
     ...(options.dockerCliTimeoutMs === undefined

@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { Pi15SystemMessageProjection } from "../../src/adapters/pi-events.js"
+import { Pi18SystemMessageProjection } from "../../src/adapters/pi-events.js"
 import { calculateTraceDigest } from "../../src/binding/trace-digest.js"
-import { pi150AgentRunner, pi0844AgentRunner } from "../../src/runner/pi-agent-runner.js"
+import { pi180AgentRunner, pi0844AgentRunner } from "../../src/runner/pi-agent-runner.js"
 import { PI_EVENT_MAX_DEPTH } from "../../src/runner/pi-live.js"
 import { piAssistantMessage, piTraceContext, piUsage } from "../adapters/fixtures.js"
 
 /**
- * Pi 1.5.0 prices every usage report and marks the total's provenance in
+ * Pi 1.8.0 prices every usage report and marks the total's provenance in
  * `cost.totalFromProvider`: `false` for its catalog estimate, `true` for a provider-billed total.
  * The first priced report is the `message_update` after the provider's usage chunk.
  */
-describe("Pi 1.5.0 agent runner usage", () => {
+describe("Pi 1.8.0 agent runner usage", () => {
   // A provider-billed total need not equal the catalog components it replaces, so the true case
   // checks that the reported cost is Pi's total, not their sum.
   it.each([
@@ -20,7 +20,7 @@ describe("Pi 1.5.0 agent runner usage", () => {
   ])("reads a stream whose usage cost reports totalFromProvider %s", (flag, total) => {
     const usage = pricedUsage({ totalFromProvider: flag, total })
     const abortController = new AbortController()
-    const captured = captureWithPi150(pi15Events(usage, usage), abortController)
+    const captured = captureWithPi180(pi15Events(usage, usage), abortController)
     const reported = {
       inputTokens: 11,
       outputTokens: 7,
@@ -31,7 +31,7 @@ describe("Pi 1.5.0 agent runner usage", () => {
 
     expect(captured.malformed).toBe(false)
     expect(abortController.signal.aborted).toBe(false)
-    const parsed = pi150AgentRunner.parse(parseInput(captured))
+    const parsed = pi180AgentRunner.parse(parseInput(captured))
     expect(parsed).toEqual({
       disposition: "completed",
       trace: expect.anything(),
@@ -39,14 +39,14 @@ describe("Pi 1.5.0 agent runner usage", () => {
       usage: reported,
     })
     expect(JSON.stringify(parsed)).not.toContain("totalFromProvider")
-    expect(pi150AgentRunner.estimateCompletedUsage(captured)).toEqual(reported)
+    expect(pi180AgentRunner.estimateCompletedUsage(captured)).toEqual(reported)
   })
 
   it("keeps the trace digest and normalized usage whatever the flag says", () => {
     const read = (cost: Readonly<Record<string, unknown>>) => {
       const usage = pricedUsage(cost)
-      const parsed = pi150AgentRunner.parse(
-        parseInput(captureWithPi150(pi15Events(usage, usage), new AbortController())),
+      const parsed = pi180AgentRunner.parse(
+        parseInput(captureWithPi180(pi15Events(usage, usage), new AbortController())),
       )
       if (parsed.disposition !== "completed") throw new Error("expected a completed parse")
       return { digest: calculateTraceDigest(parsed.trace), usage: parsed.usage }
@@ -68,14 +68,14 @@ describe("Pi 1.5.0 agent runner usage", () => {
     const valid = pricedUsage({ totalFromProvider: false })
     const invalid = pricedUsage(cost, usageKeys)
     const abortController = new AbortController()
-    const captured = captureWithPi150(
+    const captured = captureWithPi180(
       position === "message_update" ? pi15Events(invalid, valid) : pi15Events(valid, invalid),
       abortController,
     )
 
     expect(captured.malformed).toBe(true)
     expect(abortController.signal.aborted).toBe(true)
-    expect(pi150AgentRunner.parse(parseInput(captured))).toEqual({ disposition: "malformed" })
+    expect(pi180AgentRunner.parse(parseInput(captured))).toEqual({ disposition: "malformed" })
   })
 })
 
@@ -84,12 +84,12 @@ describe("Pi 1.5.0 agent runner usage", () => {
  * of stdout, and for a refused field its path. Lines are counted over the whole stream, including
  * the system-message lines the projection consumes before the event reader sees the rest.
  */
-describe("Pi 1.5.0 agent runner reader rejections", () => {
+describe("Pi 1.8.0 agent runner reader rejections", () => {
   const valid = pricedUsage({ totalFromProvider: false })
   const lines = (events: readonly unknown[]) => events.map((event) => JSON.stringify(event))
   const read = (text: string | Uint8Array) => {
     const abortController = new AbortController()
-    const controller = pi150AgentRunner.createCaptureController({ maxSteps: 3, abortController })
+    const controller = pi180AgentRunner.createCaptureController({ maxSteps: 3, abortController })
     controller.onStdoutChunk(
       typeof text === "string" ? new TextEncoder().encode(text) : text,
       "100",
@@ -241,7 +241,7 @@ describe("Pi 1.5.0 agent runner reader rejections", () => {
     // A goppi defect while projecting the first line: the event reader then sees no line, which
     // leaves its stream unfinished, and that is no refusal of its own.
     const defect = vi
-      .spyOn(Pi15SystemMessageProjection.prototype, "consume")
+      .spyOn(Pi18SystemMessageProjection.prototype, "consume")
       .mockImplementationOnce(() => {
         throw new Error("goppi defect")
       })
@@ -260,7 +260,7 @@ describe("Pi 1.5.0 agent runner reader rejections", () => {
     // The reader that splits stdout keeps reading after the event reader stops at the budget, so
     // the cut line the abort leaves still marks the stream malformed, as it did before.
     const abortController = new AbortController()
-    const controller = pi150AgentRunner.createCaptureController({ maxSteps: 1, abortController })
+    const controller = pi180AgentRunner.createCaptureController({ maxSteps: 1, abortController })
     const firstTurn = stream.slice(0, 12)
     controller.onStdoutChunk(
       new TextEncoder().encode(
@@ -285,8 +285,8 @@ describe("Pi 1.5.0 agent runner reader rejections", () => {
   })
 })
 
-function captureWithPi150(events: readonly unknown[], abortController: AbortController) {
-  const controller = pi150AgentRunner.createCaptureController({ maxSteps: 3, abortController })
+function captureWithPi180(events: readonly unknown[], abortController: AbortController) {
+  const controller = pi180AgentRunner.createCaptureController({ maxSteps: 3, abortController })
   controller.onStdoutChunk(
     new TextEncoder().encode(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`),
     "100",
@@ -294,7 +294,7 @@ function captureWithPi150(events: readonly unknown[], abortController: AbortCont
   return controller.finish()
 }
 
-function parseInput(captureInput: ReturnType<typeof captureWithPi150>) {
+function parseInput(captureInput: ReturnType<typeof captureWithPi180>) {
   return { context: piTraceContext, instruction: "synthetic task", capture: captureInput }
 }
 

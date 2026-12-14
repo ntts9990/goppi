@@ -355,7 +355,7 @@ not bulk-migrate them or convert Docker caches.
 
 Use [paired-run export](PAIRED_EXPORT.md) to hand off a terminal native comparison's
 case/arm/repeat outcomes through the installed CLI. One private handoff directory contains the
-unchanged four-file paired closure plus a three-file trajectory companion. New native Pi 1.5.0
+unchanged four-file paired closure plus a three-file trajectory companion. New native Pi 1.8.0
 reservations embed authenticated capture admission before execution; immutable arm records live
 under `.goppi/runs/<run-digest>/trajectory-v1/`. Old reservations remain unchanged and cannot gain
 capture retroactively. The companion exposes bounded metadata or explicit missingness, not raw

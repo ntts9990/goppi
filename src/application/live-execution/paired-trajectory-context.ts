@@ -16,7 +16,7 @@ export function createPairedTrajectorySourceContext(
     splitPolicyDigest: string
     assignmentDigest: string
     configDigest: string
-    runnerProfile: "pi_1_3_0" | "pi_1_5_0"
+    runnerProfile: "pi_1_3_0" | "pi_1_8_0"
     runnerModel: string
     runnerBaseIdentityDigest: string
     verifier: Readonly<{

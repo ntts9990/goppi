@@ -251,7 +251,7 @@ const RunPayloadV1Schema = z
     backend: z.literal("native").optional(),
     reservation: HistoricalLocalRunReservationSchema,
     cycle: ManualCycleResultV1Schema,
-    profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_5_0", "synthetic_conformance"]),
+    profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0", "synthetic_conformance"]),
     observations: z.array(LocalReceiptObservationV1Schema).readonly(),
     /**
      * Optional and never defaulted, written only when the run waited at least once: results

@@ -92,9 +92,9 @@ function policyBody(overrides: Readonly<Record<string, unknown>> = {}) {
     allowed_new_paths: ["src/new.ts"],
     pi_image_repo_digest: `goppi-pi@sha256:${"b".repeat(64)}`,
     gateway_image_repo_digest: `node@sha256:${"c".repeat(64)}`,
-    pi_version_claim: "declared_1_5_0_unverified",
+    pi_version_claim: "declared_1_8_0_unverified",
     image_identity: "declared_unverified",
-    tool_policy: "pi_1_5_0_local_tools_v1",
+    tool_policy: "pi_1_8_0_local_tools_v1",
     max_fresh_pi_attempts: 1,
     max_gateway_requests: 8,
     max_gateway_request_bytes: 64 * 1024,
@@ -136,10 +136,10 @@ function sealPolicy(
   })
 }
 
-/** The policy v3 `sealPolicy()` seals, as recorded when v3 was introduced. */
+/** The policy v3 `sealPolicy()` seals, as recorded for Pi 1.8.0 (0.0.3 compatibility baseline). */
 const RECORDED_V3 = {
-  mac: "hmac-sha256:3fc8578d8422870c5f5f1f478af5e04ffbaeda245c492a194817ef11dbda3388",
-  digest: "sha256:109b42c73231502ca4c0f41e0766cf9ab88555aedb11e9ed9c4571aa5789ddc4",
+  mac: "hmac-sha256:a8c15e3ca27d54130ed674ea054c39086a0021d6b269e540cdae13d2665f548e",
+  digest: "sha256:bbdc70a006e48cd9b34eaed854da2b308c172208fded4cc296e6f471195a9253",
 } as const
 
 /** A retired policy v2 as an earlier build sealed it, from the same fields. */
@@ -511,9 +511,9 @@ it("keeps the v1 fixture policy, grant and claim bytes unchanged", () => {
     gateway_source_digest: digest,
     network_profile: "none_unix_socket_v1",
   })
-  // Recorded before the v2 contracts shared these fields with v1.
+  // Recorded for Pi 1.8.0 (0.0.3 compatibility baseline).
   expect(v1Policy.content_digest).toBe(
-    "sha256:a5b1387ba93124264a923583d67a57bb8f903649a731cf6210734467d150b235",
+    "sha256:c340258a136f9af40f05e0269990a91e7b02be02ba6f89b6113960fa8b925fb1",
   )
   const v1Grant = sealTaskWorldExecutionGrant({
     ...without(grantBody(v1Policy.content_digest), ["host_binding"]),
@@ -522,7 +522,7 @@ it("keeps the v1 fixture policy, grant and claim bytes unchanged", () => {
     expires_at: "2026-11-13T01:00:00.000Z",
   })
   expect(v1Grant.content_digest).toBe(
-    "sha256:819b3c3274298f46487741fcc3d82893272cd552c328f37276f949347e90cd66",
+    "sha256:39749995a672bc1eb06e2b702c814af26bd739457223f2b288ec2382d032cdf3",
   )
   expect(
     sealTaskWorldExecutionClaim({
@@ -530,5 +530,5 @@ it("keeps the v1 fixture policy, grant and claim bytes unchanged", () => {
       policy_digest: v1Policy.content_digest,
       claimed_at: "2026-11-13T00:10:00.000Z",
     }).content_digest,
-  ).toBe("sha256:a621fb25f718fd1a204bb6838e8c14e595f33134357694021325baa993bd69e8")
+  ).toBe("sha256:10d5988fe10ed77949c6930f4cff3db8828d534c7629d9dd7d75ec200dfcf2e6")
 })

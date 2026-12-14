@@ -292,6 +292,47 @@ describe("historical task-world draft", () => {
     expect(stderr.join("")).toContain("world_usage_invalid")
   })
 
+  it("prints usage for each subcommand's --help", () => {
+    for (const action of ["draft", "materialize", "exposure", "delta"]) {
+      const stdout: string[] = []
+      const stderr: string[] = []
+      expect(
+        runWorldCli([action, "--help"], {
+          cwd: tmpdir(),
+          stdout: (text) => stdout.push(text),
+          stderr: (text) => stderr.push(text),
+        }),
+      ).toBe(0)
+      expect(stderr).toEqual([])
+      expect(stdout.join("")).toContain(`goppi world ${action} [--repo <path>] --fix <commit>`)
+      expect(stdout.join("")).toContain("Revision names such as HEAD or a branch are not resolved")
+    }
+  })
+
+  it("names --fix and how to fix it when given a revision name", async () => {
+    const { repository } = await createRepository()
+    const draft = ["--repo", repository, "--fix", "HEAD", "--problem", "p", "--action", "a"]
+    for (const argv of [
+      ["draft", ...draft, "--expected", "e"],
+      ["materialize", ...draft, "--expected", "e", "--output", join(repository, "..", "out")],
+    ]) {
+      const stdout: string[] = []
+      const stderr: string[] = []
+      expect(
+        runWorldCli(argv, {
+          cwd: repository,
+          stdout: (text) => stdout.push(text),
+          stderr: (text) => stderr.push(text),
+        }),
+      ).toBe(3)
+      expect(stdout).toEqual([])
+      const error = JSON.parse(stderr.join("")).error
+      expect(error).toMatchObject({ code: "world_request_invalid", option: "--fix" })
+      expect(error.message).toContain("hexadecimal commit ID")
+      expect(error.message).toContain('--fix "$(git rev-parse HEAD)"')
+    }
+  })
+
   it("fails closed for an invalid repository or commit", async () => {
     const { repository } = await createRepository()
     expect(() =>

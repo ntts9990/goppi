@@ -116,7 +116,7 @@ function authoring() {
 function goldenPiSpec(
   version: string,
   repeats: number,
-  profile: "pi_0_84_4" | "pi_1_3_0" | "pi_1_5_0" = "pi_1_5_0",
+  profile: "pi_0_84_4" | "pi_1_3_0" | "pi_1_8_0" = "pi_1_8_0",
 ) {
   const fixture = createFixture(join(tmpdir(), "goppi-golden-thinking"))
   const { content_digest: _digest, ...gate } = fixture.ports.context.gatePolicy
@@ -219,12 +219,12 @@ describe("sealed local Docker cycle plan", () => {
     const current = goldenPiSpec("v3", 2, "pi_0_84_4")
     const pi15 = {
       ...current,
-      runner: { ...current.runner, profile: "pi_1_5_0" },
+      runner: { ...current.runner, profile: "pi_1_8_0" },
     }
 
     expect(LocalDockerCyclePlanAuthoringSchema.safeParse(current).success).toBe(false)
     expect(LocalDockerCyclePlanAuthoringSchema.safeParse(pi15).success).toBe(true)
-    expect(createLocalDockerCyclePlan(pi15, resolved).runner.profile).toBe("pi_1_5_0")
+    expect(createLocalDockerCyclePlan(pi15, resolved).runner.profile).toBe("pi_1_8_0")
   })
 
   it.each([1, 2, 3])("seals project criteria only in plan v3 with %i repeats", (repeats) => {
@@ -347,7 +347,7 @@ describe("sealed local Docker cycle plan", () => {
         ...spec,
         runner: {
           ...spec.runner,
-          profile: "pi_1_5_0",
+          profile: "pi_1_8_0",
           executable: "/bin/sh",
           network: "bridge",
           model: "glm-5.3",
@@ -691,7 +691,7 @@ describe("sealed local Docker cycle plan", () => {
     const spec = authoring()
     const pi = {
       ...spec.runner,
-      profile: "pi_1_5_0",
+      profile: "pi_1_8_0",
       executable: "/bin/sh",
       network: "bridge",
       model: "glm-5.3-flash",

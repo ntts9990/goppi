@@ -351,7 +351,7 @@ function nativeRunnerIdentity<A extends string, P extends number>(
       return input.runner.profile_identity_digest
     case "pi_0_84_4":
     case "pi_1_3_0":
-    case "pi_1_5_0": {
+    case "pi_1_8_0": {
       const profile = input.piProfilesByCaseId?.get(caseId)
       if (profile === undefined) throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
       return profile.profile_identity_digest

@@ -37,7 +37,7 @@ import {
 import {
   isLegacyPiRunnerProfile,
   LegacyPiRuntimeUnavailableError,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 type NativePiProfile = AnyNativePiProfileMaterialization
@@ -220,7 +220,7 @@ export async function prepareLocalNativeCycle(
   }
 }
 function nativeResourcePaths(plan: LocalNativeCyclePlan, inventory: HarnessInventory) {
-  if (plan.runner.profile !== PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile)
+  if (plan.runner.profile !== PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile)
     return { extensions: [], skills: [], prompts: [] }
   try {
     return selectNativePiResourcePaths({
@@ -247,13 +247,13 @@ async function buildNativePiProfiles(
 ): Promise<ReadonlyMap<string, NativePiProfile>> {
   const profiles = new Map<string, NativePiProfile>()
   const paths = nativeResourcePaths(plan, inventory)
-  if (plan.runner.profile !== PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile) return profiles
+  if (plan.runner.profile !== PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile) return profiles
   const absolute = (path: string) => join(harnessRoot, path.slice("harness/".length))
   for (const item of cases)
     profiles.set(
       item.case_id,
       await materializeNativePiProfileForDescriptor(
-        PI_1_5_0_PROFILE_DESCRIPTOR,
+        PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot,
           model: plan.runner.model,

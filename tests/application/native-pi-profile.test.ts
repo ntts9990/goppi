@@ -8,9 +8,9 @@ import {
   createNativePiControlFiles,
   materializeNativePiProfile,
   materializeNativePiProfileForDescriptor,
-  NATIVE_PI_1_5_0_PROFILE_ID,
+  NATIVE_PI_1_8_0_PROFILE_ID,
 } from "../../src/application/live-execution/native-pi-profile.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -46,16 +46,16 @@ async function legacyIdentityFixture() {
 }
 
 describe("native Pi profile", () => {
-  it("exposes a distinct native profile ID for Pi 1.5.0", () => {
-    expect(NATIVE_PI_1_5_0_PROFILE_ID).toBe("native_pi_1_5_0")
+  it("exposes a distinct native profile ID for Pi 1.8.0", () => {
+    expect(NATIVE_PI_1_8_0_PROFILE_ID).toBe("native_pi_1_8_0")
   })
 
-  it("rejects a verified historical identity for a selected Pi 1.5.0 materialization", async () => {
+  it("rejects a verified historical identity for a selected Pi 1.8.0 materialization", async () => {
     const legacyIdentity = await legacyIdentityFixture()
 
     await expect(
       materializeNativePiProfileForDescriptor(
-        PI_1_5_0_PROFILE_DESCRIPTOR,
+        PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot: "/tmp/harness",
           model: "glm-5.3-flash",
@@ -73,7 +73,7 @@ describe("native Pi profile", () => {
     // Given
     const harnessRoot = fileURLToPath(new URL("../fixtures", import.meta.url))
     // When
-    const profile = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+    const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
       harnessRoot,
       launcherPath: fileURLToPath(
         new URL("../../src/runtime/native-pi-launcher-v3.ts", import.meta.url),
@@ -94,8 +94,8 @@ describe("native Pi profile", () => {
     expect(profile.controlFiles).toEqual(
       createNativePiControlFiles({ model: "glm-5.3-flash", maxTokens: 100 }),
     )
-    expect(profile).toMatchObject({ profile: "native_pi_1_5_0", version: "1.5.0" })
-    expect(JSON.parse(profile.argv[1] ?? "").version).toBe("1.5.0")
+    expect(profile).toMatchObject({ profile: "native_pi_1_8_0", version: "1.8.0" })
+    expect(JSON.parse(profile.argv[1] ?? "").version).toBe("1.8.0")
     expect(await readFile(profile.argv[0] ?? "", "utf8")).not.toContain("sha256sum")
   })
   it("rejects resources outside immutable harness when materialized", async () => {
@@ -116,7 +116,7 @@ describe("native Pi profile", () => {
 })
 
 it("uses the executable source launcher before build when run from source", async () => {
-  const profile = await materializeNativePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+  const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
     harnessRoot: "/tmp/harness",
     model: "glm-5.3-flash",
     maxTokens: 100,

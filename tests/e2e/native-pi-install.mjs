@@ -35,7 +35,7 @@ try {
     "cancel",
   ]) {
     const result = await exerciseNativePiTransport(packageRoot, consumer.piPackageRoot, { mode })
-    assert.equal(result.pi_version, "1.5.0")
+    assert.equal(result.pi_version, "1.8.0")
     assert.equal(result.loopback_requests, mode === "success" ? 2 : 1)
     if (mode === "drop_after_partial") {
       assert.ok(result.assistant_message_text.includes("partial answer"))
@@ -45,7 +45,7 @@ try {
         ...result.installed_trace_binding,
         adapter: "installed_public_adaptPiJson",
         binder: "installed_public_bindVerifierOutcomes",
-        system_pair_projection: "fixture_validated_pi_1_5_pair",
+        system_pair_projection: "fixture_validated_pi_1_8_pair",
         llm_spans: 2,
         tool_spans: 1,
         tool_status: "ok",
@@ -63,7 +63,7 @@ try {
       schema: "goppi.native_pi_install_acceptance.v1",
       status: "passed",
       package_sha256: consumer.packageSha256,
-      pi_version: "1.5.0",
+      pi_version: "1.8.0",
       modes: results.map(({ mode, exit_code, disposed_once }) => ({
         mode,
         exit_code,

@@ -15,7 +15,7 @@ import {
 } from "../../../src/application/live-execution/native-claude-preview.js"
 import { readNativePiBaseIdentityForProfile } from "../../../src/application/live-execution/native-pi-identity.js"
 import { NativePiRunnerSchema } from "../../../src/application/live-execution/native-plan-profiles.js"
-import { PI_1_5_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
 import { runCli } from "../../../src/cli/run.js"
 
@@ -111,7 +111,7 @@ describe("native authoring profile command", () => {
       merge_authorized: false,
       revert_authorized: false,
     })
-    const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR, {
+    const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR, {
       launcherPath: fileURLToPath(
         new URL("../../../src/runtime/native-pi-launcher-v3.ts", import.meta.url),
       ),
@@ -127,9 +127,9 @@ describe("native authoring profile command", () => {
           .digest("hex")}`,
       },
       pi: {
-        version: "1.5.0",
-        runner_profile: "pi_1_5_0",
-        native_profile: "native_pi_1_5_0",
+        version: "1.8.0",
+        runner_profile: "pi_1_8_0",
+        native_profile: "native_pi_1_8_0",
         base_profile_identity_digest: identity.base_profile_identity_digest,
       },
       next_command: "goppi config plan seal --spec <plan-spec>",
@@ -145,7 +145,7 @@ describe("native authoring profile command", () => {
         "goppi config plan profile: success (read-only)",
         `Node executable: ${expectedData.executable.path}`,
         `Node executable digest: ${expectedData.executable.content_digest}`,
-        "Pi version: 1.5.0; runner profile: pi_1_5_0; native profile: native_pi_1_5_0",
+        "Pi version: 1.8.0; runner profile: pi_1_8_0; native profile: native_pi_1_8_0",
         `Pi base profile digest: ${identity.base_profile_identity_digest}`,
         "Copy executable into runner.executable and Pi base profile digest into runner.profile_identity_digest.",
         "Next: goppi config plan seal --spec <plan-spec>",
@@ -195,7 +195,7 @@ describe("native authoring profile command", () => {
       })
       const runner = NativePiRunnerSchema.parse(output.data.runner)
       expect(runner).toEqual({
-        profile: "pi_1_5_0",
+        profile: "pi_1_8_0",
         executable: JSON.parse(generic.stdout).executable,
         profile_identity_digest: JSON.parse(generic.stdout).pi.base_profile_identity_digest,
         model,

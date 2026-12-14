@@ -146,7 +146,7 @@ describe("native plan", () => {
     const selectedRunner = {
       ...authoring.runner,
       executable,
-      profile: "pi_1_5_0",
+      profile: "pi_1_8_0",
       model: "glm-5.3-flash",
       credential_environment_names: ["ZAI_API_KEY"],
       pi_resources: { extension_entrypoints: [] },
@@ -156,7 +156,7 @@ describe("native plan", () => {
       { approvedDraftDigest: digest, proposalDigest: digest },
     )
 
-    expect(selected.runner.profile).toBe("pi_1_5_0")
+    expect(selected.runner.profile).toBe("pi_1_8_0")
     expect(NativePiRunnerSchema.safeParse(selectedRunner).success).toBe(true)
     expect(NativePiRunnerSchema.safeParse({ ...selectedRunner, profile: "pi_1_3_0" }).success).toBe(
       true,
@@ -227,7 +227,7 @@ it("refuses a sealed legacy Pi plan before runtime or project reads", async () =
         ...authoring,
         runner: {
           ...authoring.runner,
-          profile: "pi_1_5_0",
+          profile: "pi_1_8_0",
           model: "glm-5.3-flash",
           credential_environment_names: ["ZAI_API_KEY"],
           pi_resources: { extension_entrypoints: [] },
@@ -267,7 +267,7 @@ it("refuses stored Pi 1.3 plans from new preparation before project reads", asyn
         ...authoring,
         runner: {
           ...authoring.runner,
-          profile: "pi_1_5_0",
+          profile: "pi_1_8_0",
           model: "glm-5.3-flash",
           credential_environment_names: ["ZAI_API_KEY"],
           pi_resources: { extension_entrypoints: [] },

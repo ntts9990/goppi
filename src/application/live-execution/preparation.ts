@@ -20,7 +20,7 @@ import {
 import { materializePiProfileForDescriptor } from "./pi-profile.js"
 import {
   assertExecutablePiRunnerProfile,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 import { type LocalDockerCyclePlan, LocalDockerCyclePlanSchema } from "./plan.js"
 
@@ -184,13 +184,13 @@ function buildPiProfiles(
   for (const evalCase of cases) {
     const controlId = calculateLengthPrefixedSha256([
       "goppi:pi-controls:v2",
-      PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile,
+      PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile,
       plan.runner.model,
       String(evalCase.budget.max_tokens),
     ]).slice(7)
     profiles.set(
       evalCase.case_id,
-      materializePiProfileForDescriptor(PI_1_5_0_PROFILE_DESCRIPTOR, {
+      materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
         model: plan.runner.model,
         ...(plan.runner.thinking_level === undefined
           ? {}

@@ -6,6 +6,7 @@ import type {
   TaskWorldPiDockerRequestV5,
   TaskWorldWorkspaceIdentity,
 } from "../../src/runtime/docker-contracts.js"
+import type { DockerUserNamespace } from "../../src/runtime/docker-user-namespace.js"
 import type { TaskWorldPiFixtureStep } from "../../src/runtime/task-world-pi-gateway-source.js"
 
 export const TASK_WORLD_PI_FIXTURE_TASK_ID = `task-${"a".repeat(32)}`
@@ -19,6 +20,7 @@ const UNBOUND_ROOT = "/nonexistent/goppi-pi-unit"
 export function taskWorldPiRequest(
   input: Readonly<{
     attemptId?: string
+    profile?: TaskWorldPiDockerRequestV5["profile"]
     workspacePath?: string
     workspaceIdentity?: TaskWorldWorkspaceIdentity
     baseFiles?: readonly TaskWorldBaseFile[]
@@ -29,6 +31,7 @@ export function taskWorldPiRequest(
     modelsSha256?: string
     settingsSha256?: string
     user?: Readonly<{ uid: number; gid: number }>
+    userNamespace?: DockerUserNamespace
     candidateImage?: string
     gatewayImage?: string
     fixture?: readonly TaskWorldPiFixtureStep[]
@@ -42,7 +45,7 @@ export function taskWorldPiRequest(
   const attemptId = input.attemptId ?? `pi-${"b".repeat(32)}`
   const workloadTimeoutMs = input.workloadTimeoutMs ?? 30_000
   return assembleTaskWorldPiRequest({
-    profile: "pi_socket_fixture_v1",
+    profile: input.profile ?? "pi_socket_fixture_v1",
     attemptId,
     taskId: TASK_WORLD_PI_FIXTURE_TASK_ID,
     policyDigest: sha256("policy"),
@@ -71,6 +74,7 @@ export function taskWorldPiRequest(
       settingsSha256: input.settingsSha256 ?? sha256("settings"),
     },
     user: input.user ?? { uid: 501, gid: 20 },
+    ...(input.userNamespace === undefined ? {} : { userNamespace: input.userNamespace }),
     candidateImage: input.candidateImage ?? `goppi-pi@sha256:${"c".repeat(64)}`,
     gatewayImage: input.gatewayImage ?? `node@sha256:${"d".repeat(64)}`,
     fixture: input.fixture ?? [

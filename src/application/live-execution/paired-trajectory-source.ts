@@ -389,8 +389,8 @@ function sourceContext(
   })
 }
 
-function isSupportedTrajectoryRunner(profile: string): profile is "pi_1_3_0" | "pi_1_5_0" {
-  return profile === "pi_1_3_0" || profile === "pi_1_5_0"
+function isSupportedTrajectoryRunner(profile: string): profile is "pi_1_3_0" | "pi_1_8_0" {
+  return profile === "pi_1_3_0" || profile === "pi_1_8_0"
 }
 
 function assertWithinDeadline(deadline: number): void {

@@ -9,7 +9,7 @@ import type { LocalNativeCyclePlan } from "./native-plan.js"
 import {
   isLegacyPiRunnerProfile,
   LegacyPiRuntimeUnavailableError,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 export async function validateExecutables(plan: LocalNativeCyclePlan): Promise<void> {
@@ -27,9 +27,9 @@ export async function verifyPiRuntime(
   paths?: NativePiRuntimePaths,
 ): Promise<NativePiBaseIdentity | undefined> {
   if (isLegacyPiRunnerProfile(plan.runner.profile)) throw new LegacyPiRuntimeUnavailableError()
-  return plan.runner.profile === PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile
+  return plan.runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
     ? verifyNativePiBaseIdentityForProfile(
-        PI_1_5_0_PROFILE_DESCRIPTOR,
+        PI_1_8_0_PROFILE_DESCRIPTOR,
         plan.runner.profile_identity_digest,
         paths,
       )

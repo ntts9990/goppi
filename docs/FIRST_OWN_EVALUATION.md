@@ -23,8 +23,9 @@ runner only with a separate input-bound grant. The verifier check below executes
 which can independently access files, credentials, network, or model services under your account.
 Goppi does not observe that external activity; see the [native boundary](LOCAL_NATIVE_EVALUATION.md).
 
-Pi 1.5.0 is selected for new baseline and paired execution. Pi 0.84.4 and 1.3.0 evidence stays
-readable, but unfinished work from either cannot resume after upgrading. Claude Code has an opt-in
+Pi 1.8.0 is selected for new baseline and paired execution. `0.0.3` is the first forward-compatibility
+baseline; compatibility with and migration from earlier specifications and records are outside the
+guarantee. Claude Code has an opt-in
 baseline preview with narrower harness support. CLI, MCP, and neutral export let other AI clients
 read stored evidence, but do not make those clients evaluated runners.
 
@@ -566,7 +567,7 @@ baseline run/case that supplied its one authenticated failure.
 
 The command authenticates the stored proposal bytes and diff, selected binary-false evidence,
 baseline plan/preparation/result chain and current harness. It accepts only an imported proposal
-and a current Pi 1.5.0 baseline. It copies the exact approved draft, runner, verifier and resource
+and a current Pi 1.8.0 baseline. It copies the exact approved draft, runner, verifier and resource
 limits into a new mode-0600 worksheet under `.goppi/authoring/`. Repeating it preserves an existing
 worksheet only while every fixed source field still matches. It does not read credentials, run a
 model, create a grant, apply the proposal or seal a plan.

@@ -1,6 +1,6 @@
 import {
   Pi13SystemMessageProjection,
-  Pi15SystemMessageProjection,
+  Pi18SystemMessageProjection,
   type PiSystemMessageProjection,
 } from "../adapters/pi-events.js"
 import {
@@ -137,11 +137,11 @@ export const pi130AgentRunner: AgentRunnerAdapter = Object.freeze({
   },
 })
 
-/** Selected Pi 1.5.0 adapter; it keeps the validated system-message boundary under a new digest domain. */
-export const pi150AgentRunner: AgentRunnerAdapter = Object.freeze({
+/** Selected Pi 1.8.0 adapter; it keeps the validated system-message boundary under a new digest domain. */
+export const pi180AgentRunner: AgentRunnerAdapter = Object.freeze({
   ...pi130AgentRunner,
-  profile: "pi_1_5_0",
-  createCaptureController: createPi150CaptureController,
+  profile: "pi_1_8_0",
+  createCaptureController: createPi180CaptureController,
 })
 
 function createPi130CaptureController(input: {
@@ -151,11 +151,11 @@ function createPi130CaptureController(input: {
   return createPiCaptureController(input, new Pi13SystemMessageProjection())
 }
 
-function createPi150CaptureController(input: {
+function createPi180CaptureController(input: {
   readonly maxSteps: number
   readonly abortController: AbortController
 }): AgentRunnerCaptureController {
-  return createPiCaptureController(input, new Pi15SystemMessageProjection())
+  return createPiCaptureController(input, new Pi18SystemMessageProjection())
 }
 
 function createPiCaptureController(

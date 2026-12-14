@@ -113,7 +113,7 @@ node ../dist/cli.mjs report --run try-1 --human
 | Operating system | macOS, Linux | Native Windows is refused; WSL2 is unverified |
 | Node.js version | Any 24.x or 26.x release | Other majors, such as 25 and 27: `NODE_VERSION_UNSUPPORTED` |
 | Node.js build | Self-contained binaries from nodejs.org, nvm or fnm | Homebrew's `node` on macOS: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| Evaluated runner | Pi `1.5.0` for new baseline and paired runs; Claude Code as an opt-in, baseline-only preview | Other agents can read evidence through the CLI or MCP but are not evaluated runners |
+| Evaluated runner | Pi `1.8.0` for new baseline and paired runs; Claude Code as an opt-in, baseline-only preview | Other agents can read evidence through the CLI or MCP but are not evaluated runners |
 | Isolation | Native: a trusted local process with time and output limits; optional Docker route for stronger resource isolation | Native runs have no memory, CPU, PID, filesystem or network isolation; Docker still trusts the host, operator and daemon |
 
 Known limits:
@@ -179,7 +179,13 @@ repository for one-case answer assessment. See [MCP setup and trust boundaries](
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
+
+`0.0.3` is the first specification for which forward compatibility is maintained (maintainer
+decision (2026-12-14)). Compatibility with and migration from earlier specifications and records
+(including `0.0.2` and pre-`0.0.3` eosa inputs, seals, hashes, case IDs and Pi `1.5.0` records)
+are outside the compatibility guarantee; regenerate needed evidence from its source under `0.0.3`.
 
 Start with eosa's [baseline audit](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#audit-a-completed-goppi-baseline-as-common-evidence)
 or [paired trajectory analysis](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#compare-a-goppi-paired-trajectory).

@@ -109,7 +109,10 @@ export type TaskWorldDockerRequestV3 = Readonly<{
   network: "none"
   limits: DockerResourceLimits
   profile: "deterministic_two_file.v1"
+  /** The host user that owns the workspace; the container user follows `user_namespace`. */
   user: Readonly<{ uid: number; gid: number }>
+  /** Present only for a rootless daemon: the candidate runs as container 0:0 (the host user). */
+  user_namespace?: "rootless"
   workspace: Readonly<{
     source_kind: "candidate_workspace"
     source_provenance: "caller_supplied_unverified"
@@ -359,6 +362,11 @@ type TaskWorldPiDockerRequestV5ForProfile<Profile extends "pi_socket_fixture_v1"
     claim_digest: string
     instruction_digest: string
     model: "glm-5.3-flash" | "glm-5.3"
+    /**
+     * Present only for a rootless daemon: the candidate runs as container 0:0,
+     * the host user `candidate.user` names, and the gateway hands its socket to container 0.
+     */
+    user_namespace?: "rootless"
     stdin: Readonly<{ content: string; max_bytes: number; sha256: string }>
     workspace: Readonly<{
       source_kind: "candidate_workspace"
@@ -767,6 +775,7 @@ export function validateTaskWorldDockerRequestV3(
     input["network"] !== "none" ||
     !validLimits(input["limits"]) ||
     input["profile"] !== "deterministic_two_file.v1" ||
+    ("user_namespace" in input && input["user_namespace"] !== "rootless") ||
     !isRecord(user) ||
     hasUnexpectedKeys(user, USER_KEYS) ||
     !isPositiveInteger(user["uid"], 2_147_483_647) ||
@@ -1097,6 +1106,7 @@ export function validateTaskWorldPiDockerRequestV5(
           task_id: taskId,
           attempt_id: attemptId,
           model,
+          ...("user_namespace" in input ? { user_namespace: input["user_namespace"] } : {}),
           candidate,
           gateway,
         })
@@ -1105,6 +1115,7 @@ export function validateTaskWorldPiDockerRequestV5(
           task_id: taskId,
           attempt_id: attemptId,
           model,
+          ...("user_namespace" in input ? { user_namespace: input["user_namespace"] } : {}),
           candidate,
           gateway,
         }))
@@ -1523,8 +1534,8 @@ const REQUEST_V2_KEYS = new Set([
   "work_tmpfs_bytes",
   "private_environment_names",
 ])
-const REQUEST_V3_KEYS = new Set([...REQUEST_KEYS, "profile", "user", "workspace"])
-const REQUEST_V4_KEYS = new Set([...REQUEST_V3_KEYS, "test"])
+const REQUEST_V3_KEYS = new Set([...REQUEST_KEYS, "profile", "user", "user_namespace", "workspace"])
+const REQUEST_V4_KEYS = new Set([...REQUEST_KEYS, "profile", "user", "workspace", "test"])
 const REQUEST_V4_ISOLATED_KEYS = new Set([
   ...REQUEST_V4_KEYS,
   "phase",
@@ -1584,6 +1595,7 @@ const REQUEST_V5_KEYS = new Set([
   "claim_digest",
   "instruction_digest",
   "model",
+  "user_namespace",
   "stdin",
   "workspace",
   "controls",

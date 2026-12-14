@@ -6,7 +6,7 @@ import {
   matchesPiProfileDescriptor,
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
 /** Legacy aliases retained so sealed 0.84.4 plans and their bytes do not change. */
@@ -14,8 +14,8 @@ export const PI_PROFILE_ID = PI_0_84_4_PROFILE_DESCRIPTOR.runnerProfile
 export const PI_VERSION = PI_0_84_4_PROFILE_DESCRIPTOR.version
 export const PI_1_3_0_PROFILE_ID = PI_1_3_0_PROFILE_DESCRIPTOR.runnerProfile
 export const PI_1_3_0_VERSION = PI_1_3_0_PROFILE_DESCRIPTOR.version
-export const PI_1_5_0_PROFILE_ID = PI_1_5_0_PROFILE_DESCRIPTOR.runnerProfile
-export const PI_1_5_0_VERSION = PI_1_5_0_PROFILE_DESCRIPTOR.version
+export const PI_1_8_0_PROFILE_ID = PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
+export const PI_1_8_0_VERSION = PI_1_8_0_PROFILE_DESCRIPTOR.version
 export const PI_HARNESS_ROOT = "/goppi/harness" as const
 export const PI_AGENT_SCRATCH = "/tmp/pi-agent" as const
 
@@ -62,7 +62,7 @@ export type PiProfileMaterialization = PiProfileMaterializationForDescriptor<
 >
 export type AnyPiProfileMaterialization =
   | PiProfileMaterialization
-  | PiProfileMaterializationForDescriptor<typeof PI_1_5_0_PROFILE_DESCRIPTOR>
+  | PiProfileMaterializationForDescriptor<typeof PI_1_8_0_PROFILE_DESCRIPTOR>
 
 export function materializePiProfile(input: PiProfileInput): PiProfileMaterialization {
   return materializePiProfileUnchecked(PI_0_84_4_PROFILE_DESCRIPTOR, input)
@@ -71,14 +71,14 @@ export function materializePiProfile(input: PiProfileInput): PiProfileMaterializ
 export function materializePiProfileForDescriptor(
   descriptor: KnownPiProfileDescriptor,
   input: PiProfileInput,
-): PiProfileMaterializationForDescriptor<typeof PI_1_5_0_PROFILE_DESCRIPTOR> {
-  if (!matchesPiProfileDescriptor(descriptor, PI_1_5_0_PROFILE_DESCRIPTOR)) {
+): PiProfileMaterializationForDescriptor<typeof PI_1_8_0_PROFILE_DESCRIPTOR> {
+  if (!matchesPiProfileDescriptor(descriptor, PI_1_8_0_PROFILE_DESCRIPTOR)) {
     throw new PiProfileError(
       "LEGACY_PI_RUNTIME_UNAVAILABLE",
       "Historical Pi profiles are readable evidence only and cannot author a new profile",
     )
   }
-  return materializePiProfileUnchecked(PI_1_5_0_PROFILE_DESCRIPTOR, input)
+  return materializePiProfileUnchecked(PI_1_8_0_PROFILE_DESCRIPTOR, input)
 }
 
 function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescriptor>(

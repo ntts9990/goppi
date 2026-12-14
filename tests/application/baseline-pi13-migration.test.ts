@@ -20,7 +20,7 @@ import { readNativePiBaseIdentityForProfile } from "../../src/application/live-e
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
-  PI_1_5_0_PROFILE_DESCRIPTOR,
+  PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { executeApplicationCommand } from "../../src/application/orchestration/command-service.js"
 import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
@@ -99,7 +99,7 @@ describe("baseline Pi runtime migration", () => {
       const fixture = await createNativeAaFixture()
       roots.push(fixture.root)
       await enrollProjectDataIdentity(fixture.root)
-      const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+      const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
       const alias = "selected-pi"
       const selectedAuthoring = {
         schema: "goppi.baseline_discovery_plan_authoring.v2" as const,
@@ -107,7 +107,7 @@ describe("baseline Pi runtime migration", () => {
         approved_draft: fixture.authored.draft.content_digest,
         backend: "native" as const,
         runner: {
-          profile: "pi_1_5_0" as const,
+          profile: "pi_1_8_0" as const,
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
           model: "glm-5.3-flash" as const,
@@ -133,18 +133,18 @@ describe("baseline Pi runtime migration", () => {
       })
       expect(selected).toMatchObject({
         schema: "goppi.baseline_discovery_preparation.v2",
-        runner_material: { profile: "pi_1_5_0" },
+        runner_material: { profile: "pi_1_8_0" },
         model_contacted: false,
       })
       if (
         selected.schema !== "goppi.baseline_discovery_preparation.v2" ||
-        selected.runner_material.profile !== "pi_1_5_0"
+        selected.runner_material.profile !== "pi_1_8_0"
       )
         throw new Error("expected selected Pi preparation")
       expect(Object.values(selected.runner_material.profiles)).not.toHaveLength(0)
       expect(
         Object.values(selected.runner_material.profiles).every(
-          (profile) => profile.profile === "native_pi_1_5_0" && profile.version === "1.5.0",
+          (profile) => profile.profile === "native_pi_1_8_0" && profile.version === "1.8.0",
         ),
       ).toBe(true)
       expect(createExecutor).not.toHaveBeenCalled()
@@ -219,7 +219,7 @@ describe("baseline Pi runtime migration", () => {
     const fixture = await createNativeAaFixture()
     roots.push(fixture.root)
     await enrollProjectDataIdentity(fixture.root)
-    const identity = await readNativePiBaseIdentityForProfile(PI_1_5_0_PROFILE_DESCRIPTOR)
+    const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
     const alias = "selected-execution"
     const preparation = await prepareBaselineDiscovery({
       projectRoot: fixture.root,
@@ -230,7 +230,7 @@ describe("baseline Pi runtime migration", () => {
         approved_draft: fixture.authored.draft.content_digest,
         backend: "native",
         runner: {
-          profile: "pi_1_5_0",
+          profile: "pi_1_8_0",
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
           model: "glm-5.3-flash",
@@ -285,7 +285,7 @@ describe("baseline Pi runtime migration", () => {
 
     expect(result, JSON.stringify(result)).toMatchObject({
       schema: "goppi.baseline_discovery_result.v2",
-      runner_profile: "pi_1_5_0",
+      runner_profile: "pi_1_8_0",
       support_scope: "existing_pi",
       status: "complete",
       missing: 0,
@@ -322,7 +322,7 @@ describe("baseline Pi runtime migration", () => {
     expect(JSON.parse(await readFile(join(outputRoot, "export.json"), "utf8"))).toMatchObject({
       source: {
         result_schema: "goppi.baseline_discovery_result.v2",
-        runner: { profile: "pi_1_5_0", support_scope: "existing_pi" },
+        runner: { profile: "pi_1_8_0", support_scope: "existing_pi" },
       },
     })
   }, 30_000)

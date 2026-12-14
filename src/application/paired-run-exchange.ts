@@ -47,7 +47,7 @@ export const PairedRunRunnerProfileSchema = z.enum([
   "deterministic_node_conformance",
   "pi_0_84_4",
   "pi_1_3_0",
-  "pi_1_5_0",
+  "pi_1_8_0",
 ])
 
 const ObservedBinaryResultSchema = z
@@ -578,7 +578,7 @@ export function validatePairedExchangeClosure(input: {
   const schemaIsCurrent = input.bytes["schema.json"].equals(currentSchemaBytes)
   if (!schemaIsCurrent && !isSupportedPairedExchangeSchemaBytes(input.bytes["schema.json"]))
     throw new TypeError("PAIRED_EXCHANGE_SCHEMA_UNSUPPORTED")
-  if (!schemaIsCurrent && execution.source.runner.profile === "pi_1_5_0")
+  if (!schemaIsCurrent && execution.source.runner.profile === "pi_1_8_0")
     throw new TypeError("PAIRED_EXCHANGE_SCHEMA_PROFILE_MISMATCH")
   validateParsedClosure(rows, execution, manifest, input.bytes)
 }

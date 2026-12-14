@@ -55,9 +55,9 @@ export const TASK_WORLD_EXECUTION_POLICY_SHARED_FIELDS = {
   allowed_new_paths: z.array(RelativeProjectPathSchema).max(100),
   pi_image_repo_digest: Image,
   gateway_image_repo_digest: Image,
-  pi_version_claim: z.literal("declared_1_5_0_unverified"),
+  pi_version_claim: z.literal("declared_1_8_0_unverified"),
   image_identity: z.literal("declared_unverified"),
-  tool_policy: z.literal("pi_1_5_0_local_tools_v1"),
+  tool_policy: z.literal("pi_1_8_0_local_tools_v1"),
   max_fresh_pi_attempts: z.literal(1),
   max_gateway_requests: z.number().int().min(1).max(100),
   max_gateway_request_bytes: z
@@ -161,8 +161,8 @@ export function taskWorldExecutionInstructionText(
   return `Problem:\n${input.problem}\n\nAction:\n${input.action}\n\nExpected result:\n${input.expected}\n`
 }
 
-/** The pinned Pi 1.5 image must print exactly this line on stdout for `pi --version`. */
-export const TASK_WORLD_PI_EXPECTED_VERSION = "1.5.0" as const
+/** The pinned Pi 1.8 image must print exactly this line on stdout for `pi --version`. */
+export const TASK_WORLD_PI_EXPECTED_VERSION = "1.8.0" as const
 export const TASK_WORLD_PI_EXPECTED_VERSION_OUTPUT = `${TASK_WORLD_PI_EXPECTED_VERSION}\n` as const
 export const TASK_WORLD_EXECUTION_MAX_GRANT_LIFETIME_MS = 24 * 60 * 60 * 1_000
 

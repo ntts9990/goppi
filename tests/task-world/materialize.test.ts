@@ -1,11 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, readdirSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { devNull, tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, describe, expect, it } from "vitest"
 import {
   inspectTaskWorldExposure,
   materializeTaskWorld,
@@ -17,6 +17,13 @@ import {
 } from "../../src/evalset/git-executable.js"
 
 const temporaryRoots: string[] = []
+const fixtureGitHome = mkdtempSync(join(tmpdir(), "goppi-world-git-home-"))
+const fixtureGitXdgHome = join(fixtureGitHome, ".config")
+mkdirSync(fixtureGitXdgHome)
+
+afterAll(async () => {
+  await rm(fixtureGitHome, { recursive: true, force: true })
+})
 
 afterEach(async () => {
   await Promise.all(
@@ -25,6 +32,48 @@ afterEach(async () => {
 })
 
 describe("exact base-only task workspace", () => {
+  it("keeps fixture CRLF blobs when global Git would normalize them", async () => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-world-git-config-"))
+    temporaryRoots.push(root)
+    const repository = join(root, "source")
+    const config = join(root, "gitconfig")
+    await mkdir(repository)
+    await writeFile(config, "[core]\n\tautocrlf = input\n")
+    const environment = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config }
+    expect(
+      execFileSync("git", ["config", "--global", "--get", "core.autocrlf"], {
+        encoding: "utf8",
+        env: environment,
+      }).trim(),
+    ).toBe("input")
+    git(repository, ["init", "-q"], environment)
+    await writeFile(join(repository, "fixture.ts"), "x\r\n")
+    git(repository, ["add", "fixture.ts"], environment)
+    expect(git(repository, ["cat-file", "-p", ":fixture.ts"], environment)).toBe("x\r\n")
+  })
+
+  it("keeps fixture CRLF blobs when home attributes would normalize them", async () => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-world-home-attributes-"))
+    temporaryRoots.push(root)
+    const repository = join(root, "source")
+    const home = join(root, "home")
+    const xdg = join(home, ".config")
+    await mkdir(repository)
+    await mkdir(join(xdg, "git"), { recursive: true })
+    await writeFile(join(xdg, "git", "attributes"), "*.ts text eol=lf\n")
+    const environment = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: xdg,
+      GIT_CONFIG_GLOBAL: devNull,
+      GIT_CONFIG_NOSYSTEM: "1",
+    }
+    git(repository, ["init", "-q"], environment)
+    await writeFile(join(repository, "fixture.ts"), "x\r\n")
+    git(repository, ["add", "fixture.ts"], environment)
+    expect(git(repository, ["cat-file", "-p", ":fixture.ts"], environment)).toBe("x\r\n")
+  })
+
   it("lists every base blob for operator review without clearing leakage", async () => {
     const { root, repository, base, fix } = await repositoryFixture()
     const before = git(repository, ["status", "--porcelain=v1"])
@@ -89,7 +138,11 @@ describe("exact base-only task workspace", () => {
     expect(await readFile(join(output, "src/assessment.ts"), "utf8")).not.toContain(
       "REFERENCE_ONLY",
     )
-    expect(spawnSync("git", ["-C", output, "cat-file", "-e", `${fix}^{commit}`]).status).not.toBe(0)
+    expect(
+      spawnSync("git", ["-C", output, "cat-file", "-e", `${fix}^{commit}`], {
+        env: fixtureGitEnvironment(),
+      }).status,
+    ).not.toBe(0)
     await expect(readFile(join(output, ".git/FETCH_HEAD"))).rejects.toMatchObject({
       code: "ENOENT",
     })
@@ -361,10 +414,27 @@ async function repositoryFixture(withSymlink = false): Promise<{
   return { root, repository, base, fix }
 }
 
-function git(repository: string, args: readonly string[]): string {
-  return execFileSync("git", ["-C", repository, ...args], { encoding: "utf8" })
+function fixtureGitEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ...environment,
+    HOME: fixtureGitHome,
+    XDG_CONFIG_HOME: fixtureGitXdgHome,
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
+  }
+}
+
+function git(repository: string, args: readonly string[], environment?: NodeJS.ProcessEnv): string {
+  return execFileSync("git", ["-C", repository, ...args], {
+    encoding: "utf8",
+    env: fixtureGitEnvironment(environment),
+  })
 }
 
 function gitInput(repository: string, args: readonly string[], input: string): string {
-  return execFileSync("git", ["-C", repository, ...args], { encoding: "utf8", input })
+  return execFileSync("git", ["-C", repository, ...args], {
+    encoding: "utf8",
+    input,
+    env: fixtureGitEnvironment(),
+  })
 }

@@ -12,7 +12,7 @@ The destination must be a **new absolute directory outside the source project**,
 parent. Share that one directory: it contains `paired/` for outcomes and `trajectory/` for execution
 record coverage. Goppi chooses the supported layout automatically; no capture flag is needed. The
 default is the first public v1 format, for `deterministic_node_conformance`, `pi_0_84_4`,
-`pi_1_3_0`, and `pi_1_5_0`; their exact runtime identities remain in `execution.json`. Unknown
+`pi_1_3_0`, and `pi_1_8_0`; their exact runtime identities remain in `execution.json`. Unknown
 runner profiles are refused. The [v2 format](#v2-exchange-format) is written only when you select it
 with `--exchange-format v2` and a private `--assignment-salt-output`. `--exchange-format v1` selects
 v1 explicitly and writes the same bytes as the default, so a consumer can keep v1 if the default
@@ -236,11 +236,13 @@ merge and revert authority remain false.
 
 ## v2 exchange format
 
-Select v2 only for a consumer that reads it. eosa 0.0.2 reads both formats: v1, and v2 as one
-family of `execution.v2`, `row.v2` and the trajectory `document.v2`. v1 stays the default because
-goppi changes a default export format only in its own release, with a notice to consumers, never
-as a side effect of adding a format. v2 is not final: until a release includes it, its fields and
-its golden fixture can still change.
+Select v2 for a consumer that reads it. Goppi defaults to v1. `0.0.3` is the first specification
+for which forward compatibility is maintained (maintainer decision (2026-12-14)); compatibility
+with and migration from earlier specifications and records (including `0.0.2` and Pi `1.5.0`
+records) are outside the compatibility guarantee. For the `0.0.3` companion pair, verify both
+export formats and verifier-report acceptance against the eosa commit that pins the candidate
+Goppi tarball (`pi_1_8_0` / `native_pi_1_8_lifecycle.v1`). The Goppi paired exchange format
+identifiers retain their existing meanings.
 
 ```sh
 goppi run export-paired --run own-change-1 --output /absolute/path/own-change-1-exchange \

@@ -25,8 +25,8 @@ export async function exerciseNativePiTransport(
     process.env.GOPPI_NATIVE_PI_VERSION ??
     (launcher.endsWith("native-pi-launcher.mjs") || launcher.endsWith("native-pi-launcher.ts")
       ? "0.84.4"
-      : "1.5.0")
-  assert.ok(version === "0.84.4" || version === "1.5.0", "unsupported Pi fixture version")
+      : "1.8.0")
+  assert.ok(version === "0.84.4" || version === "1.8.0", "unsupported Pi fixture version")
   let child
   let deadline
   const server = createServer(async (request, response) => {
@@ -370,7 +370,7 @@ async function bindInstalledLauncherEvents(packageRoot, eventCaptures) {
   return {
     adapter: "installed_public_adaptPiJson",
     binder: "installed_public_bindVerifierOutcomes",
-    system_pair_projection: "fixture_validated_pi_1_5_pair",
+    system_pair_projection: "fixture_validated_pi_1_8_pair",
     source_events: eventCaptures.length,
     projected_events: projectedCaptures.length,
     llm_spans: kinds.filter((kind) => kind === "LLM").length,

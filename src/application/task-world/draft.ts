@@ -5,7 +5,7 @@ import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { RelativeProjectPathSchema } from "../../contracts/relative-project-path.js"
-import { isHeldTaskWorldPath } from "../../contracts/task-world-path.js"
+import { isHeldTaskWorldPath, isSupportedTaskWorldPath } from "../../contracts/task-world-path.js"
 import { readGitCommitMetadata, readGitTopLevel } from "../../evalset/git-object-reader.js"
 import {
   executeReadOnlyGitProcess,
@@ -22,6 +22,9 @@ const CommitIdSchema = z.string().regex(/^(?:[a-f0-9]{7,64})$/u)
 const MAX_RELEVANT_FILES = 8
 const MAX_CANDIDATE_FILES = 64
 const MAX_TEXT_FILE_BYTES = 64 * 1024
+const MAX_SOURCE_ROOTS = 16
+const MAX_SOURCE_ROOT_LENGTH = 256
+const DEFAULT_SOURCE_ROOTS = ["src"] as const
 const SOURCE_FILE_PATTERN = /\.(?:c|cc|cpp|go|java|js|jsx|mjs|py|rs|ts|tsx)$/u
 const ENTRY_POINT_PATTERN = /(?:^|\/)(?:service|command|index)\.[^/]+$/u
 const SEARCH_STOP_WORDS = new Set([
@@ -47,6 +50,30 @@ const SEARCH_STOP_WORDS = new Set([
   "without",
 ])
 
+/**
+ * One operator-chosen directory to search, relative to the repository top level. A single trailing
+ * `/` is dropped; the repository itself (`.`), parent or absolute paths, `.git`, non-ASCII names
+ * and recognized held names (tests, fixtures, verifiers, hidden, private, dot-prefixed) are refused.
+ */
+const TaskWorldSourceRootSchema = z
+  .string()
+  .min(1)
+  .max(MAX_SOURCE_ROOT_LENGTH)
+  .transform((value) => (value.endsWith("/") ? value.slice(0, -1) : value))
+  .pipe(
+    RelativeProjectPathSchema.refine(
+      (value) => isSupportedTaskWorldPath(value) && !isHeldTaskWorldPath(value),
+      "source root must not name held material",
+    ),
+  )
+
+/** The searched directories, deduplicated and sorted so equal choices bind one digest. */
+export const TaskWorldSourceRootsSchema = z
+  .array(TaskWorldSourceRootSchema)
+  .min(1)
+  .max(MAX_SOURCE_ROOTS)
+  .transform((roots) => [...new Set(roots)].sort(compareText))
+
 export const TaskWorldDraftRequestSchema = z
   .object({
     schema: z.literal("goppi.task_world_draft_request.v1"),
@@ -55,6 +82,7 @@ export const TaskWorldDraftRequestSchema = z
     problem: z.string().trim().min(1).max(4_000),
     action: z.string().trim().min(1).max(1_000),
     expected: z.string().trim().min(1).max(2_000),
+    source_roots: TaskWorldSourceRootsSchema.optional(),
   })
   .strict()
   .readonly()
@@ -101,7 +129,9 @@ export type AgentTaskWorldDraft = Readonly<{
     | "incomplete_search"
     | "unsupported_source_layout"
   search_scope: Readonly<{
-    profile: "src_only_excluding_tests_and_verifiers"
+    profile: "src_only_excluding_tests_and_verifiers" | "source_roots_excluding_tests_and_verifiers"
+    /** Present only when the request named source roots. */
+    source_roots?: readonly string[]
     eligible_files: number
     inspected_files: number
     skipped_large_files: number
@@ -295,15 +325,17 @@ function readRelevantFiles(
     session,
   )
   const terms = tokenize(`${request.problem} ${request.action} ${request.expected}`)
-  const sourceEntries = tree
+  const sourceRoots = request.source_roots
+  const regularBlobs = tree
     .split("\0")
     .filter((entry) => entry.length > 0)
     .map(parseTreeEntry)
-    .filter((entry) =>
-      entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755")
-        ? isCandidateContextSourcePath(entry.path)
-        : false,
+    .filter(
+      (entry) => entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755"),
     )
+  const sourceEntries = regularBlobs.filter((entry) =>
+    isCandidateContextSourcePath(entry.path, sourceRoots),
+  )
   let skippedUnsafePaths = 0
   const eligible = sourceEntries.flatMap((entry) => {
     const path = RelativeProjectPathSchema.safeParse(entry.path)
@@ -389,7 +421,12 @@ function readRelevantFiles(
   return {
     files,
     searchScope: {
-      profile: "src_only_excluding_tests_and_verifiers",
+      ...(sourceRoots === undefined
+        ? { profile: "src_only_excluding_tests_and_verifiers" as const }
+        : {
+            profile: "source_roots_excluding_tests_and_verifiers" as const,
+            source_roots: sourceRoots,
+          }),
       eligible_files: eligible.length,
       inspected_files: candidates.length,
       skipped_large_files: eligible.length - inspectable.length,
@@ -404,9 +441,19 @@ function readRelevantFiles(
   }
 }
 
-/** The first coding profile may cite source files, never held test or verifier paths. */
-export function isCandidateContextSourcePath(path: string): boolean {
-  return path.startsWith("src/") && SOURCE_FILE_PATTERN.test(path) && !isHeldTaskWorldPath(path)
+/**
+ * The first coding profile may cite source files under the searched roots (`src/` unless the
+ * request names others), never held test or verifier paths.
+ */
+export function isCandidateContextSourcePath(
+  path: string,
+  sourceRoots: readonly string[] = DEFAULT_SOURCE_ROOTS,
+): boolean {
+  return (
+    sourceRoots.some((root) => path.startsWith(`${root}/`)) &&
+    SOURCE_FILE_PATTERN.test(path) &&
+    !isHeldTaskWorldPath(path)
+  )
 }
 
 export function parseTreeEntry(
