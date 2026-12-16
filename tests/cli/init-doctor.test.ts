@@ -711,7 +711,7 @@ describe("init and doctor CLI", () => {
     expect(output.stdout).not.toContain("goppi repeat --enable")
   })
 
-  it.each([undefined, "OPENAI_API_KEY", "GLM_API_KEY", "ZAI_API_KEY"])(
+  it.each([undefined, "OPENAI_API_KEY", "EXAMPLE_PROVIDER_API_KEY", "EXAMPLE_PROVIDER_API_KEY"])(
     "does not treat credential %s as an approved Pi execution budget",
     async (credential) => {
       const root = await readyProject()

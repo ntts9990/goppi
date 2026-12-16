@@ -5,8 +5,11 @@ import { dirname, isAbsolute, resolve } from "node:path"
 import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import {
-  GLM_CODING_PLAN_CREDENTIAL_NAME,
-  GLM_CODING_PLAN_URL,
+  OPENAI_COMPATIBLE_PROVIDER,
+  OpenAiCompatibleEndpointSchema,
+  PiModelIdSchema,
+  ProviderCredentialEnvNameSchema,
+  parseOpenAiCompatibleEndpoint,
 } from "../../contracts/pi-provider.js"
 import { RelativeProjectPathSchema } from "../../contracts/relative-project-path.js"
 import { TaskWorldTestIdSchema } from "../../contracts/task-world-acceptance.js"
@@ -17,21 +20,18 @@ import {
 } from "../../contracts/task-world-execution.js"
 import {
   checkTaskWorldExecutionGrantV2,
-  isTaskWorldLivePolicyModel,
   sealTaskWorldExecutionGrantV2,
-  sealTaskWorldExecutionPolicyV3,
+  sealTaskWorldExecutionPolicyV4,
   TASK_WORLD_LIVE_CANDIDATE_GID,
   TASK_WORLD_LIVE_CANDIDATE_UID,
-  TASK_WORLD_LIVE_EGRESS_AUTHORITY,
-  TASK_WORLD_LIVE_MODEL,
   TASK_WORLD_LIVE_WORKSPACE_LIMITS,
   type TaskWorldExecutionGrantV2,
   type TaskWorldExecutionGrantV2Body,
   type TaskWorldExecutionGrantV2Refusal,
-  type TaskWorldExecutionPolicyV3Body,
+  type TaskWorldExecutionPolicyV4Body,
   type TaskWorldLiveExecutionPolicy,
   taskWorldExecutionV2BoundHere,
-  taskWorldLivePolicyModelRetired,
+  taskWorldLivePolicyRetired,
 } from "../../contracts/task-world-execution-v2.js"
 import type { TaskWorldTaskIntent, TaskWorldTaskView } from "../../contracts/task-world-task.js"
 import { isMissing, publishPrivateFileNoReplace } from "../../project/private-filesystem.js"
@@ -76,15 +76,15 @@ import {
 import { TASK_WORLD_PI_DOCKER_CLI_TIMEOUT_MS } from "./execution-request.js"
 import { readTaskWorldTask } from "./task-service.js"
 
-// The operator-facing preparation of one live attempt in the live model: the sealed policy v3 and
+// The operator-facing preparation of one live attempt in the live model: the sealed policy v4 and
 // the operator's grant v2. Neither contacts a provider, reads a credential or consumes anything; the
 // grant is a local declaration, not independent approval, and `task run` claims it later.
 
 /**
- * The operator's live policy file. The endpoint, candidate identity, workspace caps, network and
- * egress are fixed by the live policy contract, and every digest is computed here, so the file
- * names only what the operator chooses; its model must name the live model, which the operator
- * thereby acknowledges.
+ * The operator's live policy file. The candidate identity, workspace caps, and network isolation
+ * profile are fixed by the live policy contract; the operator explicitly supplies the provider
+ * (`openai_compatible`), canonical HTTPS endpoint, model identifier, credential environment
+ * variable name, pinned images, write roster, numeric limits, and declared reported cost.
  */
 export const TaskWorldLivePolicyInputSchema = z
   .object({
@@ -93,7 +93,10 @@ export const TaskWorldLivePolicyInputSchema = z
     pi_image_repo_digest: TaskWorldImageRepoDigestSchema,
     /** The gateway's image; the CONNECT relay and the workspace holder run on it too. */
     gateway_image_repo_digest: TaskWorldImageRepoDigestSchema,
-    model: z.literal(TASK_WORLD_LIVE_MODEL),
+    provider: z.literal(OPENAI_COMPATIBLE_PROVIDER),
+    endpoint: OpenAiCompatibleEndpointSchema,
+    model: PiModelIdSchema,
+    credential_env: ProviderCredentialEnvNameSchema,
     allowed_new_paths: z.array(RelativeProjectPathSchema).max(100),
     max_gateway_requests: z.number().int().min(1).max(100),
     max_gateway_request_bytes: z.number().int().min(1).max(TASK_WORLD_PI_EXCHANGE_RAW_MAX_BYTES),
@@ -152,6 +155,8 @@ export function taskWorldLivePolicyProgramDigests(
     TaskWorldLiveExecutionPolicy,
     | "task_id"
     | "attempt_id"
+    | "endpoint"
+    | "gateway_credential_name"
     | "model"
     | "max_gateway_requests"
     | "max_gateway_request_bytes"
@@ -162,6 +167,8 @@ export function taskWorldLivePolicyProgramDigests(
   return taskWorldPiLiveProgramDigests({
     taskId: policy.task_id,
     attemptId: policy.attempt_id,
+    endpoint: policy.endpoint,
+    credentialEnvName: policy.gateway_credential_name,
     model: policy.model,
     maxRequests: policy.max_gateway_requests,
     maxRequestBytes: policy.max_gateway_request_bytes,
@@ -172,12 +179,10 @@ export function taskWorldLivePolicyProgramDigests(
 
 /**
  * Every reason live policy preparation refuses. Nothing is sealed or published on a refusal.
- * - `policy_input_invalid`: the file is not a policy file (`schema_invalid`), names a retired
- *   (`model_retired`) or unknown (`model_unsupported`) model instead of the live one, or its paths
- *   contradict the task (`cause` names how).
- * - `policy_conflict`: the task already reserved its one attempt under another policy.
- * - `policy_model_retired`: the task's live policy names a retired model, so it never runs and is
- *   never prepared again; only a new task can.
+ * - `policy_input_invalid`: the file is not a policy file (`schema_invalid`), names an invalid
+ *   provider, endpoint, model, or credential variable (`provider_unsupported`, `endpoint_invalid`,
+ *   `model_invalid`, `credential_env_invalid`), or its paths contradict the task (`cause` names how).
+ * - `policy_conflict`: the task already reserved its one attempt under another policy or submission.
  * - `execution_evidence_invalid`: the stored live records do not verify against this task.
  * - `workspace_roster_refused`: the task's files cannot seed the live workspace (`cause`).
  * - `candidate_identity_unsupported`: this account is the dedicated candidate identity.
@@ -266,7 +271,7 @@ export type TaskWorldLivePolicyDependencies = Readonly<{
 }>
 
 /**
- * Seals and publishes the task's live policy v3 for one future attempt in the live model. In order:
+ * Seals and publishes the task's live policy v4 for one future attempt in the live model. In order:
  * the initial workspace roster, the task's readiness as for a fixture policy, its one reserved attempt,
  * this account (never the candidate identity), the no-provider host capability check on the Docker
  * context's daemon, then the host-binding MAC and publication. The daemon in the policy is the one
@@ -293,9 +298,10 @@ export async function prepareTaskWorldLiveExecutionPolicy(
   const parsed = TaskWorldLivePolicyInputSchema.safeParse(input.policy)
   if (!parsed.success)
     return refused("policy_input_invalid", {
-      cause: liveInputModelCause(input.policy) ?? "schema_invalid",
+      cause: liveInputCause(input.policy) ?? "schema_invalid",
     })
   const request = parsed.data
+  const parsedEndpoint = parseOpenAiCompatibleEndpoint(request.endpoint)
 
   // The selected files are the task's whole workspace and never change, so a roster that cannot
   // seed the live workspace refuses first: no readiness work can make this task run live.
@@ -319,14 +325,19 @@ export async function prepareTaskWorldLiveExecutionPolicy(
 
   const store = await openTaskWorldExecutionStore(input.project_root, input.task_id)
   if ((await store.readPolicyRecord()) !== null) return refused("policy_conflict")
+  try {
+    if ((await store.inspectExternalSubmission()).submission !== null)
+      return refused("policy_conflict")
+  } catch {
+    return refused("execution_evidence_invalid")
+  }
   let existing: TaskWorldExecutionStoredV2
   try {
     existing = await store.inspectV2()
   } catch {
     return refused("execution_evidence_invalid")
   }
-  // No host or input change can make a retired model's policy run, so nothing is probed for it.
-  if (existing.policy !== null && taskWorldLivePolicyModelRetired(existing.policy))
+  if (existing.policy !== null && taskWorldLivePolicyRetired(existing.policy))
     return refused("policy_model_retired")
 
   const probed = await probe({
@@ -389,14 +400,16 @@ export async function prepareTaskWorldLiveExecutionPolicy(
   const fields = {
     task_id: input.task_id,
     attempt_id: attemptId,
+    endpoint: parsedEndpoint.baseUrl,
+    gateway_credential_name: request.credential_env,
     model: request.model,
     max_gateway_requests: request.max_gateway_requests,
     max_gateway_request_bytes: request.max_gateway_request_bytes,
     max_output_tokens: request.max_output_tokens,
     workload_timeout_ms: request.workload_timeout_ms,
   }
-  const body: TaskWorldExecutionPolicyV3Body = {
-    schema: "goppi.task_world_execution_policy.v3",
+  const body: TaskWorldExecutionPolicyV4Body = {
+    schema: "goppi.task_world_execution_policy.v4",
     ...basis.fields,
     ...fields,
     allowed_new_paths: newPaths,
@@ -410,15 +423,13 @@ export async function prepareTaskWorldLiveExecutionPolicy(
     reported_cost_is_not_provider_billing_cap: true,
     independent_acceptance: "local_controls_unverified",
     merge_authority: "none",
-    provider: "zai_coding_plan",
-    endpoint: GLM_CODING_PLAN_URL,
+    provider: request.provider,
     candidate_uid: TASK_WORLD_LIVE_CANDIDATE_UID,
     candidate_gid: TASK_WORLD_LIVE_CANDIDATE_GID,
     workspace_layout: "docker_tmpfs_volume_v1",
     workspace_limits: { ...TASK_WORLD_LIVE_WORKSPACE_LIMITS },
     network_profile: "internal_gateway_connect_relay_v1",
-    egress_authority: TASK_WORLD_LIVE_EGRESS_AUTHORITY,
-    gateway_credential_name: GLM_CODING_PLAN_CREDENTIAL_NAME,
+    egress_authority: parsedEndpoint.authority,
     ...taskWorldLivePolicyProgramDigests(fields),
     host_binding: observed.binding,
   }
@@ -427,7 +438,7 @@ export async function prepareTaskWorldLiveExecutionPolicy(
     const host = hostStateRefusal(sealed)
     return refused(host.refusal, host.detail, capability)
   }
-  const policy = sealTaskWorldExecutionPolicyV3({
+  const policy = sealTaskWorldExecutionPolicyV4({
     ...body,
     host_binding_mac: sealed.host_binding_mac,
   })
@@ -476,14 +487,24 @@ function preparedLiveAttempt(
   }
 }
 
-/**
- * Why a policy file that is not valid names the wrong model: a retired live model, or one no live
- * policy names. Null when it names the live model or no model, which the schema then explains.
- */
-function liveInputModelCause(value: unknown): "model_retired" | "model_unsupported" | null {
-  if (typeof value !== "object" || value === null || !("model" in value)) return null
-  if (value.model === TASK_WORLD_LIVE_MODEL) return null
-  return isTaskWorldLivePolicyModel(value.model) ? "model_retired" : "model_unsupported"
+/** Specific field cause when a policy input fails provider, endpoint, credential, or model checks. */
+function liveInputCause(
+  value: unknown,
+): "provider_unsupported" | "endpoint_invalid" | "model_invalid" | "credential_env_invalid" | null {
+  if (typeof value !== "object" || value === null) return null
+  const record = value as Record<string, unknown>
+  if ("provider" in record && record["provider"] !== OPENAI_COMPATIBLE_PROVIDER)
+    return "provider_unsupported"
+  if ("endpoint" in record && !OpenAiCompatibleEndpointSchema.safeParse(record["endpoint"]).success)
+    return "endpoint_invalid"
+  if ("model" in record && !PiModelIdSchema.safeParse(record["model"]).success)
+    return "model_invalid"
+  if (
+    "credential_env" in record &&
+    !ProviderCredentialEnvNameSchema.safeParse(record["credential_env"]).success
+  )
+    return "credential_env_invalid"
+  return null
 }
 
 /**
@@ -508,7 +529,6 @@ export function taskWorldLiveRosterRefusal(
 /**
  * Every reason grant sealing refuses. Nothing is written on a refusal.
  * - `policy_missing`: the task has no live policy.
- * - `policy_model_retired`: the live policy names a retired model, so no grant could ever run it.
  * - `authorization_input_invalid`: the declaration contradicts the policy or the clock (`cause`).
  * - `host_binding_mismatch`: this account or host is not the policy's, or its MAC does not verify.
  * - `grant_conflict` / `grant_already_claimed`: the policy's attempt already has another grant or a
@@ -521,7 +541,6 @@ export type TaskWorldLiveGrantRefusal =
   | "task_not_found"
   | "task_not_ready"
   | "policy_missing"
-  | "policy_model_retired"
   | "execution_evidence_invalid"
   | "authorization_input_invalid"
   | "host_unsupported"
@@ -582,7 +601,7 @@ export async function sealTaskWorldLiveExecutionGrant(
   }
   const policy = stored.policy
   if (policy === null) return refused("policy_missing")
-  if (taskWorldLivePolicyModelRetired(policy)) return refused("policy_model_retired")
+  if (taskWorldLivePolicyRetired(policy)) return refused("policy_model_retired")
   const intent = (await (await openTaskWorldTaskStore(input.project_root, input.task_id)).inspect())
     ?.intent
   if (intent === undefined) return refused("task_not_found")
@@ -782,7 +801,7 @@ export type TaskWorldLiveViewStep = Readonly<{
  */
 export function taskWorldLiveNextAction(
   result: TaskWorldLivePolicyResult | TaskWorldLiveGrantResult,
-  view: TaskWorldLiveViewStep | null,
+  view?: TaskWorldLiveViewStep | null,
 ): string {
   if (result.state === "recorded") {
     if ("grant" in result) return "inspect_policy_and_grant"

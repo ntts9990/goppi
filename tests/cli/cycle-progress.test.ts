@@ -495,7 +495,7 @@ describe("cycle progress through the CLI", () => {
     const controller = new AbortController()
     const executeLocalCommand = createLocalDockerCommandPort({
       signal: controller.signal,
-      resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
       dockerExecutable: project.docker,
       onProgress: createCycleProgressReporter({
         write: (text) => {
@@ -543,7 +543,7 @@ describe("cycle progress through the CLI", () => {
     await writeFile(docker, `#!/bin/sh\nprintf '%s\\n' '["${PLAN_IMAGE}"]'\n`, "utf8")
     await chmod(docker, 0o700)
     const execute = createLocalDockerCommandPort({
-      resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
       dockerExecutable: docker,
     })
     const command = (name: "init" | "evalset" | "propose" | "config", args: string[]) =>
@@ -600,7 +600,10 @@ describe("cycle progress through the CLI", () => {
         profile: "pi_1_8_0",
         image_repo_digest: PLAN_IMAGE,
         network: "bridge",
-        credential_environment_names: ["GLM_API_KEY"],
+        provider: "openai_compatible",
+        endpoint: "https://models.example.com/v1",
+        model: "example-model-1",
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
       },
     }
@@ -696,8 +699,8 @@ describe("cycle progress through the CLI", () => {
       role: "assistant",
       content: [{ type: "text", text: "a settled answer" }],
       api: "openai-completions",
-      provider: "zai",
-      model: "glm-5.3-flash",
+      provider: "openai_compatible",
+      model: "example-model-1",
       usage: {
         input: 11,
         output: 7,

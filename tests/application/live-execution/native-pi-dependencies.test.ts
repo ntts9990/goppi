@@ -14,6 +14,7 @@ import {
   PI_1_3_0_PROFILE_DESCRIPTOR,
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "../../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_SELECTION } from "../../support/provider-selection.js"
 
 const companions = ["pi-agent-core", "pi-ai", "pi-client", "pi-protocol", "pi-tui"] as const
 const v2Companions = [
@@ -132,8 +133,9 @@ describe("native Pi installed dependency identities", () => {
         materializeNativePiProfileForDescriptor(
           PI_1_3_0_PROFILE_DESCRIPTOR,
           {
+            ...PI_SELECTION,
             harnessRoot: "/tmp/harness",
-            model: "glm-5.3-flash",
+            model: "example-model-1",
             thinkingLevel: "high",
             maxTokens: 4096,
             systemPromptPaths: [],
@@ -191,8 +193,9 @@ describe("native Pi installed dependency identities", () => {
       const profile = await materializeNativePiProfileForDescriptor(
         PI_1_8_0_PROFILE_DESCRIPTOR,
         {
+          ...PI_SELECTION,
           harnessRoot: "/tmp/harness",
-          model: "glm-5.3-flash",
+          model: "example-model-1",
           thinkingLevel: "high",
           maxTokens: 4096,
           systemPromptPaths: [],

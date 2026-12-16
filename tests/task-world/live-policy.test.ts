@@ -15,7 +15,11 @@ import { join } from "node:path"
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
-import { claimTaskWorldExecutionGrantV2 } from "../../src/application/task-world/execution-policy.js"
+import {
+  checkTaskWorldExecutionClaimV2,
+  claimTaskWorldExecutionGrantV2,
+  readTaskWorldExecutionPolicyBasis,
+} from "../../src/application/task-world/execution-policy.js"
 import {
   prepareTaskWorldLiveExecutionPolicy,
   sealTaskWorldLiveExecutionGrant,
@@ -25,15 +29,27 @@ import {
   taskWorldLivePolicyProgramDigests,
   taskWorldLiveRosterRefusal,
 } from "../../src/application/task-world/execution-policy-live.js"
-import { taskWorldPiLiveRequestForPolicy } from "../../src/application/task-world/execution-request-live.js"
+import {
+  taskWorldPiLiveRequestForPolicy,
+  taskWorldPiLiveRequestMatchesPolicy,
+} from "../../src/application/task-world/execution-request-live.js"
+import { readTaskWorldTask } from "../../src/application/task-world/task-service.js"
 import { runTaskCli } from "../../src/cli/task.js"
+import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
+import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
 import { TASK_WORLD_EXECUTION_MAX_GRANT_LIFETIME_MS } from "../../src/contracts/task-world-execution.js"
 import {
-  TASK_WORLD_LIVE_MODEL,
+  TASK_WORLD_LEGACY_LIVE,
   TASK_WORLD_LIVE_WORKSPACE_LIMITS,
   verifyTaskWorldExecutionGrantV2,
 } from "../../src/contracts/task-world-execution-v2.js"
-import { taskWorldPiLiveRequestGatewaySource } from "../../src/runtime/docker-pi-live-contracts.js"
+import { writeImmutableProjectJson } from "../../src/project/immutable-artifacts.js"
+import { canonicalProjectRoot } from "../../src/project/private-filesystem.js"
+import {
+  taskWorldPiLiveProgramDigests,
+  taskWorldPiLiveRequestGatewaySource,
+  validateTaskWorldPiDockerRequestV6,
+} from "../../src/runtime/docker-pi-live-contracts.js"
 import { openTaskWorldExecutionStore } from "../../src/runtime/task-world-execution-store.js"
 import {
   openTaskWorldHostAuthorizationStore,
@@ -45,9 +61,15 @@ import type {
   TaskWorldLiveHostProbeResult,
 } from "../../src/runtime/task-world-live-host-probe.js"
 import { TASK_WORLD_PI_EXCHANGE_RAW_MAX_BYTES } from "../../src/runtime/task-world-pi-exchange-v2.js"
+import { TASK_WORLD_PI_LIVE_LEGACY_PROFILE } from "../../src/runtime/task-world-pi-live-gateway.js"
 import { openTaskWorldTaskStore } from "../../src/runtime/task-world-task-store.js"
 import { createTaskWorldTaskFixture } from "../integration/task-world-task-fixture.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import {
+  EXAMPLE_CREDENTIAL_ENV,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_MODEL,
+} from "../support/provider-selection.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
@@ -58,7 +80,6 @@ import {
   registerExecutionRoot,
   snapshotTask,
 } from "./execution-run-fixture.js"
-import { writeHistoricalLivePolicyV2 } from "./live-policy-history-fixture.js"
 
 const EUID = process.geteuid?.() ?? 0
 const DAEMON = { context_name: "desktop-linux", engine_id: "engine-a" }
@@ -108,7 +129,10 @@ function policyInput(
     test_id: project.testId,
     pi_image_repo_digest: PI_IMAGE,
     gateway_image_repo_digest: GATEWAY_IMAGE,
-    model: TASK_WORLD_LIVE_MODEL,
+    provider: "openai_compatible",
+    endpoint: EXAMPLE_ENDPOINT,
+    model: EXAMPLE_MODEL,
+    credential_env: EXAMPLE_CREDENTIAL_ENV,
     allowed_new_paths: ["src/new.js"],
     max_gateway_requests: 4,
     max_gateway_request_bytes: 64 * 1024,
@@ -152,6 +176,83 @@ function authorization(
 
 async function readyProject(): Promise<Project> {
   return (await snapshotTask()).fixture
+}
+
+async function storeHistoricalPolicy(project: Project, home: string, version: "v2" | "v3") {
+  const basis = await readTaskWorldExecutionPolicyBasis(
+    project.projectRoot,
+    project.taskId,
+    project.testId,
+  )
+  if (basis.state !== "ready") throw new Error(`task not ready: ${basis.refusal}`)
+  const host = hostStore(home)
+  const observed = host.observeBinding(DAEMON)
+  if (observed.state !== "observed") throw new Error("host binding unavailable")
+  const attemptId = `pi-${randomBytes(16).toString("hex")}`
+  const model = version === "v2" ? TASK_WORLD_LEGACY_LIVE.v2Model : TASK_WORLD_LEGACY_LIVE.v3Model
+  const body = {
+    schema: `goppi.task_world_execution_policy.${version}`,
+    ...basis.fields,
+    task_id: project.taskId,
+    test_id: project.testId,
+    attempt_id: attemptId,
+    allowed_new_paths: ["src/new.js"],
+    pi_image_repo_digest: PI_IMAGE,
+    gateway_image_repo_digest: GATEWAY_IMAGE,
+    pi_version_claim: "declared_1_8_0_unverified",
+    image_identity: "declared_unverified",
+    tool_policy: "pi_1_8_0_local_tools_v1",
+    max_fresh_pi_attempts: 1,
+    max_gateway_requests: 4,
+    max_gateway_request_bytes: 64 * 1024,
+    max_output_tokens: 256,
+    workload_timeout_ms: 60_000,
+    max_reported_cost_usd: 0.25,
+    reported_cost_is_not_provider_billing_cap: true,
+    independent_acceptance: "local_controls_unverified",
+    merge_authority: "none",
+    provider: TASK_WORLD_LEGACY_LIVE.provider,
+    endpoint: TASK_WORLD_LEGACY_LIVE.endpoint,
+    model,
+    candidate_uid: 61_000,
+    candidate_gid: 61_000,
+    workspace_layout: "docker_tmpfs_volume_v1",
+    workspace_limits: { ...TASK_WORLD_LIVE_WORKSPACE_LIMITS },
+    network_profile: "internal_gateway_connect_relay_v1",
+    egress_authority: TASK_WORLD_LEGACY_LIVE.egressAuthority,
+    gateway_credential_name: TASK_WORLD_LEGACY_LIVE.credentialName,
+    ...taskWorldPiLiveProgramDigests({
+      profile: TASK_WORLD_PI_LIVE_LEGACY_PROFILE,
+      taskId: project.taskId,
+      attemptId,
+      endpoint: TASK_WORLD_LEGACY_LIVE.endpoint,
+      credentialEnvName: TASK_WORLD_LEGACY_LIVE.credentialName,
+      model,
+      maxRequests: 4,
+      maxRequestBytes: 64 * 1024,
+      maxOutputTokens: 256,
+      requestTimeoutMs: 60_000,
+      deadlineMs: 120_000,
+    }),
+    host_binding: observed.binding,
+  }
+  const sealed = await host.sealPolicyBinding(body as never)
+  if (sealed.state !== "sealed") throw new Error("host binding could not be sealed")
+  const record = { ...body, host_binding_mac: sealed.host_binding_mac }
+  const policy = {
+    ...record,
+    content_digest: calculateLengthPrefixedSha256([
+      `goppi:task-world-execution-policy:${version}`,
+      canonicalJson(record),
+    ]),
+  }
+  await writeImmutableProjectJson(
+    await canonicalProjectRoot(project.projectRoot),
+    `.goppi/task-world-tasks/${project.taskId}/31-live-execution-policy.json`,
+    policy,
+    { parent: "require_existing" },
+  )
+  return { policy, host }
 }
 
 async function recordedPolicy(project: Project, home: string) {
@@ -222,6 +323,65 @@ describe("live workspace roster precheck", () => {
 
 // The first test calibrates this file's task snapshot.
 describePosix("live task policy and grant", { timeout: 120_000 }, () => {
+  it.each(["v2", "v3"] as const)(
+    "reads a stored %s policy but refuses every new execution step",
+    async (version) => {
+      const project = await readyProject()
+      const home = await newDirectory("goppi-historical-policy-home-")
+      const { policy, host } = await storeHistoricalPolicy(project, home, version)
+      expect((await storedLivePolicy(project))?.content_digest).toBe(policy.content_digest)
+      const stored = await storedLivePolicy(project)
+      const intent = (
+        await (await openTaskWorldTaskStore(project.projectRoot, project.taskId)).inspect()
+      )?.intent
+      if (stored === null || intent === undefined) throw new Error("historical task missing")
+      const identity = { dev: "16777234", ino: "1234", uid: EUID, gid: 20, mode: 0o40700 }
+      const request = taskWorldPiLiveRequestForPolicy({
+        policy: stored,
+        intent,
+        claimDigest: `sha256:${"f".repeat(64)}`,
+        workspaceRoot: "/private/historical-attempts",
+        workspaceIdentity: identity,
+        controlsIdentity: identity,
+      })
+      expect(validateTaskWorldPiDockerRequestV6(request).ok).toBe(true)
+      expect(taskWorldPiLiveRequestMatchesPolicy(request, stored, intent)).toBe(true)
+      expect(await readTaskWorldTask(project.projectRoot, project.taskId, true)).toMatchObject({
+        execution_gate: "policy_prepared",
+        policy_attempt: "model_retired",
+        next_action: "create_new_task",
+      })
+      const probe = fakeProbe()
+      expect(await prepare(project, { hostStore: host, probe })).toMatchObject({
+        state: "refused",
+        refusal: "policy_model_retired",
+      })
+      expect(probe).not.toHaveBeenCalled()
+      expect(
+        await sealTaskWorldLiveExecutionGrant(
+          {
+            project_root: project.projectRoot,
+            task_id: project.taskId,
+            grant_out: join(home, "grant.json"),
+            authorization: authorization(),
+          },
+          { hostStore: host },
+        ),
+      ).toMatchObject({ state: "refused", refusal: "policy_model_retired" })
+      expect(
+        await checkTaskWorldExecutionClaimV2(
+          {
+            project_root: project.projectRoot,
+            task_id: project.taskId,
+            grant: {},
+            daemon: DAEMON,
+          },
+          host,
+        ),
+      ).toMatchObject({ state: "refused", refusal: "policy_model_retired" })
+    },
+  )
+
   it("seals the live policy from the probed daemon, then answers the same policy again", async () => {
     const project = await readyProject()
     const home = await newDirectory("goppi-live-policy-home-")
@@ -244,9 +404,9 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
       signal: undefined,
     })
     expect(policy).toMatchObject({
-      schema: "goppi.task_world_execution_policy.v3",
+      schema: "goppi.task_world_execution_policy.v4",
       task_id: project.taskId,
-      model: "glm-5.3-flash",
+      model: "example-model-1",
       candidate_uid: 61_000,
       candidate_gid: 61_000,
       workspace_limits: TASK_WORLD_LIVE_WORKSPACE_LIMITS,
@@ -266,17 +426,20 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
     if (again.state === "recorded") expect(again.policy.content_digest).toBe(policy.content_digest)
   })
 
-  it("refuses a policy file naming a retired or unknown model before probing the host", async () => {
+  it("refuses a policy file naming an invalid provider, endpoint, model or credential variable before probing the host", async () => {
     const project = await readyProject()
     const home = await newDirectory("goppi-live-policy-home-")
-    for (const [model, cause] of [
-      ["glm-5.3", "model_retired"],
-      ["glm-4.7", "model_unsupported"],
+    for (const [override, cause] of [
+      [{ provider: "other-provider" }, "provider_unsupported"],
+      [{ endpoint: "http://api.example-provider.test/v1" }, "endpoint_invalid"],
+      [{ endpoint: "https://127.0.0.1/v1" }, "endpoint_invalid"],
+      [{ model: "bad model!" }, "model_invalid"],
+      [{ credential_env: "PATH" }, "credential_env_invalid"],
     ] as const) {
       const probe = fakeProbe()
       expect(
-        await prepare(project, { hostStore: hostStore(home), probe }, { model: model as never }),
-        model,
+        await prepare(project, { hostStore: hostStore(home), probe }, override as never),
+        JSON.stringify(override),
       ).toEqual({
         state: "refused",
         refusal: "policy_input_invalid",
@@ -286,80 +449,6 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
       expect(probe).not.toHaveBeenCalled()
     }
     expect(await storedLivePolicy(project)).toBeNull()
-  })
-
-  it("never prepares again, grants or offers a run for a retired glm-5.3 policy", async () => {
-    const project = await readyProject()
-    const home = await newDirectory("goppi-live-policy-home-")
-    const inputs = await newDirectory("goppi-live-cli-inputs-")
-    const store = hostStore(home)
-    const policy = await writeHistoricalLivePolicyV2({
-      ...project,
-      piImage: PI_IMAGE,
-      gatewayImage: GATEWAY_IMAGE,
-      hostStore: store,
-      daemon: DAEMON,
-    })
-    expect(await storedLivePolicy(project)).toEqual(policy)
-    const base = ["--project", project.projectRoot, "--task", project.taskId]
-
-    // Preparing again refuses before probing; the stored policy stays as it was sealed.
-    const probe = fakeProbe()
-    expect(await prepare(project, { hostStore: store, probe })).toEqual({
-      state: "refused",
-      refusal: "policy_model_retired",
-      host_capability: { state: "not_checked", duration_ms: null, cleanup: "not_needed" },
-    })
-    expect(probe).not.toHaveBeenCalled()
-    const policyFile = await privateJson(inputs, policyInput(project))
-    const again = await cli(["policy", ...base, "--policy-file", policyFile], {
-      hostStore: store,
-      probe: fakeProbe(),
-    })
-    expect(again.code).toBe(3)
-    expect(JSON.parse(again.stderr)).toMatchObject({
-      error: { code: "policy_model_retired", next_action: "create_new_task" },
-    })
-    expect(await storedLivePolicy(project)).toEqual(policy)
-
-    // No grant is sealed for it, so nothing can ever claim its attempt.
-    const grantOut = join(inputs, "grant.json")
-    expect(
-      await sealTaskWorldLiveExecutionGrant(
-        {
-          project_root: project.projectRoot,
-          task_id: project.taskId,
-          grant_out: grantOut,
-          authorization: authorization(),
-        },
-        { hostStore: store },
-      ),
-    ).toEqual({ state: "refused", refusal: "policy_model_retired" })
-    await expect(lstat(grantOut)).rejects.toMatchObject({ code: "ENOENT" })
-    const grantHuman = await cli(
-      [
-        "grant",
-        ...base,
-        "--authorization-file",
-        await privateJson(inputs, authorization()),
-        "--grant-out",
-        grantOut,
-        "--human",
-      ],
-      { hostStore: store, probe: fakeProbe() },
-    )
-    expect(grantHuman.code).toBe(3)
-    expect(grantHuman.stderr).toContain(`the live model is ${TASK_WORLD_LIVE_MODEL}`)
-
-    // Every view names the retired model and a new task, never a run.
-    const shown = await cli(["show", ...base], { hostStore: store, probe: fakeProbe() })
-    expect(JSON.parse(shown.stdout)).toMatchObject({
-      execution_gate: "policy_prepared",
-      policy_attempt: "model_retired",
-      next_action: "create_new_task",
-    })
-    const human = await cli(["show", ...base, "--human"], { hostStore: store, probe: fakeProbe() })
-    expect(human.stdout).toContain("names a model this build no longer starts")
   })
 
   it("refuses beside a fixture policy without probing the host", async () => {
@@ -648,7 +737,7 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
       state: "recorded",
       publication: "created",
       task_id: project.taskId,
-      model: "glm-5.3-flash",
+      model: "example-model-1",
       host_capability: { state: "supported", duration_ms: 1_234 },
       next_action: "seal_grant",
     })
@@ -832,7 +921,15 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
     const symlinked = join(inputs, "link.json")
     await symlink(await privateJson(inputs, policyInput(project)), symlinked)
     const wrongSchema = await privateJson(inputs, { ...policyInput(project), max_output_tokens: 0 })
-    const retiredModel = await privateJson(inputs, { ...policyInput(project), model: "glm-5.3" })
+    const invalidModel = await privateJson(inputs, { ...policyInput(project), model: "bad model!" })
+    const invalidEndpoint = await privateJson(inputs, {
+      ...policyInput(project),
+      endpoint: "http://api.example-provider.test/v1",
+    })
+    const invalidCredEnv = await privateJson(inputs, {
+      ...policyInput(project),
+      credential_env: "PATH",
+    })
     const hardlinked = await privateJson(inputs, policyInput(project))
     await link(hardlinked, join(inputs, "second-name.json"))
     const empty = join(inputs, "empty.json")
@@ -851,7 +948,9 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
       [notUtf8, "not_utf8"],
       [notJson, "json_invalid"],
       [wrongSchema, "schema_invalid"],
-      [retiredModel, "model_retired"],
+      [invalidModel, "model_invalid"],
+      [invalidEndpoint, "endpoint_invalid"],
+      [invalidCredEnv, "credential_env_invalid"],
     ] as const) {
       const refused = await cli(["policy", ...base, "--policy-file", file], live)
       expect(refused.code).toBe(3)

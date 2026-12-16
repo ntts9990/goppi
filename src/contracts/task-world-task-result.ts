@@ -11,8 +11,8 @@ import {
   TaskWorldAttemptBindingCheckSchema,
   TaskWorldAttemptCleanupSchema,
   TaskWorldAttemptDeltaSchema,
+  TaskWorldAttemptIdSchema,
   TaskWorldAttemptLedgerSchema,
-  TaskWorldPiAttemptIdSchema,
   TaskWorldPiProviderKindSchema,
 } from "./task-world-execution.js"
 import { TaskWorldDeclaredReportedCostSchema } from "./task-world-execution-v2.js"
@@ -96,7 +96,7 @@ const TaskResultObject = z
     /** The policy attempt's evidence the view does not carry, from the same classification. */
     attempt: z
       .object({
-        attempt_id: TaskWorldPiAttemptIdSchema.nullable(),
+        attempt_id: TaskWorldAttemptIdSchema.nullable(),
         evaluation_attempt_id: TaskWorldAttemptAcceptanceIdSchema.nullable(),
         provider: TaskWorldPiProviderKindSchema.nullable(),
         exit_code: z.number().int().nullable(),

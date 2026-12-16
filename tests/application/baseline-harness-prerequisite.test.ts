@@ -48,8 +48,9 @@ async function fixture(version: "v1" | "v2" = "v1") {
           profile_identity_digest: (
             await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
           ).base_profile_identity_digest,
-          model: "glm-5.3-flash" as const,
-          credential_environment_names: ["ZAI_API_KEY"],
+          provider: "example-provider" as const,
+          model: "example-model-1" as const,
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           pi_resources: { extension_entrypoints: [] },
         }
       : value.plan.runner

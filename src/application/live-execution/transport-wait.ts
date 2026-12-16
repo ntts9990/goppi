@@ -1,13 +1,7 @@
 import { createConnection } from "node:net"
-import { GLM_CODING_PLAN_URL } from "../../contracts/pi-provider.js"
+import { parseOpenAiCompatibleEndpoint } from "../../contracts/pi-provider.js"
 import { throwIfLocalExecutionCancelled } from "./cancellation.js"
 
-/**
- * The host the connectivity probe dials. It is the provider endpoint the product allows and
- * nothing else: `resolveLocalGlmCredential` refuses any `GOPPI_GLM_BASE_URL` that is not
- * {@link GLM_CODING_PLAN_URL}, so a run can only ever talk to this host.
- */
-export const TRANSPORT_PROBE_HOST = new URL(GLM_CODING_PLAN_URL).hostname
 export const TRANSPORT_PROBE_PORT = 443
 export const TRANSPORT_PROBE_TIMEOUT_MS = 10_000
 
@@ -19,6 +13,46 @@ export const TRANSPORT_BACKOFF_SECONDS: readonly number[] = [15, 30, 60, 120, 30
 
 /** Resolves true when the endpoint accepted a TCP connection, false for anything else. */
 export type TransportProbe = () => Promise<boolean>
+
+export type TransportProbeTarget = Readonly<{
+  host: string
+  port: number
+}>
+
+/**
+ * Derives a TCP connectivity probe target strictly from an endpoint explicitly declared in the
+ * runner configuration. Returns null when no explicit endpoint is declared; Goppi never guesses
+ * a provider hostname.
+ */
+export function resolveRunnerTransportProbeTarget(
+  runner: Readonly<{
+    endpoint?: string | undefined
+    provider_policy?: Readonly<{ selected_base_url: string }> | undefined
+  }>,
+): TransportProbeTarget | null {
+  const raw = runner.endpoint ?? runner.provider_policy?.selected_base_url
+  if (raw === undefined) return null
+  try {
+    const parsed = parseOpenAiCompatibleEndpoint(raw)
+    return Object.freeze({ host: parsed.host, port: parsed.port })
+  } catch {
+    try {
+      const url = new URL(raw)
+      if (
+        url.protocol === "http:" &&
+        (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+      ) {
+        const port = url.port === "" ? 80 : Number(url.port)
+        if (Number.isSafeInteger(port) && port >= 1 && port <= 65_535) {
+          return Object.freeze({ host: url.hostname, port })
+        }
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+}
 
 export type TransportWaitRecord = Readonly<{
   schema: "goppi.transport_wait.v1"
@@ -51,20 +85,7 @@ export type TransportWaitPorts = Readonly<{
 }>
 
 /**
- * Waits for the provider endpoint to answer again after a transport failure.
- *
- * A disconnected link can fail fresh attempts immediately, so counting failures alone can end
- * a run during a temporary outage. Waiting instead turns a drop into wall time:
- * the run pauses, probes with backoff, and resumes the moment the endpoint answers.
- *
- * The budget is a wall-clock deadline, not a sum of sleeps: a probe that hangs until its
- * timeout spends the budget like a sleep does, so the sleeps shrink to fit. Sleeps never cross
- * the deadline; only the final probe can, by at most its own timeout. The first probe runs
- * immediately, so a link that never actually went away costs one connect and no sleep.
- *
- * `onUpdate` sees the wait before its first probe and again after every probe, the last time
- * with the final outcome. The caller persists and reports from it, so a wait cut short by a
- * crash or a cancel still leaves the probes it had taken.
+ * Waits for the declared provider endpoint to answer again after a transport failure.
  */
 export async function waitForTransport(
   input: Readonly<{
@@ -107,21 +128,22 @@ export async function waitForTransport(
     const current = snapshot(observedAt, outcome)
     await input.onUpdate?.(current)
     if (outcome !== "waiting") return current
-    // Clamping the sleep to what is left spends the whole budget rather than stopping early
-    // with time unused, and never sleeps past the deadline.
     delay = Math.min(TRANSPORT_BACKOFF_SECONDS.at(index) ?? lastBackoff(), remaining)
   }
 }
 
 /**
- * A bare TCP connect: no TLS handshake, no request, no credential. It answers one question --
- * can this host reach the endpoint at all -- and writes nothing that could carry a secret.
+ * A bare TCP connect: no TLS handshake, no request, no credential. Host must be explicitly
+ * supplied from a declared endpoint; this helper never defaults to any vendor host.
  */
 export function createTcpTransportProbe(
-  host: string = TRANSPORT_PROBE_HOST,
+  host: string,
   port: number = TRANSPORT_PROBE_PORT,
   timeoutMs: number = TRANSPORT_PROBE_TIMEOUT_MS,
 ): TransportProbe {
+  if (typeof host !== "string" || host.trim().length === 0) {
+    throw new TypeError("TRANSPORT_PROBE_HOST_REQUIRED")
+  }
   return () =>
     new Promise<boolean>((resolve) => {
       const socket = createConnection({ host, port })

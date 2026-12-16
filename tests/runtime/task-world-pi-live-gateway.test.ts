@@ -4,8 +4,7 @@ import type { ServerResponse } from "node:http"
 import type net from "node:net"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import { GLM_CODING_PLAN_CHAT_COMPLETIONS } from "../../src/contracts/pi-provider.js"
-import { TASK_WORLD_LIVE_MODEL } from "../../src/contracts/task-world-execution-v2.js"
+
 import { taskWorldLiveBudgetExhausted } from "../../src/contracts/task-world-live-attempt.js"
 import { taskWorldPiConnectRelayTestProfileSource } from "../../src/runtime/task-world-pi-connect-relay.js"
 import { parseTaskWorldPiExchangeV2Slot } from "../../src/runtime/task-world-pi-exchange-v2.js"
@@ -17,7 +16,11 @@ import {
   taskWorldPiLiveGatewayTestProfileSource,
 } from "../../src/runtime/task-world-pi-live-gateway.js"
 import { scanForCredentialLeak } from "../../src/security/credential-leak-scan.js"
-
+import {
+  EXAMPLE_CREDENTIAL_ENV,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_MODEL,
+} from "../support/provider-selection.js"
 import {
   authority,
   chatRequest,
@@ -42,10 +45,12 @@ import {
 import { createTestAuthority } from "./test-x509.js"
 
 const config: TaskWorldPiLiveGatewayInput = {
-  profile: "pi_live_zai_v1",
+  profile: "pi_live_openai_compatible_v1",
   taskId: `task-${"a".repeat(32)}`,
   attemptId: `pi-${"b".repeat(32)}`,
-  model: TASK_WORLD_LIVE_MODEL,
+  endpoint: EXAMPLE_ENDPOINT,
+  credentialEnvName: EXAMPLE_CREDENTIAL_ENV,
+  model: EXAMPLE_MODEL,
   candidateUid: 61_000,
   relay: { host: "127.0.0.1", port: 18_080 },
   maxRequests: 4,
@@ -114,7 +119,12 @@ async function scenario(
       relayPort = await freePort()
       const program = await startProgram(
         taskWorldPiConnectRelayTestProfileSource(
-          { listenPort: relayPort, headerTimeoutMs: 10_000, idleTimeoutMs: 10_000 },
+          {
+            endpoint: options.input?.endpoint ?? config.endpoint,
+            listenPort: relayPort,
+            headerTimeoutMs: 10_000,
+            idleTimeoutMs: 10_000,
+          },
           dial,
         ),
         { env: {}, ready: "goppi-relay-ready\n" },
@@ -132,7 +142,9 @@ async function scenario(
       { ...config, relay: { host: "127.0.0.1", port: relayPort }, ...options.input },
       authority.certPem,
     )
-    const gateway = await startGateway(source, root, { ZAI_API_KEY: options.key ?? SYNTHETIC_KEY })
+    const gateway = await startGateway(source, root, {
+      EXAMPLE_PROVIDER_API_KEY: options.key ?? SYNTHETIC_KEY,
+    })
     cleanups.push(() => gateway.stop())
     const pi: PiResponse[] = []
     let ledgerAtFirstDelivery: LedgerEvent[] = []
@@ -237,7 +249,7 @@ function expectFixedRefusal(response: PiResponse | undefined): void {
 
 const PROVIDER_HEADER = "provider-header-marker"
 
-describe("live Z.ai gateway program", () => {
+describe("live OpenAI-compatible gateway program", () => {
   afterAll(() => {
     if (process.env["GOPPI_TR3F1_MEASURE"] === "1")
       process.stdout.write(`${JSON.stringify(measurements, null, 1)}\n`)
@@ -290,10 +302,10 @@ describe("live Z.ai gateway program", () => {
 
     const call = outcome.calls[0]
     expect(outcome.calls).toHaveLength(1)
-    expect(call?.servername).toBe(GLM_CODING_PLAN_CHAT_COMPLETIONS.host)
+    expect(call?.servername).toBe("api.example-provider.test")
     expect(call?.method).toBe("POST")
-    expect(call?.url).toBe("/api/coding/paas/v4/chat/completions")
-    expect(call?.headers.host).toBe("api.z.ai")
+    expect(call?.url).toBe("/v1/chat/completions")
+    expect(call?.headers.host).toBe("api.example-provider.test")
     expect(call?.headers.authorization).toBe(`Bearer ${SYNTHETIC_KEY}`)
     expect(call?.headers["accept-encoding"]).toBe("identity")
     // The Authorization header is the only place the key reaches.
@@ -473,7 +485,7 @@ describe("live Z.ai gateway program", () => {
   })
 
   it.each([
-    [302, { location: "https://api.z.ai/api/coding/paas/v4/chat/completions?again=1" }],
+    [302, { location: "https://api.example-provider.test/v1/chat/completions?again=1" }],
     [401, {}],
     [429, {}],
     [503, {}],
@@ -531,7 +543,7 @@ describe("live Z.ai gateway program", () => {
       {
         kind: "upstream",
         handler: () => undefined,
-        certificate: createTestAuthority("other").issue("api.z.ai"),
+        certificate: createTestAuthority("other").issue("api.example-provider.test"),
       },
       "real",
       "tls_failed",
@@ -865,7 +877,7 @@ describe("live Z.ai gateway program", () => {
   })
 
   it.each([
-    ["names another model", { model: "glm-5.3" }],
+    ["names another model", { model: "example-model-2" }],
     [
       "asks for more output tokens than the policy allows",
       { max_tokens: config.maxOutputTokens + 1 },
@@ -898,8 +910,8 @@ describe("live Z.ai gateway program", () => {
 
   it.each([
     ["absent", {}],
-    ["shorter than the scan minimum", { ZAI_API_KEY: "k".repeat(15) }],
-    ["containing whitespace", { ZAI_API_KEY: `${SYNTHETIC_KEY} x` }],
+    ["shorter than the scan minimum", { EXAMPLE_PROVIDER_API_KEY: "k".repeat(15) }],
+    ["containing whitespace", { EXAMPLE_PROVIDER_API_KEY: `${SYNTHETIC_KEY} x` }],
   ] as const)(
     "refuses to start with a credential %s, before creating a ledger",
     async (_name, env) => {
@@ -940,7 +952,7 @@ describe("live gateway source", () => {
     const production = taskWorldPiLiveGatewaySource(config)
     expect(taskWorldPiLiveGatewaySource({ ...config })).toBe(production)
     expect(production).toContain("const trustedCa = null")
-    expect(production).toContain('const upstreamAuthority = "api.z.ai:443"')
+    expect(production).toContain('const upstreamAuthority = "api.example-provider.test:443"')
     expect(production).toContain("rejectUnauthorized: true")
     expect(production).not.toMatch(
       /rejectUnauthorized:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|redirect/u,
@@ -974,7 +986,9 @@ describe("live gateway source", () => {
   })
 
   it.each([
-    ["model", { model: "glm-4.7" }],
+    ["model", { model: "bad model!" }],
+    ["endpoint", { endpoint: "http://api.example-provider.test/v1" }],
+    ["credential environment name", { credentialEnvName: "PATH" }],
     ["relay host", { relay: { host: "Relay_Host", port: 8080 } }],
     ["relay port", { relay: { host: "goppi-relay", port: 0 } }],
     ["request limit", { maxRequests: 0 }],

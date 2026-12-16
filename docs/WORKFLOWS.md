@@ -37,7 +37,7 @@ Choose the route that matches the evidence you actually have.
 | Find current failures | Supported native baseline runner with separately approved scope and an input-bound execution grant | [First evaluation](FIRST_OWN_EVALUATION.md) · [Baseline discovery](BASELINE_DISCOVERY.md) |
 | Compare a harness change | Sealed native paired plan; explicit Docker path when stronger resource isolation is required | [Native evaluation](LOCAL_NATIVE_EVALUATION.md) · [Docker evaluation](LOCAL_DOCKER_EVALUATION.md) |
 | Let an agent inspect stored evidence | Local CLI, or local stdio MCP with read-only tools by default | [MCP and run access](MCP.md) |
-| Run one task with the live model | Your own Git repository and sealed acceptance test; one `glm-5.3-flash` attempt on the Z.ai Coding Plan with your own key; a local, unverified verdict | [Task path first run](TASK_QUICKSTART.md) (Korean) |
+| Run one task or submit a local patch | Your own Git repository and sealed acceptance test; either one explicitly configured model attempt or a locally prepared patch without a model key; a local, unverified verdict | [Task path first run](TASK_QUICKSTART.md) (Korean) |
 | Hand evidence to another tool | Baseline and paired-run exchanges; separate historical operator-answer and terminal reviewed-answer exchange profiles, each with its own five-file closure | [Baseline export](BASELINE_DISCOVERY.md) · [Paired export](PAIRED_EXPORT.md) · [Answer exchange profiles](OPERATOR_ANSWER_EXCHANGE_PROFILE.md) |
 
 One-case answer assessment is a separate route: it does not run or authenticate the producer,

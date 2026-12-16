@@ -132,9 +132,11 @@ export async function preparePairedTrajectoryCycleFixture(
     profile: "pi_1_8_0",
     executable: { path: process.execPath, content_digest: executableDigest },
     profile_identity_digest: identity.base_profile_identity_digest,
-    model: "glm-5.3-flash",
+    provider: "openai_compatible",
+    endpoint: "https://models.example.com/v1",
+    model: "example-model-1",
     ordinary_environment_names: [],
-    credential_environment_names: ["ZAI_API_KEY"],
+    credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
     pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
   } as const
   for (const [name, args] of [
@@ -183,7 +185,7 @@ export async function preparePairedTrajectoryCycleFixture(
   let credentialCallCount = 0
   const resolveCredential = async () => {
     credentialCallCount += 1
-    return { ZAI_API_KEY: "synthetic-only" }
+    return { EXAMPLE_PROVIDER_API_KEY: "synthetic-only" }
   }
   const controlled = controlledExecutor(options.runnerUnavailableAfter, options.candidateRegresses)
   return {

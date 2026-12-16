@@ -214,38 +214,41 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     const cases = [
       {
         resolveCredential: async () => {
-          throw new LocalCredentialError("GLM_CREDENTIAL_MISSING")
+          throw new LocalCredentialError("PROVIDER_CREDENTIAL_MISSING")
         },
         readiness: "missing",
         state: "unavailable",
         refusals: ["credential_missing", "provider_profile_not_enabled"],
       },
       {
-        resolveCredential: async () => ({ ZAI_API_KEY: `${key}\r\n` }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: `${key}\r\n` }),
         readiness: "invalid",
         state: "unavailable",
         refusals: ["credential_invalid", "provider_profile_not_enabled"],
       },
       {
         // Too short for the leak scan to find in the attempt's output.
-        resolveCredential: async () => ({ ZAI_API_KEY: key.slice(0, 15) }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: key.slice(0, 15) }),
         readiness: "invalid",
         state: "unavailable",
         refusals: ["credential_invalid", "provider_profile_not_enabled"],
       },
       {
-        resolveCredential: async () => ({ ZAI_API_KEY: key }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: key }),
         readiness: "ready",
         state: "observed",
         refusals: ["provider_profile_not_enabled"],
       },
     ] as const
     for (const item of cases) {
-      const request = { ...ready.request(grant), provider: { kind: "zai_coding_plan" } }
+      const request = {
+        ...ready.request(grant),
+        provider: { kind: "openai_compatible", credential_env: "EXAMPLE_PROVIDER_API_KEY" },
+      }
       const readiness = await inspectTaskWorldExecutionReadiness(request, item)
       expect(readiness).toMatchObject({
         status: "refused",
-        provider: "zai_coding_plan",
+        provider: "openai_compatible",
         refusals: item.refusals,
         checks: { credential: { state: item.state, readiness: item.readiness } },
       })
@@ -259,14 +262,17 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
       expect(JSON.stringify([readiness, run])).not.toContain(key)
     }
     // A refused grant stops the check before the private credential port is ever called.
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: key }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: key }))
     const expired = grantFor(ready.policy, {
       authorized_at: new Date(Date.now() - 120_000).toISOString(),
       expires_at: new Date(Date.now() - 60_000).toISOString(),
     })
     expect(
       await inspectTaskWorldExecutionReadiness(
-        { ...ready.request(expired), provider: { kind: "zai_coding_plan" } },
+        {
+          ...ready.request(expired),
+          provider: { kind: "openai_compatible", credential_env: "EXAMPLE_PROVIDER_API_KEY" },
+        },
         { resolveCredential },
       ),
     ).toMatchObject({
@@ -560,7 +566,7 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     })
     expect(
       (await cli(["show", "--project", project, "--task", taskId, "--human"])).stdout,
-    ).toContain("goppi task policy prepares the task's one live attempt")
+    ).toContain("prepare an optional direct live attempt with goppi task policy")
     const policy = await preparePolicy(prepared.fixture)
     expect(await readTaskWorldTask(project, taskId, true)).toMatchObject({
       execution_gate: "policy_prepared",

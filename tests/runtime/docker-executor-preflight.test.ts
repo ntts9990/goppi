@@ -32,7 +32,7 @@ describe("Docker image preflight cancellation", () => {
         await rm(root, { recursive: true })
       })()
       await sabotage
-      return { ZAI_API_KEY: "test-only-private-value" }
+      return { EXAMPLE_PROVIDER_API_KEY: "test-only-private-value" }
     }
     const executor = createLocalDockerExecutor({
       projectRoot: root,
@@ -154,6 +154,6 @@ function processRequestV2(attemptId: string): DockerProcessRequestV2 {
       mode: "readonly",
     },
     work_tmpfs_bytes: 16 * 1_024 * 1_024,
-    private_environment_names: ["ZAI_API_KEY"],
+    private_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
   }
 }

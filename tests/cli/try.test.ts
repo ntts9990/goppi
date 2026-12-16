@@ -546,7 +546,7 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
       HOME: "/home/operator",
       PATH: process.env["PATH"],
       TMPDIR: tmpdir(),
-      GLM_API_KEY: "glm-secret",
+      EXAMPLE_PROVIDER_API_KEY: "provider-secret",
       OPENAI_API_KEY: "openai-secret",
       CI: "true",
     }
@@ -1085,7 +1085,7 @@ describe("goppi try: what reaches the run", () => {
         PATH: "/usr/bin",
         TMPDIR: "/tmp",
         GOPPI_DOCKER_EXECUTABLE: "/usr/local/bin/docker",
-        GLM_API_KEY: "secret",
+        EXAMPLE_PROVIDER_API_KEY: "secret",
         ANTHROPIC_API_KEY: "secret",
         DOCKER_HOST: "tcp://example.invalid:2375",
         CI: "true",

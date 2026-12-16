@@ -157,7 +157,9 @@ describe("stored local evidence source inspection", () => {
           throw new Error("legacy reused stage recovered")
         },
       }
-      const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "not-resolved-canary-012345" }))
+      const resolveCredential = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: "not-resolved-canary-012345",
+      }))
       await expect(
         runLocalDockerCycle({
           projectRoot: fixture.root,
@@ -214,7 +216,9 @@ describe("stored local evidence source inspection", () => {
           throw new Error("missing producer checkpoint recovered")
         },
       }
-      const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "not-resolved-canary-012345" }))
+      const resolveCredential = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: "not-resolved-canary-012345",
+      }))
       await expect(
         runLocalDockerCycle({
           projectRoot: fixture.root,

@@ -105,20 +105,20 @@ const extraBind = {
 describe("captured gateway inspection", () => {
   const id = captured("gateway").Id
 
-  it("locks the historical reader and current writer as separate v1 byte eras", () => {
+  it("pins the neutral synthetic v1 request and current writer bytes", () => {
     const request = reservation.request
     const historical = validateTaskWorldPiDockerRequestV5(request)
     expect(historical.ok && historical.requestDigest).toBe(
-      "sha256:807ecd2872e74552dc9504f5e3b91a8fc3aae184c42b9e9aa8e9cf3f37440fd8",
+      "sha256:75eb149486c77c627b3e256c40445bb09a84e22f09c02e02027e16fb231f7e5c",
     )
     expect(createHash("sha256").update(canonicalJson(request), "utf8").digest("hex")).toBe(
-      "d2a42f21ee0e642aef0a5c56a4d4371a66e72948738158567c611df3d6416033",
+      "e64719e717708349480355b4080683d8fb4dc921a4e290b8ac15868281a58c3c",
     )
     expect(createHash("sha256").update(canonicalJson(reservation), "utf8").digest("hex")).toBe(
-      "25fa66bdd530a3661e1352ec40bb47edb6f7b99d7d30ff48fd46dbfbdea38b4e",
+      "b41d1f2fa16eaf1de16e491a55356d14e102f2f4aa4549f6d093b345d8b61810",
     )
     expect(sha256(boundV1ReservationBytes(reservation))).toBe(
-      "80cdcf58f9b3100db179d776d39346f460831b2b5b191001b3d0702bb19a3542",
+      "cc4ed58ce7fd7fd840945db2db0448ad2f6a223d33dcc11a6497fb02c8eea61c",
     )
     const privateStdinFraming =
       '"stdin":{"content":"Change src/state.js from broken to fixed.","max_bytes":4096,"sha256":"sha256:7f27500f1e6c9bd930b828619b2bf0786def20501b074885b11a821fa0291671"}'
@@ -129,7 +129,7 @@ describe("captured gateway inspection", () => {
     expect(request.candidate.argv).toEqual(captured("candidate").Config.Cmd)
     expect(taskWorldPiGatewayArgv(request)).toEqual(captured("gateway").Config.Cmd)
     expect(request.gateway.source_digest).toBe(
-      "sha256:ac56b44b09cea8a32829f72527443638094759239d3f5a3a2fef52ce5680158a",
+      "sha256:2ad3705f52b126c70ec0f9f5554efd4c02a3611e8bed345e2890206327afa2ee",
     )
     expect(request.gateway.fixture_digest).toBe(
       "sha256:9dd3265f57bc58aaf93acc9a13ba7ffb303732986d54c43dd846e94f2154e42c",
@@ -176,12 +176,12 @@ describe("captured gateway inspection", () => {
     }
     expect(canonicalJson(generated)).toBe(canonicalJson(expectedCurrent))
     expect(validated.ok && validated.requestDigest).toBe(
-      "sha256:c7a609ca3d00389105de944a41682c7265847ef37c7141b88bdb9896336beeac",
+      "sha256:24d0169f3316f3f64d1f4a1d24270d14e0182e4d827598ede6e2c962756468a5",
     )
     expect(generated.candidate.argv).toEqual(captured("candidate").Config.Cmd)
     expect(taskWorldPiGatewayArgv(generated)).toEqual(captured("gateway").Config.Cmd)
     expect(generated.gateway.source_digest).toBe(
-      "sha256:ac56b44b09cea8a32829f72527443638094759239d3f5a3a2fef52ce5680158a",
+      "sha256:2ad3705f52b126c70ec0f9f5554efd4c02a3611e8bed345e2890206327afa2ee",
     )
     expect(generated.gateway.fixture_digest).toBe(
       "sha256:9dd3265f57bc58aaf93acc9a13ba7ffb303732986d54c43dd846e94f2154e42c",
@@ -189,20 +189,20 @@ describe("captured gateway inspection", () => {
     const reservedBytes = canonicalJson({
       ...reservation,
       request: generated,
-      request_digest: "sha256:c7a609ca3d00389105de944a41682c7265847ef37c7141b88bdb9896336beeac",
+      request_digest: "sha256:24d0169f3316f3f64d1f4a1d24270d14e0182e4d827598ede6e2c962756468a5",
     })
     expect(createHash("sha256").update(reservedBytes, "utf8").digest("hex")).toBe(
-      "7f0c42c245ba52cf5609a09c93f4ec58090dab4a86287ef35875e81e9e323d33",
+      "b4a27a5cbfa905d34d53075bf8b49cd3de60171e8217cc03e97bec2c220282e9",
     )
     expect(
       sha256(
         boundV1ReservationBytes({
           ...reservation,
           request: generated,
-          request_digest: "sha256:c7a609ca3d00389105de944a41682c7265847ef37c7141b88bdb9896336beeac",
+          request_digest: "sha256:24d0169f3316f3f64d1f4a1d24270d14e0182e4d827598ede6e2c962756468a5",
         }),
       ),
-    ).toBe("8c029a2b43792cb057f12a638c36db3b135251b0c2909df4565c7c9d2edf2193")
+    ).toBe("623d6ca6c31f7aae06d04dae0ac9e2f6352bb38aa8f479b9756adb4c7febbb78")
   })
 
   it("locks the profile-v1 gateway ledger bytes and both digests", () => {
@@ -223,10 +223,10 @@ describe("captured gateway inspection", () => {
       request_digest: reservation.request_digest,
       sha256: "sha256:55b6a0ebf9838c19aa02ae5791f7c8b87a59a0c427a082af3cef68c7223358c7",
       size_bytes: 413,
-      content_digest: "sha256:86c66b8ef63cffe59fb2d0691548be9120993b91b86821181717663d73ac3024",
+      content_digest: "sha256:a538cbfbed272cbf12cf342f247ddf53def09833d7215c52459c4674c4107d37",
     })
     expect(sha256(canonicalJson(ledger))).toBe(
-      "9636bc8fc6266feec872b518755accaf3804cfde51175460711bde4922e1d45c",
+      "ce6616eff8c22bdb0cdb846e667fa53cb61fdab7b89ad5e6b62cb006ab34f41a",
     )
   })
 
@@ -271,7 +271,10 @@ describe("captured gateway inspection", () => {
       "a capability set not dropped",
       (v: Inspection) => Object.assign(v.HostConfig, { CapDrop: [] }),
     ],
-    ["a provider key in Env", (v: Inspection) => v.Config.Env.push("ZAI_API_KEY=real-key")],
+    [
+      "a provider key in Env",
+      (v: Inspection) => v.Config.Env.push("EXAMPLE_PROVIDER_API_KEY=real-key"),
+    ],
     ["another user", (v: Inspection) => Object.assign(v.Config, { User: "1000:1000" })],
     ["another image", (v: Inspection) => Object.assign(v, { Image: `sha256:${"0".repeat(64)}` })],
     ["edited source bytes", (v: Inspection) => v.Config.Cmd.splice(1, 1, `${v.Config.Cmd[1]};`)],
@@ -362,10 +365,8 @@ describe("captured candidate inspection", () => {
     ],
     ["an edited bootstrap", (v: Inspection) => v.Config.Cmd.push("--extra")],
     [
-      "a missing placeholder",
-      (v: Inspection) => {
-        v.Config.Env = v.Config.Env.filter((entry) => !entry.startsWith("ZAI_API_KEY="))
-      },
+      "an injected provider credential",
+      (v: Inspection) => v.Config.Env.push("EXAMPLE_PROVIDER_API_KEY=unexpected"),
     ],
     ["closed stdin", (v: Inspection) => Object.assign(v.Config, { OpenStdin: false })],
     ["a writable root", (v: Inspection) => Object.assign(v.HostConfig, { ReadonlyRootfs: false })],
@@ -440,12 +441,12 @@ describe("the gateway credential descriptor", () => {
     expect(names).toEqual([])
     expect(Object.isFrozen(names)).toBe(true)
     // An undescribed profile, including the names every object inherits, holds nothing known.
-    for (const profile of ["pi_socket_zai_v1", "__proto__", "toString", "constructor", ""])
+    for (const profile of ["pi_socket_unknown_v1", "__proto__", "toString", "constructor", ""])
       expect(taskWorldPiGatewayCredentialNames(profile)).toBeNull()
   })
 
   it("names only credentials the Docker CLI does not read itself", () => {
-    expect(TASK_WORLD_PI_GATEWAY_CREDENTIAL_NAMES).toEqual(["ZAI_API_KEY"])
+    expect(TASK_WORLD_PI_GATEWAY_CREDENTIAL_NAMES).toEqual([])
     for (const name of TASK_WORLD_PI_GATEWAY_CREDENTIAL_NAMES)
       expect(taskWorldPiGatewayCredentialName(name), name).toBe(true)
     for (const name of ["ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "PROVIDER_TOKEN"])

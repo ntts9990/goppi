@@ -51,7 +51,7 @@ export function taskWorldPiRequest(
     policyDigest: sha256("policy"),
     claimDigest: sha256("claim"),
     instructionDigest: sha256("instruction"),
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     instruction: input.instruction ?? "Change src/state.js from broken to fixed.",
     workspace: {
       canonicalPath: input.workspacePath ?? `${UNBOUND_ROOT}/${attemptId}/workspace`,

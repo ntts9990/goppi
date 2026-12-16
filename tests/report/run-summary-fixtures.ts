@@ -342,12 +342,13 @@ function planAuthoring(options: FixtureOptions): unknown {
             image_repo_digest: `goppi-cases@${DIGEST}`,
             executable: "/bin/sh",
             network: "bridge",
-            model: "glm-5.3-flash",
+            provider: "example-provider",
+            model: "example-model-1",
             ...(options.thinkingLevel === undefined
               ? {}
               : { thinking_level: options.thinkingLevel }),
             ordinary_environment_names: [],
-            credential_environment_names: ["GLM_API_KEY"],
+            credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           },
         }
   if (options.caseImages === undefined) return plan

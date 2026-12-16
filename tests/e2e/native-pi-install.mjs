@@ -89,7 +89,7 @@ async function assertCrossVersionMaterialRefusal(packageRoot) {
   const settingsContent = JSON.stringify({ retry: { enabled: false } })
   const modelsContent = JSON.stringify({ providers: {} })
   const base = {
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     thinkingLevel: "max",
     modelsContent,
     settingsContent,

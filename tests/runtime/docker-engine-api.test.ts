@@ -61,7 +61,7 @@ function session(contextName = "ctx-a", engineId = "engine-a"): DockerDaemonSess
   })
 }
 
-function spec(environment: Record<string, string> = { ZAI_API_KEY: SYNTHETIC }) {
+function spec(environment: Record<string, string> = { EXAMPLE_PROVIDER_API_KEY: SYNTHETIC }) {
   return {
     name: "goppi-tr3e-gateway",
     image: `node@sha256:${"b".repeat(64)}`,
@@ -222,7 +222,7 @@ describe("Engine API credential delivery", () => {
 
     const create = fixture.received.find((entry) => entry.url.includes("/containers/create"))
     expect(JSON.parse(create?.body ?? "{}")).toMatchObject({
-      Env: [`ZAI_API_KEY=${SYNTHETIC}`],
+      Env: [`EXAMPLE_PROVIDER_API_KEY=${SYNTHETIC}`],
       HostConfig: { CapAdd: ["CAP_CHOWN"], NetworkMode: "none", ReadonlyRootfs: true },
     })
     expect(create?.url).not.toContain(SYNTHETIC)
@@ -247,7 +247,7 @@ describe("Engine API credential delivery", () => {
     const before = fixture.received.length
     const result = await createDockerEngineContainer(
       connection,
-      spec({ "": SYNTHETIC, ZAI_API_KEY: SYNTHETIC }),
+      spec({ "": SYNTHETIC, EXAMPLE_PROVIDER_API_KEY: SYNTHETIC }),
       limits,
     )
     expect(result).toEqual({ kind: "refused", code: "DOCKER_ENGINE_ENVIRONMENT_INVALID" })

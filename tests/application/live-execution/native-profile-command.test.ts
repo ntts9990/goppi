@@ -18,6 +18,7 @@ import { NativePiRunnerSchema } from "../../../src/application/live-execution/na
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
 import { runCli } from "../../../src/cli/run.js"
+import { EXAMPLE_MODEL } from "../../support/provider-selection.js"
 
 const roots: string[] = []
 const CREDENTIAL_CANARY = "C8_CREDENTIAL_CANARY_DO_NOT_PRINT"
@@ -80,7 +81,7 @@ async function fixture() {
       args,
       {
         cwd: root,
-        env: { GLM_API_KEY: CREDENTIAL_CANARY, ZAI_API_KEY: CREDENTIAL_CANARY },
+        env: { EXAMPLE_PROVIDER_API_KEY: CREDENTIAL_CANARY },
         platform: process.platform,
         nodeVersion: process.versions.node,
         stdout: (text) => {
@@ -159,7 +160,7 @@ describe("native authoring profile command", () => {
     expect(test.live).not.toHaveBeenCalled()
   })
 
-  it.each(["glm-5.3-flash", "glm-5.3"])(
+  it.each(["example-model-1", "example-model-2"])(
     "authors a baseline no-extensions Pi runner for %s without credentials or writes",
     async (model) => {
       const test = await fixture()
@@ -170,8 +171,14 @@ describe("native authoring profile command", () => {
         "profile",
         "--context",
         "baseline-no-extensions",
+        "--provider",
+        "openai_compatible",
+        "--endpoint",
+        "https://models.example.com/v1",
         "--model",
         model,
+        "--credential-env",
+        "EXAMPLE_PROVIDER_API_KEY",
         "--json-envelope",
       ])
       expect(result.exit, result.stdout || result.stderr).toBe(0)
@@ -198,17 +205,25 @@ describe("native authoring profile command", () => {
         profile: "pi_1_8_0",
         executable: JSON.parse(generic.stdout).executable,
         profile_identity_digest: JSON.parse(generic.stdout).pi.base_profile_identity_digest,
+        provider: "openai_compatible",
+        endpoint: "https://models.example.com/v1",
         model,
         ordinary_environment_names: [],
-        credential_environment_names: ["ZAI_API_KEY"],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       })
       const human = await test.invoke([
         "config",
         "plan",
         "profile",
+        "--provider",
+        "openai_compatible",
+        "--endpoint",
+        "https://models.example.com/v1",
         "--model",
         model,
+        "--credential-env",
+        "EXAMPLE_PROVIDER_API_KEY",
         "--context",
         "baseline-no-extensions",
         "--human",
@@ -239,12 +254,15 @@ describe("native authoring profile command", () => {
       executable,
       "--provider",
       "http://127.0.0.1:43123",
+      "--model",
+      EXAMPLE_MODEL,
       "--json-envelope",
     ])
     expect(json.exit).toBe(0)
     const output = JSON.parse(json.stdout)
     const data = output.data
     const expectedRunner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: {
         path: await realpath(executable),
         content_digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
@@ -280,7 +298,7 @@ describe("native authoring profile command", () => {
         path: await realpath(executable),
         content_digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
       },
-      model: "claude-sonnet-4-20250514",
+      model: EXAMPLE_MODEL,
       provider_policy: {
         selected_base_url: "http://127.0.0.1:43123",
         allowed_base_urls: ["http://127.0.0.1:43123"],
@@ -297,6 +315,8 @@ describe("native authoring profile command", () => {
       executable,
       "--provider",
       "http://127.0.0.1:43123",
+      "--model",
+      EXAMPLE_MODEL,
       "--human",
     ])
     expect(human.exit).toBe(0)
@@ -323,6 +343,8 @@ describe("native authoring profile command", () => {
       executable,
       "--provider",
       "http://127.0.0.1:43123",
+      "--model",
+      EXAMPLE_MODEL,
       "--json",
     ])
     expect(plain.stdout).toBe(`${JSON.stringify(expectedData)}\n`)
@@ -338,6 +360,8 @@ describe("native authoring profile command", () => {
       executable,
       "--provider",
       "https://api.anthropic.com",
+      "--model",
+      EXAMPLE_MODEL,
       "--json",
     ])
     expect(provider.exit).toBe(0)
@@ -389,6 +413,8 @@ describe("native authoring profile command", () => {
       executable,
       "--provider",
       provider,
+      "--model",
+      EXAMPLE_MODEL,
       "--json-envelope",
     ])
     expect(result.exit).toBe(3)
@@ -401,7 +427,7 @@ describe("native authoring profile command", () => {
   it.each(
     [
       ["--spec", "plan.json"],
-      ["--model", "glm-5.3"],
+      ["--model", "example-model-2"],
       ["--backend", "docker"],
       ["extra"],
       ["profile"],
@@ -425,19 +451,40 @@ describe("native authoring profile command", () => {
   it.each([
     ["--context", "baseline-no-extensions"],
     ["--context", "baseline-no-extensions", "--model", "unsupported"],
-    ["--context", "baseline-prompt-only", "--model", "glm-5.3"],
+    ["--context", "baseline-prompt-only", "--model", "example-model-2"],
     [
       "--context",
       "baseline-no-extensions",
       "--context",
       "baseline-no-extensions",
       "--model",
-      "glm-5.3",
+      "example-model-2",
     ],
-    ["--context", "baseline-no-extensions", "--model", "glm-5.3", "--model", "glm-5.3"],
-    ["--context", "baseline-no-extensions", "--model", "glm-5.3", "--agent", "claude"],
-    ["--context", "baseline-no-extensions", "--model", "glm-5.3", "--thinking-level", "max"],
-    ["--context", "baseline-no-extensions", "--model", "glm-5.3", "--extension", "harness/ext.ts"],
+    [
+      "--context",
+      "baseline-no-extensions",
+      "--model",
+      "example-model-2",
+      "--model",
+      "example-model-2",
+    ],
+    ["--context", "baseline-no-extensions", "--model", "example-model-2", "--agent", "claude"],
+    [
+      "--context",
+      "baseline-no-extensions",
+      "--model",
+      "example-model-2",
+      "--thinking-level",
+      "max",
+    ],
+    [
+      "--context",
+      "baseline-no-extensions",
+      "--model",
+      "example-model-2",
+      "--extension",
+      "harness/ext.ts",
+    ],
   ])("refuses invalid baseline profile arguments %j before effects", async (...extra) => {
     const test = await fixture()
     const outcome = await test.invoke(["config", "plan", "profile", ...extra, "--json-envelope"])
@@ -525,6 +572,8 @@ describe("native authoring profile command", () => {
       join(test.root, "missing-claude"),
       "--provider",
       "https://api.anthropic.com",
+      "--model",
+      EXAMPLE_MODEL,
       "--json-envelope",
     ])
     expect(outcome.exit).toBe(3)

@@ -54,7 +54,7 @@ describe("Docker process contracts", () => {
   it("accepts useful multiline commands and ordinary credential names", () => {
     const request = validRequest({
       argv: ["-e", "process.stdout.write('first')\nprocess.stdout.write('second')"],
-      environment: { GLM_API_KEY: "private-value" },
+      environment: { EXAMPLE_PROVIDER_API_KEY: "private-value" },
     })
 
     const result = validateDockerProcessRequest(request)
@@ -124,7 +124,7 @@ describe("Docker process contracts", () => {
     expect(producer.requestDigest).not.toBe(runner.requestDigest)
     for (const amendment of [
       { network: "bridge" },
-      { private_environment_names: ["ZAI_API_KEY"] },
+      { private_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] },
       { environment: { CI: "1" } },
     ]) {
       expect(validateDockerProcessRequest({ ...producerRequest, ...amendment })).toEqual({
@@ -152,7 +152,7 @@ describe("Docker process contracts", () => {
   it("requires sorted unique private names that do not overlap public environment", () => {
     expect(
       validateDockerProcessRequest(
-        validV2Request({ private_environment_names: ["ZAI_API_KEY", "A_KEY"] }),
+        validV2Request({ private_environment_names: ["EXAMPLE_PROVIDER_API_KEY", "A_KEY"] }),
       ),
     ).toEqual({ ok: false, code: "INVALID_REQUEST" })
     expect(
@@ -474,7 +474,7 @@ describe("Docker v5 Pi socket pod contract", () => {
         ...r,
         candidate: {
           ...r.candidate,
-          environment: { ...r.candidate.environment, ZAI_API_KEY: "real" },
+          environment: { ...r.candidate.environment, EXAMPLE_PROVIDER_API_KEY: "real" },
         },
       }),
     ],
@@ -798,7 +798,7 @@ function validV2Request(overrides: Partial<DockerProcessRequestV2> = {}): Docker
       mode: "readonly",
     },
     work_tmpfs_bytes: 16 * 1_024 * 1_024,
-    private_environment_names: ["ZAI_API_KEY"],
+    private_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
     ...overrides,
   }
 }

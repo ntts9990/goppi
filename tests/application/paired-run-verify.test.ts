@@ -849,8 +849,9 @@ async function authenticatedPiStoredRun(
       runner: {
         ...authoring.runner,
         profile: "pi_1_8_0",
-        model: "glm-5.3-flash",
-        credential_environment_names: ["ZAI_API_KEY"],
+        provider: "example-provider",
+        model: "example-model-1",
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       },
       gate_policy: gatePolicy,

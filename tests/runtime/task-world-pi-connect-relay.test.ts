@@ -2,12 +2,12 @@ import net from "node:net"
 
 import { describe, expect, it } from "vitest"
 
-import { GLM_CODING_PLAN_CHAT_COMPLETIONS } from "../../src/contracts/pi-provider.js"
 import {
   taskWorldPiConnectRelaySource,
   taskWorldPiConnectRelaySourceDigest,
   taskWorldPiConnectRelayTestProfileSource,
 } from "../../src/runtime/task-world-pi-connect-relay.js"
+import { EXAMPLE_ENDPOINT } from "../support/provider-selection.js"
 
 import { freePort, startProgram, startTcp } from "./task-world-pi-live-harness.js"
 
@@ -27,7 +27,7 @@ async function withRelay(
   const port = await freePort()
   const relay = await startProgram(
     taskWorldPiConnectRelayTestProfileSource(
-      { listenPort: port, headerTimeoutMs, idleTimeoutMs: 5_000 },
+      { endpoint: EXAMPLE_ENDPOINT, listenPort: port, headerTimeoutMs, idleTimeoutMs: 5_000 },
       { host: "127.0.0.1", port: target.port },
     ),
     { env: {}, ready: "goppi-relay-ready\n" },
@@ -64,20 +64,20 @@ function exchange(port: number, request: string | Buffer, then?: string): Promis
 }
 
 describe("CONNECT relay program", () => {
-  it("admits only the exact Z.ai authority and relays bytes only after connecting", async () => {
+  it("admits only the exact declared authority and relays bytes only after connecting", async () => {
     const output = await withRelay(async (port, target) => {
       const answer = await exchange(
         port,
-        "CONNECT api.z.ai:443 HTTP/1.1\r\nHost: api.z.ai:443\r\nConnection: close\r\n\r\n",
+        "CONNECT api.example-provider.test:443 HTTP/1.1\r\nHost: api.example-provider.test:443\r\nConnection: close\r\n\r\n",
         "tls-ciphertext",
       )
       expect(answer).toBe("HTTP/1.1 200 Connection Established\r\n\r\nupstream-ok")
       expect(target.connections).toBe(1)
       expect(Buffer.concat(target.received).toString()).toBe("tls-ciphertext")
       // RFC 3986 3.2.2: the host compares case-insensitively.
-      expect(await exchange(port, "CONNECT API.Z.AI:443 HTTP/1.1\r\n\r\n", "x")).toMatch(
-        /^HTTP\/1\.1 200 /u,
-      )
+      expect(
+        await exchange(port, "CONNECT API.EXAMPLE-PROVIDER.TEST:443 HTTP/1.1\r\n\r\n", "x"),
+      ).toMatch(/^HTTP\/1\.1 200 /u)
     })
     expect(output.stdout.toString()).toBe("goppi-relay-ready\n")
     expect(output.stderr.byteLength).toBe(0)
@@ -85,36 +85,56 @@ describe("CONNECT relay program", () => {
 
   it.each([
     ["another host", "CONNECT evil.example:443 HTTP/1.1\r\n\r\n", "403 Forbidden"],
-    ["another port", "CONNECT api.z.ai:80 HTTP/1.1\r\n\r\n", "403 Forbidden"],
-    ["a trailing-dot host", "CONNECT api.z.ai.:443 HTTP/1.1\r\n\r\n", "403 Forbidden"],
-    ["a leading-zero port", "CONNECT api.z.ai:0443 HTTP/1.1\r\n\r\n", "403 Forbidden"],
-    ["userinfo", "CONNECT user@api.z.ai:443 HTTP/1.1\r\n\r\n", "403 Forbidden"],
+    ["another port", "CONNECT api.example-provider.test:80 HTTP/1.1\r\n\r\n", "403 Forbidden"],
+    [
+      "a trailing-dot host",
+      "CONNECT api.example-provider.test.:443 HTTP/1.1\r\n\r\n",
+      "403 Forbidden",
+    ],
+    [
+      "a leading-zero port",
+      "CONNECT api.example-provider.test:0443 HTTP/1.1\r\n\r\n",
+      "403 Forbidden",
+    ],
+    ["userinfo", "CONNECT user@api.example-provider.test:443 HTTP/1.1\r\n\r\n", "403 Forbidden"],
     [
       "a different Host field",
-      "CONNECT api.z.ai:443 HTTP/1.1\r\nHost: evil.example:443\r\n\r\n",
+      "CONNECT api.example-provider.test:443 HTTP/1.1\r\nHost: evil.example:443\r\n\r\n",
       "403 Forbidden",
     ],
     [
       "absolute-form GET",
-      "GET http://api.z.ai/ HTTP/1.1\r\nHost: api.z.ai\r\n\r\n",
+      "GET http://api.example-provider.test/ HTTP/1.1\r\nHost: api.example-provider.test\r\n\r\n",
       "405 Method Not Allowed",
     ],
-    ["a lowercase method", "connect api.z.ai:443 HTTP/1.1\r\n\r\n", "405 Method Not Allowed"],
-    ["HTTP/1.0", "CONNECT api.z.ai:443 HTTP/1.0\r\n\r\n", "505 HTTP Version Not Supported"],
-    ["a malformed request line", "CONNECT  api.z.ai:443 HTTP/1.1\r\n\r\n", "400 Bad Request"],
+    [
+      "a lowercase method",
+      "connect api.example-provider.test:443 HTTP/1.1\r\n\r\n",
+      "405 Method Not Allowed",
+    ],
+    [
+      "HTTP/1.0",
+      "CONNECT api.example-provider.test:443 HTTP/1.0\r\n\r\n",
+      "505 HTTP Version Not Supported",
+    ],
+    [
+      "a malformed request line",
+      "CONNECT  api.example-provider.test:443 HTTP/1.1\r\n\r\n",
+      "400 Bad Request",
+    ],
     [
       "obsolete line folding",
-      "CONNECT api.z.ai:443 HTTP/1.1\r\nX-A: b\r\n c\r\n\r\n",
+      "CONNECT api.example-provider.test:443 HTTP/1.1\r\nX-A: b\r\n c\r\n\r\n",
       "400 Bad Request",
     ],
     [
       "oversized header fields",
-      `CONNECT api.z.ai:443 HTTP/1.1\r\nX-Pad: ${"a".repeat(5_000)}\r\n\r\n`,
+      `CONNECT api.example-provider.test:443 HTTP/1.1\r\nX-Pad: ${"a".repeat(5_000)}\r\n\r\n`,
       "431 Request Header Fields Too Large",
     ],
     [
       "an unterminated oversized head",
-      `CONNECT api.z.ai:443 HTTP/1.1\r\nX-Pad: ${"a".repeat(5_000)}`,
+      `CONNECT api.example-provider.test:443 HTTP/1.1\r\nX-Pad: ${"a".repeat(5_000)}`,
       "431 Request Header Fields Too Large",
     ],
   ])("refuses %s with a fixed status and never dials", async (_name, request, status) => {
@@ -127,7 +147,7 @@ describe("CONNECT relay program", () => {
 
   it("closes a connection whose head is still incomplete at the absolute header deadline", async () => {
     await withRelay(async (port, target) => {
-      const head = Buffer.from("CONNECT api.z.ai:443 HTTP/1.1\r\nX-Slow: ")
+      const head = Buffer.from("CONNECT api.example-provider.test:443 HTTP/1.1\r\nX-Slow: ")
       const started = Date.now()
       const closedAfter = await new Promise<number>((resolve) => {
         const socket = net.connect(port, "127.0.0.1")
@@ -154,13 +174,18 @@ describe("CONNECT relay program", () => {
     const port = await freePort()
     const relay = await startProgram(
       taskWorldPiConnectRelayTestProfileSource(
-        { listenPort: port, headerTimeoutMs: 10_000, idleTimeoutMs: 5_000 },
+        {
+          endpoint: EXAMPLE_ENDPOINT,
+          listenPort: port,
+          headerTimeoutMs: 10_000,
+          idleTimeoutMs: 5_000,
+        },
         { host: "goppi-tr3f1.invalid", port: 443 },
       ),
       { env: {}, ready: "goppi-relay-ready\n" },
     )
     try {
-      expect(await exchange(port, "CONNECT api.z.ai:443 HTTP/1.1\r\n\r\n")).toBe(
+      expect(await exchange(port, "CONNECT api.example-provider.test:443 HTTP/1.1\r\n\r\n")).toBe(
         "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
       )
     } finally {
@@ -182,7 +207,7 @@ describe("CONNECT relay program", () => {
       )
       await new Promise((resolve) => setTimeout(resolve, 50))
       try {
-        expect(await exchange(port, "CONNECT api.z.ai:443 HTTP/1.1\r\n\r\n")).toBe(
+        expect(await exchange(port, "CONNECT api.example-provider.test:443 HTTP/1.1\r\n\r\n")).toBe(
           "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
         )
       } finally {
@@ -192,11 +217,14 @@ describe("CONNECT relay program", () => {
   })
 
   it("binds the production dial target to the admitted endpoint and differs from the test profile only there", () => {
-    const input = { listenPort: 18_080, headerTimeoutMs: 10_000, idleTimeoutMs: 120_000 }
+    const input = {
+      endpoint: EXAMPLE_ENDPOINT,
+      listenPort: 18_080,
+      headerTimeoutMs: 10_000,
+      idleTimeoutMs: 120_000,
+    }
     const production = taskWorldPiConnectRelaySource(input).split("\n")
-    expect(production).toContain(
-      `const dialHost = ${JSON.stringify(GLM_CODING_PLAN_CHAT_COMPLETIONS.host)}`,
-    )
+    expect(production).toContain(`const dialHost = ${JSON.stringify("api.example-provider.test")}`)
     expect(production).toContain("const dialPort = 443")
     const test = taskWorldPiConnectRelayTestProfileSource(input, {
       host: "127.0.0.1",
@@ -206,7 +234,7 @@ describe("CONNECT relay program", () => {
       line === test[index] ? [] : [[line, test[index]]],
     )
     expect(differing).toEqual([
-      ['const dialHost = "api.z.ai"', 'const dialHost = "127.0.0.1"'],
+      ['const dialHost = "api.example-provider.test"', 'const dialHost = "127.0.0.1"'],
       ["const dialPort = 443", "const dialPort = 9"],
     ])
     expect(taskWorldPiConnectRelaySourceDigest(production.join("\n"))).toMatch(
@@ -214,6 +242,7 @@ describe("CONNECT relay program", () => {
     )
     expect(() =>
       taskWorldPiConnectRelaySource({
+        endpoint: EXAMPLE_ENDPOINT,
         listenPort: 0,
         headerTimeoutMs: 10_000,
         idleTimeoutMs: 120_000,

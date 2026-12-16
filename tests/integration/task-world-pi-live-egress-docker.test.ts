@@ -3,7 +3,6 @@ import { randomBytes } from "node:crypto"
 
 import { afterAll, describe, expect, it } from "vitest"
 
-import { TASK_WORLD_LIVE_MODEL } from "../../src/contracts/task-world-execution-v2.js"
 import { taskWorldPiConnectRelayTestProfileSource } from "../../src/runtime/task-world-pi-connect-relay.js"
 import { parseTaskWorldPiExchangeV2Slot } from "../../src/runtime/task-world-pi-exchange-v2.js"
 import { taskWorldPiLiveGatewayTestProfileSource } from "../../src/runtime/task-world-pi-live-gateway.js"
@@ -14,9 +13,14 @@ import {
   SYNTHETIC_KEY,
   sseBody,
 } from "../runtime/task-world-pi-live-harness.js"
+import {
+  EXAMPLE_CREDENTIAL_ENV,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_MODEL,
+} from "../support/provider-selection.js"
 
 // Opt-in: proves on a real Docker daemon that the gateway's only route to the fake upstream is the
-// relay. Every resource is named goppi-tr3f1-<random> and removed afterwards; nothing contacts Z.ai.
+// relay. Every resource is named goppi-tr3f1-<random> and removed afterwards; nothing contacts any external provider.
 const enabled = process.env["GOPPI_DOCKER_TESTS"] === "1"
 const IMAGE = "node:24.20.0-alpine"
 const prefix = `goppi-tr3f1-${randomBytes(4).toString("hex")}`
@@ -92,7 +96,7 @@ describe.skipIf(!enabled)("live gateway egress through the CONNECT relay on Dock
       IMAGE,
       "node",
       "-e",
-      upstreamSource(authority.issue("api.z.ai")),
+      upstreamSource(authority.issue("api.example-provider.test")),
       SYNTHETIC_KEY,
     ])
     waitForLog(names.upstream, "upstream-ready")
@@ -112,7 +116,12 @@ describe.skipIf(!enabled)("live gateway egress through the CONNECT relay on Dock
       "node",
       "-e",
       taskWorldPiConnectRelayTestProfileSource(
-        { listenPort: 8080, headerTimeoutMs: 10_000, idleTimeoutMs: 30_000 },
+        {
+          endpoint: EXAMPLE_ENDPOINT,
+          listenPort: 8080,
+          headerTimeoutMs: 10_000,
+          idleTimeoutMs: 30_000,
+        },
         { host: "goppi-fake-upstream", port: 8443 },
       ),
     ])
@@ -135,16 +144,18 @@ describe.skipIf(!enabled)("live gateway egress through the CONNECT relay on Dock
       "-v",
       `${names.volume}:/goppi/gateway`,
       "-e",
-      `ZAI_API_KEY=${SYNTHETIC_KEY}`,
+      `${EXAMPLE_CREDENTIAL_ENV}=${SYNTHETIC_KEY}`,
       IMAGE,
       "node",
       "-e",
       taskWorldPiLiveGatewayTestProfileSource(
         {
-          profile: "pi_live_zai_v1",
+          profile: "pi_live_openai_compatible_v1",
           taskId: `task-${"c".repeat(32)}`,
           attemptId: `pi-${"d".repeat(32)}`,
-          model: TASK_WORLD_LIVE_MODEL,
+          endpoint: EXAMPLE_ENDPOINT,
+          credentialEnvName: EXAMPLE_CREDENTIAL_ENV,
+          model: EXAMPLE_MODEL,
           candidateUid: CANDIDATE_UID,
           relay: { host: names.relay, port: 8080 },
           maxRequests: 2,

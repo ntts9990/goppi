@@ -5,8 +5,8 @@ import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
+import { PiModelIdSchema } from "../../contracts/pi-provider.js"
 import {
-  CLAUDE_CODE_ADAPTER_MODEL,
   CLAUDE_CODE_ADAPTER_SUPPORT,
   CLAUDE_CODE_ADAPTER_VERSION,
   CLAUDE_CODE_OUTPUT_SCHEMA_DIGEST,
@@ -90,7 +90,7 @@ const runnerPayloadObject = z
     executable: executableSchema,
     profile_identity_digest: DigestSchema,
     cli_version: z.literal(CLAUDE_CODE_ADAPTER_VERSION),
-    model: z.literal(CLAUDE_CODE_ADAPTER_MODEL),
+    model: PiModelIdSchema,
     formatter_schema_digest: z.literal(CLAUDE_CODE_OUTPUT_SCHEMA_DIGEST),
     provider_policy: ClaudePreviewProviderPolicySchema,
     credential_binding: z
@@ -124,7 +124,7 @@ export const ClaudePreviewProfileMaterialSchema = z
     runner_profile_identity_digest: DigestSchema,
     executable: executableSchema,
     cli_version: z.literal(CLAUDE_CODE_ADAPTER_VERSION),
-    model: z.literal(CLAUDE_CODE_ADAPTER_MODEL),
+    model: PiModelIdSchema,
     formatter_schema_digest: z.literal(CLAUDE_CODE_OUTPUT_SCHEMA_DIGEST),
     provider_policy_digest: DigestSchema,
     credential_resolver_id: z.literal(CLAUDE_PREVIEW_CREDENTIAL_RESOLVER),
@@ -234,13 +234,14 @@ export function createClaudePreviewProviderPolicy(input: {
 export function createClaudePreviewRunner(input: {
   executable: Readonly<{ path: string; content_digest: string }>
   providerPolicy: ClaudePreviewProviderPolicy
+  model: string
 }): ClaudePreviewRunner {
   const payload = runnerPayloadObject.omit({ profile_identity_digest: true }).parse({
     profile: CLAUDE_PREVIEW_RUNNER_PROFILE,
     support_scope: CLAUDE_CODE_ADAPTER_SUPPORT,
     executable: input.executable,
     cli_version: CLAUDE_CODE_ADAPTER_VERSION,
-    model: CLAUDE_CODE_ADAPTER_MODEL,
+    model: input.model,
     formatter_schema_digest: CLAUDE_CODE_OUTPUT_SCHEMA_DIGEST,
     provider_policy: input.providerPolicy,
     credential_binding: { resolver_id: CLAUDE_PREVIEW_CREDENTIAL_RESOLVER },

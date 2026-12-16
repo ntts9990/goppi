@@ -2,7 +2,14 @@ import { z } from "zod"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
-import { GLM_CODING_PLAN_CREDENTIAL_NAME, GLM_CODING_PLAN_URL } from "./pi-provider.js"
+import {
+  OPENAI_COMPATIBLE_PROVIDER,
+  OpenAiCompatibleEndpointSchema,
+  PiModelIdSchema,
+  ProviderCredentialEnvNameSchema,
+  ProviderEgressAuthoritySchema,
+  parseOpenAiCompatibleEndpoint,
+} from "./pi-provider.js"
 import {
   sealTaskWorldExecutionRecord,
   TASK_WORLD_EXECUTION_CLAIM_SHARED_FIELDS,
@@ -21,59 +28,40 @@ import {
 } from "./task-world-host-authorization.js"
 
 /**
- * The live execution records: a policy, and the grant and claim v2 of its one attempt on the Z.ai
- * Coding Plan. They share the v1 fields whose meaning is unchanged and never widen a v1 record:
- * a fixture policy, grant or claim stays v1 and can never satisfy a live decision. Names ending in
- * `V2` (the grant decision, `taskWorldExecutionV2BoundHere`) cover the live generation: a policy
- * of either version with its grant and claim v2.
+ * Live execution records. New policies use an operator-declared HTTPS endpoint. Stored 0.0.3
+ * policies retain their original strict schemas and digest domains for read and recovery only.
  *
- * Versions: a sealed live policy never widens what its version declares, since a grant authorizes
- * exactly what its policy names. A policy v2 declares one model, `glm-5.3`; when that model was
- * retired (2026-11-23), the declaration itself changed, so a new policy is v3, which declares its
- * model as one of `TASK_WORLD_LIVE_MODELS`, an append-only list. Appending a model is an additive
- * change a strict consumer must accept (an earlier build refuses the newer model's records); a
- * change to the provider, endpoint, network, egress, candidate identity or program template is a
- * new version. The v6 request is derived from its policy and bound to it, so it carries the
- * policy's model without a version of its own. A policy v2 stays readable and verifiable, but no
- * attempt starts under a retired model.
- *
- * A live policy and grant are bound to one operator UID, host and Docker daemon by a MAC under that
- * account's host key (`task-world-host-authorization.ts`). Each MAC covers the domain-separated
- * digest of every other field of its record except the MAC and the content digest; the binding is
- * one of those fields. The key never enters this module: sealing and verifying go through the host
- * authorization store, and the decision below receives only a verifier.
+ * No provider endpoint, model or credential environment variable is hardcoded or defaulted: every
+ * live policy seals the exact `provider`, `endpoint`, `egress_authority`, `model` and
+ * `gateway_credential_name` the operator declared, and binds them to the operator UID, host and
+ * Docker daemon under the account's host key (`task-world-host-authorization.ts`).
  */
 const POLICY_V2_DOMAIN = "goppi:task-world-execution-policy:v2"
 const POLICY_V3_DOMAIN = "goppi:task-world-execution-policy:v3"
+const POLICY_V4_DOMAIN = "goppi:task-world-execution-policy:v4"
 const GRANT_DOMAIN = "goppi:task-world-execution-grant:v2"
 const CLAIM_DOMAIN = "goppi:task-world-execution-claim:v2"
 const POLICY_V2_BINDING_DOMAIN = "goppi:task-world-execution-policy-host-binding:v2"
 const POLICY_V3_BINDING_DOMAIN = "goppi:task-world-execution-policy-host-binding:v3"
+const POLICY_V4_BINDING_DOMAIN = "goppi:task-world-execution-policy-host-binding:v4"
 const GRANT_BINDING_DOMAIN = "goppi:task-world-execution-grant-host-binding:v2"
 
-/**
- * Every model a live policy v3 may name, oldest first and append-only; the last is the live model.
- * A new policy names the live model and `task run` starts no other. This list is the only place
- * Goppi names a live model: a model switch appends one entry here, and the model must also be in
- * the pinned Pi image's catalog (`docker/pi-1.8.0/verify-model-catalog.mjs`). A policy naming an
- * earlier model stays readable and verifiable, but never runs.
- */
-export const TASK_WORLD_LIVE_MODELS = ["glm-5.3-flash"] as const
-export type TaskWorldLiveModel = (typeof TASK_WORLD_LIVE_MODELS)[number]
-export const TASK_WORLD_LIVE_MODEL: TaskWorldLiveModel =
-  TASK_WORLD_LIVE_MODELS.at(-1) ?? TASK_WORLD_LIVE_MODELS[0]
-/** The one model a policy v2 names, frozen with that version and retired. */
-const TASK_WORLD_LIVE_POLICY_V2_MODEL = "glm-5.3"
-/** Every model a stored live policy can name: the retired v2 one and the live models. */
-export const TASK_WORLD_LIVE_POLICY_MODELS = [
-  TASK_WORLD_LIVE_POLICY_V2_MODEL,
-  ...TASK_WORLD_LIVE_MODELS,
-] as const
-export type TaskWorldLivePolicyModel = (typeof TASK_WORLD_LIVE_POLICY_MODELS)[number]
+/** Frozen values in stored 0.0.3 policies; no new policy or execution selects them. */
+export const TASK_WORLD_LEGACY_LIVE = Object.freeze({
+  provider: "zai_coding_plan",
+  endpoint: "https://api.z.ai/api/coding/paas/v4",
+  egressAuthority: "api.z.ai:443",
+  credentialName: "ZAI_API_KEY",
+  v2Model: "glm-5.3",
+  v3Model: "glm-5.3-flash",
+} as const)
 
-/** Whether a value is a model some stored live policy names, current or retired. */
+/** Any bounded model identifier selected explicitly by the operator. */
+export type TaskWorldLivePolicyModel = string
+
+/** Whether a value is a valid model identifier for a task-world policy. */
 export function isTaskWorldLivePolicyModel(value: unknown): value is TaskWorldLivePolicyModel {
-  return TASK_WORLD_LIVE_POLICY_MODELS.some((model) => model === value)
+  return PiModelIdSchema.safeParse(value).success
 }
 
 /**
@@ -82,6 +70,7 @@ export function isTaskWorldLivePolicyModel(value: unknown): value is TaskWorldLi
  */
 export const TASK_WORLD_LIVE_CANDIDATE_UID = 61_000
 export const TASK_WORLD_LIVE_CANDIDATE_GID = 61_000
+
 /**
  * The live candidate workspace's limits: the initial roster seeded into the volume, and what the
  * candidate may hold while it runs.
@@ -92,8 +81,6 @@ export const TASK_WORLD_LIVE_WORKSPACE_LIMITS = Object.freeze({
   runtime_bytes: 134_217_728,
   runtime_entries: 10_000,
 } as const)
-/** The one authority the live egress relay admits. */
-export const TASK_WORLD_LIVE_EGRESS_AUTHORITY = "api.z.ai:443"
 
 /**
  * The reported cost a live policy or grant declares, as the policy and grant output and the task
@@ -122,11 +109,9 @@ export function taskWorldDeclaredReportedCost(max: number): TaskWorldDeclaredRep
 const Digest = z.string().regex(/^sha256:[a-f0-9]{64}$/u)
 const Mac = z.string().regex(/^hmac-sha256:[a-f0-9]{64}$/u)
 
-/** The live policy fields every version shares; each version declares its model. */
-const LIVE_POLICY_FIELDS = {
+/** Fields with the same meaning in every stored live policy. */
+const LIVE_POLICY_BASE_FIELDS = {
   ...TASK_WORLD_EXECUTION_POLICY_SHARED_FIELDS,
-  provider: z.literal("zai_coding_plan"),
-  endpoint: z.literal(GLM_CODING_PLAN_URL),
   candidate_uid: z.literal(TASK_WORLD_LIVE_CANDIDATE_UID),
   candidate_gid: z.literal(TASK_WORLD_LIVE_CANDIDATE_GID),
   workspace_layout: z.literal("docker_tmpfs_volume_v1"),
@@ -140,38 +125,63 @@ const LIVE_POLICY_FIELDS = {
     .strict()
     .readonly(),
   network_profile: z.literal("internal_gateway_connect_relay_v1"),
-  egress_authority: z.literal(TASK_WORLD_LIVE_EGRESS_AUTHORITY),
-  gateway_credential_name: z.literal(GLM_CODING_PLAN_CREDENTIAL_NAME),
   gateway_source_digest: Digest,
   relay_source_digest: Digest,
   host_binding: TaskWorldHostBindingSchema,
   host_binding_mac: Mac,
 } as const
 
-/** Frozen: the records live policies were sealed as until the `glm-5.3` retirement. */
+const LEGACY_POLICY_FIELDS = {
+  ...LIVE_POLICY_BASE_FIELDS,
+  provider: z.literal(TASK_WORLD_LEGACY_LIVE.provider),
+  endpoint: z.literal(TASK_WORLD_LEGACY_LIVE.endpoint),
+  egress_authority: z.literal(TASK_WORLD_LEGACY_LIVE.egressAuthority),
+  gateway_credential_name: z.literal(TASK_WORLD_LEGACY_LIVE.credentialName),
+} as const
+
+const LIVE_POLICY_FIELDS = {
+  ...LIVE_POLICY_BASE_FIELDS,
+  provider: z.literal(OPENAI_COMPATIBLE_PROVIDER),
+  endpoint: OpenAiCompatibleEndpointSchema,
+  egress_authority: ProviderEgressAuthoritySchema,
+  gateway_credential_name: ProviderCredentialEnvNameSchema,
+} as const
+
 const PolicyV2Object = z
   .object({
     schema: z.literal("goppi.task_world_execution_policy.v2"),
-    ...LIVE_POLICY_FIELDS,
-    model: z.literal(TASK_WORLD_LIVE_POLICY_V2_MODEL),
+    ...LEGACY_POLICY_FIELDS,
+    model: z.literal(TASK_WORLD_LEGACY_LIVE.v2Model),
   })
   .strict()
 export const TaskWorldExecutionPolicyV2Schema = PolicyV2Object.readonly()
 export type TaskWorldExecutionPolicyV2 = z.infer<typeof TaskWorldExecutionPolicyV2Schema>
 
-/** The live policy a new preparation seals: one of the live models, the v2 fields otherwise. */
-const PolicyV3Object = z
+const LegacyPolicyV3Object = z
   .object({
     schema: z.literal("goppi.task_world_execution_policy.v3"),
-    ...LIVE_POLICY_FIELDS,
-    model: z.enum(TASK_WORLD_LIVE_MODELS),
+    ...LEGACY_POLICY_FIELDS,
+    model: z.literal(TASK_WORLD_LEGACY_LIVE.v3Model),
   })
   .strict()
-export const TaskWorldExecutionPolicyV3Schema = PolicyV3Object.readonly()
-export type TaskWorldExecutionPolicyV3 = z.infer<typeof TaskWorldExecutionPolicyV3Schema>
+export type TaskWorldLegacyExecutionPolicyV3 = z.infer<typeof LegacyPolicyV3Object>
 
-/** A stored live policy: a frozen v2 or a v3. */
-export type TaskWorldLiveExecutionPolicy = TaskWorldExecutionPolicyV2 | TaskWorldExecutionPolicyV3
+/** New provider-neutral policies use their own strict schema and both v4 domains. */
+const PolicyV4Object = z
+  .object({
+    schema: z.literal("goppi.task_world_execution_policy.v4"),
+    ...LIVE_POLICY_FIELDS,
+    model: PiModelIdSchema,
+  })
+  .strict()
+export const TaskWorldExecutionPolicyV4Schema = PolicyV4Object.readonly()
+export type TaskWorldExecutionPolicyV4 = z.infer<typeof TaskWorldExecutionPolicyV4Schema>
+
+/** A stored live policy; only the provider-neutral v4 form has a writer. */
+export type TaskWorldLiveExecutionPolicy =
+  | TaskWorldExecutionPolicyV2
+  | TaskWorldLegacyExecutionPolicyV3
+  | TaskWorldExecutionPolicyV4
 
 const GrantObject = z
   .object({
@@ -196,36 +206,36 @@ export const TaskWorldExecutionClaimV2Schema = ClaimObject.readonly()
 export type TaskWorldExecutionClaimV2 = z.infer<typeof TaskWorldExecutionClaimV2Schema>
 
 /** A live record before its host-binding MAC and content digest. */
+export type TaskWorldExecutionPolicyV4Body = Omit<
+  TaskWorldExecutionPolicyV4,
+  "host_binding_mac" | "content_digest"
+>
 export type TaskWorldExecutionPolicyV2Body = Omit<
   TaskWorldExecutionPolicyV2,
   "host_binding_mac" | "content_digest"
 >
-export type TaskWorldExecutionPolicyV3Body = Omit<
-  TaskWorldExecutionPolicyV3,
+export type TaskWorldLegacyExecutionPolicyV3Body = Omit<
+  TaskWorldLegacyExecutionPolicyV3,
   "host_binding_mac" | "content_digest"
 >
 export type TaskWorldLiveExecutionPolicyBody =
   | TaskWorldExecutionPolicyV2Body
-  | TaskWorldExecutionPolicyV3Body
+  | TaskWorldLegacyExecutionPolicyV3Body
+  | TaskWorldExecutionPolicyV4Body
 export type TaskWorldExecutionGrantV2Body = Omit<
   TaskWorldExecutionGrantV2,
   "host_binding_mac" | "content_digest"
 >
 
-/** The message a policy v2's host-binding MAC covers. */
-export function taskWorldExecutionPolicyV2BindingMessage(
-  policy: TaskWorldExecutionPolicyV2Body,
-): string {
-  return bindingMessage(PolicyV2Object, POLICY_V2_BINDING_DOMAIN, policy)
-}
-
-/** The message a live policy's host-binding MAC covers, in its own version's domain. */
+/** The message a live policy's host-binding MAC covers. */
 export function taskWorldLiveExecutionPolicyBindingMessage(
   policy: TaskWorldLiveExecutionPolicyBody,
 ): string {
-  return policy.schema === "goppi.task_world_execution_policy.v2"
-    ? taskWorldExecutionPolicyV2BindingMessage(policy)
-    : bindingMessage(PolicyV3Object, POLICY_V3_BINDING_DOMAIN, policy)
+  if (policy.schema === "goppi.task_world_execution_policy.v2")
+    return bindingMessage(PolicyV2Object, POLICY_V2_BINDING_DOMAIN, policy)
+  return policy.schema === "goppi.task_world_execution_policy.v3"
+    ? bindingMessage(LegacyPolicyV3Object, POLICY_V3_BINDING_DOMAIN, policy)
+    : bindingMessage(PolicyV4Object, POLICY_V4_BINDING_DOMAIN, policy)
 }
 
 /** The message a grant's host-binding MAC covers; its body names the policy digest. */
@@ -235,43 +245,24 @@ export function taskWorldExecutionGrantV2BindingMessage(
   return bindingMessage(GrantObject, GRANT_BINDING_DOMAIN, grant)
 }
 
-export function sealTaskWorldExecutionPolicyV3(input: unknown): TaskWorldExecutionPolicyV3 {
-  return verifyTaskWorldExecutionPolicyV3(
-    sealTaskWorldExecutionRecord(PolicyV3Object, POLICY_V3_DOMAIN, input),
+export function sealTaskWorldExecutionPolicyV4(input: unknown): TaskWorldExecutionPolicyV4 {
+  return verifyTaskWorldExecutionPolicyV4(
+    sealTaskWorldExecutionRecord(PolicyV4Object, POLICY_V4_DOMAIN, input),
   )
 }
 
-/**
- * Schema, digest and write rosters. The MAC is checked only by the decision, under the host key.
- * The bound operator can never be the candidate. A v2 record is only ever read: none is sealed.
- */
+/** Historical readers never seal a new legacy policy. */
 export function verifyTaskWorldExecutionPolicyV2(input: unknown): TaskWorldExecutionPolicyV2 {
-  return verifyLivePolicy(PolicyV2Object, POLICY_V2_DOMAIN, input)
+  return verifyHistoricalPolicy(PolicyV2Object, POLICY_V2_DOMAIN, input)
 }
 
-export function verifyTaskWorldExecutionPolicyV3(input: unknown): TaskWorldExecutionPolicyV3 {
-  return verifyLivePolicy(PolicyV3Object, POLICY_V3_DOMAIN, input)
+export function verifyTaskWorldLegacyExecutionPolicyV3(
+  input: unknown,
+): TaskWorldLegacyExecutionPolicyV3 {
+  return verifyHistoricalPolicy(LegacyPolicyV3Object, POLICY_V3_DOMAIN, input)
 }
 
-/** A stored live policy of either version, judged by the schema it names. */
-export function verifyTaskWorldLiveExecutionPolicy(input: unknown): TaskWorldLiveExecutionPolicy {
-  const schema = typeof input === "object" && input !== null && "schema" in input && input.schema
-  return schema === "goppi.task_world_execution_policy.v2"
-    ? verifyTaskWorldExecutionPolicyV2(input)
-    : verifyTaskWorldExecutionPolicyV3(input)
-}
-
-/**
- * Whether a live policy names a model `task run` no longer starts: a policy v2 always, a v3 one
- * once a later model was appended. It stays readable and verifiable; only a new task can run.
- */
-export function taskWorldLivePolicyModelRetired(
-  policy: Pick<TaskWorldLiveExecutionPolicy, "model">,
-): boolean {
-  return policy.model !== TASK_WORLD_LIVE_MODEL
-}
-
-function verifyLivePolicy<T extends typeof PolicyV2Object | typeof PolicyV3Object>(
+function verifyHistoricalPolicy<T extends typeof PolicyV2Object | typeof LegacyPolicyV3Object>(
   schema: T,
   domain: string,
   input: unknown,
@@ -282,6 +273,38 @@ function verifyLivePolicy<T extends typeof PolicyV2Object | typeof PolicyV3Objec
   if (value.host_binding.operator_uid === value.candidate_uid)
     throw new TypeError("TASK_WORLD_EXECUTION_CANDIDATE_IDENTITY_INVALID")
   return value
+}
+
+/**
+ * Schema, digest, write rosters, endpoint-to-egress-authority match, and candidate identity.
+ * The MAC is checked only by the decision, under the host key.
+ */
+export function verifyTaskWorldExecutionPolicyV4(input: unknown): TaskWorldExecutionPolicyV4 {
+  const value = verifyTaskWorldExecutionWriteRoster(
+    verifyTaskWorldExecutionRecord(PolicyV4Object, POLICY_V4_DOMAIN, input),
+  )
+  if (value.host_binding.operator_uid === value.candidate_uid)
+    throw new TypeError("TASK_WORLD_EXECUTION_CANDIDATE_IDENTITY_INVALID")
+  const parsed = parseOpenAiCompatibleEndpoint(value.endpoint)
+  if (parsed.authority !== value.egress_authority)
+    throw new TypeError("TASK_WORLD_EXECUTION_EGRESS_MISMATCH")
+  return value
+}
+
+/** Verifies a stored live policy. */
+export function verifyTaskWorldLiveExecutionPolicy(input: unknown): TaskWorldLiveExecutionPolicy {
+  const record = typeof input === "object" && input !== null ? input : null
+  if (record !== null && "schema" in record) {
+    if (record.schema === "goppi.task_world_execution_policy.v2")
+      return verifyTaskWorldExecutionPolicyV2(input)
+    if (record.schema === "goppi.task_world_execution_policy.v3")
+      return verifyTaskWorldLegacyExecutionPolicyV3(input)
+  }
+  return verifyTaskWorldExecutionPolicyV4(input)
+}
+
+export function taskWorldLivePolicyRetired(policy: TaskWorldLiveExecutionPolicy): boolean {
+  return policy.schema !== "goppi.task_world_execution_policy.v4"
 }
 
 export function sealTaskWorldExecutionGrantV2(input: unknown): TaskWorldExecutionGrantV2 {
@@ -317,8 +340,7 @@ export function taskWorldExecutionGrantV2MatchesPolicy(
 
 /**
  * Whether a sealed live policy or grant names this observed operator UID, host and Docker daemon
- * and its MAC verifies under this account's host key: the one place it was sealed, where its
- * attempt can be claimed and its host records are kept.
+ * and its MAC verifies under this account's host key.
  */
 export function taskWorldExecutionV2BoundHere(
   record: TaskWorldLiveExecutionPolicy | TaskWorldExecutionGrantV2,
@@ -336,12 +358,7 @@ export function taskWorldExecutionV2BoundHere(
   )
 }
 
-/**
- * Every reason the live grant decision refuses. It reuses the v1 grant vocabulary where the meaning
- * is the same; `host_binding_mismatch` means the observed operator UID, host or Docker daemon
- * differs from the binding, or a MAC does not verify under this account's host key;
- * `policy_model_retired` means the policy names a model no build starts any more.
- */
+/** Every reason the live grant decision refuses. */
 export type TaskWorldExecutionGrantV2Refusal =
   | TaskWorldExecutionGrantRefusal
   | "candidate_identity_unsupported"
@@ -350,9 +367,7 @@ export type TaskWorldExecutionGrantV2Refusal =
 
 /**
  * The one live grant decision: binding to the policy, the candidate is not the operator, the
- * observed binding, both MACs, then an earlier grant or claim and the window, and last a retired
- * model. `verifyHostBindingMac` comes from the host authorization store; this decision never holds
- * the key. It performs no I/O.
+ * observed binding, both MACs, then an earlier grant or claim and the window. It performs no I/O.
  */
 export function checkTaskWorldExecutionGrantV2(
   input: Readonly<{
@@ -368,16 +383,14 @@ export function checkTaskWorldExecutionGrantV2(
   const { policy, grant, observed } = input
   if (!taskWorldExecutionGrantV2MatchesPolicy(policy, grant)) return "grant_invalid"
   if (observed.operator_uid === policy.candidate_uid) return "candidate_identity_unsupported"
-  // The grant names the policy's binding (above), so its check adds only its own MAC.
   if (
     !taskWorldExecutionV2BoundHere(policy, observed, input.verifyHostBindingMac) ||
     !taskWorldExecutionV2BoundHere(grant, observed, input.verifyHostBindingMac)
   )
     return "host_binding_mismatch"
-  // A stored grant or claim, or the grant's window, keeps its own reason; a retired model is last.
   return (
     taskWorldExecutionGrantStateRefusal(input) ??
-    (taskWorldLivePolicyModelRetired(policy) ? "policy_model_retired" : null)
+    (taskWorldLivePolicyRetired(policy) ? "policy_model_retired" : null)
   )
 }
 

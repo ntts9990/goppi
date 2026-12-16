@@ -6,6 +6,13 @@ import { DigestSchema } from "../../contracts/common.js"
 import { HarnessPathSchema } from "../../contracts/harness-path.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import {
+  OPENAI_COMPATIBLE_PROVIDER,
+  OpenAiCompatibleEndpointSchema,
+  PiModelIdSchema,
+  PiProviderIdSchema,
+  ProviderCredentialEnvNameSchema,
+} from "../../contracts/pi-provider.js"
+import {
   GateClaimPolicyPayloadSchema,
   GateClaimPolicySchema,
   sealGateClaimPolicy,
@@ -100,15 +107,22 @@ const PiRunnerFields = {
   image_repo_digest: ImageSchema,
   executable: z.literal("/bin/sh").default("/bin/sh"),
   network: z.literal("bridge"),
-  model: z.enum(["glm-5.3-flash", "glm-5.3"]).default("glm-5.3-flash"),
-  // Optional and never defaulted so stored 0.84.4 plan bytes remain reproducible.
+  /**
+   * Optional only so that plans sealed before a provider had to be declared stay readable as
+   * evidence. Every newly authored plan requires it, and a plan without one never executes
+   * (`PROVIDER_UNDECLARED`).
+   */
+  provider: PiProviderIdSchema.optional(),
+  model: PiModelIdSchema,
+  endpoint: OpenAiCompatibleEndpointSchema.optional(),
+  // Optional and never defaulted so stored plan bytes remain reproducible.
   thinking_level: z.enum(PI_THINKING_LEVELS).optional(),
   transport_wait_seconds: z.number().int().min(0).max(86_400).optional(),
   max_consecutive_transport_failures: z.number().int().min(1).max(100).optional(),
   max_transport_failures: z.number().int().min(1).max(1_000).optional(),
   transport_wait_total_seconds: z.number().int().min(0).max(604_800).optional(),
   ordinary_environment_names: OrdinaryEnvironmentSchema,
-  credential_environment_names: z.tuple([z.literal("GLM_API_KEY")]).readonly(),
+  credential_environment_names: z.tuple([ProviderCredentialEnvNameSchema]).readonly(),
   pi_resources: z
     .object({
       extension_entrypoints: z.array(HarnessPathSchema).readonly().default([]),
@@ -123,6 +137,7 @@ function validatePiRunnerOptionals(
   context: z.RefinementCtx,
 ): void {
   const optionalFields = [
+    ["endpoint", "endpoint must be omitted entirely rather than set to undefined"],
     ["thinking_level", "thinking level must be omitted entirely rather than set to undefined"],
     [
       "transport_wait_seconds",
@@ -146,6 +161,25 @@ function validatePiRunnerOptionals(
       context.addIssue({ code: "custom", message, path: [field] })
     }
   }
+  if (runner["provider"] === OPENAI_COMPATIBLE_PROVIDER && runner["endpoint"] === undefined) {
+    context.addIssue({
+      code: "custom",
+      message: "openai_compatible requires an explicit HTTPS endpoint",
+      path: ["endpoint"],
+    })
+  }
+  if (
+    runner["provider"] !== undefined &&
+    runner["endpoint"] !== undefined &&
+    runner["provider"] !== OPENAI_COMPATIBLE_PROVIDER
+  ) {
+    context.addIssue({
+      code: "custom",
+      message:
+        "endpoint is declared only for openai_compatible; a built-in Pi provider uses its own",
+      path: ["endpoint"],
+    })
+  }
 }
 
 /** Historical Docker evidence remains readable, but upgraded Goppi cannot author or execute it. */
@@ -168,11 +202,22 @@ export const HistoricalPi13DockerRunnerSchema = z
   .readonly()
   .superRefine(validatePiRunnerOptionals)
 
-/** Selected Docker runtime for every newly authored plan. */
+/** Pi 1.8.0 Docker records remain readable; a plan without a declared provider never executes. */
 export const PiDockerRunnerSchema = z
   .object({
     ...PiRunnerFields,
     profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
+  })
+  .strict()
+  .readonly()
+  .superRefine(validatePiRunnerOptionals)
+
+/** Selected Docker runtime for every newly authored plan: an explicitly declared provider. */
+export const PiDockerAuthoringRunnerSchema = z
+  .object({
+    ...PiRunnerFields,
+    profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
+    provider: PiProviderIdSchema,
   })
   .strict()
   .readonly()
@@ -196,7 +241,7 @@ export const LocalDockerRunnerSchema = z.discriminatedUnion("profile", [
   ConformanceRunnerSchema,
 ])
 export const LocalDockerAuthoringRunnerSchema = z.discriminatedUnion("profile", [
-  PiDockerRunnerSchema,
+  PiDockerAuthoringRunnerSchema,
   ConformanceRunnerSchema,
 ])
 

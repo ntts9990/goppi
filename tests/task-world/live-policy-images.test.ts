@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { runTaskCli } from "../../src/cli/task.js"
-import { TASK_WORLD_LIVE_MODEL } from "../../src/contracts/task-world-execution-v2.js"
+
 import { openTaskWorldExecutionStore } from "../../src/runtime/task-world-execution-store.js"
 import { openTaskWorldHostAuthorizationStore } from "../../src/runtime/task-world-host-authorization-store.js"
 import type {
@@ -12,6 +12,7 @@ import type {
   TaskWorldLiveHostProbeResult,
 } from "../../src/runtime/task-world-live-host-probe.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import { EXAMPLE_ENDPOINT, EXAMPLE_MODEL } from "../support/provider-selection.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
@@ -76,7 +77,10 @@ describePosix("goppi task policy pinned images", { timeout: 180_000 }, () => {
           test_id: fixture.testId,
           pi_image_repo_digest: PI_IMAGE,
           gateway_image_repo_digest: gateway,
-          model: TASK_WORLD_LIVE_MODEL,
+          provider: "openai_compatible",
+          endpoint: EXAMPLE_ENDPOINT,
+          model: EXAMPLE_MODEL,
+          credential_env: "EXAMPLE_PROVIDER_API_KEY",
           allowed_new_paths: ["src/new.js"],
           max_gateway_requests: 4,
           max_gateway_request_bytes: 64 * 1024,

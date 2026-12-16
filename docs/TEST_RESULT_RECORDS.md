@@ -34,7 +34,7 @@ focused label. These checks read the command line; a record is still no attestat
 the gate ran.
 
 The same wrapper can time a bounded review command using a label such as
-`review:zai`; process completion does not validate the review's conclusions.
+`review:local`; process completion does not validate the review's conclusions.
 
 The [JSON Schema](schemas/development-verification-result.v1.schema.json) is a
 flat import contract. A future SQLite store needs one table, keyed by `run_id`:

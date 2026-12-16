@@ -2,18 +2,24 @@ import { execFileSync } from "node:child_process"
 
 import { describe, expect, it } from "vitest"
 
-import { GLM_CODING_PLAN_URL } from "../../src/contracts/pi-provider.js"
+import { parseOpenAiCompatibleEndpoint } from "../../src/contracts/pi-provider.js"
 
 /**
  * Separate gate from `GOPPI_DOCKER_TESTS`: the host firewall allowlist is a pilot-machine
  * precondition, so a machine without it keeps the existing Docker lane green. The
  * pre-cycle check that actually gates a run is `docker/goppi-cases/egress-probe.sh`;
- * this file only guards the pass/fail reading of that probe against regression.
+ * this file only guards the pass/fail reading of that probe against regression. The reachable
+ * endpoint is the operator-declared `GOPPI_EGRESS_ALLOWED_URL`; no provider endpoint is assumed.
  */
 const image = Reflect.get(process.env, "GOPPI_CASES_RUNNER_IMAGE")
+const declaredUrl = Reflect.get(process.env, "GOPPI_EGRESS_ALLOWED_URL")
 const enabled =
-  Reflect.get(process.env, "GOPPI_EGRESS_ALLOWLIST") === "1" && typeof image === "string"
+  Reflect.get(process.env, "GOPPI_EGRESS_ALLOWLIST") === "1" &&
+  typeof image === "string" &&
+  typeof declaredUrl === "string"
 const describeEgress = enabled ? describe : describe.skip
+const allowedUrl =
+  typeof declaredUrl === "string" ? parseOpenAiCompatibleEndpoint(declaredUrl) : null
 
 describeEgress("runner egress allowlist", () => {
   it("cannot reach the public origin remote", () => {
@@ -21,7 +27,8 @@ describeEgress("runner egress allowlist", () => {
   })
 
   it("can still reach the declared model endpoint", () => {
-    expect(reachable(GLM_CODING_PLAN_URL)).toBe(true)
+    if (allowedUrl === null) throw new Error("GOPPI_EGRESS_ALLOWED_URL is required")
+    expect(reachable(allowedUrl.baseUrl)).toBe(true)
   })
 })
 

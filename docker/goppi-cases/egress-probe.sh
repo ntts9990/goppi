@@ -1,7 +1,10 @@
 #!/bin/sh
 # Pre-cycle egress check. Runs one container on the runner image and the runner network
 # and requires both directions to hold: the public origin remote must be unreachable and
-# the declared model endpoint must be reachable.
+# the operator-declared model endpoint must be reachable.
+#
+# GOPPI_EGRESS_ALLOWED_URL is required: the probe never assumes a provider endpoint. It must be
+# the canonical HTTPS base URL of the OpenAI-compatible endpoint the plan declares.
 #
 # A non-zero exit means the run must not start, and the code says which reading failed:
 #
@@ -13,13 +16,13 @@
 # one. This is a host-layer, address-based control inside the existing trusted-operator
 # model; it does not prove the absence of a covert channel.
 #
-# Usage: egress-probe.sh <runner-image> [network]
+# Usage: GOPPI_EGRESS_ALLOWED_URL=<https-base-url> egress-probe.sh <runner-image> [network]
 set -eu
 
-image=${1:?usage: egress-probe.sh <runner-image> [network]}
+image=${1:?usage: GOPPI_EGRESS_ALLOWED_URL=<https-base-url> egress-probe.sh <runner-image> [network]}
 network=${2:-bridge}
 blocked_url=${GOPPI_EGRESS_BLOCKED_URL:-https://github.com}
-allowed_url=${GOPPI_EGRESS_ALLOWED_URL:-https://api.z.ai/api/coding/paas/v4}
+allowed_url=${GOPPI_EGRESS_ALLOWED_URL:?GOPPI_EGRESS_ALLOWED_URL must name the declared HTTPS model endpoint; the probe assumes none}
 
 # The container exits 0 when the TCP and TLS handshake completed and 7 when it did not.
 # An HTTP error status still counts as reachable: the question is whether the address is

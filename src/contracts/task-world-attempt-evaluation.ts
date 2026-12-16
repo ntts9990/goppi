@@ -17,9 +17,12 @@ import {
 } from "./task-world-acceptance.js"
 import {
   TASK_WORLD_RESULT_PATH_LIMIT,
+  TaskWorldAttemptIdSchema,
   TaskWorldExecutorCodeSchema,
+  TaskWorldExternalSubmissionIdSchema,
   TaskWorldPiAttemptIdSchema,
 } from "./task-world-execution.js"
+import { TaskWorldExternalProducerLabelSchema } from "./task-world-external-submission.js"
 import { TASK_WORLD_ATTEMPT_ACCEPTANCE_ID_PATTERN } from "./task-world-id.js"
 import { isSupportedTaskWorldPath } from "./task-world-path.js"
 import {
@@ -144,8 +147,37 @@ const LivePatchSealObject = z
  */
 export const TaskWorldLivePatchSealSchema = LivePatchSealObject.readonly()
 export type TaskWorldLivePatchSeal = z.infer<typeof TaskWorldLivePatchSealSchema>
-/** A fixture or live sealed patch; the acceptance test reads only what both share. */
-export type TaskWorldPatchSeal = TaskWorldFixturePatchSeal | TaskWorldLivePatchSeal
+
+const ExternalPatchSealObject = z
+  .object({
+    schema: z.literal("goppi.task_world_patch_seal.v3"),
+    task_id: TaskWorldTaskIdSchema,
+    attempt_id: TaskWorldExternalSubmissionIdSchema,
+    submission_digest: Digest,
+    base_inventory_digest: Digest,
+    changes: z.array(SealedChange).max(TASK_WORLD_RESULT_PATH_LIMIT),
+    task_workspace: z.literal("matches_record"),
+    producer: z.literal("external_local_submission"),
+    producer_label: TaskWorldExternalProducerLabelSchema,
+    attribution: z.literal("unattributed"),
+    writer_exclusivity: z.literal("same_user_not_excluded"),
+    producer_authenticity: z.literal("operator_declared_unverified"),
+    content_digest: Digest,
+  })
+  .strict()
+/**
+ * An externally prepared local patch sealed directly from an operator-supplied workspace directory
+ * without invoking any model or holding any credential. Producer identity remains unverified and
+ * unattributed.
+ */
+export const TaskWorldExternalPatchSealSchema = ExternalPatchSealObject.readonly()
+export type TaskWorldExternalPatchSeal = z.infer<typeof TaskWorldExternalPatchSealSchema>
+
+/** A fixture, live, or external sealed patch; the acceptance test reads only what all share. */
+export type TaskWorldPatchSeal =
+  | TaskWorldFixturePatchSeal
+  | TaskWorldLivePatchSeal
+  | TaskWorldExternalPatchSeal
 
 /** Stopped-attempt evidence that no longer matches its record, so the patch is never sealed. */
 export const TaskWorldPatchSealRefusalReasonSchema = z.enum([
@@ -406,7 +438,7 @@ const AcceptanceV2Object = z
     schema: z.literal("goppi.task_world_attempt_acceptance.v2"),
     task_id: TaskWorldTaskIdSchema,
     test_id: TaskWorldTestIdSchema,
-    policy_attempt_id: TaskWorldPiAttemptIdSchema,
+    policy_attempt_id: TaskWorldAttemptIdSchema,
     patch_seal_digest: Digest,
     acceptance_candidate_digest: Digest,
     acceptance_seal_digest: Digest,
@@ -462,7 +494,7 @@ const EvaluationResultObject = z
   .object({
     schema: z.literal("goppi.task_world_attempt_evaluation_result.v1"),
     task_id: TaskWorldTaskIdSchema,
-    attempt_id: TaskWorldPiAttemptIdSchema.nullable(),
+    attempt_id: TaskWorldAttemptIdSchema.nullable(),
     evaluation_attempt_id: TaskWorldAttemptAcceptanceIdSchema.nullable(),
     execution_gate: TaskWorldExecutionGateSchema,
     patch_receipt: TaskWorldPatchReceiptSchema,
@@ -617,6 +649,19 @@ export function verifyTaskWorldLivePatchSeal(input: unknown): TaskWorldLivePatch
   return verifySealedChanges(verify(LivePatchSealObject, "goppi:task-world-patch-seal:v2", input))
 }
 
+export function sealTaskWorldExternalPatchSeal(input: unknown): TaskWorldExternalPatchSeal {
+  return verifyTaskWorldExternalPatchSeal(
+    seal(ExternalPatchSealObject, "goppi:task-world-patch-seal:v3", input),
+  )
+}
+
+/** The external seal's digest and its changes under the same rules as every other patch seal. */
+export function verifyTaskWorldExternalPatchSeal(input: unknown): TaskWorldExternalPatchSeal {
+  return verifySealedChanges(
+    verify(ExternalPatchSealObject, "goppi:task-world-patch-seal:v3", input),
+  )
+}
+
 export function sealTaskWorldLivePatchRefusal(input: unknown): TaskWorldLivePatchRefusal {
   return seal(LivePatchRefusalObject, "goppi:task-world-patch-refusal:v2", input)
 }
@@ -664,7 +709,7 @@ export function verifyTaskWorldPatchRefusal(input: unknown): TaskWorldFixturePat
   return value
 }
 
-/** Verifies a stored sealing outcome as the fixture or live seal or refusal its schema names. */
+/** Verifies a stored sealing outcome as the fixture, live, or external seal or refusal its schema names. */
 export function verifyTaskWorldPatchSealOutcome(input: unknown): TaskWorldPatchSealOutcome {
   const schema = typeof input === "object" && input !== null ? Reflect.get(input, "schema") : null
   switch (schema) {
@@ -674,6 +719,8 @@ export function verifyTaskWorldPatchSealOutcome(input: unknown): TaskWorldPatchS
       return verify(LivePatchRefusalObject, "goppi:task-world-patch-refusal:v2", input)
     case "goppi.task_world_patch_seal.v2":
       return verifyTaskWorldLivePatchSeal(input)
+    case "goppi.task_world_patch_seal.v3":
+      return verifyTaskWorldExternalPatchSeal(input)
     default:
       return verifyTaskWorldPatchSeal(input)
   }
@@ -840,7 +887,7 @@ const EvaluationNotRunObject = z
     schema: z.literal("goppi.task_world_evaluation_not_run.v1"),
     task_id: TaskWorldTaskIdSchema,
     test_id: TaskWorldTestIdSchema,
-    policy_attempt_id: TaskWorldPiAttemptIdSchema,
+    policy_attempt_id: TaskWorldAttemptIdSchema,
     patch_seal_digest: Digest,
     acceptance_candidate_digest: Digest,
     generation: z

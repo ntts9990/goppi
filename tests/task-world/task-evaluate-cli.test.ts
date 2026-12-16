@@ -88,7 +88,9 @@ describeFlow("goppi task evaluate (fake Docker)", () => {
     const final = await cli(argv)
     expect(final.code, `${final.stdout}\n${final.stderr}`).toBe(0)
     const concluded = JSON.parse(final.stdout) as TaskWorldAttemptEvaluationResult
-    expect(concluded.acceptance_run).toBe("observed_accept_local_unverified")
+    expect(concluded.acceptance_run, JSON.stringify(concluded)).toBe(
+      "observed_accept_local_unverified",
+    )
     expect(output.stderr).toBe("")
     expect(worker).not.toBe("killed")
     // One process ran the test; one that overlapped it saw the run in progress under a live owner.

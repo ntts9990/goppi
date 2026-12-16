@@ -217,8 +217,8 @@ journal records it as `lost` (`35-workspace-collected.json`).
 
 `goppi task run` reads the provider key through the shared resolver only twice: a presence and
 shape check before the claim, whose value is dropped, and once more when the pod owner asks for it
-right before the gateway create. Set `GLM_API_KEY` in the command's environment or in the evidence
-project's mode-`0600` `.env` (`GOPPI_GLM_BASE_URL`, if set, must be the Coding Plan endpoint); no
+right before the gateway create. Set the policy's declared `credential_env` name in the command's environment or in the evidence
+project's mode-`0600` `.env`; the policy also seals the exact endpoint and egress authority. No
 option or file argument takes it. The attempt copy, its two Pi controls and the collected
 workspace live under `<workspace-root>/<attempt>/{workspace,controls,collected}`; the copy is the
 reviewed base roster exactly, which the run checks before building the request. The task's live
@@ -256,8 +256,7 @@ next action `run_on_policy_host` once the task is ready (or `recorded_grant_expi
 `grant_consumed: null`. On the policy's own account and host, running `task policy` again with the
 same file answers what the attempt already holds as these views read it, and its
 `grant_consumed_claim_unrecorded` or `unknown` names no grant to seal.
-A live policy sealed for a model this build no longer starts (policy v2, which named `glm-5.3`
-until its retirement on 2026-11-23) is never prepared again, granted or claimed. `task policy` and
+A historical live policy sealed for a model this build no longer starts is never prepared again, granted or claimed. `task policy` and
 `task grant` refuse it as `policy_model_retired` before any host probe, and `task run` does so
 before any credential read or claim while the project records no claim, so the refusal consumes no
 grant. While its records verify and neither the project nor this account's host records show its
@@ -268,7 +267,7 @@ grant is consumed, names the task view's own next action and sentence, read afte
 example `preserve_evidence` or `resolve_unstarted_claim`), so `task policy`, `task grant`,
 `task run` and `task show` name the same step; an unreadable policy or authorization file and a task
 that is not ready are refused first, with their own fix. Keep the records as evidence and create a
-new task, whose policy names the live model `glm-5.3-flash`.
+new task, whose policy explicitly names a supported model, endpoint and credential environment variable.
 
 A live attempt's conclusion stops the gateway and the relay before it collects the workspace:
 runtime statfs, gateway stop, relay stop, ledger, exchange, then the

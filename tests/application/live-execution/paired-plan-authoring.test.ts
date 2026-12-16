@@ -619,9 +619,11 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
           profile: "pi_1_8_0" as const,
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
-          model: "glm-5.3-flash" as const,
+          provider: "openai_compatible" as const,
+          endpoint: "https://models.example.com/v1",
+          model: "example-model-1" as const,
           ordinary_environment_names: [],
-          credential_environment_names: ["ZAI_API_KEY"] as const,
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
           pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
         }
   const preparation = await prepareBaselineDiscovery({
@@ -665,7 +667,11 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
     },
     now: new Date("2026-10-11T01:00:00.000Z"),
     ...(profile === "pi"
-      ? { resolvePrivateEnvironment: async () => ({ ZAI_API_KEY: "local-test-only" }) }
+      ? {
+          resolvePrivateEnvironment: async () => ({
+            EXAMPLE_PROVIDER_API_KEY: "synthetic-local-test-key-000001",
+          }),
+        }
       : {}),
     createExecutor: (options) => {
       const delegate = createLocalNativeExecutor(options)
@@ -847,8 +853,9 @@ function pi13Stdout(answer: string): string {
     role: "assistant",
     content: [{ type: "text", text: answer }],
     api: "openai-responses",
-    provider: "zai",
-    model: "glm-5.3-flash",
+    provider: "openai_compatible",
+    endpoint: "https://models.example.com/v1",
+    model: "example-model-1",
     usage: {
       input: 1,
       output: 1,

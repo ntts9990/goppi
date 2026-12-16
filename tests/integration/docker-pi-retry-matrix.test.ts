@@ -13,6 +13,7 @@ import {
 } from "../../src/application/live-execution/harness-snapshot.js"
 import { materializePiProfileForDescriptor } from "../../src/application/live-execution/pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_SELECTION, syntheticPiModel } from "../support/provider-selection.js"
 
 const describeDocker =
   Reflect.get(process.env, "GOPPI_DOCKER_TESTS") === "1" ? describe : describe.skip
@@ -67,7 +68,7 @@ async function runScenario(
     } else {
       response.writeHead(200, { "content-type": "text/event-stream" })
       const event = (delta: unknown, finish_reason: string | null = null) =>
-        `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "glm-5.3-flash", choices: [{ index: 0, delta, finish_reason }] })}\n\n`
+        `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "example-model-1", choices: [{ index: 0, delta, finish_reason }] })}\n\n`
       if (mode === "success") {
         response.end(
           requests === 1
@@ -109,7 +110,8 @@ async function runScenario(
       await chmod(directory, 0o700)
     }
     const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-      model: "glm-5.3-flash",
+      ...PI_SELECTION,
+      model: "example-model-1",
       maxTokens: 64,
       systemPromptPaths: [],
       extensionPaths: [],
@@ -120,11 +122,11 @@ async function runScenario(
     })
     const modelsContent = JSON.stringify({
       providers: {
-        zai: {
+        "example-provider": {
           baseUrl: `http://host.docker.internal:${address.port}/v1`,
           api: "openai-completions",
           apiKey: "fixture-local-key",
-          modelOverrides: { "glm-5.3-flash": { maxTokens: 64 } },
+          models: [syntheticPiModel(64)],
         },
       },
     })
@@ -189,7 +191,7 @@ async function runScenario(
         "--mount",
         `type=bind,src=${join(root, snapshot.bind.source_leaf_relative)},dst=/goppi/harness,readonly`,
         "--env",
-        "ZAI_API_KEY=fixture-local-key",
+        "EXAMPLE_PROVIDER_API_KEY=fixture-local-key",
         "--entrypoint",
         profile.executable,
         "goppi-pi:1.8.0",

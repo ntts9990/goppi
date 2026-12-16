@@ -7,6 +7,7 @@ import {
   pairedTrajectoryCaptureProfileForRunner,
 } from "../../binding/paired-trajectory.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
+import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
 import type { DevelopmentStage } from "../../contracts/stage.js"
 import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
 import {
@@ -93,6 +94,7 @@ import {
   recordPairedTrajectory as persistPairedTrajectory,
 } from "./paired-trajectory-store.js"
 import { settleTransportStreak } from "./paired-transport-policy.js"
+import { assertValidPiProviderSelection, PiProfileError } from "./pi-profile.js"
 import {
   isExecutablePiRunnerProfile,
   isLegacyPiRunnerProfile,
@@ -332,6 +334,16 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
     assertFixedProgramResumable(recordedFixedProgramVersion(marker, priorReservation))
   }
   if (isLegacyPiRunnerProfile(plan.runner.profile)) throw new LegacyPiRuntimeUnavailableError()
+  if (plan.runner.profile !== "deterministic_node_conformance") {
+    assertValidPiProviderSelection({
+      provider: plan.runner.provider,
+      model: plan.runner.model,
+      credentialEnvName: plan.runner.credential_environment_names[0],
+      endpoint: plan.runner.endpoint,
+    })
+    if (plan.runner.provider !== OPENAI_COMPATIBLE_PROVIDER)
+      throw new PiProfileError("INVALID_PROVIDER", "New model calls require openai_compatible")
+  }
   if (plan.schema === "goppi.local_native_cycle_plan.v1")
     await assertNativeAutomationAllowed(input.projectRoot)
   const config = await readCycleProjectConfig(input.projectRoot)

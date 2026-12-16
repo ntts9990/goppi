@@ -185,13 +185,19 @@ function buildPiProfiles(
     const controlId = calculateLengthPrefixedSha256([
       "goppi:pi-controls:v2",
       PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile,
+      plan.runner.provider ?? "",
       plan.runner.model,
+      plan.runner.credential_environment_names[0],
+      plan.runner.endpoint ?? "",
       String(evalCase.budget.max_tokens),
     ]).slice(7)
     profiles.set(
       evalCase.case_id,
       materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+        provider: plan.runner.provider,
         model: plan.runner.model,
+        credentialEnvName: plan.runner.credential_environment_names[0],
+        ...(plan.runner.endpoint === undefined ? {} : { endpoint: plan.runner.endpoint }),
         ...(plan.runner.thinking_level === undefined
           ? {}
           : { thinkingLevel: plan.runner.thinking_level }),

@@ -170,7 +170,7 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
   }, 30_000)
 
   it("refuses a credential-profile stdout callback before reserving the attempt", async () => {
-    profile.gatewayCredentials = ["ZAI_API_KEY"]
+    profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
     const pod = await podFixture({
       collector: "ok",
       candidateStdoutHex: Buffer.from(`tool result: ${CANARY}\n`).toString("hex"),
@@ -180,7 +180,7 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
     await expect(
       pod.executor().executeTaskWorldPi(pod.request, {
         confirmBinding: () => true,
-        gatewayEnvironment: { ZAI_API_KEY: CANARY },
+        gatewayEnvironment: { EXAMPLE_PROVIDER_API_KEY: CANARY },
         onStdoutChunk: (chunk) => callbackChunks.push(chunk),
       }),
     ).resolves.toEqual({
@@ -197,7 +197,7 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
   it.each(["getter", "confirm mutation"] as const)(
     "snapshots credential-profile callback options once before a %s change",
     async (change) => {
-      profile.gatewayCredentials = ["ZAI_API_KEY"]
+      profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
       const pod = await podFixture({
         collector: "ok",
         candidateStdoutHex: Buffer.from(`tool result: ${CANARY}\n`).toString("hex"),
@@ -205,7 +205,7 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
       const chunks: Uint8Array[] = []
       let reads = 0
       const options: TaskWorldPiExecutionOptions = {
-        gatewayEnvironment: { ZAI_API_KEY: CANARY },
+        gatewayEnvironment: { EXAMPLE_PROVIDER_API_KEY: CANARY },
         confirmBinding: () => {
           if (change === "confirm mutation")
             Reflect.set(options, "onStdoutChunk", (chunk: Uint8Array) => chunks.push(chunk))
@@ -233,8 +233,8 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
   it("withholds both streams that hold the gateway's credential in any leak form and stores no form of it", async () => {
     // A later profile whose gateway holds the provider key: the pod creates the gateway with the
     // value it is handed and scans the candidate's output for that same value.
-    profile.gatewayCredentials = ["ZAI_API_KEY"]
-    const handed = { ...confirm, gatewayEnvironment: { ZAI_API_KEY: CANARY } }
+    profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
+    const handed = { ...confirm, gatewayEnvironment: { EXAMPLE_PROVIDER_API_KEY: CANARY } }
     const base64 = Buffer.from(CANARY).toString("base64")
     const forms = [
       ["stdout", CANARY],
@@ -289,7 +289,7 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
       const gatewayCreate = calls.find(
         (call) => call.argv[0] === "create" && call.argv.includes("dev.goppi.role=gateway"),
       )
-      expect(gatewayCreate?.argv.join(" ")).toContain("--env ZAI_API_KEY ")
+      expect(gatewayCreate?.argv.join(" ")).toContain("--env EXAMPLE_PROVIDER_API_KEY ")
       expect(calls.some((call) => call.argv.some((argument) => argument.includes(CANARY)))).toBe(
         false,
       )
@@ -309,11 +309,11 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
       collector: "ok",
       candidateStdoutHex: Buffer.from(`tool result: ${CANARY}\n`).toString("hex"),
     })
-    const environment: Record<string, string> = { ZAI_API_KEY: CANARY }
+    const environment: Record<string, string> = { EXAMPLE_PROVIDER_API_KEY: CANARY }
     await changing.executor().executeTaskWorldPi(changing.request, {
       gatewayEnvironment: environment,
       confirmBinding: () => {
-        environment["ZAI_API_KEY"] = "goppi-another-canary-0123456789"
+        environment["EXAMPLE_PROVIDER_API_KEY"] = "goppi-another-canary-0123456789"
         return true
       },
     })
@@ -408,20 +408,20 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
         } as unknown as TaskWorldPiExecutionOptions),
       ).toMatchObject({ kind: "unavailable", code: "INVALID_REQUEST", retryable: false })
     // The fixture profile's gateway holds no credential, so there is none to hand it, or scan for.
-    await refused({ ZAI_API_KEY: CANARY })
-    profile.gatewayCredentials = ["ZAI_API_KEY"]
+    await refused({ EXAMPLE_PROVIDER_API_KEY: CANARY })
+    profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
     for (const gatewayEnvironment of [
       // One character short of the scan's minimum.
-      { ZAI_API_KEY: belowScanMinimum },
+      { EXAMPLE_PROVIDER_API_KEY: belowScanMinimum },
       // Surrounding spaces, which no credential resolution passes on.
-      { ZAI_API_KEY: `  ${atScanMinimum}  ` },
+      { EXAMPLE_PROVIDER_API_KEY: `  ${atScanMinimum}  ` },
       {},
       { OTHER_API_KEY: CANARY },
-      { ZAI_API_KEY: CANARY, OTHER_API_KEY: CANARY },
+      { EXAMPLE_PROVIDER_API_KEY: CANARY, OTHER_API_KEY: CANARY },
       // A JavaScript caller that names no environment, or not as text.
       undefined,
       [CANARY],
-      { ZAI_API_KEY: 42 },
+      { EXAMPLE_PROVIDER_API_KEY: 42 },
     ])
       await refused(gatewayEnvironment)
     expect(await hasDockerAttemptState(pod.projectRoot, pod.attemptId)).toBe(false)
@@ -430,7 +430,7 @@ describeFlow("v5 Pi candidate output record (25) against a fake Docker CLI", () 
     expect(
       await executor.executeTaskWorldPi(pod.request, {
         ...confirm,
-        gatewayEnvironment: { ZAI_API_KEY: atScanMinimum },
+        gatewayEnvironment: { EXAMPLE_PROVIDER_API_KEY: atScanMinimum },
       }),
     ).toMatchObject({ kind: "observed", cleanup: "removed" })
   }, 30_000)

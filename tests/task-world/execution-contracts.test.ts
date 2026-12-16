@@ -137,7 +137,7 @@ function policyInput() {
     gateway_image_repo_digest: `node@sha256:${"c".repeat(64)}`,
     pi_version_claim: "declared_1_8_0_unverified",
     image_identity: "declared_unverified",
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     candidate_uid: 501,
     candidate_gid: 20,
     gateway_source_digest: digest,
@@ -163,7 +163,7 @@ it("seals a task-bound diagnostic policy and refuses a changed model or write ro
     independent_acceptance: "local_controls_unverified",
     merge_authority: "none",
   })
-  expect(() => verifyTaskWorldExecutionPolicy({ ...policy, model: "glm-5.3" })).toThrow(
+  expect(() => verifyTaskWorldExecutionPolicy({ ...policy, model: "example-model-2" })).toThrow(
     "TASK_WORLD_EXECUTION_DIGEST_INVALID",
   )
   expect(() =>
@@ -368,7 +368,7 @@ it("activates profile v2 in both request assemblers while preserving the unbound
   const policyGatewaySource = taskWorldPiGatewaySource({
     taskId,
     attemptId,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     candidateUid: 501,
     maxRequests: 8,
     maxRequestBytes: 64 * 1024,
@@ -378,7 +378,7 @@ it("activates profile v2 in both request assemblers while preserving the unbound
     profile: "pi_socket_v2",
     taskId,
     attemptId,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     candidateUid: 501,
     maxRequests: 8,
     maxRequestBytes: 64 * 1024,
@@ -476,7 +476,7 @@ it("activates profile v2 in both request assemblers while preserving the unbound
       ...request,
       limits: { ...request.limits, candidate: { ...request.limits.candidate, pids: 4_096 } },
     },
-    { ...request, model: "glm-5.3" as const },
+    { ...request, model: "example-model-2" as const },
     { ...request, gateway: { ...request.gateway, deadline_ms: request.gateway.deadline_ms + 1 } },
     { ...request, gateway: { ...request.gateway, max_requests: 9 } },
     { ...request, candidate: { ...request.candidate, image_repo_digest: `goppi-pi@${digest}` } },

@@ -13,7 +13,7 @@ const digest = (marker: string) => `sha256:${marker.repeat(64)}`
 function input(root: string) {
   return {
     harnessRoot: root,
-    model: "glm-5.3-flash" as const,
+    model: "example-model-1" as const,
     thinkingLevel: "high" as const,
     maxTokens: 4096,
     systemPrompts: [{ path: join(root, "prompts/system.md"), contentDigest: digest("a") }],
@@ -43,7 +43,7 @@ describe("native Pi logical profile identity", () => {
     ])
     expect(JSON.stringify(first)).not.toContain("/workspace/one")
     expect(first.logical_profile_identity_digest).toBe(
-      "sha256:d9ea84be6b54c375eb3522048daf2063b7e91e9f3ba3a3b89ca6b2ea2c1a2e15",
+      "sha256:bf91268ee48e99c875fb1a2a9ab03ea9b53d91b1c5bb6bd4b00a5100917da85a",
     )
   })
 
@@ -82,7 +82,7 @@ describe("native Pi logical profile identity", () => {
     }).logical_profile_identity_digest
     const changedModel = createNativePiLogicalProfileIdentity({
       ...base,
-      model: "glm-5.3",
+      model: "example-model-2",
     }).logical_profile_identity_digest
     const changedThinking = createNativePiLogicalProfileIdentity({
       ...base,

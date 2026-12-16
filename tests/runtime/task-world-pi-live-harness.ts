@@ -6,9 +6,8 @@ import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { TASK_WORLD_LIVE_MODEL } from "../../src/contracts/task-world-execution-v2.js"
 import { scanForCredentialLeak } from "../../src/security/credential-leak-scan.js"
-
+import { EXAMPLE_MODEL } from "../support/provider-selection.js"
 import { createTestAuthority, type TestAuthority } from "./test-x509.js"
 
 /** Synthetic held key; it never names a real account. */
@@ -104,10 +103,10 @@ export type UpstreamHandler = (
   body: Buffer,
 ) => void
 
-/** A TLS server presenting `api.z.ai` from the test authority (or another certificate). */
+/** A TLS server presenting `api.example-provider.test` from the test authority (or another certificate). */
 export async function startUpstream(
   handler: UpstreamHandler,
-  certificate = authority.issue("api.z.ai"),
+  certificate = authority.issue("api.example-provider.test"),
   host = "127.0.0.1",
 ): Promise<Readonly<{ port: number; calls: UpstreamCall[]; close(): Promise<void> }>> {
   const calls: UpstreamCall[] = []
@@ -183,7 +182,7 @@ export async function gatewayRoot(): Promise<string> {
 export async function startGateway(
   source: string,
   root: string,
-  env: Readonly<Record<string, string>> = { ZAI_API_KEY: SYNTHETIC_KEY },
+  env: Readonly<Record<string, string>> = { EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY },
 ): Promise<RunningProgram> {
   return startProgram(source, {
     env: { ...env, GOPPI_TR3F1_GATEWAY_ROOT: root },
@@ -234,7 +233,7 @@ export function piRequest(
 
 export function chatRequest(content = "hello", overrides: Record<string, unknown> = {}) {
   return {
-    model: TASK_WORLD_LIVE_MODEL,
+    model: EXAMPLE_MODEL,
     stream: true,
     max_tokens: 64,
     messages: [{ role: "user", content }],
@@ -248,7 +247,7 @@ export function chatRequest(content = "hello", overrides: Record<string, unknown
 
 export function sseBody(text: string, finishReason = "stop", done = true): string {
   const chunk = (delta: Record<string, unknown>, finish: string | null) =>
-    `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: TASK_WORLD_LIVE_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+    `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: EXAMPLE_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
   return `${chunk({ role: "assistant", content: text }, null)}${chunk({}, finishReason)}${done ? "data: [DONE]\n\n" : ""}`
 }
 

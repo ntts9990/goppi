@@ -11,6 +11,7 @@ import {
   NATIVE_PI_1_8_0_PROFILE_ID,
 } from "../../src/application/live-execution/native-pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { COMPAT_SELECTION, EXAMPLE_MODEL, PI_SELECTION } from "../support/provider-selection.js"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -45,6 +46,16 @@ async function legacyIdentityFixture() {
   })
 }
 
+const selection = {
+  ...PI_SELECTION,
+  harnessRoot: "/tmp/harness",
+  model: EXAMPLE_MODEL,
+  maxTokens: 100,
+  systemPromptPaths: [],
+  extensionPaths: [],
+  skillPaths: [],
+} as const
+
 describe("native Pi profile", () => {
   it("exposes a distinct native profile ID for Pi 1.8.0", () => {
     expect(NATIVE_PI_1_8_0_PROFILE_ID).toBe("native_pi_1_8_0")
@@ -56,59 +67,67 @@ describe("native Pi profile", () => {
     await expect(
       materializeNativePiProfileForDescriptor(
         PI_1_8_0_PROFILE_DESCRIPTOR,
-        {
-          harnessRoot: "/tmp/harness",
-          model: "glm-5.3-flash",
-          maxTokens: 100,
-          systemPromptPaths: [],
-          extensionPaths: [],
-          skillPaths: [],
-        },
+        selection,
         legacyIdentity,
       ),
     ).rejects.toThrow("NATIVE_PI_PROFILE_IDENTITY_MISMATCH")
   })
 
-  it("binds the selected Pi 1.5 launcher and model controls when materialized", async () => {
-    // Given
+  it("binds the selected launcher and the declared provider selection when materialized", async () => {
     const harnessRoot = fileURLToPath(new URL("../fixtures", import.meta.url))
-    // When
     const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...selection,
       harnessRoot,
       launcherPath: fileURLToPath(
         new URL("../../src/runtime/native-pi-launcher-v3.ts", import.meta.url),
       ),
-      model: "glm-5.3-flash",
-      maxTokens: 100,
-      systemPromptPaths: [],
-      extensionPaths: [],
-      skillPaths: [],
     })
-    // Then
     expect(profile.executable.path).toBe(process.execPath)
     expect(profile.executable.content_digest).toMatch(/^sha256:[a-f0-9]{64}$/)
     expect(profile.base_profile_identity_digest).toMatch(/^sha256:[a-f0-9]{64}$/)
     expect(profile.profile_identity_digest).not.toBe(profile.base_profile_identity_digest)
     expect(profile.profile_identity_digest).toMatch(/^sha256:[a-f0-9]{64}$/)
-    expect(profile.environmentNames).toEqual(["ZAI_API_KEY"])
-    expect(profile.controlFiles).toEqual(
-      createNativePiControlFiles({ model: "glm-5.3-flash", maxTokens: 100 }),
-    )
+    expect(profile.environmentNames).toEqual([PI_SELECTION.credentialEnvName])
+    expect(profile.controlFiles).toEqual(createNativePiControlFiles(selection))
     expect(profile).toMatchObject({ profile: "native_pi_1_8_0", version: "1.8.0" })
-    expect(JSON.parse(profile.argv[1] ?? "").version).toBe("1.8.0")
+    const material = JSON.parse(profile.argv[1] ?? "") as Record<string, unknown>
+    expect(material["version"]).toBe("1.8.0")
+    expect(material["provider"]).toBe(PI_SELECTION.provider)
+    expect(material["model"]).toBe(EXAMPLE_MODEL)
     expect(await readFile(profile.argv[0] ?? "", "utf8")).not.toContain("sha256sum")
   })
+
+  it("refuses to materialize a plan that declares no provider", async () => {
+    const { provider: _provider, ...undeclared } = selection
+    await expect(
+      materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, undeclared),
+    ).rejects.toMatchObject({ code: "PROVIDER_UNDECLARED" })
+    await expect(materializeNativePiProfile(undeclared)).rejects.toMatchObject({
+      code: "PROVIDER_UNDECLARED",
+    })
+  })
+
+  it("names the declared endpoint in the launch material of an openai_compatible selection", async () => {
+    const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...selection,
+      ...COMPAT_SELECTION,
+    })
+    const material = JSON.parse(profile.argv[1] ?? "") as Record<string, unknown>
+    // The endpoint is sealed in the control bytes; the launcher material binds their digest.
+    expect(material["provider"]).toBe("openai_compatible")
+    const models = JSON.parse(material["modelsContent"] as string) as {
+      providers: Record<string, { baseUrl: string }>
+    }
+    expect(models.providers["openai_compatible"]?.baseUrl).toBe(COMPAT_SELECTION.endpoint)
+  })
+
   it("rejects resources outside immutable harness when materialized", async () => {
-    // Given
     const input = {
-      harnessRoot: "/tmp/harness",
-      model: "glm-5.3" as const,
+      ...selection,
+      model: "example-model-2",
       maxTokens: 10,
       systemPromptPaths: ["/tmp/unowned"],
-      extensionPaths: [],
-      skillPaths: [],
     }
-    // When / Then
     await expect(materializeNativePiProfile(input)).rejects.toMatchObject({
       code: "UNOWNED_RESOURCE_PATH",
     })
@@ -116,14 +135,10 @@ describe("native Pi profile", () => {
 })
 
 it("uses the executable source launcher before build when run from source", async () => {
-  const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-    harnessRoot: "/tmp/harness",
-    model: "glm-5.3-flash",
-    maxTokens: 100,
-    systemPromptPaths: [],
-    extensionPaths: [],
-    skillPaths: [],
-  })
+  const profile = await materializeNativePiProfileForDescriptor(
+    PI_1_8_0_PROFILE_DESCRIPTOR,
+    selection,
+  )
   expect(profile.argv[0]).toBe(
     fileURLToPath(new URL("../../src/runtime/native-pi-launcher-v3.ts", import.meta.url)),
   )

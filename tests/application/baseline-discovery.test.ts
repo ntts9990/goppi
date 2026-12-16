@@ -58,6 +58,7 @@ import {
 } from "../../src/runtime/native-contracts.js"
 import * as nativeExecutor from "../../src/runtime/native-executor.js"
 import { capturedOutput } from "../runtime/captured-output.js"
+import { EXAMPLE_MODEL } from "../support/provider-selection.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const roots: string[] = []
@@ -109,7 +110,7 @@ async function setup(
 }
 
 describe("product baseline discovery", () => {
-  it("executes the opt-in Claude preview through the product paired engine", async () => {
+  it("keeps a prepared Claude preview readable but refuses a new model call", async () => {
     const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
     roots.push(fixture.root)
     await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_ENGINE")
@@ -119,6 +120,7 @@ describe("product baseline discovery", () => {
       endpointClass: "loopback_conformance",
     })
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: fixture.plan.runner.executable,
       providerPolicy,
     })
@@ -148,61 +150,47 @@ describe("product baseline discovery", () => {
       },
       createExecutor,
     })
-    const result = await executeBaselineDiscovery({
-      projectRoot: fixture.root,
-      alias,
-      authorization: {
-        schema: "goppi.baseline_execution_grant.v1",
-        authorization_id: "claude-preview-grant",
-        run_alias: alias,
-        input_binding_digest: preparation.input_binding_digest,
-        authorized_by: "baseline-test-reviewer",
-        authorized_at: "2026-10-11T00:00:00.000Z",
-        expires_at: "2026-10-12T00:00:00.000Z",
-        max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
-        max_reported_cost_usd: 1,
-        reported_cost_is_not_provider_billing_cap: true,
-      },
-      now: new Date("2026-10-11T01:00:00.000Z"),
-      createExecutor,
-      resolveClaudeCredential: async () => ({
-        ANTHROPIC_API_KEY: "goppi-offline-canary-not-a-real-key",
+    const requestsBeforeExecute = observedRequests.length
+    let credentialResolutions = 0
+    await expect(
+      executeBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        authorization: {
+          schema: "goppi.baseline_execution_grant.v1",
+          authorization_id: "claude-preview-grant",
+          run_alias: alias,
+          input_binding_digest: preparation.input_binding_digest,
+          authorized_by: "baseline-test-reviewer",
+          authorized_at: "2026-10-11T00:00:00.000Z",
+          expires_at: "2026-10-12T00:00:00.000Z",
+          max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
+          max_reported_cost_usd: 1,
+          reported_cost_is_not_provider_billing_cap: true,
+        },
+        now: new Date("2026-10-11T01:00:00.000Z"),
+        createExecutor,
+        resolveClaudeCredential: async () => {
+          credentialResolutions += 1
+          throw new Error("credential resolver must not run")
+        },
       }),
-    })
-    expect(result).toMatchObject({
-      schema: "goppi.baseline_discovery_result.v2",
-      runner_profile: "claude_code_2_1_283_preview",
-      support_scope: "preview_protocol",
-      provider_authentication_verified: false,
-      provider_billing_verified: false,
-      status: "complete",
-      observed_cases: fixture.approved.partition.explore_case_ids.length,
-      runner_reported_cost_usd: 0.025,
-    })
+    ).rejects.toThrow("BASELINE_DISCOVERY_INPUT_INVALID")
+    expect(credentialResolutions).toBe(0)
+    expect(observedRequests).toHaveLength(requestsBeforeExecute)
     expect(preparation.harness.reference).toMatchObject({
       schema: "goppi.native_harness_snapshot_bind.v2",
       source_leaf_relative: expect.stringMatching(/^\.goppi\/cache\/workspaces-v2\/[a-f0-9]{64}$/),
     })
-    expect(
-      observedRequests.every((request) => request.schema === "goppi.native_process_request.v2"),
-    ).toBe(true)
     await expect(stat(join(fixture.root, ".goppi/workspaces"))).rejects.toMatchObject({
       code: "ENOENT",
     })
-    const observationId = result.observation_refs[0]?.observation_id
-    if (observationId === undefined) throw new Error("missing Claude observation")
-    const observation = await readBaselineObservation(fixture.root, observationId)
-    expect(observation?.artifacts.receipt).toMatchObject({
-      runner_usage: {
-        runner_reported_cost_usd: 0.0125,
-        cost_source: "claude_cli_reported",
-        provider_authentication_verified: false,
-        provider_billing_verified: false,
-      },
-    })
+    await expect(
+      stat(join(fixture.root, `.goppi/baseline-discoveries/${alias}/grant-consumption.json`)),
+    ).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  it("routes the Claude preview credential resolver through baseline execute", async () => {
+  it("refuses a Claude baseline command before reading its credential", async () => {
     const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
     roots.push(fixture.root)
     await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_COMMAND")
@@ -211,6 +199,7 @@ describe("product baseline discovery", () => {
     await writeFile(executablePath, executableBody, { mode: 0o700 })
     await chmod(executablePath, 0o700)
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: {
         path: executablePath,
         content_digest: `sha256:${createHash("sha256").update(executableBody).digest("hex")}`,
@@ -277,16 +266,9 @@ describe("product baseline discovery", () => {
       },
     })
     expect(outcome).toMatchObject({
-      status: "success",
+      status: "refused",
       data: {
-        action: "baseline_execute",
-        result: {
-          schema: "goppi.baseline_discovery_result.v2",
-          runner_profile: "claude_code_2_1_283_preview",
-          status: "complete",
-          provider_authentication_verified: false,
-          provider_billing_verified: false,
-        },
+        failure_code: "BASELINE_DISCOVERY_INPUT_INVALID",
       },
     })
     expect(JSON.stringify(outcome)).not.toContain("goppi-offline-canary-not-a-real-key")
@@ -306,6 +288,7 @@ describe("product baseline discovery", () => {
     await writeFile(executablePath, executableBody, { mode: 0o700 })
     await chmod(executablePath, 0o700)
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: {
         path: executablePath,
         content_digest: `sha256:${createHash("sha256").update(executableBody).digest("hex")}`,
@@ -345,6 +328,7 @@ describe("product baseline discovery", () => {
     roots.push(fixture.root)
     await prepareClaudeHarness(fixture.root, "CLAUDE_PROMPT_VERSION_ONE")
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: fixture.plan.runner.executable,
       providerPolicy: createClaudePreviewProviderPolicy({
         selectedBaseUrl: "http://127.0.0.1:43123",
@@ -399,6 +383,7 @@ describe("product baseline discovery", () => {
     await prepareClaudeHarness(fixture.root, "CLAUDE_IDENTITY_REQUIRED")
     await rm(join(fixture.root, ".goppi/identity/data.json"))
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: fixture.plan.runner.executable,
       providerPolicy: createClaudePreviewProviderPolicy({
         selectedBaseUrl: "http://127.0.0.1:43123",
@@ -426,6 +411,7 @@ describe("product baseline discovery", () => {
     roots.push(fixture.root)
     await prepareClaudeHarness(fixture.root, "CLAUDE_CACHE_REBUILD")
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: fixture.plan.runner.executable,
       providerPolicy: createClaudePreviewProviderPolicy({
         selectedBaseUrl: "http://127.0.0.1:43123",
@@ -496,6 +482,7 @@ describe("product baseline discovery", () => {
     roots.push(fixture.root)
     await prepareClaudeHarness(fixture.root, "CLAUDE_CANONICAL_EVIDENCE")
     const runner = createClaudePreviewRunner({
+      model: EXAMPLE_MODEL,
       executable: fixture.plan.runner.executable,
       providerPolicy: createClaudePreviewProviderPolicy({
         selectedBaseUrl: "http://127.0.0.1:43123",
@@ -568,9 +555,11 @@ describe("product baseline discovery", () => {
         profile: "pi_1_8_0" as const,
         executable: fixture.plan.runner.executable,
         profile_identity_digest: identity.base_profile_identity_digest,
-        model: "glm-5.3-flash" as const,
+        provider: "openai_compatible" as const,
+        endpoint: "https://models.example.com/v1",
+        model: "example-model-1" as const,
         ordinary_environment_names: [],
-        credential_environment_names: ["ZAI_API_KEY"] as ["ZAI_API_KEY"],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       },
       verifier: fixture.plan.verifier,
@@ -609,7 +598,7 @@ describe("product baseline discovery", () => {
       ),
       now: new Date("2026-10-11T01:00:00.000Z"),
       createExecutor,
-      resolvePrivateEnvironment: async () => ({ ZAI_API_KEY: "offline-pi-canary" }),
+      resolvePrivateEnvironment: async () => ({ EXAMPLE_PROVIDER_API_KEY: "offline-pi-canary" }),
     })
     expect(result).toMatchObject({
       schema: "goppi.baseline_discovery_result.v2",
@@ -1385,9 +1374,11 @@ describe("product baseline discovery", () => {
         profile: "pi_1_8_0" as const,
         executable: fixture.plan.runner.executable,
         profile_identity_digest: identity.base_profile_identity_digest,
-        model: "glm-5.3-flash" as const,
+        provider: "openai_compatible" as const,
+        endpoint: "https://models.example.com/v1",
+        model: "example-model-1" as const,
         ordinary_environment_names: [],
-        credential_environment_names: ["ZAI_API_KEY"] as ["ZAI_API_KEY"],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       },
       verifier: fixture.plan.verifier,
@@ -1427,10 +1418,10 @@ describe("product baseline discovery", () => {
         now: new Date("2026-10-11T01:00:00.000Z"),
         resolvePrivateEnvironment: async () => {
           resolutions += 1
-          throw new Error("GLM_CREDENTIAL_MISSING")
+          throw new Error("PROVIDER_CREDENTIAL_MISSING")
         },
       }),
-    ).rejects.toThrow("GLM_CREDENTIAL_MISSING")
+    ).rejects.toThrow("PROVIDER_CREDENTIAL_MISSING")
     expect(resolutions).toBe(1)
     await expect(
       stat(join(fixture.root, `.goppi/baseline-discoveries/${alias}/grant-consumption.json`)),
@@ -1454,8 +1445,8 @@ describe("product baseline discovery", () => {
     const attemptsPath = join(fixture.root, ".goppi/native-attempts")
     await expect(stat(attemptsPath)).rejects.toMatchObject({ code: "ENOENT" })
     for (const privateEnvironment of [
-      { GLM_API_KEY: "private-wrong-key-canary" },
-      { ZAI_API_KEY: "private-credential-canary", EXTRA: "private-extra-canary" },
+      { OTHER_API_KEY: "private-wrong-key-canary" },
+      { EXAMPLE_PROVIDER_API_KEY: "private-credential-canary", EXTRA: "private-extra-canary" },
     ]) {
       const resolveCredential = vi.fn(async () => privateEnvironment)
       const outcome = await createLocalCommandPort({ resolveCredential })({
@@ -1882,7 +1873,7 @@ function claudeSuccessStream(sessionId: string): string {
     {
       type: "assistant",
       message: {
-        model: "claude-sonnet-4-20250514",
+        model: EXAMPLE_MODEL,
         content: [
           {
             type: "tool_use",
@@ -1940,7 +1931,7 @@ function piSuccessStream(answer: string): string {
     content: [{ type: "text", text: answer }],
     api: "openai-responses",
     provider: "openai",
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     usage: {
       input: 11,
       output: 7,
@@ -1981,7 +1972,7 @@ const promptIndex=args.indexOf("--system-prompt-file");const prompt=promptIndex<
 const output={answer:"yes"};const id="toolu_product_preview";
 const events=[
 {type:"system",subtype:"init",session_id:session,tools:["StructuredOutput"]},
-{type:"assistant",message:{model:"claude-sonnet-4-20250514",content:[{type:"tool_use",id,name:"StructuredOutput",input:output}]}},
+{type:"assistant",message:{model:"${EXAMPLE_MODEL}",content:[{type:"tool_use",id,name:"StructuredOutput",input:output}]}},
 {type:"user",message:{content:[{type:"tool_result",tool_use_id:id,content:"formatter accepted"}]}},
 {type:"result",subtype:"success",is_error:false,num_turns:2,session_id:session,total_cost_usd:0.0125,usage:{input_tokens:11,output_tokens:7,cache_read_input_tokens:2,cache_creation_input_tokens:3},result:"unused prose",structured_output:output}
 ];process.stdout.write(events.map((event)=>JSON.stringify(event)).join("\\n")+"\\n");

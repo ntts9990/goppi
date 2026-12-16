@@ -148,9 +148,10 @@ function goldenPiSpec(
       image_repo_digest: image,
       executable: "/bin/sh",
       network: "bridge",
-      model: "glm-5.3-flash",
+      provider: "example-provider",
+      model: "example-model-1",
       ordinary_environment_names: [],
-      credential_environment_names: ["GLM_API_KEY"],
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
       pi_resources: { extension_entrypoints: [] },
     },
     verifier: {
@@ -350,8 +351,9 @@ describe("sealed local Docker cycle plan", () => {
           profile: "pi_1_8_0",
           executable: "/bin/sh",
           network: "bridge",
-          model: "glm-5.3",
-          credential_environment_names: ["GLM_API_KEY"],
+          provider: "example-provider",
+          model: "example-model-2",
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         },
       },
     ]
@@ -367,18 +369,14 @@ describe("sealed local Docker cycle plan", () => {
     ).toBe(false)
   })
 
-  // Computed before `thinking_level` existed, from the spec built below. They are the whole
-  // point of making the field optional with no default: a plan that omits the level must keep
-  // the exact bytes, and therefore the exact digest, it sealed with.
-  // If adding or defaulting a field ever changes canonical bytes for level-omitting plans,
-  // these four break and every plan sealed before that change stops loading.
+  // Neutral synthetic v1-v4 records pin the exact bytes without a declared thinking level.
   it.each([
-    ["v1", 1, "sha256:5e5f17ba0d4dcd46a631c60f3561d3f368520400e17183fc08895584d5a2233e"],
-    ["v2", 2, "sha256:b1b7f2476652dd69d632790859fd83be077cb0776ccfa11b6bb0631ed94eaf8b"],
-    ["v3", 2, "sha256:81e6fcb916e2673fb2807411efe26571c848869e0e25739a24abf61f07fc1cba"],
-    ["v4", 2, "sha256:45cb3e277a8ee30fd3ad261ed8e99a83ea332031251b2847a3a0c53c50fe3910"],
+    ["v1", 1, "sha256:695bb49946e7f83d95252a7b3e0c52f9c5cbb44e3e3d9f2016d3dcd0c5babedf"],
+    ["v2", 2, "sha256:b07da85182a5ab6ea0de0f33b1e5264cfa55a72675528d13ac29c177d0ff7e23"],
+    ["v3", 2, "sha256:5c0575364c336a747af2abfe415ef44c4485e2bfa99d4b9f42977fa751f5942b"],
+    ["v4", 2, "sha256:06ff18128e9087b4db824af5836b16bad767be9b115f15aca2934e0dfae82d52"],
   ])(
-    "reproduces the pre-change %s digest for a Pi plan that omits the thinking level",
+    "pins the neutral %s digest for a Pi plan that omits the thinking level",
     (version, repeats, expected) => {
       const plan = sealHistoricalPiPlan(goldenPiSpec(version, repeats, "pi_0_84_4"), resolved)
 
@@ -414,7 +412,9 @@ describe("sealed local Docker cycle plan", () => {
     async (runAlias) => {
       const parent = await mkdtemp(join(tmpdir(), "goppi-legacy-docker-cycle-"))
       const projectRoot = join(parent, "absent-project")
-      const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "must-not-be-read" }))
+      const resolveCredential = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: "must-not-be-read",
+      }))
       try {
         const plan = sealHistoricalPiPlan(goldenPiSpec("v3", 2, "pi_0_84_4"), resolved)
 
@@ -428,6 +428,23 @@ describe("sealed local Docker cycle plan", () => {
       }
     },
   )
+
+  it("refuses a new call through a built-in Pi provider before reading credentials", async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), "goppi-provider-refusal-"))
+    const resolveCredential = vi.fn(async () => ({
+      EXAMPLE_PROVIDER_API_KEY: "fake-key-for-test-only",
+    }))
+    try {
+      const plan = createLocalDockerCyclePlan(goldenPiSpec("v3", 2), resolved)
+      await expect(
+        runLocalCycle({ projectRoot, plan, runAlias: "provider-refused", resolveCredential }),
+      ).rejects.toMatchObject({ code: "INVALID_PROVIDER" })
+      expect(resolveCredential).not.toHaveBeenCalled()
+      await expect(access(join(projectRoot, ".goppi"))).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true })
+    }
+  })
 
   /**
    * A plan is resealed with the same authoring shape and a new verifier script.
@@ -694,8 +711,9 @@ describe("sealed local Docker cycle plan", () => {
       profile: "pi_1_8_0",
       executable: "/bin/sh",
       network: "bridge",
-      model: "glm-5.3-flash",
-      credential_environment_names: ["GLM_API_KEY"],
+      provider: "example-provider",
+      model: "example-model-1",
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
     }
     const omitted = createLocalDockerCyclePlan({ ...spec, runner: pi }, resolved)
     expect("thinking_level" in omitted.runner).toBe(false)
@@ -729,7 +747,10 @@ describe("sealed local Docker cycle plan", () => {
   it("rejects credential/network/profile mismatches and removal of confirmation requirements", () => {
     const spec = authoring()
     const invalid = [
-      { ...spec, runner: { ...spec.runner, credential_environment_names: ["GLM_API_KEY"] } },
+      {
+        ...spec,
+        runner: { ...spec.runner, credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] },
+      },
       { ...spec, verifier: { ...spec.verifier, network: "bridge" } },
       {
         ...spec,

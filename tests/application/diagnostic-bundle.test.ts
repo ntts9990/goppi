@@ -128,7 +128,7 @@ describe("diagnostic bundle", () => {
     const data = await diagnose(root, "interrupted")
 
     // When
-    const enriched = { ...data, operator_note: "GLM_API_KEY=sk-live-0123456789" }
+    const enriched = { ...data, operator_note: "EXAMPLE_PROVIDER_API_KEY=sk-live-0123456789" }
 
     // Then
     expect(() => DiagnoseRunResultDataSchema.parse(enriched)).toThrowError()

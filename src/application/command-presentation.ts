@@ -294,6 +294,65 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     }
   }
   if (result.command === "evalset") {
+    const generated = z
+      .object({
+        schema: z.literal("goppi.evalset_generation_output.v1"),
+        state: z.enum(["proposal_ready_for_human_review", "incomplete"]),
+        generation_path: z.string(),
+        spec_path: z.string().optional(),
+        invalid_fields: z.array(z.string()),
+        unresolved: z.array(z.string()),
+        next_command: z.string().nullable(),
+      })
+      .passthrough()
+      .safeParse(result.data)
+    if (generated.success) {
+      const data = generated.data
+      return `${[
+        `Evalset generation: ${data.state}`,
+        `Private generation record: ${printableText(data.generation_path)}`,
+        ...(data.spec_path === undefined
+          ? []
+          : [`Private proposed spec: ${printableText(data.spec_path)}`]),
+        ...(data.invalid_fields.length === 0
+          ? []
+          : [`Invalid fields: ${data.invalid_fields.map(printableText).join(", ")}`]),
+        ...(data.unresolved.length === 0
+          ? []
+          : [`Unresolved: ${data.unresolved.map(printableText).join(", ")}`]),
+        "No case was approved, sealed or executed. Review the proposal and verifier independently.",
+        data.next_command === null
+          ? "Next: repair the task context or selected tool output, then generate again."
+          : `Next: ${data.next_command}`,
+      ].join("\n")}\n`
+    }
+    const authoringExchange = z
+      .object({
+        schema: z.enum([
+          "goppi.evalset_authoring_exchange_export_result.v1",
+          "goppi.evalset_authoring_exchange_verify_result.v1",
+        ]),
+        state: z.enum(["draft_pending_review", "evalset_approved"]),
+        draft_digest: z.string(),
+        manifest_digest: z.string(),
+        output: z.string().optional(),
+      })
+      .passthrough()
+      .safeParse(result.data)
+    if (authoringExchange.success) {
+      const data = authoringExchange.data
+      return `${[
+        `Evalset authoring exchange: ${data.state}`,
+        ...(data.output === undefined ? [] : [`Output: ${printableText(data.output)}`]),
+        `Draft digest: ${data.draft_digest}`,
+        `Manifest digest: ${data.manifest_digest}`,
+        data.output === undefined
+          ? "Offline verification checks public bindings; it cannot independently recompute the private draft digest."
+          : "The private draft was checked locally; its split salt and private expected material were not exported.",
+        "Approval covers the existing evalset review only; performance criteria are not separately sealed.",
+        "Content consistency does not establish independent provenance or reviewer identity.",
+      ].join("\n")}\n`
+    }
     const exchangeExport = OperatorAnswerExchangeExportResultSchema.safeParse(result.data)
     if (exchangeExport.success) {
       const data = exchangeExport.data

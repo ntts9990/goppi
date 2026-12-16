@@ -256,7 +256,10 @@ async function buildNativePiProfiles(
         PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot,
+          provider: plan.runner.provider,
           model: plan.runner.model,
+          credentialEnvName: plan.runner.credential_environment_names[0],
+          ...(plan.runner.endpoint === undefined ? {} : { endpoint: plan.runner.endpoint }),
           ...(plan.runner.thinking_level === undefined
             ? {}
             : { thinkingLevel: plan.runner.thinking_level }),

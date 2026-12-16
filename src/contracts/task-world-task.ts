@@ -137,9 +137,8 @@ export type TaskWorldAttemptOutcome = z.infer<typeof TaskWorldAttemptOutcomeSche
  * recorded without its claim leaves the attempt claimable only by that grant while it is valid,
  * and by no grant once it has expired. `decided_on_policy_host`: nothing in the project spends a
  * live attempt, but only the host records of the account, host and host key that sealed its policy
- * can show whether it is still available, and none of them is read here. `model_retired`: the live
- * policy names a model this build no longer starts, so its attempt never runs on any host and only
- * a new task can try again. `unknown`: the execution evidence could not be verified.
+ * can show whether it is still available, and none of them is read here. `unknown`: the execution
+ * evidence could not be verified.
  */
 export const TaskWorldPolicyAttemptSchema = z.enum([
   "not_prepared",
@@ -155,15 +154,18 @@ export const TaskWorldAgentExecutionSchema = z.enum([
   "not_started",
   "pi_process_unrecorded",
   "pi_process_receipt_only",
+  "external_submission_unobserved",
   "unknown",
 ])
 /**
  * `live_provider_dimensions`: a live attempt is journaled; whether the provider was contacted and
  * the model completed are its separately sealed live outcome dimensions, never this field.
+ * `not_performed_external_submission`: an external local patch was submitted without invoking any model.
  */
 export const TaskWorldModelExecutionSchema = z.enum([
   "not_started",
   "not_performed_fixture_provider",
+  "not_performed_external_submission",
   "live_provider_dimensions",
   "unknown",
 ])
@@ -425,7 +427,6 @@ export function verifyTaskWorldTaskView(input: unknown): TaskWorldTaskView {
     prepared !== (gate === "policy_prepared") ||
     (view.next_action === "run_attempt" && elsewhere) ||
     (view.next_action === "run_on_policy_host" && !elsewhere) ||
-    // A retired model never runs, so no run is named for it.
     (runNamed && view.policy_attempt === "model_retired") ||
     (!unknown && (view.model_execution === "not_started") === journaled) ||
     (!journaled && !unknown && view.agent_execution !== "not_started") ||

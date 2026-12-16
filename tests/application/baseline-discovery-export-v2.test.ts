@@ -21,34 +21,16 @@ import {
   BaselineCaseExchangeManifestV2Schema,
   BaselineCaseExchangeRowV2Schema,
   exportBaselineDiscoveryV2,
-  validateBaselineExchangeOutcomeIdentityV2,
-  validateBaselineExchangeReceiptV2,
 } from "../../src/application/baseline-discovery/export-v2.js"
-import {
-  BaselineCaseExchangeScopeSchema,
-  createBaselineCaseExchangeScope,
-} from "../../src/application/baseline-discovery/scope.js"
+import { BaselineCaseExchangeScopeSchema } from "../../src/application/baseline-discovery/scope.js"
 import {
   executeBaselineDiscovery,
   prepareBaselineDiscovery,
 } from "../../src/application/baseline-discovery/service.js"
-import {
-  CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
-  createClaudePreviewProviderPolicy,
-  createClaudePreviewRunner,
-} from "../../src/application/live-execution/native-claude-preview.js"
-import { readBaselineObservation } from "../../src/application/observations/store.js"
 import { executeApplicationCommand } from "../../src/application/orchestration/command-service.js"
 import { VerifierEvidenceBundleSchema } from "../../src/binding/types.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
-import {
-  type AnyNativeProcessRequest,
-  calculateAnyNativeRequestDigest,
-  sealNativeProcessReceipt,
-} from "../../src/runtime/native-contracts.js"
-import * as nativeExecutor from "../../src/runtime/native-executor.js"
-import { capturedOutput } from "../runtime/captured-output.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const roots = new Set<string>()
@@ -299,27 +281,9 @@ describe("baseline case exchange v2", () => {
     )
   }, 120_000)
 
-  it("preserves generic Claude cost provenance without Pi labels", async () => {
-    const source = await claudeBaseline("exchange-v2-claude")
-    const output = await freshOutput("exchange-v2-claude")
-    expect(
-      await executeApplicationCommand({
-        schema: "goppi.command_request.v1",
-        command: "run",
-        args: ["export-baseline", "--run", source.alias, "--output", output],
-        format: "json",
-        host: { kind: "cli", trusted: true, has_ui: false },
-        system: {
-          cwd: source.fixture.root,
-          env: {},
-          node_version: process.version,
-          platform: process.platform,
-        },
-      }),
-    ).toMatchObject({
-      status: "success",
-      data: { manifest: { schema: "goppi.baseline_case_exchange.manifest.v2" } },
-    })
+  it("reads historical Claude cost provenance without starting a model", async () => {
+    // Captured by the 9bd21386 loopback fixture before new Claude dispatch was retired.
+    const output = resolve(import.meta.dirname, "../fixtures/historical-claude-baseline-v2")
     const exported = BaselineCaseExchangeExportV2Schema.parse(
       JSON.parse(await readFile(join(output, "export.json"), "utf8")),
     )
@@ -332,20 +296,6 @@ describe("baseline case exchange v2", () => {
       support_scope: "preview_protocol",
       provider_authentication_verified: false,
       provider_billing_verified: false,
-    })
-    const authenticated = await loadAuthenticatedBaselineExchangeSource(
-      source.fixture.root,
-      source.alias,
-    )
-    if (authenticated.preparation.schema !== "goppi.baseline_discovery_preparation.v2")
-      throw new Error("expected baseline-v2 preparation")
-    const reference = authenticated.preparation.harness.reference
-    expect(exported.source.snapshot_material).toEqual({
-      bind_schema: reference.schema,
-      source_digest: reference.source_digest,
-      graph_digest: reference.graph_digest,
-      materialization_binding_digest: reference.materialization_binding_digest,
-      data_identity_digest: reference.data_identity_digest,
     })
     expect(JSON.stringify(exported.source.snapshot_material)).not.toMatch(
       /source_leaf_relative|\.goppi\/cache|instruction|private_truth|confirm/u,
@@ -378,52 +328,6 @@ describe("baseline case exchange v2", () => {
         fixture: "offline_claude_preview_v2",
         runnerProfile: "claude_code_2_1_283_preview",
       })
-
-    const resultSource = authenticated
-    const scope = await createBaselineCaseExchangeScope(
-      source.fixture.root,
-      resultSource.preparation,
-    )
-    const observationRef = resultSource.result.observation_refs[0]
-    if (observationRef === undefined) throw new Error("missing observation")
-    const observation = await readBaselineObservation(
-      source.fixture.root,
-      observationRef.observation_id,
-    )
-    if (observation === undefined) throw new Error("missing stored observation")
-    const receipt = observation.artifacts.receipt as Record<string, unknown>
-    expect(() =>
-      validateBaselineExchangeReceiptV2(
-        {
-          ...receipt,
-          runner_usage: {
-            input_tokens: 1,
-            output_tokens: 1,
-            total_tokens: 2,
-            pi_reported_cost_usd: 0.01,
-          },
-        },
-        "claude_code_2_1_283_preview",
-      ),
-    ).toThrow("BASELINE_EXCHANGE_SOURCE_INVALID")
-    const bundle = VerifierEvidenceBundleSchema.parse(resultSource.result.baseline_evidence)
-    const outcome = bundle.outcomes[0]
-    const scopeCase = scope.cases[0]
-    if (outcome === undefined || scopeCase === undefined) throw new Error("missing outcome")
-    expect(() =>
-      validateBaselineExchangeOutcomeIdentityV2(
-        {
-          ...outcome,
-          verifier: {
-            ...outcome.verifier,
-            verifier_digest: `sha256:${"f".repeat(64)}`,
-          },
-        },
-        resultSource,
-        scopeCase,
-        scope.approved.split_policy_digest,
-      ),
-    ).toThrow("BASELINE_EXCHANGE_SOURCE_INVALID")
   }, 120_000)
 
   it("refuses missing or corrupt approved scope through the current CLI without completing an exchange", async () => {
@@ -485,81 +389,6 @@ async function deterministicBaseline(alias: string) {
       0,
     ),
     now: new Date("2026-10-11T01:00:00.000Z"),
-  })
-  return { fixture, alias }
-}
-
-async function claudeBaseline(alias: string) {
-  const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
-  roots.add(fixture.root)
-  await rm(join(fixture.root, "harness/tools"), { recursive: true, force: true })
-  await writeFile(
-    join(fixture.root, "harness/system-prompt.md"),
-    "Return the requested deterministic fixture answer.\n",
-  )
-  const providerPolicy = createClaudePreviewProviderPolicy({
-    selectedBaseUrl: "http://127.0.0.1:43123",
-    allowedBaseUrls: ["http://127.0.0.1:43123"],
-    endpointClass: "loopback_conformance",
-  })
-  const runner = createClaudePreviewRunner({
-    executable: fixture.plan.runner.executable,
-    providerPolicy,
-  })
-  const createExecutor: typeof nativeExecutor.createLocalNativeExecutor = (config) => {
-    const delegate = nativeExecutor.createLocalNativeExecutor(config)
-    return {
-      ...delegate,
-      execute: async (request, options) => {
-        if (
-          request.operation === "conformance" &&
-          request.argv.length === 2 &&
-          request.argv[0] === "--bare" &&
-          request.argv[1] === "--version"
-        )
-          return completedObservation(request, CLAUDE_CODE_EXPECTED_VERSION_OUTPUT)
-        if (request.operation !== "runner") return delegate.execute(request, options)
-        const index = request.argv.indexOf("--session-id")
-        const session = request.argv[index + 1]
-        if (index < 0 || session === undefined) throw new Error("missing Claude session")
-        const stream = claudeSuccessStream(session)
-        options?.onStdoutChunk?.(new TextEncoder().encode(stream), "100")
-        return completedObservation(request, stream)
-      },
-    }
-  }
-  const preparation = await prepareBaselineDiscovery({
-    projectRoot: fixture.root,
-    alias,
-    plan: {
-      schema: "goppi.baseline_discovery_plan_authoring.v2",
-      plan_id: `${alias}-plan`,
-      approved_draft: fixture.authored.draft.content_digest,
-      backend: "native",
-      runner,
-      verifier: fixture.plan.verifier,
-      resources: fixture.plan.resources,
-      rollout_budget: {
-        max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
-        max_reported_cost_usd: 1,
-        reported_cost_is_not_provider_billing_cap: true,
-      },
-      retention_profile: "audit_private",
-    },
-    createExecutor,
-  })
-  await executeBaselineDiscovery({
-    projectRoot: fixture.root,
-    alias,
-    authorization: grant(
-      alias,
-      preparation.input_binding_digest,
-      preparation.approved.explore_case_ids.length,
-      1,
-    ),
-    now: new Date("2026-10-11T01:00:00.000Z"),
-    createExecutor,
-    resolveClaudeCredential: async () => ({ ANTHROPIC_API_KEY: "offline-canary" }),
   })
   return { fixture, alias }
 }
@@ -731,79 +560,4 @@ async function preserveConsumerEvidence(
   await writeFile(join(root, "receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, {
     mode: 0o600,
   })
-}
-
-function completedObservation(request: AnyNativeProcessRequest, stdout: string) {
-  const digest = (value: string) => `sha256:${createHash("sha256").update(value).digest("hex")}`
-  return {
-    kind: "observed" as const,
-    process: { kind: "completed" as const, exitCode: 0, stdout, stderr: "" },
-    output: capturedOutput(stdout),
-    cleanup: "complete" as const,
-    receipt: sealNativeProcessReceipt({
-      schema: "goppi.native_process_receipt.v1",
-      backend: "native",
-      evidence_class: "trusted_local_operator_observation",
-      attempt_id: request.attempt_id,
-      request_digest: calculateAnyNativeRequestDigest(request),
-      executable_digest: request.executable.content_digest,
-      executable_source: "verified_host_system_path",
-      profile_identity_digest: request.profile_identity_digest,
-      snapshot_digest: request.harness_snapshot.source_digest,
-      platform: process.platform === "darwin" ? "darwin" : "linux",
-      architecture: process.arch,
-      process_instance_id: null,
-      observed_pid: null,
-      observed_pgid: null,
-      observed_start_token: null,
-      termination_reason: "completed",
-      exit_code: 0,
-      exit_signal: null,
-      output_available: true,
-      stdout: { bytes: Buffer.byteLength(stdout), digest: digest(stdout), truncated: false },
-      stderr: { bytes: 0, digest: digest(""), truncated: false },
-      observed_started_at: "2026-10-11T01:00:00.000Z",
-      observed_finished_at: "2026-10-11T01:00:01.000Z",
-      duration_ms: 1_000,
-    }),
-  }
-}
-
-function claudeSuccessStream(sessionId: string) {
-  const output = { answer: "yes" }
-  const id = "toolu_product_preview"
-  return `${[
-    { type: "system", subtype: "init", session_id: sessionId, tools: ["StructuredOutput"] },
-    {
-      type: "assistant",
-      message: {
-        model: "claude-sonnet-4-20250514",
-        content: [{ type: "tool_use", id, name: "StructuredOutput", input: output }],
-      },
-    },
-    {
-      type: "user",
-      message: {
-        content: [{ type: "tool_result", tool_use_id: id, content: "formatter accepted" }],
-      },
-    },
-    {
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      num_turns: 2,
-      session_id: sessionId,
-      total_cost_usd: 0.0125,
-      usage: {
-        input_tokens: 11,
-        output_tokens: 7,
-        cache_read_input_tokens: 2,
-        cache_creation_input_tokens: 3,
-      },
-      result: "unused prose",
-      structured_output: output,
-    },
-  ]
-    .map((event) => JSON.stringify(event))
-    .join("\n")}\n`
 }

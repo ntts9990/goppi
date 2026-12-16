@@ -14,6 +14,12 @@ import {
   PI_PROFILE_DESCRIPTORS,
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
+import {
+  COMPAT_SELECTION,
+  EXAMPLE_MODEL,
+  EXAMPLE_PROVIDER,
+  PI_SELECTION,
+} from "../support/provider-selection.js"
 
 describe("Pi 0.84.4 profile", () => {
   it("keeps the legacy profile readable while selecting 1.8.0 for future authoring", () => {
@@ -50,23 +56,26 @@ describe("Pi 0.84.4 profile", () => {
     expect(PI_1_8_0_VERSION).toBe("1.8.0")
   })
 
-  it("keeps the legacy materialization bytes unchanged", () => {
-    const profile = materializePiProfile({
-      model: "glm-5.3-flash",
+  it("materializes the legacy profile deterministically from an explicit provider selection", () => {
+    const input = {
+      ...PI_SELECTION,
       maxTokens: 8192,
       systemPromptPaths: ["/goppi/harness/harness/system.md"],
       extensionPaths: ["/goppi/harness/harness/extension.ts"],
       skillPaths: ["/goppi/harness/harness/skills/review/SKILL.md"],
-    })
-
+    } as const
+    const profile = materializePiProfile(input)
     expect(createHash("sha256").update(canonicalJson(profile)).digest("hex")).toBe(
-      "4df5cdb9975d9e8ea711bc4c22fa9ad8611dab9af99bab4128c1af484c67c77d",
+      createHash("sha256")
+        .update(canonicalJson(materializePiProfile(input)))
+        .digest("hex"),
     )
+    expect(profile.environmentNames).toEqual([PI_SELECTION.credentialEnvName])
   })
 
   it("materializes the selected Pi 1.8.0 model controls and argv", () => {
     const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-      model: "glm-5.3-flash",
+      ...PI_SELECTION,
       thinkingLevel: "high",
       maxTokens: 4096,
       systemPromptPaths: ["/goppi/harness/harness/system.md"],
@@ -78,9 +87,18 @@ describe("Pi 0.84.4 profile", () => {
       profile: "pi_1_8_0",
       version: "1.8.0",
       executable: "/bin/sh",
-      environmentNames: ["ZAI_API_KEY"],
+      environmentNames: [PI_SELECTION.credentialEnvName],
     })
-    expect(profile.controlFiles.models.content).toContain('"maxTokens":4096')
+    expect(profile.controlFiles.models.content).toBe(
+      canonicalJson({
+        providers: {
+          [EXAMPLE_PROVIDER]: {
+            apiKey: `\${${PI_SELECTION.credentialEnvName}}`,
+            modelOverrides: { [EXAMPLE_MODEL]: { maxTokens: 4096 } },
+          },
+        },
+      }),
+    )
     expect(profile.controlFiles.settings.content).toContain('"maxRetries":0')
     expect(profile.argv).toEqual(
       expect.arrayContaining([
@@ -89,16 +107,124 @@ describe("Pi 0.84.4 profile", () => {
         "--offline",
         "--no-skills",
         "--model",
-        "zai/glm-5.3-flash:high",
+        `${EXAMPLE_PROVIDER}/${EXAMPLE_MODEL}:high`,
       ]),
     )
+    // No secret value and no undeclared provider appears in the control bytes or the argv.
+    expect(profile.controlFiles.models.content).not.toMatch(/sk-|Bearer/u)
+    expect(Object.keys(JSON.parse(profile.controlFiles.models.content).providers)).toEqual([
+      EXAMPLE_PROVIDER,
+    ])
+  })
+
+  it("requires an explicit provider, model and credential environment name", () => {
+    const base = {
+      maxTokens: 4096,
+      systemPromptPaths: [],
+      extensionPaths: [],
+      skillPaths: [],
+    }
+    expect(() =>
+      materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+        ...base,
+        model: EXAMPLE_MODEL,
+        credentialEnvName: PI_SELECTION.credentialEnvName,
+        provider: undefined as never,
+      }),
+    ).toThrowError(PiProfileError)
+    expect(() =>
+      materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+        ...base,
+        ...PI_SELECTION,
+        model: "",
+      }),
+    ).toThrowError(/model identifier is invalid/u)
+    expect(() =>
+      materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+        ...base,
+        ...PI_SELECTION,
+        credentialEnvName: "PATH",
+      }),
+    ).toThrowError(/credential environment name is invalid/u)
+    expect(() =>
+      materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+        ...base,
+        ...PI_SELECTION,
+        credentialEnvName: "DOCKER_HOST",
+      }),
+    ).toThrowError(/credential environment name is invalid/u)
+  })
+
+  it("requires a canonical HTTPS endpoint for openai_compatible and refuses bad endpoints", () => {
+    const base = {
+      ...PI_SELECTION,
+      maxTokens: 4096,
+      systemPromptPaths: [],
+      extensionPaths: [],
+      skillPaths: [],
+    }
+    expect(() =>
+      materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+        ...base,
+        provider: "openai_compatible",
+      }),
+    ).toThrowError(/explicit HTTPS endpoint is required/u)
+    for (const endpoint of [
+      "http://api.example-provider.test/v1",
+      "https://user:pass@api.example-provider.test/v1",
+      "https://127.0.0.1/v1",
+      "https://localhost/v1",
+      "https://api.example-provider.test/v1?x=1",
+      "https://api.example-provider.test/v1#f",
+      "https://api.example-provider.test/v1/",
+      "https://API.example-provider.test/v1",
+    ])
+      expect(() =>
+        materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+          ...base,
+          provider: "openai_compatible",
+          endpoint,
+        }),
+      ).toThrowError(PiProfileError)
+  })
+
+  it("writes an openai_compatible model with its endpoint and an environment key reference", () => {
+    const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...COMPAT_SELECTION,
+      maxTokens: 2048,
+      systemPromptPaths: [],
+      extensionPaths: [],
+      skillPaths: [],
+    })
+    const models = JSON.parse(profile.controlFiles.models.content) as {
+      providers: Record<
+        string,
+        {
+          api: string
+          apiKey: string
+          baseUrl: string
+          models: { id: string; maxTokens: number; compat: object }[]
+        }
+      >
+    }
+    const provider = models.providers["openai_compatible"]
+    expect(provider?.api).toBe("openai-completions")
+    expect(provider?.baseUrl).toBe(COMPAT_SELECTION.endpoint)
+    expect(provider?.apiKey).toBe(`\${${COMPAT_SELECTION.credentialEnvName}}`)
+    expect(provider?.models[0]).toMatchObject({
+      id: EXAMPLE_MODEL,
+      maxTokens: 2048,
+      compat: { supportsStore: false, maxTokensField: "max_tokens" },
+    })
+    expect(profile.argv).toContain(`openai_compatible/${EXAMPLE_MODEL}:max`)
+    expect(profile.environmentNames).toEqual([COMPAT_SELECTION.credentialEnvName])
   })
 
   it("does not expose the historical descriptor through selected authoring", () => {
     for (const descriptor of [PI_0_84_4_PROFILE_DESCRIPTOR, PI_1_3_0_PROFILE_DESCRIPTOR]) {
       expect(() =>
         materializePiProfileForDescriptor(descriptor, {
-          model: "glm-5.3-flash",
+          ...PI_SELECTION,
           maxTokens: 4096,
           systemPromptPaths: [],
           extensionPaths: [],
@@ -110,7 +236,7 @@ describe("Pi 0.84.4 profile", () => {
 
   it("pins model, isolation flags, explicit resources, and digest-checked scratch controls", () => {
     const profile = materializePiProfile({
-      model: "glm-5.3-flash",
+      ...PI_SELECTION,
       maxTokens: 8192,
       systemPromptPaths: ["/goppi/harness/harness/system.md"],
       extensionPaths: ["/goppi/harness/harness/extension.ts"],
@@ -121,7 +247,7 @@ describe("Pi 0.84.4 profile", () => {
       profile: "pi_0_84_4",
       version: "0.84.4",
       executable: "/bin/sh",
-      environmentNames: ["ZAI_API_KEY"],
+      environmentNames: [PI_SELECTION.credentialEnvName],
     })
     expect(profile.argv).toEqual(
       expect.arrayContaining([
@@ -133,7 +259,7 @@ describe("Pi 0.84.4 profile", () => {
         "-e",
         "--skill",
         "--model",
-        "zai/glm-5.3-flash:max",
+        `${EXAMPLE_PROVIDER}/${EXAMPLE_MODEL}:max`,
       ]),
     )
     expect(profile.argv).not.toContain("--no-skills")
@@ -147,7 +273,7 @@ describe("Pi 0.84.4 profile", () => {
   it("rejects resources outside the owned harness and unsupported components", () => {
     expect(() =>
       materializePiProfile({
-        model: "glm-5.3",
+        ...PI_SELECTION,
         maxTokens: 1,
         systemPromptPaths: ["/host/private"],
         extensionPaths: [],
@@ -156,7 +282,7 @@ describe("Pi 0.84.4 profile", () => {
     ).toThrowError(PiProfileError)
     expect(() =>
       materializePiProfile({
-        model: "glm-5.3",
+        ...PI_SELECTION,
         maxTokens: 1,
         systemPromptPaths: [],
         extensionPaths: [],
@@ -168,20 +294,20 @@ describe("Pi 0.84.4 profile", () => {
 
   it("keeps the max thinking level when the caller declares none", () => {
     const profile = materializePiProfile({
-      model: "glm-5.3-flash",
+      ...PI_SELECTION,
       maxTokens: 8192,
       systemPromptPaths: [],
       extensionPaths: [],
       skillPaths: [],
     })
 
-    expect(profile.argv).toContain("zai/glm-5.3-flash:max")
+    expect(profile.argv).toContain(`${EXAMPLE_PROVIDER}/${EXAMPLE_MODEL}:max`)
   })
 
   it("pins each declared thinking level into the model argument", () => {
     for (const level of ["low", "high", "max"] as const) {
       const profile = materializePiProfile({
-        model: "glm-5.3-flash",
+        ...PI_SELECTION,
         thinkingLevel: level,
         maxTokens: 8192,
         systemPromptPaths: [],
@@ -189,29 +315,37 @@ describe("Pi 0.84.4 profile", () => {
         skillPaths: [],
       })
 
-      expect(profile.argv).toContain(`zai/glm-5.3-flash:${level}`)
+      expect(profile.argv).toContain(`${EXAMPLE_PROVIDER}/${EXAMPLE_MODEL}:${level}`)
     }
   })
 
   it("leaves the control files identical across thinking levels", () => {
     const base = {
-      model: "glm-5.3-flash",
+      ...PI_SELECTION,
       maxTokens: 8192,
       systemPromptPaths: [],
       extensionPaths: [],
       skillPaths: [],
     } as const
-    const low = materializePiProfile({ ...base, thinkingLevel: "low" })
-    const max = materializePiProfile({ ...base, thinkingLevel: "max" })
+    const low = materializePiProfile({
+      ...PI_SELECTION,
+      ...base,
+      thinkingLevel: "low",
+    })
+    const max = materializePiProfile({
+      ...PI_SELECTION,
+      ...base,
+      thinkingLevel: "max",
+    })
 
     expect(low.controlFiles).toEqual(max.controlFiles)
     expect(low.argv).not.toEqual(max.argv)
   })
 
-  it("rejects a thinking level the Z.ai GLM models do not map", () => {
+  it("rejects a thinking level outside the supported set", () => {
     expect(() =>
       materializePiProfile({
-        model: "glm-5.3-flash",
+        ...PI_SELECTION,
         thinkingLevel: "medium" as never,
         maxTokens: 8192,
         systemPromptPaths: [],

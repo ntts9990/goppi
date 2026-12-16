@@ -8,11 +8,17 @@ leak check finds, and how the Docker route times, stops and concludes its contai
 
 ## Evaluated runners
 
-Runner support is deliberately narrower than agent access. goppi selects Pi `1.8.0`
-for new native baseline and paired execution; Pi `0.84.4` and `1.3.0` records remain readable but cannot start
-or resume work after the upgrade. Claude Code has an opt-in, baseline-only preview under its documented
-profile. Other clients can use the CLI or configured MCP to inspect evidence; that does not make
-them supported evaluation runners. See the [support and trust matrix](SUPPORT_MATRIX.md).
+Runner support is narrower than agent access. New native baseline and paired model calls use Pi
+`1.8.0` with an explicitly selected OpenAI-compatible HTTPS endpoint. Pi `0.84.4` and `1.3.0`
+records remain readable. These versions cannot start or resume work. Historical Claude preview
+records also remain readable. A new Claude baseline execution is refused before credential
+resolution or grant consumption.
+
+An existing Claude Code session can run the installed Goppi CLI and read its result in that session.
+The CLI accepts an evaluation spec or external patch created there without a Goppi model call.
+Configured MCP reads evidence by default. It has no draft or patch submission tool. This access
+does not make Claude Code an evaluated runner. A separate `evalset generate` call uses only the
+selected OpenAI-compatible endpoint. See the [support and trust matrix](SUPPORT_MATRIX.md).
 
 ## Native and Docker trust
 

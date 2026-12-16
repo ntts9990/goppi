@@ -7,6 +7,8 @@ import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { TASK_WORLD_PI_GATEWAY_PROVIDER_ID } from "../../src/contracts/pi-provider.js"
+
 import type {
   TaskWorldPiDockerRequestV5,
   TaskWorldWorkspaceIdentity,
@@ -17,6 +19,7 @@ import type { TaskWorldPiFixtureStep } from "../../src/runtime/task-world-pi-gat
 import { scanTaskWorldWorkspace } from "../../src/runtime/task-world-workspace-reader.js"
 import { taskWorldPiRequest } from "../runtime/task-world-pi-request-fixture.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import { syntheticPiModel } from "../support/provider-selection.js"
 import { recordStartHolds } from "./docker-start-holds.js"
 import { testDockerUserNamespace } from "./docker-user-namespace.js"
 import { TASK_WORLD_NODE_IMAGE } from "./task-world-task-fixture.js"
@@ -552,7 +555,7 @@ describeDocker("task-world Pi candidate output record (real daemon, fixture prov
 
   it("withholds the candidate output that holds the gateway's credential, and stores no form of it", async () => {
     // A later profile whose gateway holds the provider key; here the candidate reads the same value.
-    profile.gatewayCredentials = ["ZAI_API_KEY"]
+    profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
     const canary = "goppi-canary-?>~0123456789/abcdef+"
     const fixture = await createPiFixture({
       fixture: [
@@ -563,7 +566,7 @@ describeDocker("task-world Pi candidate output record (real daemon, fixture prov
     })
     const result = await createLocalDockerExecutor(fixture.executorInput).executeTaskWorldPi(
       fixture.request,
-      { ...confirm, gatewayEnvironment: { ZAI_API_KEY: canary } },
+      { ...confirm, gatewayEnvironment: { EXAMPLE_PROVIDER_API_KEY: canary } },
     )
     expect(result).toMatchObject({
       kind: "observed",
@@ -631,11 +634,11 @@ async function createPiFixture(options: PiFixtureOptions) {
   await mkdir(controls, { mode: 0o755 })
   const models = JSON.stringify({
     providers: {
-      zai: {
+      [TASK_WORLD_PI_GATEWAY_PROVIDER_ID]: {
         baseUrl: "http://127.0.0.1:8080/v1",
         api: "openai-completions",
         apiKey: "goppi-gateway-held",
-        modelOverrides: { "glm-5.3-flash": { maxTokens: 128 } },
+        models: [syntheticPiModel(128)],
       },
     },
   })

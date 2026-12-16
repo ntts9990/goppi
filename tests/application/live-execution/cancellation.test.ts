@@ -54,7 +54,7 @@ describe("local execution cancellation", () => {
     const root = join(tmpdir(), `goppi-never-created-${crypto.randomUUID()}`)
     const controller = new AbortController()
     controller.abort()
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "unused" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "unused" }))
     const onProgress = vi.fn()
     const execute = createLocalDockerCommandPort({
       resolveCredential,
@@ -205,7 +205,7 @@ describe("local execution cancellation", () => {
     )
     await chmod(docker, 0o700)
     const controller = new AbortController()
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "unused" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "unused" }))
     const execute = createLocalDockerCommandPort({
       resolveCredential,
       dockerExecutable: docker,

@@ -31,7 +31,7 @@ for (const name of [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
-  "GLM_API_KEY",
+  "EXAMPLE_PROVIDER_API_KEY",
 ]) {
   delete environment[name]
 }

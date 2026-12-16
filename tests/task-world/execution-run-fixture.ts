@@ -243,7 +243,7 @@ export async function preparePolicy(
     test_id: fixture.testId,
     pi_image_repo_digest: PI_IMAGE,
     gateway_image_repo_digest: GATEWAY_IMAGE,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     allowed_new_paths: ["src/new.js"],
     max_gateway_requests: 4,
     max_gateway_request_bytes: 256 * 1024,

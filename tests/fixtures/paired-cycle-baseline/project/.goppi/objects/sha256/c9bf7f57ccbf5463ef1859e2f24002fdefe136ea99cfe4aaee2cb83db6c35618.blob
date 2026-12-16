@@ -1,0 +1,1 @@
+{"providers":{"example-provider":{"apiKey":"${EXAMPLE_PROVIDER_API_KEY}","modelOverrides":{"example-model-1":{"maxTokens":64}}}}}

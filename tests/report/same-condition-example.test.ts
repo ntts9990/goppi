@@ -456,7 +456,7 @@ describe("same-condition example: what it refuses", () => {
             ...source.plan,
             runner: {
               ...source.plan.runner,
-              credential_environment_names: ["GLM_API_KEY"],
+              credential_environment_names: ["INVALID-ENV-NAME"],
             } as unknown as typeof source.plan.runner,
           },
         }

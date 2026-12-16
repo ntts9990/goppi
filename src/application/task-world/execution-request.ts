@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { join } from "node:path"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
+import { TASK_WORLD_PI_GATEWAY_PROVIDER_ID } from "../../contracts/pi-provider.js"
 import {
   type TaskWorldExecutionPolicy,
   taskWorldExecutionInstructionText,
@@ -64,17 +65,38 @@ export function taskWorldPiControls(
     max_output_tokens: number
     workload_timeout_ms: number
   }>,
+  recordVersion: "current" | "historical" = "current",
 ): TaskWorldPiControls {
-  const models = `${canonicalJson({
-    providers: {
-      zai: {
-        api: "openai-completions",
-        apiKey: TASK_WORLD_PI_GATEWAY_HELD_KEY,
-        baseUrl: "http://127.0.0.1:8080/v1",
-        modelOverrides: { [policy.model]: { maxTokens: policy.max_output_tokens } },
-      },
-    },
-  })}\n`
+  const providers =
+    recordVersion === "historical"
+      ? {
+          zai: {
+            api: "openai-completions",
+            apiKey: TASK_WORLD_PI_GATEWAY_HELD_KEY,
+            baseUrl: "http://127.0.0.1:8080/v1",
+            modelOverrides: { [policy.model]: { maxTokens: policy.max_output_tokens } },
+          },
+        }
+      : {
+          [TASK_WORLD_PI_GATEWAY_PROVIDER_ID]: {
+            api: "openai-completions",
+            apiKey: TASK_WORLD_PI_GATEWAY_HELD_KEY,
+            baseUrl: "http://127.0.0.1:8080/v1",
+            models: [
+              {
+                id: policy.model,
+                name: policy.model,
+                reasoning: false,
+                input: ["text"],
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                contextWindow: 128_000,
+                maxTokens: policy.max_output_tokens,
+                compat: { supportsStore: false, maxTokensField: "max_tokens" },
+              },
+            ],
+          },
+        }
+  const models = `${canonicalJson({ providers })}\n`
   const settings = `${canonicalJson({
     compaction: { enabled: false },
     retry: {

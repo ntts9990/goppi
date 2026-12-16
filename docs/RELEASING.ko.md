@@ -10,8 +10,8 @@ tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이
 태그 push를 승인하지 않습니다. 릴리스 태그 push는 외부 게시이므로 `latest` 채널 사용과 마찬가지로
 명시적인 릴리스 권한이 필요합니다. 이 안내는 저장소 공개 범위나 보안 설정을 바꾸지 않습니다.
 
-첫 공개 릴리스 `0.0.2`는 2026-12-10에 npm에 게시했습니다. `0.0.3` 후보 변경은
-[CHANGELOG](../CHANGELOG.md)의 `[0.0.3]`에 기록합니다.
+첫 공개 릴리스 `0.0.2`는 2026-12-10에 npm에 게시했습니다. 로컬 `0.0.4` 후보 변경은
+[CHANGELOG](../CHANGELOG.md)의 `[0.0.4]`에 기록합니다.
 
 ## 한눈에
 
@@ -31,8 +31,8 @@ tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이
 7. 환경 npm 승인               유일한 수동 단계
 8. 게시 job                    tarball을 붙인 GitHub Release를 초안으로 준비; OIDC와
                                provenance로 npm publish, npm에 같은 바이트가 이미 있으면 건너뜀
-9. npm에서 되읽기              레지스트리 tarball의 SHA-256이 태그의 값과 같아야 함
-10. GitHub Release             그 일치 뒤에만, tarball을 붙이고 태그 메시지를 노트로 해서 공개
+9. 되읽기 job                  레지스트리 tarball의 SHA-256이 태그의 값과 같아야 함
+10. GitHub Release             되읽기 job이 일치 확인 뒤에만 공개
 ```
 
 [릴리스 관문](release/RELEASE_GATE.ko.md)의 `package.sha256`이 게시해도 되는 유일한 바이트를
@@ -418,7 +418,7 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
    test "$(git ls-remote "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
    ```
 
-5. 그다음 **Publish to npm and GitHub**가 더 입력 없이 끝까지 실행됩니다.
+5. 승인 뒤 **Submit npm publication**이 실행됩니다.
    - 태그를 다시 읽어 산출물의 SHA-256이 태그 메시지의 값과 같은지, tarball 자신의
      `package.json` 버전이 태그와 맞는지 확인합니다.
    - npm 전에 GitHub Release를 초안으로 준비합니다. 없으면 태그에서 tarball을 붙이고 태그 메시지
@@ -429,9 +429,10 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
    - npm에서 그 버전을 읽습니다. npm에 없으면 짧게 사는 OIDC 자격으로 [한눈에](#한눈에)의 채널에
      `npm publish --access public`을 실행합니다. 같은 실행의 이전 시도로 npm에 같은 바이트가 이미 있으면
      게시를 건너뜁니다. npm에 그 버전의 다른 바이트가 있으면 멈춥니다.
-   - 레지스트리 tarball을 되읽습니다. 새 버전이 퍼지는 동안 최대 5분 다시 시도하며, SHA-256이 같아야
-     합니다. 다르면 실패하고 Release는 초안으로 남습니다.
-   - 그 뒤에만 Release의 tarball을 다시 확인하고 Release를 공개합니다. 프리릴리스가 아니고 최신 GitHub
+6. 게시가 성공하면 **Verify npm and publish GitHub Release**가 실행됩니다. 이 job은 레지스트리
+   tarball을 최대 5분 읽습니다. SHA-256은 태그의 값과 같아야 합니다. 버전이 없거나 해시가 다르면
+   Release는 초안으로 남습니다. 이 job을 다시 실행해도 `npm publish`는 실행하지 않습니다.
+   - 해시가 같으면 Release의 tarball을 다시 확인하고 Release를 공개합니다. 프리릴리스가 아니고 최신 GitHub
      Release가 이미 더 높은 버전이 아니면 latest로 표시합니다.
    - 상태가 `uploaded`인 첨부는 10초 간격으로 최대 세 번 내려받아 확인합니다. SHA-256이 태그의 값과
      같아야 하고, GitHub가 digest를 보여 주면 그것도 같아야 합니다. GitHub 문서가 끝나지 않은 업로드로
@@ -484,10 +485,9 @@ gh run list --workflow release.yml --limit 5
 gh run rerun <run-id> --failed
 ```
 
-실패한 job만 같은 태그로, 게시 job이면 `npm-package` 산출물이 남아 있는 동안(30일) 같은 산출물로 다시
-실행합니다. 다시 실행한 게시 job은 `npm` 승인을 다시 요청합니다. 모든 단계는 다시 실행해도 안전합니다.
-npm에 같은 바이트가 있으면 게시를 건너뛰고, 있는 GitHub Release는 바꾸지 않고 확인만 합니다. 태그, 소스,
-바이트의 문제는 다시 실행으로 고쳐지지 않고 똑같이 실패합니다.
+실패한 job만 다시 실행합니다. 되읽기 job은 원래 `npm-package` 산출물을 사용합니다. npm 게시를
+다시 실행하지 않습니다. 게시 job이 실패했다면 다시 승인해야 합니다. 산출물은 30일 남습니다.
+태그, 소스 또는 tarball 해시의 문제는 재실행으로 고칠 수 없습니다.
 
 - **태그 메시지 거절, 또는 Verify release tarball이 SHA-256, 버전, `main`이 포함하지 않는 커밋에서
   실패.** 아무것도 게시되지
@@ -519,16 +519,18 @@ npm에 같은 바이트가 있으면 게시를 건너뛰고, 있는 GitHub Relea
   레지스트리나 GitHub의 일시적 실패라면 실패한 job을 다시 실행합니다.
 - **`npm` 배포를 거절했거나 제때 승인하지 않음.** 게시 job이 실패하고 아무것도 게시되지 않습니다.
   나중에 게시하려면 실행이 30일이 지나기 전에 실패한 job을 다시 실행하고 승인합니다.
-- **Publish to npm and GitHub 실패.** 로그를 읽은 뒤:
+- **Submit npm publication 실패.** 로그를 읽은 뒤:
   - `403 Forbidden ... OIDC permission denied for this action`: Trusted Publisher에 **Allow npm
     publish**가 없거나, owner, 저장소, 워크플로, 환경이 [한 번만 하는 설정](#한-번만-하는-설정)과
     다릅니다. npmjs.com에서 고친 뒤 실패한 job을 다시 실행합니다.
-  - 레지스트리나 GitHub의 일시적 실패, 또는 npm이 업로드를 받은 뒤의 실패(되읽기 시간 초과, 마지막
-    GitHub Release 단계 실패): 실패한 job을 다시 실행합니다. 자기 초안을 찾고, npm에 그 바이트가
-    있으므로 게시를 건너뛰고, 되읽은 뒤 GitHub Release를 마칩니다.
+  - npm이 업로드를 받기 전 레지스트리나 GitHub의 일시적 실패: 재실행 전에 npm 상태를 확인합니다.
+    npm 명령이 0이 아닌 상태로 끝났다면 이는 게시 실패입니다. 되읽기 지연이 아닙니다.
   - npm이 11.5.1보다 오래됐거나, tarball의 SHA-256이나 버전이 태그와 맞지 않거나,
     `npm already has this version with SHA-256 ...`이면 다시 실행하지 않습니다. 같은 실행은 똑같이
     실패합니다. npm 게시 전 불일치로 다뤄 소스를 고칩니다.
+- **Verify npm and publish GitHub Release 실패.** 되읽기 기한이 끝났다면 실패한 job만 다시
+  실행합니다. 이 job은 npm 게시 없이 해당 버전의 tarball을 다시 확인합니다. 레지스트리가 다른
+  바이트를 제공하면 멈춥니다. 승인 해시와 일치할 때까지 Release는 초안으로 둡니다.
 - **다른 바이트로 이미 npm에 있거나 지워진 버전.** 계획 job이 승인 전에 멈춥니다. npm은 같은 이름과 버전의 두 번째 게시를 unpublish 뒤에도 받지
   않습니다. 고친 바이트에는 eosa와 함께 새 버전이 필요합니다.
 - **npm 되읽기 불일치, 또는 게시한 버전이 안전하지 않거나 쓸 수 없음.** 되읽기가 맞지 않으면 실행은

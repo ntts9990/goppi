@@ -7,5 +7,6 @@
 export const TASK_WORLD_TASK_ID_PATTERN = /^task-[a-f0-9]{32}$/u
 export const TASK_WORLD_TEST_ID_PATTERN = /^test-[a-f0-9]{32}$/u
 export const TASK_WORLD_PI_ATTEMPT_ID_PATTERN = /^pi-[a-f0-9]{32}$/u
+export const TASK_WORLD_EXTERNAL_SUBMISSION_ID_PATTERN = /^sub-[a-f0-9]{32}$/u
 export const TASK_WORLD_ATTEMPT_ACCEPTANCE_ID_PATTERN = /^acc-[a-f0-9]{32}$/u
 export const TASK_WORLD_CALIBRATION_ATTEMPT_ID_PATTERN = /^cal-[a-f0-9]{32}$/u

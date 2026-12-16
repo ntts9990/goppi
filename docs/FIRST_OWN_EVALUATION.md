@@ -14,8 +14,8 @@ Choose the path that matches your question:
 | How can another AI agent inspect the result? | [Neutral export](#8-export-for-another-agent-or-analysis-tool) | Versioned rows, scope, missingness, and provenance |
 
 The deterministic `try` plan is a paired-cycle example, not a baseline authoring spec. Baseline
-discovery requires a reviewed evalset and verifier, a model-backed Pi plan or opt-in Claude baseline
-preview, provider credentials for execution, and a separate input-bound execution grant. Drafting
+discovery requires a reviewed evalset and verifier, an OpenAI-compatible Pi plan,
+provider credentials for execution, and a separate input-bound execution grant. Drafting
 and `baseline prepare` make no evaluated-model call; `baseline execute` can incur model charges.
 
 The authoring commands do not start the evaluated model runner. `baseline execute` starts that
@@ -25,8 +25,8 @@ Goppi does not observe that external activity; see the [native boundary](LOCAL_N
 
 Pi 1.8.0 is selected for new baseline and paired execution. `0.0.3` is the first forward-compatibility
 baseline; compatibility with and migration from earlier specifications and records are outside the
-guarantee. Claude Code has an opt-in
-baseline preview with narrower harness support. CLI, MCP, and neutral export let other AI clients
+guarantee. Historical Claude preview records remain readable, but new Claude model calls are
+refused. CLI, MCP, and neutral export let other AI clients
 read stored evidence, but do not make those clients evaluated runners.
 
 ## 1. Create a separate project
@@ -45,8 +45,7 @@ chmod 600 .goppi/authoring/evalset.json
 ```
 
 Put the current harness in `harness/`. A prompt-only Pi harness can start with
-`harness/system-prompt.md`. Claude baseline preview supports `system_prompt` and `memory`; it refuses
-other components. Pi skills and extensions must use the supported paths and declare their
+`harness/system-prompt.md`. Pi skills and extensions must use the supported paths and declare their
 entrypoints as described in [native Pi resources](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan).
 
 If you plan to test a prompt change later, mark the bounded block in the current harness before
@@ -62,6 +61,62 @@ Do not run `goppi init example` in the real project: it can add synthetic harnes
 not belong in the evaluation. Do not copy the example approval or observed result.
 
 ## 2. Author cases that match the real job
+
+### Draft in your current agent session
+
+Ask the agent in your current CLI or app session to write a private
+`goppi.evalset_authoring_spec.v1` file from the task context. Ask it to write a separate verifier
+file. Review both files before you run `goppi evalset draft --spec <project-relative-private.json>`.
+Read the command result in the same session and continue with the review worksheet below. This
+path uses the agent's existing model session. Goppi does not start another model call, read its
+account, or need a provider endpoint. The MCP server can read stored evidence. Its default tools
+cannot submit a draft, so use the CLI for this step.
+
+### Explicit extra model call
+
+If you want Goppi to start one additional model call, put the task description, entry point,
+contract, tests, known failures, and protected behavior in a private project-relative UTF-8 file.
+Set its mode to `0600`. Run this command:
+
+```sh
+goppi evalset generate --context .goppi/authoring/task-context.txt \
+  --provider openai_compatible --endpoint https://models.example.com/v1 \
+  --model YOUR_MODEL --credential-env MODEL_SERVICE_KEY --max-output-tokens 4096 --human
+```
+
+Replace the example endpoint, model, and environment variable name with values for your selected
+service. The built-in adapter uses the [Chat Completions API](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and a bearer credential from
+the selected environment variable or the project's protected `.env`. It does not select a service
+or model, change APIs after a failure, or call a vendor-specific API. The selected service must
+accept `max_completion_tokens` and the Chat Completions response format. Goppi does not verify a
+service's compatibility until that service answers a request. The output token bound does not cap
+the service's bill. A failed request creates no generation record or draft.
+
+The proposal supplies `task_goal`, `primary_outcome`, `protected_regressions`,
+`expected_results`, `verifier_draft`, `unresolved`, and `authoring_spec`. The last field must
+match the existing `goppi.evalset_authoring_spec.v1` contract. Goppi keeps older linked
+generation records readable. The current command does not start an external model tool.
+
+Goppi stores the complete response and any unresolved fields privately. Incomplete or invalid
+output exits 2, names the missing fields, and creates no draft or approval. A complete proposal
+returns a private generated spec and CommonJS verifier draft plus a `Next:` command. Inspect
+the private generation record, expected results, case sources, budgets, split, and verifier code;
+challenge the verifier with known correct, incorrect, malformed, and missing answers. The
+generated verifier has not been run or approved. The returned `evalset draft --generation` command
+binds the exact generated spec to the draft; editing that spec breaks the generation binding and
+is refused. Regenerate from corrected context, or draft an edited spec without a generation claim.
+Continue with the worksheet and human review below.
+
+After drafting, `goppi evalset export-authoring --draft DIGEST --output /new/absolute/directory`
+checks the private draft locally, then exports its salt-free public projection and any existing
+evalset approval receipt. The matching
+`goppi evalset verify-authoring-exchange --input /that/directory` checks the content closure
+offline. Neither command exports the split salt, confirm instructions, private expected material,
+or verifier source. An offline consumer cannot recompute the private draft digest from this
+projection; it can check the public projection and approval receipt's digest bindings. The
+exchange's `evalset_approved` state means the existing evalset review was recorded;
+it does not mean the model's task outcome, protected regression criterion, or selection policy
+was separately sealed. Content digests alone do not authenticate the model or reviewer.
 
 Edit `.goppi/authoring/evalset.json` before drafting.
 
@@ -207,7 +262,10 @@ chmod 600 verifier/verify.cjs
 goppi config baseline-plan draft \
   --plan-id own-baseline-plan \
   --approved-draft my-approved-evalset \
-  --model glm-5.3-flash \
+  --provider openai_compatible \
+  --endpoint https://api.example-provider.test/v1 \
+  --model example-model-1 \
+  --credential-env EXAMPLE_API_KEY \
   --verifier verifier/verify.cjs \
   --max-fresh-runner-attempts 20 \
   --max-reported-cost-usd 0.25 \
@@ -236,18 +294,8 @@ For explicit extensions or other Pi runner settings, use the existing
 [native runner authoring](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan). That manual
 route retains its paired-plan next command; construct and review the baseline spec explicitly.
 
-For the Claude baseline preview, bind the exact installed executable and endpoint:
-
-```sh
-umask 077
-goppi config plan profile --agent claude --executable /absolute/path/to/claude --provider https://api.anthropic.com --json > .goppi/authoring/claude-profile.json
-```
-
-Use the complete `runner` object from `claude-profile.json` in the current authoring shape and keep the
-Node-based verifier binding separate; see [Claude baseline preview](BASELINE_DISCOVERY.md). The
-profile command reads executable bytes but does not run a model or load credentials. Claude version
-verification happens during prepare without a credential or model call. Real provider
-authentication, billing, and answer quality are not established by local loopback validation.
+The older Claude profile remains a read-only historical input. A new Claude baseline execution
+is refused before credential resolution. Use an OpenAI-compatible Pi plan for a new model call.
 
 ```sh
 chmod 600 .goppi/authoring/baseline-plan.json
@@ -333,11 +381,10 @@ fabricate the attestation, delete records, or automatically retry to bypass the 
 Prepare the supported credential source before execute, without putting a secret in the plan,
 grant, command arguments, or captured shell output:
 
-- **Pi/GLM:** set `GLM_API_KEY` in the execute environment or in this project's mode-`0600` `.env`.
-  Goppi passes it privately to Pi as `ZAI_API_KEY`.
-- **Claude preview:** use only this project's mode-`0600` `.env` with `ANTHROPIC_API_KEY`. If
-  `ANTHROPIC_BASE_URL` or `ANTHROPIC_MODEL` is present, it must match the sealed runner. Ambient,
-  parent-directory, login, and alternate-provider credentials are not fallback sources.
+- **Pi:** set the plan's declared credential environment variable in the execute environment or
+  in this project's mode-`0600` `.env`. For `openai_compatible`, replace the example endpoint,
+  model and variable with values from the chosen provider. Goppi does not infer them from the
+  surrounding agent session.
 
 The evaluated model's process receives this key in its environment and can use the network: it is
 a trusted local process that can read the key and send it elsewhere. Goppi's leak check reads only
@@ -347,11 +394,11 @@ lists, stops with `CREDENTIAL_LEAK_DETECTED` before that output is kept.
 
 Use the full key the provider issued. Goppi cannot look for a value shorter than 16 characters
 without matching ordinary text, so such a key is refused before any model is called:
-`GLM_CREDENTIAL_TOO_SHORT` for Pi, and `BASELINE_DISCOVERY_CREDENTIAL_INVALID` for Claude.
+`PROVIDER_CREDENTIAL_TOO_SHORT` for Pi.
 
 Create `.env` with `umask 077`, edit it without echoing the value into logs, and keep it out of Git.
 See [native credential handling](LOCAL_NATIVE_EVALUATION.md) and
-[Claude baseline limits](BASELINE_DISCOVERY.md).
+[baseline operation](BASELINE_DISCOVERY.md).
 
 Create `.goppi/authoring/own-baseline-1.grant.json` from the returned template. Review the run alias,
 exact `input_binding_digest`, operator and expiry, maximum fresh attempts, maximum reported cost,

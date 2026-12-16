@@ -11,14 +11,12 @@ import {
 import { runTaskCli } from "../../src/cli/task.js"
 import {
   sealTaskWorldExecutionGrantV2,
-  TASK_WORLD_LIVE_MODEL,
   verifyTaskWorldExecutionGrantV2,
 } from "../../src/contracts/task-world-execution-v2.js"
 import type { VerifiedAcceptanceRead } from "../../src/runtime/task-world-calibration-store.js"
 import { openTaskWorldExecutionStore } from "../../src/runtime/task-world-execution-store.js"
 import {
   openTaskWorldHostAuthorizationStore,
-  resolveTaskWorldHostAuthorizationRoot,
   type TaskWorldHostAuthorizationObservation,
   type TaskWorldHostAuthorizationStore,
 } from "../../src/runtime/task-world-host-authorization-store.js"
@@ -27,6 +25,11 @@ import type {
   TaskWorldLiveHostProbeResult,
 } from "../../src/runtime/task-world-live-host-probe.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import {
+  EXAMPLE_CREDENTIAL_ENV,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_MODEL,
+} from "../support/provider-selection.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
@@ -37,10 +40,6 @@ import {
   registerExecutionRoot,
   snapshotTask,
 } from "./execution-run-fixture.js"
-import {
-  writeHistoricalLiveClaimV2,
-  writeHistoricalLivePolicyV2,
-} from "./live-policy-history-fixture.js"
 
 // `goppi task run` through the task CLI on a calibrated task with fake Docker: every refusal
 // before the claim leaves the grant unconsumed and contacts nothing, and a pod that cannot start
@@ -156,7 +155,10 @@ async function grantedTask() {
     test_id: fixture.testId,
     pi_image_repo_digest: PI_IMAGE,
     gateway_image_repo_digest: GATEWAY_IMAGE,
-    model: TASK_WORLD_LIVE_MODEL,
+    provider: "openai_compatible",
+    endpoint: EXAMPLE_ENDPOINT,
+    model: EXAMPLE_MODEL,
+    credential_env: EXAMPLE_CREDENTIAL_ENV,
     allowed_new_paths: ["src/new.js"],
     max_gateway_requests: 4,
     max_gateway_request_bytes: 64 * 1024,
@@ -208,164 +210,11 @@ async function storedLive(projectRoot: string, taskId: string) {
   return (await openTaskWorldExecutionStore(projectRoot, taskId)).inspectV2()
 }
 
-/**
- * A calibrated task whose live policy an earlier build sealed for the retired glm-5.3, with a grant
- * sealed for it then: task grant seals none for it any more.
- */
-async function retiredPolicyTask() {
-  const task = await snapshotTask()
-  const { fixture } = task
-  const home = await newDirectory("goppi-live-run-home-")
-  const inputs = await newDirectory("goppi-live-run-inputs-")
-  const attempts = await newDirectory("goppi-live-run-attempts-")
-  const store = hostStore(home)
-  const policy = await writeHistoricalLivePolicyV2({
-    ...fixture,
-    piImage: PI_IMAGE,
-    gatewayImage: GATEWAY_IMAGE,
-    hostStore: store,
-    daemon: DAEMON,
-  })
-  const body = {
-    schema: "goppi.task_world_execution_grant.v2",
-    task_id: policy.task_id,
-    attempt_id: policy.attempt_id,
-    policy_digest: policy.content_digest,
-    authorization_id: `grant-${randomBytes(16).toString("hex")}`,
-    authorized_by: "operator-declared",
-    authorized_at: new Date(Date.now() - 60_000).toISOString(),
-    expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
-    max_gateway_requests: policy.max_gateway_requests,
-    max_reported_cost_usd: 0.2,
-    provenance: "operator_declared_unverified",
-    accepts_unverified_local_review: true,
-    reported_cost_is_not_provider_billing_cap: true,
-    host_binding: policy.host_binding,
-  } as const
-  const sealed = await store.sealGrantBinding(body)
-  if (sealed.state !== "sealed") throw new Error(`grant not sealed: ${sealed.state}`)
-  const grant = sealTaskWorldExecutionGrantV2({
-    ...body,
-    host_binding_mac: sealed.host_binding_mac,
-  })
-  const grantFile = await privateJson(inputs, grant)
-  const probe = fakeProbe()
-  const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }))
-  const run = [
-    "run",
-    "--project",
-    fixture.projectRoot,
-    "--task",
-    fixture.taskId,
-    "--workspace-root",
-    attempts,
-    "--grant-file",
-    grantFile,
-    "--docker",
-    task.fake.executable,
-  ]
-  return {
-    fixture,
-    home,
-    store,
-    inputs,
-    attempts,
-    policy,
-    grant,
-    probe,
-    resolveCredential,
-    run,
-    live: { hostStore: store, probe, resolveCredential },
-  }
-}
-
-/**
- * Task policy, task grant and task run on a retired policy, with this account's host records as
- * `store` reads them: policy and grant refuse it as retired before any probe, the run claims,
- * probes and reads nothing, none of them writes, and all three name the task view's own next
- * action and its sentence.
- */
-async function expectRetiredRefusalsFollowView(
-  retired: Awaited<ReturnType<typeof retiredPolicyTask>>,
-  store: TaskWorldHostAuthorizationStore,
-  expected: Readonly<{ gate: string; next: string; text: string }>,
-) {
-  const { fixture, inputs, probe, resolveCredential } = retired
-  const base = ["--project", fixture.projectRoot, "--task", fixture.taskId]
-  const before = await storedLive(fixture.projectRoot, fixture.taskId)
-  const shown = await cli(["show", ...base], { hostStore: store })
-  expect(JSON.parse(shown.stdout)).toMatchObject({
-    execution_gate: expected.gate,
-    next_action: expected.next,
-  })
-  const policyFile = await privateJson(inputs, {
-    schema: "goppi.task_world_execution_policy_input.v2",
-    test_id: fixture.testId,
-    pi_image_repo_digest: PI_IMAGE,
-    gateway_image_repo_digest: GATEWAY_IMAGE,
-    model: TASK_WORLD_LIVE_MODEL,
-    allowed_new_paths: ["src/new.js"],
-    max_gateway_requests: 4,
-    max_gateway_request_bytes: 64 * 1024,
-    max_output_tokens: 256,
-    workload_timeout_ms: 60_000,
-    max_reported_cost_usd: 0.25,
-  })
-  const authorizationFile = await privateJson(inputs, {
-    schema: "goppi.task_world_execution_authorization_input.v1",
-    operator_label: "operator-declared",
-    expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
-    max_gateway_requests: 4,
-    max_reported_cost_usd: 0.2,
-    accepts_unverified_local_review: true,
-    reported_cost_is_not_provider_billing_cap: true,
-  })
-  const grantOut = join(inputs, "new-grant.json")
-  for (const argv of [
-    ["policy", ...base, "--policy-file", policyFile],
-    ["grant", ...base, "--authorization-file", authorizationFile, "--grant-out", grantOut],
-  ]) {
-    const policyProbe = fakeProbe()
-    const refused = await cli(argv, { hostStore: store, probe: policyProbe })
-    expect(refused, argv[0]).toMatchObject({ code: 3, stdout: "" })
-    const error = JSON.parse(refused.stderr).error
-    expect(error, argv[0]).toMatchObject({
-      code: "policy_model_retired",
-      next_action: expected.next,
-    })
-    // Only the view's own reading names the attempt; the refusal states nothing more about it.
-    expect(Object.keys(error).sort(), argv[0]).toEqual(
-      [
-        "code",
-        "next_action",
-        "task_id",
-        ...(argv[0] === "policy" ? ["host_capability"] : []),
-      ].sort(),
-    )
-    const human = await cli([...argv, "--human"], { hostStore: store, probe: policyProbe })
-    expect(human.stderr).toContain("was sealed for a retired model")
-    expect(human.stderr).toContain(`Next: ${expected.next}.`)
-    expect(human.stderr).toContain(expected.text)
-    expect(policyProbe).not.toHaveBeenCalled()
-  }
-  const ran = await cli(retired.run, { ...retired.live, hostStore: store })
-  expect(ran).toMatchObject({ code: 3, stdout: "" })
-  expect(JSON.parse(ran.stderr).error.next_action).toBe(expected.next)
-  const ranHuman = await cli([...retired.run, "--human"], { ...retired.live, hostStore: store })
-  expect(ranHuman.stderr).toContain(`Next: ${expected.next}.`)
-  expect(ranHuman.stderr).toContain(expected.text)
-  expect(probe).not.toHaveBeenCalled()
-  expect(resolveCredential).not.toHaveBeenCalled()
-  expect(await storedLive(fixture.projectRoot, fixture.taskId)).toEqual(before)
-  expect(await readdir(inputs)).not.toContain("new-grant.json")
-  expect(await readdir(retired.attempts)).toEqual([])
-}
-
 describePosix("goppi task run", { timeout: 180_000 }, () => {
   it("refuses before the claim without consuming the grant or contacting anything", async () => {
     const ready = await grantedTask()
     const { fixture } = ready
-    const withKey = { resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }) }
+    const withKey = { resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }) }
 
     // No key configured: the real resolver finds none, before any host check or claim.
     const probe = fakeProbe()
@@ -384,7 +233,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     })
     expect(probe).not.toHaveBeenCalled()
     const missingHuman = await cli(ready.run(["--human"]), { hostStore: ready.store, probe })
-    expect(missingHuman.stderr).toContain("GLM_API_KEY")
+    expect(missingHuman.stderr).toContain("EXAMPLE_PROVIDER_API_KEY")
     expect(missingHuman.stderr).toContain(
       "The grant was not consumed and no provider was contacted",
     )
@@ -522,166 +371,6 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       expect(`${output.stdout}${output.stderr}`).not.toContain(SYNTHETIC_KEY)
   })
 
-  it("refuses a retired glm-5.3 policy before the claim, any probe or the credential", async () => {
-    const retired = await retiredPolicyTask()
-    const { fixture, policy, probe, resolveCredential } = retired
-    const refused = await cli(retired.run, retired.live)
-    expect(refused).toMatchObject({ code: 3, stdout: "" })
-    expect(JSON.parse(refused.stderr).error).toMatchObject({
-      code: "policy_model_retired",
-      attempt_id: policy.attempt_id,
-      grant_consumption: "not_consumed",
-      grant_consumed: false,
-      provider_contact: { state: "not_contacted" },
-      next_action: "create_new_task",
-    })
-    const human = await cli([...retired.run, "--human"], retired.live)
-    expect(human.stderr).toContain(`the live model is ${TASK_WORLD_LIVE_MODEL}`)
-    expect(human.stderr).toContain("The grant was not consumed and no provider was contacted")
-    expect(human.stderr).toContain("Next: create_new_task.")
-    expect(probe).not.toHaveBeenCalled()
-    expect(resolveCredential).not.toHaveBeenCalled()
-    const stored = await storedLive(fixture.projectRoot, fixture.taskId)
-    expect(stored).toEqual({ policy, grant: null, claim: null })
-    expect(await readdir(retired.attempts)).toEqual([])
-  })
-
-  it("answers a retired policy's attempt an earlier build claimed with that claim", async () => {
-    const retired = await retiredPolicyTask()
-    const { fixture, policy, grant, store, probe, resolveCredential } = retired
-    await writeHistoricalLiveClaimV2({
-      projectRoot: fixture.projectRoot,
-      policy,
-      grant,
-      hostStore: store,
-      daemon: DAEMON,
-    })
-    const refused = await cli(retired.run, retired.live)
-    expect(refused).toMatchObject({ code: 3, stdout: "" })
-    const error = JSON.parse(refused.stderr).error
-    expect(error).toMatchObject({
-      code: "grant_already_claimed",
-      grant_consumption: "consumed",
-      grant_consumed: true,
-      next_action: "resolve_unstarted_claim",
-    })
-    const shown = await cli(["show", "--project", fixture.projectRoot, "--task", fixture.taskId], {
-      hostStore: store,
-    })
-    expect(JSON.parse(shown.stdout)).toMatchObject({
-      execution_gate: "grant_claimed_not_started",
-      policy_attempt: "consumed",
-      next_action: error.next_action,
-    })
-    // The result names the reported cost the retired policy declared, never the grant's own.
-    const result = await cli(
-      ["result", "--project", fixture.projectRoot, "--task", fixture.taskId],
-      {
-        hostStore: store,
-      },
-    )
-    expect(JSON.parse(result.stdout).attempt.declared_reported_cost).toEqual({
-      max_reported_cost_usd: policy.max_reported_cost_usd,
-      measurement: "not_measured",
-      reported_cost_is_not_provider_billing_cap: true,
-    })
-    // One next action: the claimed attempt's, never a second one from the refusal.
-    const human = await cli([...retired.run, "--human"], retired.live)
-    expect(human.stderr).toContain("Next: resolve_unstarted_claim.")
-    expect(human.stderr).not.toContain("create_new_task")
-    expect(human.stderr).not.toContain("no longer starts")
-    expect(probe).not.toHaveBeenCalled()
-    expect(resolveCredential).not.toHaveBeenCalled()
-  })
-
-  it("names the view's step for a retired policy's attempt the host records consumed", async () => {
-    const retired = await retiredPolicyTask()
-    const acquired = await retired.store.acquire({
-      daemon: DAEMON,
-      authorizationId: retired.grant.authorization_id,
-      grantDigest: retired.grant.content_digest,
-      policyDigest: retired.policy.content_digest,
-      attemptId: retired.policy.attempt_id,
-    })
-    expect(acquired.state).toBe("acquired")
-    await expectRetiredRefusalsFollowView(retired, retired.store, {
-      gate: "grant_consumed_claim_unrecorded",
-      next: "preserve_evidence",
-      text: "preserve the project and the host state",
-    })
-  })
-
-  it("names the view's step for a retired policy's attempt an earlier build claimed", async () => {
-    const retired = await retiredPolicyTask()
-    await writeHistoricalLiveClaimV2({
-      projectRoot: retired.fixture.projectRoot,
-      policy: retired.policy,
-      grant: retired.grant,
-      hostStore: retired.store,
-      daemon: DAEMON,
-    })
-    await expectRetiredRefusalsFollowView(retired, retired.store, {
-      gate: "grant_claimed_not_started",
-      next: "resolve_unstarted_claim",
-      text: "a person must decide",
-    })
-  })
-
-  it("claims nothing about a retired policy's attempt on a host that never held it", async () => {
-    const retired = await retiredPolicyTask()
-    // The policy host consumed the attempt; another host cannot see that, and says no more.
-    const acquired = await retired.store.acquire({
-      daemon: DAEMON,
-      authorizationId: retired.grant.authorization_id,
-      grantDigest: retired.grant.content_digest,
-      policyDigest: retired.policy.content_digest,
-      attemptId: retired.policy.attempt_id,
-    })
-    expect(acquired.state).toBe("acquired")
-    const otherHome = await newDirectory("goppi-live-run-other-home-")
-    const other = hostStore(otherHome, { hostIdentity: "host-b" })
-    await expectRetiredRefusalsFollowView(retired, other, {
-      gate: "policy_prepared",
-      next: "create_new_task",
-      text: "only a new task, whose policy names the live model, can try again",
-    })
-    const ran = await cli(retired.run, { ...retired.live, hostStore: other })
-    expect(JSON.parse(ran.stderr).error).toMatchObject({
-      code: "policy_model_retired",
-      grant_consumption: "unknown",
-      grant_consumed: null,
-    })
-    // Reading there minted no host key.
-    expect(await readdir(otherHome)).toEqual([])
-  })
-
-  it("names the view's step for a retired policy whose host records cannot be verified", async () => {
-    const retired = await retiredPolicyTask()
-    const root = resolveTaskWorldHostAuthorizationRoot({
-      platform: "linux",
-      account: () => ({ uid: EUID, homedir: retired.home }),
-    })
-    if (root.state !== "supported") throw new Error(`host root: ${root.state}`)
-    await chmod(root.path, 0o777)
-    try {
-      await expectRetiredRefusalsFollowView(retired, retired.store, {
-        gate: "execution_evidence_invalid",
-        next: "preserve_evidence",
-        text: "Preserve the project directory for diagnosis",
-      })
-      // Nothing is known where the records cannot be verified, so no declaration is named either.
-      const { fixture } = retired
-      const result = await cli(
-        ["result", "--project", fixture.projectRoot, "--task", fixture.taskId],
-        { hostStore: retired.store },
-      )
-      expect(JSON.parse(result.stdout).view.execution_gate).toBe("execution_evidence_invalid")
-      expect(JSON.parse(result.stdout).attempt).not.toHaveProperty("declared_reported_cost")
-    } finally {
-      await chmod(root.path, 0o700)
-    }
-  })
-
   it("settles a signal before the claim as interrupted, with the grant unconsumed", async () => {
     const ready = await grantedTask()
     const stdout: string[] = []
@@ -694,7 +383,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       live: {
         hostStore: ready.store,
         probe: fakeProbe(),
-        resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
       },
       signalSource: {
         on: (signal, listener) => {
@@ -737,7 +426,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const live = {
       hostStore: ready.store,
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     // The fake daemon cannot serve a live pod, so the owner stops before reserving one.
     const first = await cli(ready.run(), live)
@@ -804,7 +493,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     }
     const withKey = {
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     const first = await cli(ready.run(), { ...withKey, hostStore: sabotaging })
     await chmod(taskDir, 0o700)
@@ -921,7 +610,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     }
     const withKey = {
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     const first = await cli(ready.run(), { ...withKey, hostStore: sabotaging })
     await chmod(taskDir, 0o700)
@@ -1056,7 +745,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const { fixture } = ready
     const withKey = {
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     // A project restored from before task policy: the task is there, its live policy is not.
     const taskDir = join(fixture.projectRoot, ".goppi/task-world-tasks", fixture.taskId)
@@ -1128,7 +817,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const live = {
       hostStore: real,
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
 
     // That grant can never claim this task's attempt, which nothing has consumed.
@@ -1167,7 +856,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const live = {
       hostStore: ready.store,
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
       // No attempt shows here (the fake daemon serves no live pod): losers wait this long.
       claimSettleMs: 10_000,
     }
@@ -1195,7 +884,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const live = {
       hostStore: ready.store,
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     const { first, release } = await runHoldingVersionProbe(ready, live)
     const arriving = arrivingProbe()
@@ -1228,7 +917,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const ready = await grantedTask()
     const withKey = {
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     // The winner stops between its two host records until the loser has lost to them.
     let recorded = () => {}
@@ -1287,7 +976,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const ready = await grantedTask()
     const withKey = {
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     // The winner stops between its two host records until the loser has lost to them.
     let recorded = () => {}
@@ -1372,7 +1061,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const live = {
       hostStore: ready.store,
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
       // No attempt shows here (the fake daemon serves no live pod): the loser waits this long, well
       // past the winner's project claim.
       claimSettleMs: 3_000,
@@ -1427,7 +1116,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     )
     expect(sealed.code).toBe(0)
     const otherRun = ready.run().map((arg) => (arg === ready.grantFile ? otherGrant : arg))
-    const withKey = { resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }) }
+    const withKey = { resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }) }
     // The other grant's run passes its own claim decision, then holds at its host check until this
     // grant's run has recorded its project claim; this run starts its own host check only after
     // that. The other run's claim then meets this run's project claim.
@@ -1483,7 +1172,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const live = {
       hostStore: ready.store,
       probe: fakeProbe(),
-      resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     }
     const { first, release } = await runHoldingVersionProbe(ready, live)
     const arriving = arrivingProbe()
@@ -1538,7 +1227,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       live: {
         hostStore: signalling,
         probe: fakeProbe(),
-        resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
       },
       signalSource: {
         on: (signal, listener) => {

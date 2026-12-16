@@ -26,6 +26,9 @@ export const ApplicationCommandNameSchema = z.enum(APPLICATION_COMMANDS)
 export type ApplicationCommandName = z.infer<typeof ApplicationCommandNameSchema>
 
 export const EvalsetHelpTopicSchema = z.enum([
+  "generate",
+  "export-authoring",
+  "verify-authoring-exchange",
   "export-assessment",
   "verify-assessment-exchange",
   "compare-assessments",

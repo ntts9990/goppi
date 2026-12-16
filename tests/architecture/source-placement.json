@@ -331,7 +331,11 @@
       "id": "file-application-evalset-authoring",
       "module": "cap:evalset-authoring",
       "role": "application",
-      "files": ["application/evalset.ts"]
+      "files": [
+        "application/evalset.ts",
+        "application/evalset-authoring-exchange.ts",
+        "application/evalset-generation.ts"
+      ]
     },
     {
       "id": "file-live-execution",

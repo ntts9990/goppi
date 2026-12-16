@@ -6,10 +6,12 @@ import type { TaskWorldAcceptanceStored } from "../contracts/task-world-acceptan
 import {
   isTaskWorldPatchRefusal,
   type TaskWorldEvaluationNotRun,
+  type TaskWorldExternalPatchSeal,
   type TaskWorldPatchSealOutcome,
   taskWorldAttemptRawSha256,
   taskWorldPatchTooLarge,
   verifyTaskWorldEvaluationNotRun,
+  verifyTaskWorldExternalPatchSeal,
   verifyTaskWorldPatchSealOutcome,
 } from "../contracts/task-world-attempt-evaluation.js"
 import {
@@ -31,14 +33,18 @@ import {
   type TaskWorldExecutionClaimV2,
   type TaskWorldExecutionGrantV2,
   type TaskWorldExecutionGrantV2Refusal,
-  type TaskWorldExecutionPolicyV3,
+  type TaskWorldExecutionPolicyV4,
   type TaskWorldLiveExecutionPolicy,
   taskWorldExecutionGrantV2MatchesPolicy,
   verifyTaskWorldExecutionClaimV2,
   verifyTaskWorldExecutionGrantV2,
-  verifyTaskWorldExecutionPolicyV3,
+  verifyTaskWorldExecutionPolicyV4,
   verifyTaskWorldLiveExecutionPolicy,
 } from "../contracts/task-world-execution-v2.js"
+import {
+  type TaskWorldExternalSubmission,
+  verifyTaskWorldExternalSubmission,
+} from "../contracts/task-world-external-submission.js"
 import {
   TASK_WORLD_HOST_AUTHORIZATION_MAX_BYTES,
   type TaskWorldHostAuthorizationReceipt,
@@ -113,6 +119,11 @@ const GRANT_REFUSAL_ERRORS: Readonly<
   policy_model_retired: "TASK_WORLD_EXECUTION_POLICY_MODEL_RETIRED",
 }
 const POLICY_CONFLICT_ERROR = "TASK_WORLD_EXECUTION_POLICY_CONFLICT"
+
+export type TaskWorldExternalSubmissionStored = Readonly<{
+  submission: TaskWorldExternalSubmission | null
+  seal: TaskWorldExternalPatchSeal | null
+}>
 
 export type TaskWorldExecutionStored = Readonly<{
   policy: TaskWorldExecutionPolicy | null
@@ -221,10 +232,10 @@ export type TaskWorldExecutionStore = Readonly<{
    */
   inspectV2(): Promise<TaskWorldExecutionStoredV2>
   /**
-   * Refuses beside a v1 policy, as `publishPolicy` refuses beside this one. Only a v3 policy is
-   * published; a stored v2 one is read where an earlier build sealed it.
+   * Refuses beside a v1 policy, as `publishPolicy` refuses beside this one. Only a v4 policy is
+   * published; stored v2 and v3 records are read where an earlier build sealed them.
    */
-  publishLivePolicy(policy: TaskWorldExecutionPolicyV3): Promise<"created" | "existing">
+  publishLivePolicy(policy: TaskWorldExecutionPolicyV4): Promise<"created" | "existing">
   /** Writes the live grant, then its claim citing the host receipt, after the same decision. */
   claimGrantV2(input: TaskWorldExecutionClaimV2Input): Promise<"claimed" | "already_claimed">
   /**
@@ -267,6 +278,21 @@ export type TaskWorldExecutionStore = Readonly<{
    * record here that a later call replaces, since it holds no verdict.
    */
   recordEvaluationNotRun(record: TaskWorldEvaluationNotRun): Promise<void>
+  /**
+   * The external local patch submission and its sealed patch, checked against the task and
+   * calibrated acceptance test; null fields when none is stored.
+   */
+  inspectExternalSubmission(): Promise<TaskWorldExternalSubmissionStored>
+  /** A verified seal prefix may be completed only by the same submission bytes. */
+  inspectExternalSubmissionForRetry(): Promise<TaskWorldExternalSubmissionStored>
+  /**
+   * Publishes an immutable external submission and its sealed patch; refuses beside any Pi
+   * execution policy so a task holds at most one attempt or submission.
+   */
+  publishExternalSubmission(
+    submission: TaskWorldExternalSubmission,
+    seal: TaskWorldExternalPatchSeal,
+  ): Promise<"created" | "existing">
 }>
 
 /** Task-owned policy and one-use claim; DockerAttemptStore remains the process lifecycle owner. */
@@ -282,11 +308,13 @@ export async function openTaskWorldExecutionStore(
   const claimPath = `${base}/40-execution-claim.json`
   const sealPath = `${base}/50-patch-seal.json`
   const livePolicyPath = `${base}/31-live-execution-policy.json`
+  const externalSubmissionPath = `${base}/32-external-submission.json`
   const grantV2Path = `${base}/36-live-execution-grant.json`
   const claimV2Path = `${base}/41-live-execution-claim.json`
   const liveObservationPath = `${base}/45-live-attempt-observation.json`
   const livePatchSealPath = `${base}/51-live-patch-seal.json`
   const evaluationNotRunPath = `${base}/52-evaluation-not-run.json`
+  const externalPatchSealPath = `${base}/53-external-patch-seal.json`
   const namespaceIdentity = async (): Promise<PrivateEntryIdentity | undefined> =>
     (await resolveOptionalProjectDirectoryWithIdentity(root, base))?.identity
   const liveObservationSessionStore = Object.freeze({})
@@ -388,15 +416,51 @@ export async function openTaskWorldExecutionStore(
   }
 
   /**
-   * A task reserves at most one attempt, so a fixture (v1) and a live (v2 or v3) policy never stand
+   * A task reserves at most one attempt, so a fixture (v1) and a live (v2, v3 or v4) policy never stand
    * together: each publication refuses while the other version's policy exists. Two concurrent
    * publications of different versions can both pass this check before either writes. That race
    * can add at most one fixture attempt, which contacts no provider and spends nothing; the live
    * attempt's single dispatch stays bound by its host authorization, not by this check.
    */
-  const refuseOtherPolicyVersion = async (otherPath: string): Promise<void> => {
-    if ((await readOptionalJson(root, otherPath, POLICY_MAX_BYTES)) !== null)
-      throw new TypeError(POLICY_CONFLICT_ERROR)
+  const readExternalSubmission = async (
+    allowSealPrefix = false,
+  ): Promise<TaskWorldExternalSubmissionStored> => {
+    const submissionValue = await readOptionalJson(root, externalSubmissionPath, POLICY_MAX_BYTES)
+    const sealValue = await readOptionalJson(root, externalPatchSealPath, PATCH_SEAL_MAX_BYTES)
+    if (submissionValue === null) {
+      if (sealValue !== null) {
+        if (!allowSealPrefix) throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_ORPHAN_SEAL")
+        const seal = verifyTaskWorldExternalPatchSeal(sealValue)
+        if (seal.task_id !== taskId)
+          throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_BINDING_INVALID")
+        return { submission: null, seal: deepFreeze(seal) }
+      }
+      return { submission: null, seal: null }
+    }
+    if (sealValue === null) throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_SEAL_MISSING")
+    const submission = verifyTaskWorldExternalSubmission(submissionValue)
+    const seal = verifyTaskWorldExternalPatchSeal(sealValue)
+    if (
+      submission.task_id !== taskId ||
+      seal.task_id !== taskId ||
+      seal.attempt_id !== submission.attempt_id ||
+      seal.submission_digest !== submission.content_digest ||
+      seal.base_inventory_digest !== submission.base_inventory_digest ||
+      seal.producer_label !== submission.producer_label ||
+      canonicalJson(seal.changes.map((change) => change.path)) !==
+        canonicalJson(submission.changed_paths)
+    )
+      throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_BINDING_INVALID")
+    const binding = await taskPolicyBinding(root, submission)
+    if (!binding.bound) throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_BINDING_INVALID")
+    return Object.freeze({ submission: deepFreeze(submission), seal: deepFreeze(seal) })
+  }
+
+  const refuseOtherPolicyVersion = async (...otherPaths: readonly string[]): Promise<void> => {
+    for (const otherPath of otherPaths) {
+      if ((await readOptionalJson(root, otherPath, POLICY_MAX_BYTES)) !== null)
+        throw new TypeError(POLICY_CONFLICT_ERROR)
+    }
   }
 
   /** The live claim's v6 journal, or a refusal: an observation follows only a claimed journal. */
@@ -692,7 +756,9 @@ export async function openTaskWorldExecutionStore(
     recordEvaluationNotRun: async (input) => {
       const record = verifyTaskWorldEvaluationNotRun(input)
       if (record.task_id !== taskId) throw new TypeError("TASK_WORLD_EXECUTION_TASK_MISMATCH")
-      const seal = (await readPatchSeal())?.outcome ?? null
+      const piSeal = (await readPatchSeal())?.outcome ?? null
+      const externalSeal = piSeal === null ? (await readExternalSubmission()).seal : null
+      const seal = piSeal ?? externalSeal
       if (
         seal === null ||
         isTaskWorldPatchRefusal(seal) ||
@@ -705,12 +771,52 @@ export async function openTaskWorldExecutionStore(
         parent: "require_existing",
       })
     },
+    inspectExternalSubmission: readExternalSubmission,
+    inspectExternalSubmissionForRetry: () => readExternalSubmission(true),
+    publishExternalSubmission: async (submissionInput, sealInput) => {
+      const submission = verifyTaskWorldExternalSubmission(submissionInput)
+      const seal = verifyTaskWorldExternalPatchSeal(sealInput)
+      if (
+        submission.task_id !== taskId ||
+        seal.task_id !== taskId ||
+        seal.attempt_id !== submission.attempt_id ||
+        seal.submission_digest !== submission.content_digest ||
+        seal.base_inventory_digest !== submission.base_inventory_digest ||
+        seal.producer_label !== submission.producer_label ||
+        canonicalJson(seal.changes.map((change) => change.path)) !==
+          canonicalJson(submission.changed_paths)
+      )
+        throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_BINDING_INVALID")
+      await refuseOtherPolicyVersion(policyPath, livePolicyPath)
+      if (!(await policyBindsTask(root, submission)))
+        throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_BINDING_INVALID")
+      if (Buffer.byteLength(`${canonicalJson(submission)}\n`, "utf8") > POLICY_MAX_BYTES)
+        throw new TypeError("TASK_WORLD_EXECUTION_POLICY_TOO_LARGE")
+      if (Buffer.byteLength(`${canonicalJson(seal)}\n`, "utf8") > PATCH_SEAL_MAX_BYTES)
+        throw new TypeError("TASK_WORLD_PATCH_SEAL_TOO_LARGE")
+      const sealState = await writeImmutableProjectJson(root, externalPatchSealPath, seal, {
+        parent: "require_existing",
+      })
+      const submissionState = await writeImmutableProjectJson(
+        root,
+        externalSubmissionPath,
+        submission,
+        { parent: "require_existing" },
+      )
+      const stored = await readExternalSubmission()
+      if (
+        stored.submission?.content_digest !== submission.content_digest ||
+        stored.seal?.content_digest !== seal.content_digest
+      )
+        throw new TypeError("TASK_WORLD_EXTERNAL_SUBMISSION_PUBLICATION_INVALID")
+      return submissionState === "existing" && sealState === "existing" ? "existing" : "created"
+    },
     publishPatchSeal: async (input) => (await publishPatchSealVerified(input)).state,
     publishPatchSealVerified,
     publishPolicy: async (input) => {
       const policy = verifyTaskWorldExecutionPolicy(input)
       if (policy.task_id !== taskId) throw new TypeError("TASK_WORLD_EXECUTION_TASK_MISMATCH")
-      await refuseOtherPolicyVersion(livePolicyPath)
+      await refuseOtherPolicyVersion(livePolicyPath, externalSubmissionPath)
       await verifyPolicyBinding(root, policy)
       if (Buffer.byteLength(`${canonicalJson(policy)}\n`, "utf8") > POLICY_MAX_BYTES)
         throw new TypeError("TASK_WORLD_EXECUTION_POLICY_TOO_LARGE")
@@ -759,9 +865,9 @@ export async function openTaskWorldExecutionStore(
       return state
     },
     publishLivePolicy: async (input) => {
-      const policy = verifyTaskWorldExecutionPolicyV3(input)
+      const policy = verifyTaskWorldExecutionPolicyV4(input)
       if (policy.task_id !== taskId) throw new TypeError("TASK_WORLD_EXECUTION_TASK_MISMATCH")
-      await refuseOtherPolicyVersion(policyPath)
+      await refuseOtherPolicyVersion(policyPath, externalSubmissionPath)
       if (!(await policyBindsTask(root, policy)))
         throw new TypeError("TASK_WORLD_EXECUTION_POLICY_BINDING_INVALID")
       if (Buffer.byteLength(`${canonicalJson(policy)}\n`, "utf8") > POLICY_MAX_BYTES)
@@ -893,7 +999,7 @@ export function taskWorldExecutionGrantErrorRefusal(
   const refusal = (Object.keys(GRANT_REFUSAL_ERRORS) as (keyof typeof GRANT_REFUSAL_ERRORS)[]).find(
     (key) => GRANT_REFUSAL_ERRORS[key] === cause.message,
   )
-  // A v1 claim decides no host binding or live model, so only the shared refusals come from it.
+  // A v1 claim decides no host binding, so only the shared refusals come from it.
   return refusal === "candidate_identity_unsupported" ||
     refusal === "host_binding_mismatch" ||
     refusal === "policy_model_retired"
@@ -936,19 +1042,19 @@ function claimBindsGrant(
  * observation with an unchanged workspace identity and a derived delta inside the allowed paths and
  * the seal's size cap. A seal also holds exactly the observed change states.
  */
-async function verifyPatchSealBinding<T extends TaskWorldPatchSealOutcome>(
+async function verifyPatchSealBinding(
   stored: TaskWorldExecutionStored,
-  outcome: T,
+  outcome: TaskWorldPatchSealOutcome,
   evidence: DockerEvidenceRead<DockerAttemptSnapshot>,
   observation: TaskWorldPiAttemptObservation | null,
-): Promise<T> {
+): Promise<TaskWorldPatchSealOutcome> {
   const { policy, claim } = stored
   const capturedObservation = evidence.artifacts.task_world_pi_observation
   if (
     policy === null ||
     claim === null ||
-    outcome.schema === "goppi.task_world_patch_seal.v2" ||
-    outcome.schema === "goppi.task_world_patch_refusal.v2" ||
+    (outcome.schema !== "goppi.task_world_patch_seal.v1" &&
+      outcome.schema !== "goppi.task_world_patch_refusal.v1") ||
     outcome.task_id !== policy.task_id ||
     outcome.attempt_id !== policy.attempt_id ||
     outcome.policy_digest !== policy.content_digest ||
@@ -1226,7 +1332,7 @@ async function verifyPolicyBinding(
   }
 }
 
-/** The boolean v2/v3 policy check retains the live path's original call and result shape. */
+/** The boolean stored live policy check retains the original call and result shape. */
 async function policyBindsTask(
   root: string,
   policy: TaskWorldExecutionPolicyBinding,

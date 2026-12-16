@@ -4,5 +4,10 @@
   "private": true,
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.8.0"
+  },
+  "overrides": {
+    "@earendil-works/pi-coding-agent": {
+      "minimatch": "11.0.10"
+    }
   }
 }

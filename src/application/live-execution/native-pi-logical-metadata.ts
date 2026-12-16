@@ -4,6 +4,7 @@ import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
+import { PiModelIdSchema, PiProviderIdSchema } from "../../contracts/pi-provider.js"
 import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { readProjectDataIdentity } from "../../project/project-identity-store.js"
 import { createNativePiLogicalProfileIdentityForDescriptor } from "./native-pi-logical-profile.js"
@@ -30,7 +31,8 @@ const LaunchMaterialSchema = z
       z.literal(PI_1_3_0_PROFILE_DESCRIPTOR.version),
       z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.version),
     ]),
-    model: z.enum(["glm-5.3-flash", "glm-5.3"]),
+    provider: PiProviderIdSchema.optional(),
+    model: PiModelIdSchema,
     thinkingLevel: z.enum(PI_THINKING_LEVELS),
     modelsContent: z.string(),
     settingsContent: z.string(),
@@ -39,6 +41,62 @@ const LaunchMaterialSchema = z
     systemPromptPaths: z.array(z.string()),
     extensionPaths: z.array(z.string()),
     skillPaths: z.array(z.string()),
+  })
+  .strict()
+
+const BuiltinProviderControlSchema = z
+  .object({
+    apiKey: z.string().min(1).optional(),
+    modelOverrides: z.record(
+      z.string(),
+      z.object({ maxTokens: z.number().int().positive() }).strict(),
+    ),
+  })
+  .strict()
+
+const CustomProviderControlSchema = z
+  .object({
+    api: z.literal("openai-completions"),
+    apiKey: z.string().min(1),
+    baseUrl: z.string().min(1),
+    models: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1),
+            name: z.string().min(1),
+            reasoning: z.boolean(),
+            input: z.array(z.string()),
+            cost: z
+              .object({
+                input: z.number(),
+                output: z.number(),
+                cacheRead: z.number(),
+                cacheWrite: z.number(),
+              })
+              .strict(),
+            contextWindow: z.number().int().positive(),
+            maxTokens: z.number().int().positive(),
+            compat: z
+              .object({
+                supportsStore: z.boolean(),
+                maxTokensField: z.literal("max_tokens"),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict(),
+      )
+      .length(1),
+  })
+  .strict()
+
+const ModelsControlSchema = z
+  .object({
+    providers: z.record(
+      z.string().min(1),
+      z.union([BuiltinProviderControlSchema, CustomProviderControlSchema]),
+    ),
   })
   .strict()
 
@@ -83,24 +141,23 @@ export function projectNativePiLogicalProfiles(input: {
         material.settingsDigest !== profile.controlFiles.settings.sha256
       )
         throw new Error("LOGICAL_PROFILE_CONTROL_MISMATCH")
-      const models = z
-        .object({
-          providers: z
-            .object({
-              zai: z
-                .object({
-                  modelOverrides: z.record(
-                    z.string(),
-                    z.object({ maxTokens: z.number().int().positive() }).strict(),
-                  ),
-                })
-                .strict(),
-            })
-            .strict(),
-        })
-        .strict()
-        .parse(JSON.parse(material.modelsContent))
-      if (models.providers.zai.modelOverrides[material.model]?.maxTokens !== item.budget.max_tokens)
+      const models = ModelsControlSchema.parse(JSON.parse(material.modelsContent))
+      const providerKeys = Object.keys(models.providers)
+      // Only a launch material with a declared provider is projected; such a plan never executes
+      // otherwise, and the control file must name exactly that one provider.
+      if (material.provider === undefined) throw new Error("LOGICAL_PROFILE_CONTROL_MISMATCH")
+      const providerKey = material.provider
+      const providerControl = models.providers[providerKey]
+      if (providerKeys.length !== 1 || providerControl === undefined) {
+        throw new Error("LOGICAL_PROFILE_MODEL_LIMIT_MISMATCH")
+      }
+      const configuredMaxTokens =
+        "modelOverrides" in providerControl
+          ? providerControl.modelOverrides[material.model]?.maxTokens
+          : providerControl.models[0]?.id === material.model
+            ? providerControl.models[0]?.maxTokens
+            : undefined
+      if (configuredMaxTokens !== item.budget.max_tokens)
         throw new Error("LOGICAL_PROFILE_MODEL_LIMIT_MISMATCH")
       const resources = (paths: readonly string[]) =>
         paths.map((path) => {
@@ -113,6 +170,7 @@ export function projectNativePiLogicalProfiles(input: {
         launch_profile_identity_digest: profile.profile_identity_digest,
         logical_profile: createNativePiLogicalProfileIdentityForDescriptor(descriptor, {
           harnessRoot: input.harnessRoot,
+          provider: providerKey,
           model: material.model,
           thinkingLevel: material.thinkingLevel,
           maxTokens: item.budget.max_tokens,

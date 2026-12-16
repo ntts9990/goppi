@@ -1,4 +1,5 @@
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
+import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
 import {
   TASK_WORLD_ISOLATED_JUDGE_PROFILE,
   type TaskWorldAcceptanceCandidate,
@@ -83,6 +84,7 @@ import {
 import type { TaskWorldHostAuthorizationStore } from "../../runtime/task-world-host-authorization-store.js"
 import type { TaskWorldPiLedgerSummary } from "../../runtime/task-world-pi-gateway-source.js"
 import type { TaskWorldPiLiveAttemptObservation } from "../../runtime/task-world-pi-live-observation.js"
+import { openTaskWorldTaskStore } from "../../runtime/task-world-task-store.js"
 import {
   readTaskWorldAcceptanceOutput,
   taskWorldAcceptanceOutputFromEvidence,
@@ -93,6 +95,7 @@ import {
   type TaskWorldLiveAttemptRead,
   taskWorldLivePatchIneligibility,
 } from "./execution-attempt-live.js"
+import { taskWorldPiBaseFiles } from "./execution-request.js"
 
 // The contract enums mirror runtime unions; these fail to compile if either side drifts.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
@@ -1047,7 +1050,7 @@ async function readTaskWorldExecutionAttemptJournalInternal(
       journal: null,
       sealRead: null,
     }
-  // A task reserves its one attempt under a fixture (v1) or a live (v2 or v3) policy, never both.
+  // A task reserves its one attempt under a fixture (v1), live (v3), or external submission, never more than one.
   if (policy === null) {
     const live = await readTaskWorldLiveAttempt(
       projectRoot,
@@ -1073,6 +1076,70 @@ async function readTaskWorldExecutionAttemptJournalInternal(
           : { dockerEvidence: liveRead.dockerEvidence }),
         ...(liveRead.observation === undefined ? {} : { observation: liveRead.observation }),
         ...(live.records?.dockerRead === undefined ? {} : { dockerRead: live.records.dockerRead }),
+      }
+    }
+    let external: Awaited<ReturnType<typeof store.inspectExternalSubmission>>
+    try {
+      external = await store.inspectExternalSubmission()
+    } catch {
+      return { state: taskWorldExecutionEvidenceInvalid(null), journal: null, sealRead: null }
+    }
+    if (external.submission !== null && external.seal !== null) {
+      const { submission, seal } = external
+      if (
+        verifiedAcceptance !== undefined &&
+        (verifiedAcceptance.acceptance.task_id !== taskId ||
+          verifiedAcceptance.acceptance.test_id !== submission.test_id)
+      )
+        return {
+          state: taskWorldExecutionEvidenceInvalid(submission.attempt_id),
+          journal: null,
+          sealRead: null,
+        }
+      const task = await (await openTaskWorldTaskStore(projectRoot, taskId))
+        .inspect()
+        .catch(() => null)
+      if (task === null)
+        return {
+          state: taskWorldExecutionEvidenceInvalid(submission.attempt_id),
+          journal: null,
+          sealRead: null,
+        }
+      const attempt: TaskWorldPiAttemptState = {
+        gate: "attempt_recorded",
+        attempt_id: submission.attempt_id,
+        provider: "external_submission",
+        outcome: "completed",
+        exit_code: null,
+        binding_check: null,
+        cleanup: "not_started",
+        delta: {
+          status: submission.delta_status,
+          scope: "within_allowed_paths",
+          changed_paths: submission.changed_paths,
+          scope_violations: [],
+        },
+        ledger: { status: "not_recorded", summary: null },
+        policy_attempt: "consumed",
+        agent_execution: "external_submission_unobserved",
+        model_execution: "not_performed_external_submission",
+      }
+      const evaluationRead = await readTaskWorldAttemptEvaluation({
+        projectRoot,
+        store,
+        policy: submission,
+        claimed: true,
+        attempt,
+        baseFiles: taskWorldPiBaseFiles(task.intent),
+        ineligibility: null,
+        preVerifiedSeal: seal,
+        ...(options.calibrations === undefined ? {} : { calibrations: options.calibrations }),
+        ...(verifiedAcceptance === undefined ? {} : { verifiedAcceptance }),
+      })
+      return {
+        state: { ...attempt, ...evaluationRead.state },
+        journal: null,
+        sealRead: null,
       }
     }
   }
@@ -1184,9 +1251,11 @@ async function readTaskWorldAttemptEvaluation(
     /** The journaled request's base roster, which the acceptance copy starts from. */
     baseFiles: readonly TaskWorldBaseFile[] | null
     ineligibility: TaskWorldPatchIneligibility | null
-    dockerEvidence:
+    dockerEvidence?:
       | DockerEvidenceRead<DockerAttemptSnapshot>
       | DockerEvidenceRead<DockerPiLiveSnapshot>
+    /** A pre-verified external patch seal when no Pi Docker attempt journal exists. */
+    preVerifiedSeal?: TaskWorldPatchSeal
     liveObservationSession?: TaskWorldLiveObservationReadSession
     /** A verified publication read consumed within the enclosing evaluation operation. */
     verifiedAcceptance?: VerifiedAcceptanceRead
@@ -1198,23 +1267,29 @@ async function readTaskWorldAttemptEvaluation(
   const { policy } = input
   let patchSealRead: VerifiedPatchSealRead | null = null
   let seal: TaskWorldPatchSealOutcome | "invalid" | null
-  try {
-    patchSealRead = await input.store.readPatchSeal({
-      docker: input.dockerEvidence,
-      ...(input.liveObservationSession === undefined
-        ? {}
-        : { liveObservationSession: input.liveObservationSession }),
-    })
-    seal = patchSealRead?.outcome ?? null
-    const recordsPolicy = patchSealRead?.records.policy
-    if (
-      patchSealRead !== null &&
-      (recordsPolicy?.content_digest !== policy.content_digest ||
-        patchSealRead.docker.attempt_id !== policy.attempt_id)
-    )
-      seal = "invalid"
-  } catch {
+  if (input.preVerifiedSeal !== undefined) {
+    seal = input.preVerifiedSeal
+  } else if (input.dockerEvidence === undefined) {
     seal = "invalid"
+  } else {
+    try {
+      patchSealRead = await input.store.readPatchSeal({
+        docker: input.dockerEvidence,
+        ...(input.liveObservationSession === undefined
+          ? {}
+          : { liveObservationSession: input.liveObservationSession }),
+      })
+      seal = patchSealRead?.outcome ?? null
+      const recordsPolicy = patchSealRead?.records.policy
+      if (
+        patchSealRead !== null &&
+        (recordsPolicy?.content_digest !== policy.content_digest ||
+          patchSealRead.docker.attempt_id !== policy.attempt_id)
+      )
+        seal = "invalid"
+    } catch {
+      seal = "invalid"
+    }
   }
   let verifiedAcceptance = input.verifiedAcceptance ?? null
   let acceptance: TaskWorldAttemptAcceptance | "invalid" | null
@@ -1409,7 +1484,7 @@ async function readTaskWorldLiveExecutionAttempt(
   const attempt: TaskWorldPiAttemptState = {
     gate: live.gate,
     attempt_id: live.attempt_id,
-    provider: journaled === null ? null : "zai_coding_plan",
+    provider: journaled === null ? null : OPENAI_COMPATIBLE_PROVIDER,
     outcome: live.outcome,
     exit_code: live.exit_code,
     binding_check: live.binding_check,

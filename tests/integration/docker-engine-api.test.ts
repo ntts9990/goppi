@@ -166,9 +166,12 @@ testDocker(
         opened.connection,
         {
           ...taskWorldPiGatewayContainerSpec(reservation(`${prefix}-key`), labels, {
-            ZAI_API_KEY: SYNTHETIC,
+            EXAMPLE_PROVIDER_API_KEY: SYNTHETIC,
           }),
-          cmd: ["-e", "console.log(process.env.ZAI_API_KEY.length); setTimeout(() => {}, 20000)"],
+          cmd: [
+            "-e",
+            "console.log(process.env.EXAMPLE_PROVIDER_API_KEY.length); setTimeout(() => {}, 20000)",
+          ],
           mounts: [],
         },
         limits,
@@ -199,7 +202,7 @@ testDocker(
           expect(
             processes.get(keyedPid)?.argv ?? "",
             `container process ${keyedPid} argv`,
-          ).toContain("process.env.ZAI_API_KEY.length")
+          ).toContain("process.env.EXAMPLE_PROVIDER_API_KEY.length")
         for (const [pid, { argv, environment }] of processes) {
           expect(argv.includes(SYNTHETIC), `process ${pid} argv`).toBe(false)
           if (pid !== keyedPid)
@@ -212,7 +215,7 @@ testDocker(
         await followerExit
       }
       const environment = ((await inspect(keyed.id))["Config"] as { Env: string[] }).Env
-      expect(environment).toContain(`ZAI_API_KEY=${SYNTHETIC}`)
+      expect(environment).toContain(`EXAMPLE_PROVIDER_API_KEY=${SYNTHETIC}`)
       const logs = await execFileAsync(executable, ["logs", keyed.id])
       expect(`${logs.stdout}${logs.stderr}`).not.toContain(SYNTHETIC)
       expect(JSON.stringify([opened, api, keyed, started])).not.toContain(SYNTHETIC)

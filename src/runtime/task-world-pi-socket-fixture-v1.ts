@@ -1,8 +1,9 @@
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
-import { GLM_CODING_PLAN_URL } from "../contracts/pi-provider.js"
+import { PiModelIdSchema, TASK_WORLD_PI_GATEWAY_PROVIDER_ID } from "../contracts/pi-provider.js"
 import {
   isTaskWorldLivePolicyModel,
+  TASK_WORLD_LEGACY_LIVE,
   type TaskWorldLivePolicyModel,
 } from "../contracts/task-world-execution-v2.js"
 import {
@@ -19,7 +20,6 @@ export const TASK_WORLD_PI_SOCKET_FIXTURE_V1_CANDIDATE = Object.freeze({
   executable: "/bin/sh" as const,
   environment: Object.freeze({
     HOME: "/tmp/goppi-home" as const,
-    ZAI_API_KEY: TASK_WORLD_PI_GATEWAY_HELD_KEY,
   }),
   working_directory: "/work" as const,
   network: "none" as const,
@@ -55,12 +55,12 @@ export type TaskWorldPiFixtureStep =
 export type TaskWorldPiGatewayInput = Readonly<{
   taskId: string
   attemptId: string
-  model: "glm-5.3-flash" | "glm-5.3"
+  model: string
   candidateUid: number
   maxRequests: number
   maxRequestBytes: number
   maxOutputTokens: number
-  /** Wall-clock budget from gateway process start; omitted only by the unbound live policy. */
+  /** Wall-clock budget from gateway process start; omitted only by an unbound fixture policy. */
   deadlineMs?: number
   /** Present only for the network-free fixture profile, which never reads a provider key. */
   fixture?: readonly TaskWorldPiFixtureStep[]
@@ -82,12 +82,12 @@ export type TaskWorldPiGatewaySourceFields = Readonly<{
   }>
 }>
 
-/** Fixed coding-plan gateway source; the caller still owns the task grant and Docker lifecycle. */
+/** Provider-neutral socket fixture gateway source; never contacts any network or holds a key. */
 export function taskWorldPiGatewaySource(input: TaskWorldPiGatewayInput): string {
   if (
     !TASK_WORLD_TASK_ID_PATTERN.test(input.taskId) ||
     !TASK_WORLD_PI_ATTEMPT_ID_PATTERN.test(input.attemptId) ||
-    !["glm-5.3-flash", "glm-5.3"].includes(input.model) ||
+    !PiModelIdSchema.safeParse(input.model).success ||
     !Number.isSafeInteger(input.candidateUid) ||
     // 0 only as the container user a rootless daemon maps to the host user.
     input.candidateUid < 0 ||
@@ -116,7 +116,7 @@ export function taskWorldPiGatewaySource(input: TaskWorldPiGatewayInput): string
     'const fs = require("node:fs")',
     'const { createHash } = require("node:crypto")',
     fixture === undefined
-      ? `const endpoint = ${JSON.stringify(`${GLM_CODING_PLAN_URL}/chat/completions`)}`
+      ? "const fixtureResponses = []"
       : `const fixtureResponses = ${JSON.stringify(fixture.map((step, index) => fixtureResponse(step, index, input.model)))}`,
     `const taskId = ${JSON.stringify(input.taskId)}`,
     `const attemptId = ${JSON.stringify(input.attemptId)}`,
@@ -129,16 +129,9 @@ export function taskWorldPiGatewaySource(input: TaskWorldPiGatewayInput): string
     `const ledgerPath = ${JSON.stringify(TASK_WORLD_PI_GATEWAY_LEDGER)}`,
     "const allowedFields = new Set(['max_tokens','messages','model','reasoning_effort','stream','stream_options','thinking','tool_stream','tools'])",
     "const allowedTools = ['read','bash','edit','write','grep','find','ls']",
-    ...(fixture === undefined
-      ? [
-          "const key = process.env.ZAI_API_KEY",
-          'if (typeof key !== "string" || key.length === 0 || /[\\r\\n\\0]/u.test(key)) process.exit(2)',
-        ]
-      : [
-          // Like a provider, the fixture sees only forwarded requests: rejections consume no step.
-          "let fixtureCalls = 0",
-          "const fixtureUpstream = () => { fixtureCalls += 1; return fixtureCalls <= fixtureResponses.length ? new Response(fixtureResponses[fixtureCalls - 1], { status: 200, headers: { 'content-type': 'text/event-stream' } }) : new Response('{\"error\":\"fixture_exhausted\"}', { status: 404, headers: { 'content-type': 'application/json' } }) }",
-        ]),
+    // Like a provider, the fixture sees only forwarded requests: rejections consume no step.
+    "let fixtureCalls = 0",
+    "const fixtureUpstream = () => { fixtureCalls += 1; return fixtureCalls <= fixtureResponses.length ? new Response(fixtureResponses[fixtureCalls - 1], { status: 200, headers: { 'content-type': 'text/event-stream' } }) : new Response('{\"error\":\"fixture_exhausted\"}', { status: 404, headers: { 'content-type': 'application/json' } }) }",
     "const ledger = fs.openSync(ledgerPath, 'wx', 0o600)",
     "fs.fsyncSync(ledger)",
     "const directory = fs.openSync('/goppi/gateway', 'r')",
@@ -180,18 +173,13 @@ export function taskWorldPiGatewaySource(input: TaskWorldPiGatewayInput): string
     "    const forwardedSha = `sha256:${createHash('sha256').update(body).digest('hex')}`",
     "    durable({ request: number, state: 'forwarded', received_sha256: receivedSha, request_sha256: forwardedSha })",
     "    forwarded = true",
-    fixture === undefined
-      ? "    const upstream = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body, redirect: 'error', signal: AbortSignal.timeout(120000) })"
-      : "    const upstream = fixtureUpstream()",
+    "    const upstream = fixtureUpstream()",
     "    const responseChunks = []",
     "    let responseBytes = 0",
     "    for await (const chunk of upstream.body) { responseBytes += chunk.byteLength; if (responseBytes > maxResponseBytes) { durable({ request: number, state: 'unknown_after_forward', reason: 'response_bytes' }); response.writeHead(502).end(); return }; responseChunks.push(chunk) }",
     "    const upstreamBytes = Buffer.concat(responseChunks, responseBytes)",
     "    const raw = upstreamBytes.toString('utf8')",
-    fixture === undefined
-      ? "    const safe = raw.replaceAll(key, '[redacted]')"
-      : "    const safe = raw",
-    "    const prepared = Buffer.from(safe, 'utf8')",
+    "    const prepared = Buffer.from(raw, 'utf8')",
     "    durable({ request: number, state: 'upstream_completed', upstream_status: upstream.status, response_bytes: responseBytes, upstream_sha256: `sha256:${createHash('sha256').update(upstreamBytes).digest('hex')}`, prepared_response_sha256: `sha256:${createHash('sha256').update(prepared).digest('hex')}` })",
     "    response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'text/plain' }).end(prepared)",
     "  } catch { durable({ request: number, state: forwarded ? 'unknown_after_forward' : 'rejected_before_forward', reason: 'exception' }); if (!response.headersSent) response.writeHead(502).end(); else response.end() }",
@@ -226,12 +214,19 @@ export function taskWorldPiRelaySource(): string {
 
 /**
  * Fixed `/bin/sh` bootstrap for the network-none Pi candidate. Pi reads the instruction from the
- * container's stdin; the relay must not consume it. The model is written into the script, so only
- * a model a stored live policy names is accepted: the live models, which the live policy owner
- * lists once, and the retired `glm-5.3`, which together cover every fixture policy's model.
+ * container's stdin; the relay must not consume it. The model is written into the script via the
+ * container-local provider `goppi_gateway` declared in `models.json`.
  */
-export function taskWorldPiCandidateArgv(model: TaskWorldLivePolicyModel): readonly string[] {
-  if (!isTaskWorldLivePolicyModel(model))
+export function taskWorldPiCandidateArgv(
+  model: TaskWorldLivePolicyModel,
+  recordVersion: "current" | "historical" = "current",
+): readonly string[] {
+  if (
+    !isTaskWorldLivePolicyModel(model) ||
+    (recordVersion === "historical" &&
+      model !== TASK_WORLD_LEGACY_LIVE.v2Model &&
+      model !== TASK_WORLD_LEGACY_LIVE.v3Model)
+  )
     throw new TypeError("TASK_WORLD_PI_CANDIDATE_MODEL_INVALID")
   const relay = Buffer.from(taskWorldPiRelaySource(), "utf8").toString("base64")
   return [
@@ -244,7 +239,7 @@ export function taskWorldPiCandidateArgv(model: TaskWorldLivePolicyModel): reado
       "cp /goppi/controls/models.json /tmp/pi-agent/models.json",
       "cp /goppi/controls/settings.json /tmp/pi-agent/settings.json",
       "export PI_CODING_AGENT_DIR=/tmp/pi-agent HOME=/tmp/goppi-home",
-      `exec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp --tools read,bash,edit,write,grep,find,ls --model zai/${model}:low`,
+      `exec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp --tools read,bash,edit,write,grep,find,ls --model ${recordVersion === "historical" ? `zai/${model}:low` : `${TASK_WORLD_PI_GATEWAY_PROVIDER_ID}/${model}`}`,
     ].join("\n"),
   ]
 }
@@ -254,7 +249,7 @@ export function taskWorldPiSocketFixtureV1CandidateFields(
 ): Readonly<{
   executable: "/bin/sh"
   argv: readonly string[]
-  environment: Readonly<{ HOME: "/tmp/goppi-home"; ZAI_API_KEY: "goppi-gateway-held" }>
+  environment: Readonly<{ HOME: "/tmp/goppi-home" }>
   working_directory: "/work"
   network: "none"
 }> {
@@ -273,9 +268,8 @@ export function taskWorldPiFixtureDigest(fixture: readonly TaskWorldPiFixtureSte
 }
 
 /**
- * The frozen v1 request-to-gateway-source mapping used by writers and historical readers. The
- * gateway hands its socket to the container user the candidate runs as: the request's host user,
- * or 0 on a rootless daemon. A request without `user_namespace` maps exactly as before.
+ * The v1 request-to-gateway-source mapping. The gateway hands its socket to the container user
+ * the candidate runs as: the request's host user, or 0 on a rootless daemon.
  */
 export function taskWorldPiRequestGatewaySource(fields: TaskWorldPiGatewaySourceFields): string {
   return taskWorldPiGatewaySource({
@@ -363,7 +357,7 @@ export function validatePiSocketFixtureV1DerivedFields(
     input.profile !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_PROFILE ||
     typeof input.task_id !== "string" ||
     typeof input.attempt_id !== "string" ||
-    (input.model !== "glm-5.3-flash" && input.model !== "glm-5.3") ||
+    !PiModelIdSchema.safeParse(input.model).success ||
     candidate === null ||
     user === null ||
     gateway === null ||
@@ -374,7 +368,8 @@ export function validatePiSocketFixtureV1DerivedFields(
       TASK_WORLD_PI_SOCKET_FIXTURE_V1_CANDIDATE.working_directory ||
     candidate["network"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_CANDIDATE.network ||
     !Array.isArray(candidate["argv"]) ||
-    canonicalJson(candidate["argv"]) !== canonicalJson(taskWorldPiCandidateArgv(input.model)) ||
+    canonicalJson(candidate["argv"]) !==
+      canonicalJson(taskWorldPiCandidateArgv(input.model as string)) ||
     gateway["executable"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_GATEWAY.executable ||
     gateway["network"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_GATEWAY.network ||
     !isTaskWorldPiFixture(gateway["fixture"]) ||
@@ -388,7 +383,7 @@ export function validatePiSocketFixtureV1DerivedFields(
         taskWorldPiRequestGatewaySource({
           task_id: input.task_id,
           attempt_id: input.attempt_id,
-          model: input.model,
+          model: input.model as string,
           ...(input.user_namespace === "rootless" ? { user_namespace: "rootless" as const } : {}),
           candidate: { user: { uid: user["uid"] as number } },
           gateway: {

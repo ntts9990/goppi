@@ -1,5 +1,12 @@
 import { z } from "zod"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import {
+  OPENAI_COMPATIBLE_PROVIDER,
+  OpenAiCompatibleEndpointSchema,
+  PiModelIdSchema,
+  PiProviderIdSchema,
+  ProviderCredentialEnvNameSchema,
+} from "../../contracts/pi-provider.js"
 import { CANDIDATE_JSON_SCORER_ID } from "../../evalset/candidate-call-contracts.js"
 import {
   approveLocalEvalset,
@@ -19,6 +26,7 @@ import {
   NativeAutomationPolicyError,
 } from "../../project/automation-policy.js"
 import { shellSingleQuote } from "../../project/display-text.js"
+import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { loadStoredProposal } from "../../proposals/load.js"
 import { resolveDockerExecutable, runDockerCli } from "../../runtime/docker-cli.js"
 import { SUPPORTED_NODE_TEXT } from "../../runtime/node-version.js"
@@ -45,6 +53,11 @@ import {
 import { CodexSkillSetupError, executeCodexSkillSetup } from "../codex-skill-setup.js"
 import type { ApplicationCommandRequest } from "../command-contracts.js"
 import { ApplicationError } from "../errors.js"
+import {
+  exportEvalsetAuthoring,
+  verifyEvalsetAuthoringExchange,
+} from "../evalset-authoring-exchange.js"
+import { generateEvalsetProposal, loadMatchingGeneration } from "../evalset-generation.js"
 import type { LocalCommandOutcome, LocalCommandPort } from "../local-command.js"
 import { executeAssessmentCommand } from "../offline-assessment/command.js"
 import { OfflineAssessmentError } from "../offline-assessment/errors.js"
@@ -61,7 +74,10 @@ import {
   reportLocalExecutionProgress,
   throwIfLocalExecutionCancelled,
 } from "./cancellation.js"
-import { normalizeLocalGlmCredential } from "./credentials.js"
+import {
+  type LocalProviderCredentialRequest,
+  normalizeLocalProviderCredential,
+} from "./credentials.js"
 import { runLocalDockerCycle, runLocalNativeCycle } from "./cycle.js"
 import { initLocalExample, LocalExampleScenarioSchema } from "./example.js"
 import { LocalRunFixedProgramChangedError } from "./fixed-program-version.js"
@@ -73,7 +89,6 @@ import {
   parseLocalNativeCyclePlanAuthoring,
   storeLocalNativeCyclePlan,
 } from "./native-plan.js"
-import { NativeAuthoringPiRunnerSchema } from "./native-plan-profiles.js"
 import { validateLocalNativePlanResources } from "./native-preparation.js"
 import {
   readNativeBaselineProfileInfo,
@@ -107,11 +122,11 @@ export type { LocalExecutionProgressEvent } from "./cancellation.js"
 const PROFILE_INPUT_REMEDIATION =
   "Use one of the exact profile forms shown by `goppi config --help`. `config plan profile` accepts profile options, not `--spec`; it does not seal a paired plan or prepare a baseline."
 const BASELINE_PLAN_DRAFT_REMEDIATION =
-  "Use the exact `goppi config baseline-plan draft` syntax with a supported model, safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes."
+  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes."
 const BASELINE_PREPARE_INPUT_REMEDIATION =
-  "Use goppi baseline prepare --spec <private-baseline-plan.json> --run <alias> with a strict project-relative baseline-discovery authoring spec. For Pi, create the spec with goppi config baseline-plan draft; for Claude preview, review the documented baseline authoring shape."
+  "Use goppi baseline prepare --spec <private-baseline-plan.json> --run <alias> with a strict project-relative baseline-discovery authoring spec. For a new model call, use Pi with openai_compatible and an explicit HTTPS endpoint."
 const PAIRED_PLAN_IN_BASELINE_REMEDIATION =
-  "This is a paired-cycle plan, not a baseline-discovery authoring spec. Create a separate private baseline spec with goppi config baseline-plan draft (or review the documented Claude baseline authoring shape), then use goppi baseline prepare --spec <private-baseline-plan.json> --run <alias>."
+  "This is a paired-cycle plan, not a baseline-discovery authoring spec. Create a separate private baseline spec with goppi config baseline-plan draft, then use goppi baseline prepare --spec <private-baseline-plan.json> --run <alias>."
 const PAIRED_CYCLE_PLAN_SCHEMA =
   /^goppi\.local_(?:native|docker)_cycle_plan(?:_authoring)?\.v[1-9]\d*$/
 const EXPORT_ASSESSMENT_ARGUMENT_REMEDIATION =
@@ -129,7 +144,9 @@ const DIRECT_SPEC_MAX_BYTES = 8 * 1024 * 1024
 
 export type LocalDockerCommandPortOptions = Readonly<{
   codexSkillAssetUrl?: URL
-  resolveCredential?: (projectRoot: string) => Promise<Readonly<Record<string, string>>>
+  resolveCredential?: (
+    input: LocalProviderCredentialRequest,
+  ) => Promise<Readonly<Record<string, string>>>
   dockerExecutable?: string
   signal?: AbortSignal
   onProgress?: (event: LocalExecutionProgressEvent) => void
@@ -157,7 +174,7 @@ async function executeLocalCommand(
     case "init":
       return initExampleCommand(request)
     case "evalset":
-      return evalsetCommand(request)
+      return evalsetCommand(request, options)
     case "propose":
       return request.args[0] === "draft"
         ? draftProposalCommand(request)
@@ -169,9 +186,18 @@ async function executeLocalCommand(
       if (request.args[0] === "plan" && request.args[1] === "profile") {
         if (request.args.length === 2) return success(await readNativeProfileInfo())
         if (request.args.includes("--context")) {
+          const hasEndpoint = request.args.includes("--endpoint")
           requireExactArgs(
             request.args,
-            ["plan", "profile", "--context", "--model"],
+            [
+              "plan",
+              "profile",
+              "--context",
+              "--provider",
+              "--model",
+              "--credential-env",
+              ...(hasEndpoint ? ["--endpoint"] : []),
+            ],
             PROFILE_INPUT_REMEDIATION,
           )
           if (
@@ -179,23 +205,56 @@ async function executeLocalCommand(
             "baseline-no-extensions"
           )
             throw invalidProfileInput()
-          const model = NativeAuthoringPiRunnerSchema.unwrap().shape.model.safeParse(
+          const provider = PiProviderIdSchema.safeParse(
+            option(request.args, "--provider", PROFILE_INPUT_REMEDIATION),
+          )
+          const model = PiModelIdSchema.safeParse(
             option(request.args, "--model", PROFILE_INPUT_REMEDIATION),
           )
-          if (!model.success) throw invalidProfileInput()
-          return success(await readNativeBaselineProfileInfo({ model: model.data }))
+          const credentialEnvName = ProviderCredentialEnvNameSchema.safeParse(
+            option(request.args, "--credential-env", PROFILE_INPUT_REMEDIATION),
+          )
+          const endpoint = hasEndpoint
+            ? OpenAiCompatibleEndpointSchema.safeParse(
+                option(request.args, "--endpoint", PROFILE_INPUT_REMEDIATION),
+              )
+            : { success: true as const, data: undefined }
+          if (
+            !provider.success ||
+            !model.success ||
+            !credentialEnvName.success ||
+            !endpoint.success
+          )
+            throw invalidProfileInput()
+          try {
+            return success(
+              await readNativeBaselineProfileInfo({
+                provider: provider.data,
+                model: model.data,
+                credentialEnvName: credentialEnvName.data,
+                ...(endpoint.data === undefined ? {} : { endpoint: endpoint.data }),
+              }),
+            )
+          } catch {
+            throw invalidProfileInput()
+          }
         }
         requireExactArgs(
           request.args,
-          ["plan", "profile", "--agent", "--executable", "--provider"],
+          ["plan", "profile", "--agent", "--executable", "--provider", "--model"],
           PROFILE_INPUT_REMEDIATION,
         )
         if (option(request.args, "--agent", PROFILE_INPUT_REMEDIATION) !== "claude")
           throw invalidProfileInput()
+        const claudeModel = PiModelIdSchema.safeParse(
+          option(request.args, "--model", PROFILE_INPUT_REMEDIATION),
+        )
+        if (!claudeModel.success) throw invalidProfileInput()
         return success(
           await readNativeClaudeProfileInfo({
             executable: option(request.args, "--executable", PROFILE_INPUT_REMEDIATION),
             providerBaseUrl: option(request.args, "--provider", PROFILE_INPUT_REMEDIATION),
+            model: claudeModel.data,
           }),
         )
       }
@@ -247,12 +306,16 @@ async function setupCommand(
 async function draftBaselinePlanCommand(
   request: ApplicationCommandRequest,
 ): Promise<LocalCommandOutcome> {
+  const hasEndpoint = request.args.includes("--endpoint")
   const expected = [
     "baseline-plan",
     "draft",
     "--plan-id",
     "--approved-draft",
+    "--provider",
     "--model",
+    "--credential-env",
+    ...(hasEndpoint ? ["--endpoint"] : []),
     "--verifier",
     "--max-fresh-runner-attempts",
     "--max-reported-cost-usd",
@@ -263,7 +326,16 @@ async function draftBaselinePlanCommand(
       await draftNativeBaselinePlan(request.system.cwd, {
         planId: option(request.args, "--plan-id", BASELINE_PLAN_DRAFT_REMEDIATION),
         approvedDraft: option(request.args, "--approved-draft", BASELINE_PLAN_DRAFT_REMEDIATION),
+        provider: option(request.args, "--provider", BASELINE_PLAN_DRAFT_REMEDIATION),
         model: option(request.args, "--model", BASELINE_PLAN_DRAFT_REMEDIATION),
+        credentialEnvName: option(
+          request.args,
+          "--credential-env",
+          BASELINE_PLAN_DRAFT_REMEDIATION,
+        ),
+        ...(hasEndpoint
+          ? { endpoint: option(request.args, "--endpoint", BASELINE_PLAN_DRAFT_REMEDIATION) }
+          : {}),
         verifierPath: option(request.args, "--verifier", BASELINE_PLAN_DRAFT_REMEDIATION),
         maxFreshRunnerAttempts: option(
           request.args,
@@ -410,8 +482,14 @@ async function baselineCommand(
       ...(resolveCredential === undefined
         ? {}
         : {
-            resolvePrivateEnvironment: async () =>
-              normalizeLocalGlmCredential(await resolveCredential(request.system.cwd)),
+            resolvePrivateEnvironment: async (credentialEnvName: string) =>
+              normalizeLocalProviderCredential(
+                await resolveCredential({
+                  projectRoot: request.system.cwd,
+                  credentialEnvName,
+                }),
+                credentialEnvName,
+              ),
           }),
       resolveClaudeCredential: (runner) =>
         resolveProjectClaudeCredential({ projectRoot: request.system.cwd, runner }),
@@ -444,8 +522,72 @@ async function initExampleCommand(
   })
 }
 
-async function evalsetCommand(request: ApplicationCommandRequest): Promise<LocalCommandOutcome> {
+async function evalsetCommand(
+  request: ApplicationCommandRequest,
+  options: LocalDockerCommandPortOptions,
+): Promise<LocalCommandOutcome> {
   const action = request.args[0]
+  if (action === "generate") {
+    if (request.host.kind !== "cli") throw new LocalCommandInputError("LOCAL_COMMAND_NOT_SUPPORTED")
+    requireExactArgs(request.args, [
+      "generate",
+      "--context",
+      "--provider",
+      "--endpoint",
+      "--model",
+      "--credential-env",
+      "--max-output-tokens",
+    ])
+    const common = {
+      projectRoot: request.system.cwd,
+      contextPath: option(request.args, "--context"),
+      model: option(request.args, "--model"),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    }
+    const maxOutputTokens = option(request.args, "--max-output-tokens")
+    if (!/^[1-9][0-9]{0,4}$/u.test(maxOutputTokens) || Number(maxOutputTokens) > 32_768)
+      throw new LocalCommandInputError(
+        "LOCAL_COMMAND_INPUT_INVALID",
+        "Use --max-output-tokens with a whole number from 1 through 32768.",
+      )
+    const output = await generateEvalsetProposal({
+      ...common,
+      provider: z.literal(OPENAI_COMPATIBLE_PROVIDER).parse(option(request.args, "--provider")),
+      endpoint: option(request.args, "--endpoint"),
+      credentialEnvName: option(request.args, "--credential-env"),
+      maxOutputTokens: Number(maxOutputTokens),
+      resolveCredential: () => {
+        if (options.resolveCredential === undefined)
+          throw new LocalCommandInputError("LOCAL_CREDENTIAL_RESOLVER_MISSING")
+        return options.resolveCredential({
+          projectRoot: request.system.cwd,
+          credentialEnvName: option(request.args, "--credential-env"),
+        })
+      },
+    })
+    return output.state === "incomplete"
+      ? { status: "setup_incomplete", code: "COMMAND_COMPLETED", exit_code: 2, data: output }
+      : success(output)
+  }
+  if (action === "export-authoring") {
+    requireExactArgs(request.args, ["export-authoring", "--draft", "--output"])
+    const digest = await resolveLocalReference(
+      request.system.cwd,
+      "draft",
+      option(request.args, "--draft"),
+    )
+    return success(
+      await exportEvalsetAuthoring({
+        projectRoot: request.system.cwd,
+        draftDigest: digest,
+        outputRoot: option(request.args, "--output"),
+      }),
+    )
+  }
+  if (action === "verify-authoring-exchange") {
+    requireExactArgs(request.args, ["verify-authoring-exchange", "--input"])
+    return success(await verifyEvalsetAuthoringExchange(option(request.args, "--input")))
+  }
   if (action === "export-assessment") {
     requireExactArgs(
       request.args,
@@ -483,15 +625,18 @@ async function evalsetCommand(request: ApplicationCommandRequest): Promise<Local
     )
   }
   if (action === "draft") {
-    requireExactArgs(request.args, ["draft", "--spec"])
-    const authored = await authorLocalEvalset(
-      request.system.cwd,
-      await readJsonSpec(request.system.cwd, option(request.args, "--spec")),
-      {
-        hasEarlierDraft: (evalsetId) =>
-          localReferenceExists(request.system.cwd, "draft", evalsetId),
-      },
-    ).catch(refuseAuthoringSpecInput)
+    const hasGeneration = request.args.includes("--generation")
+    requireExactArgs(
+      request.args,
+      hasGeneration ? ["draft", "--spec", "--generation"] : ["draft", "--spec"],
+    )
+    const spec = await readJsonSpec(request.system.cwd, option(request.args, "--spec"))
+    const generationDigest = hasGeneration ? option(request.args, "--generation") : undefined
+    if (generationDigest !== undefined)
+      await loadMatchingGeneration(request.system.cwd, generationDigest, spec)
+    const authored = await authorLocalEvalset(request.system.cwd, spec, {
+      hasEarlierDraft: (evalsetId) => localReferenceExists(request.system.cwd, "draft", evalsetId),
+    }).catch(refuseAuthoringSpecInput)
     const alias = authored.draft.evalset.evalset_id
     await enforceSplitAssignmentBoundary(request.system.cwd, {
       evalsetId: alias,
@@ -503,6 +648,17 @@ async function evalsetCommand(request: ApplicationCommandRequest): Promise<Local
       assignmentPolicy: authored.draft.evalset.split_policy,
       caseIds: authored.draft.evalset.cases.map(({ case_id }) => case_id),
     })
+    if (generationDigest !== undefined) {
+      await writeImmutableProjectJson(
+        request.system.cwd,
+        `.goppi/evalset/generation-links/${authored.draft.content_digest.slice(7)}.json`,
+        {
+          schema: "goppi.evalset_generation_link.v1",
+          draft_digest: authored.draft.content_digest,
+          generation_digest: generationDigest,
+        },
+      )
+    }
     await storeLocalReference(request.system.cwd, "draft", alias, authored.draft.content_digest)
     const approvalWorksheet = await prepareLocalEvalsetApprovalWorksheet(
       request.system.cwd,
@@ -547,7 +703,7 @@ async function evalsetCommand(request: ApplicationCommandRequest): Promise<Local
         classification: approved.evalset.classification,
         split_salt_origin: approved.receipt.split_salt_origin,
       }),
-      next_command: `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approved.receipt.draft_digest} --model <model> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
+      next_command: `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approved.receipt.draft_digest} --provider <provider> --model <model> --credential-env <ENV_NAME> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
     })
   }
   throw new LocalCommandInputError("LOCAL_EVALSET_ACTION_INVALID")
@@ -810,24 +966,36 @@ async function cycleCommand(
   const common = {
     projectRoot: request.system.cwd,
     runAlias,
-    resolveCredential: () => {
-      if (options.resolveCredential === undefined)
-        throw new LocalCommandInputError("LOCAL_CREDENTIAL_RESOLVER_MISSING")
-      return options.resolveCredential(request.system.cwd)
-    },
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
     ...(pauseAfter === undefined ? {} : { pauseAfterStage: pauseAfter }),
   }
+  const makeCredentialResolver = (
+    runner: Readonly<{ credential_environment_names?: readonly string[] | undefined }>,
+  ) => {
+    const credentialEnvName = runner.credential_environment_names?.[0]
+    return () => {
+      if (options.resolveCredential === undefined || credentialEnvName === undefined)
+        throw new LocalCommandInputError("LOCAL_CREDENTIAL_RESOLVER_MISSING")
+      return options.resolveCredential({
+        projectRoot: request.system.cwd,
+        credentialEnvName,
+      })
+    }
+  }
   if (native) {
+    const plan = await loadLocalNativeCyclePlan(request.system.cwd, planDigest)
     await runLocalNativeCycle({
       ...common,
-      plan: await loadLocalNativeCyclePlan(request.system.cwd, planDigest),
+      resolveCredential: makeCredentialResolver(plan.runner),
+      plan,
     })
   } else {
+    const plan = await loadLocalDockerCyclePlan(request.system.cwd, planDigest)
     await runLocalDockerCycle({
       ...common,
-      plan: await loadLocalDockerCyclePlan(request.system.cwd, planDigest),
+      resolveCredential: makeCredentialResolver(plan.runner),
+      plan,
       ...(options.dockerExecutable === undefined
         ? {}
         : { dockerExecutable: options.dockerExecutable }),
@@ -977,6 +1145,10 @@ const INVENTORY_BYTE_LIMIT_REMEDIATION =
   "The stored run inventory exceeded a read or record byte ceiling. This cycle may already have spent model budget. Preserve the alias, .goppi records and original key; inspect prior activity and possible charges. Do not delete or truncate evidence, or retry the alias as if no attempt ran. Bounded read-only recovery is separate from execution authority."
 
 const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
+  AUTHORING_EXCHANGE_GENERATION_RECORD_MISSING:
+    "Restore the original private generation record. The draft links to that record, so Goppi cannot export a complete authoring exchange.",
+  GENERATION_RECORD_TOO_LARGE:
+    "Reduce the model response, then generate again. Goppi did not store this generation record or create a draft.",
   SPLIT_SALT_SUPPLIED: SPLIT_SALT_SUPPLIED_REMEDIATION,
   SPLIT_SALT_RECORD_MISSING:
     "A draft already uses this evalset_id, but goppi keeps no generated split salt for it, so drafting without split_policy.salt would quietly re-split its cases. Nothing was written. Approve the existing draft as it is, or use a new evalset_id for a new split. If .goppi/authoring/private/split-salts/ was removed or moved, restore it to keep the earlier split.",
@@ -1078,9 +1250,9 @@ const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
   BASELINE_DISCOVERY_INPUT_INVALID:
     "Check the baseline plan, approved nonempty explore selection, binary verifier contract, supported runner profile and per-case/rollout budgets. Use goppi evalset inspect --draft <approved-draft> --human to confirm the reviewed selection before preparing again.",
   BASELINE_DISCOVERY_CREDENTIAL_INVALID:
-    "Check the selected runner's credential source: Pi uses GLM_API_KEY; Claude uses ANTHROPIC_API_KEY from the project's private .env. Check file permissions and plan-bound provider settings, and use the full key the provider issued: a key shorter than 16 characters is refused. Keep secret values out of plans, grants and diagnostics.",
-  GLM_CREDENTIAL_TOO_SHORT:
-    "Set GLM_API_KEY to the full key the provider issued. Goppi refuses a key shorter than 16 characters because it cannot reliably find so short a value in a run's output to withhold that output or stop the run. No model was called.",
+    "Check the selected OpenAI-compatible runner's declared credential environment variable in the execute environment or this project's private mode-0600 .env. Check file permissions and plan-bound provider settings. Use the full key the provider issued: a key shorter than 16 characters is refused. Keep secret values out of plans, grants and diagnostics.",
+  PROVIDER_CREDENTIAL_TOO_SHORT:
+    "Set the plan's declared credential environment variable to the full key the provider issued. Goppi refuses a key shorter than 16 characters because it cannot reliably find so short a value in a run's output to withhold that output or stop the run. No model was called.",
   BASELINE_DISCOVERY_ALREADY_CONSUMED:
     "The execution grant was already consumed. Use goppi baseline inspect --run <alias> --human to read stored state. Reconcile activity and any prior charges before planning another run; do not retry this alias or fabricate a replacement grant.",
   BASELINE_DISCOVERY_BUSY:

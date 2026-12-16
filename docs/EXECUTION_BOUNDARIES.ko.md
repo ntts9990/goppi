@@ -8,11 +8,18 @@ native 실행과 Docker 실행이 무엇을 신뢰하고 무엇을 집행하는�
 
 ## 평가 실행기
 
-Runner 지원 범위는 에이전트 접근 범위보다 의도적으로 좁습니다. goppi는 새 native baseline·
-paired 실행에 Pi `1.8.0`을 사용합니다. Pi `0.84.4`와 `1.3.0`의 기록은 읽을 수 있지만 업그레이드 뒤에는 새 실행이나
-재개를 할 수 없습니다. Claude Code에는 문서화된 profile의 opt-in baseline-only preview가
-있습니다. 다른 클라이언트는 CLI나 설정된 MCP로 근거를 읽을 수 있지만, 그것만으로 지원되는 평가
-runner가 되지는 않습니다. [지원 및 신뢰 표](SUPPORT_MATRIX.md)를 확인하세요.
+Runner 지원 범위는 에이전트 접근 범위보다 좁습니다. 새 native 기준선·paired 모델 호출에는
+명시한 OpenAI 호환 HTTPS 엔드포인트와 Pi `1.8.0`을 사용합니다. Pi `0.84.4`와 `1.3.0`의
+기록은 읽을 수 있습니다. 이 버전으로 새 실행이나 재개는 거부합니다. 과거 Claude preview 기록도
+읽을 수 있습니다.
+새 Claude 기준선 실행은 자격 증명을 읽거나 grant를 소비하기 전에 거부합니다.
+
+이미 열린 Claude Code 세션에서는 설치된 Goppi CLI를 실행할 수 있습니다. 같은 세션에서
+명령 결과를 읽을 수 있습니다. CLI는 그 세션에서 작성한 평가 명세나 외부 패치를 Goppi 모델
+호출 없이 받습니다.
+설정된 MCP는 기본적으로 근거를 읽습니다. MCP에는 초안이나 패치 제출 도구가 없습니다.
+이 연결이 Claude Code를 Goppi 평가 실행기로 만들지는 않습니다. 별도 `evalset generate` 호출은
+명시한 OpenAI 호환 엔드포인트만 사용합니다. [지원 및 신뢰 표](SUPPORT_MATRIX.md)를 확인하세요.
 
 ## Native와 Docker의 신뢰 경계
 

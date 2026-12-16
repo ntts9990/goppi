@@ -1,9 +1,6 @@
 import { createHash } from "node:crypto"
 
-import {
-  TASK_WORLD_LIVE_MODEL,
-  type TaskWorldLivePolicyModel,
-} from "../../src/contracts/task-world-execution-v2.js"
+import type { TaskWorldLivePolicyModel } from "../../src/contracts/task-world-execution-v2.js"
 import type {
   TaskWorldBaseFile,
   TaskWorldWorkspaceIdentity,
@@ -12,6 +9,11 @@ import {
   buildTaskWorldPiDockerRequestV6,
   type TaskWorldPiDockerRequestV6,
 } from "../../src/runtime/docker-pi-live-contracts.js"
+import {
+  EXAMPLE_CREDENTIAL_ENV,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_MODEL,
+} from "../support/provider-selection.js"
 
 export const TASK_WORLD_PI_LIVE_FIXTURE_TASK_ID = `task-${"e".repeat(32)}`
 /** Request data for contract tests; a test that starts containers passes its own paths. */
@@ -23,6 +25,9 @@ export function taskWorldPiLiveRequest(
     attemptId?: string
     /** The policy's model; the live model unless a test reads a retired one. */
     model?: TaskWorldLivePolicyModel
+    /** The policy's declared HTTPS OpenAI-compatible endpoint and credential variable. */
+    endpoint?: string
+    credentialName?: string
     workspacePath?: string
     workspaceIdentity?: TaskWorldWorkspaceIdentity
     baseFiles?: readonly TaskWorldBaseFile[]
@@ -50,7 +55,9 @@ export function taskWorldPiLiveRequest(
     policyDigest: sha256("policy-v2"),
     claimDigest: sha256("claim-v2"),
     instructionDigest: sha256("instruction"),
-    model: input.model ?? TASK_WORLD_LIVE_MODEL,
+    model: input.model ?? EXAMPLE_MODEL,
+    endpoint: input.endpoint ?? EXAMPLE_ENDPOINT,
+    credentialName: input.credentialName ?? EXAMPLE_CREDENTIAL_ENV,
     instruction: input.instruction ?? "Change src/state.js from broken to fixed.",
     workspace: {
       canonicalPath: input.workspacePath ?? `${UNBOUND_ROOT}/${attemptId}/workspace`,

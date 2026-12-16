@@ -37,7 +37,7 @@ Goppi는 제출된 답안 bytes를 평가하거나 지원하는 runner를 실행
 | 현재 실패 찾기 | 별도로 승인한 범위와 입력에 결속된 실행 grant를 사용하는, 지원되는 native baseline runner | [첫 평가](FIRST_OWN_EVALUATION.md) · [기준선 탐색](BASELINE_DISCOVERY.md) |
 | 하네스 변경 비교 | 봉인된 native paired plan, 더 강한 자원 격리가 필요할 때는 명시적 Docker 경로 | [Native 평가](LOCAL_NATIVE_EVALUATION.md) · [Docker 평가](LOCAL_DOCKER_EVALUATION.md) |
 | 에이전트가 저장 근거 읽기 | 로컬 CLI 또는 기본 read-only 도구를 제공하는 로컬 stdio MCP | [MCP와 run 접근](MCP.md) |
-| 과제 하나를 실제 모델로 실행 | 자기 Git 저장소와 봉인한 수용 시험, 본인 키로 Z.ai Coding Plan `glm-5.3-flash` 시도 한 번, 로컬 미검증 판정 | [task 경로 첫 실행](TASK_QUICKSTART.md) |
+| 과제 하나를 실행하거나 로컬 패치를 제출 | 자기 Git 저장소와 봉인한 수용 시험, 명시 선택한 모델 시도 한 번 또는 모델 키 없는 로컬 패치, 로컬 미검증 판정 | [task 경로 첫 실행](TASK_QUICKSTART.md) |
 | 다른 도구에 근거 전달 | Baseline·paired-run exchange와 서로 분리된 과거 operator-answer·검토 기반 답안 exchange. 두 답안 형식은 각각 다섯 파일 결속을 가짐 | [Baseline export](BASELINE_DISCOVERY.md) · [Paired export](PAIRED_EXPORT.md) · [답안 exchange 형식](OPERATOR_ANSWER_EXCHANGE_PROFILE.md) |
 
 단일 사례 답안 평가는 별도 경로입니다. 생산자를 실행하거나 인증하지 않고 답안 출처를 증명하지

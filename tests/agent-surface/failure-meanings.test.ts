@@ -51,7 +51,7 @@ const MEANINGS = {
   },
   request_budget_exhausted: {
     result: syntheticTaskResult("attempt_recorded", "not_eligible", "not_applicable", {
-      provider: "zai_coding_plan",
+      provider: "openai_compatible",
       live: OVER_REQUEST_LIMIT,
       reason_code: "request_limit_reached",
     }),
@@ -60,7 +60,7 @@ const MEANINGS = {
   },
   request_bytes_exceeded: {
     result: syntheticTaskResult("attempt_recorded", "not_eligible", "not_applicable", {
-      provider: "zai_coding_plan",
+      provider: "openai_compatible",
       live: {
         ...OVER_REQUEST_LIMIT,
         model_completion: { state: "incomplete", reason: "request_bytes" },
@@ -72,7 +72,7 @@ const MEANINGS = {
   },
   exchange_budget_exceeded: {
     result: syntheticTaskResult("attempt_recorded", "not_eligible", "not_applicable", {
-      provider: "zai_coding_plan",
+      provider: "openai_compatible",
       live: {
         ...OVER_REQUEST_LIMIT,
         model_completion: { state: "incomplete", reason: "exchange_budget_exceeded" },
@@ -193,7 +193,7 @@ describe("the failure meanings a task result keeps apart", () => {
 
   it("keeps a workload deadline separate while directing the agent to a new task", () => {
     const result = syntheticTaskResult("attempt_recorded", "not_eligible", "not_applicable", {
-      provider: "zai_coding_plan",
+      provider: "openai_compatible",
       live: {
         ...OVER_REQUEST_LIMIT,
         model_completion: { state: "incomplete", reason: "deadline" },

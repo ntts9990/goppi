@@ -24,10 +24,11 @@ import {
   validateDockerProcessRequest,
 } from "../../../src/runtime/docker-contracts.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
+import { PI_SELECTION } from "../../support/provider-selection.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
 const IMAGE = `node@${DIGEST}`
-const SECRET = "glm-live-key-0123456789abcdef"
+const SECRET = "provider-live-key-0123456789abcdef"
 const roots = new Set<string>()
 
 afterEach(async () => {
@@ -177,7 +178,8 @@ async function piFixture() {
     files: [],
   }
   const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-    model: "glm-5.3-flash",
+    ...PI_SELECTION,
+    model: "example-model-1",
     maxTokens: 1_024,
     systemPromptPaths: [],
     extensionPaths: [],
@@ -195,9 +197,9 @@ async function piFixture() {
       image_repo_digest: IMAGE,
       executable: "/bin/sh",
       network: "bridge",
-      model: "glm-5.3-flash",
+      model: "example-model-1",
       ordinary_environment_names: [],
-      credential_environment_names: ["GLM_API_KEY"],
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
       pi_resources: { extension_entrypoints: [] },
     },
     verifier: {
@@ -242,7 +244,7 @@ async function piFixture() {
     piProfilesByCaseId: new Map(
       approved.evalset.cases.map((evalCase) => [evalCase.case_id, profile]),
     ),
-    privateEnvironment: () => ({ ZAI_API_KEY: SECRET }),
+    privateEnvironment: () => ({ EXAMPLE_PROVIDER_API_KEY: SECRET }),
     execute: piExecutor("a clean answer"),
   }
   return { input }

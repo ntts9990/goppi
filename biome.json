@@ -37,6 +37,8 @@
       "!!src/security/credential-leak-scan-source.generated.ts",
       "!!tests/fixtures/paired-cycle-baseline/project",
       "!!tests/fixtures/**/00-reserved.json",
+      "!!tests/e2e/fixtures/evalset-authoring-exchange/**/*.json",
+      "!!tests/fixtures/historical-claude-baseline-v2/**/*.json",
       "!!**/coverage",
       "!!**/.goppi",
       "!!**/qa-evidence",

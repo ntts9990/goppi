@@ -26,7 +26,7 @@ const PRIVATE_CANARY = "C21_PRIVATE_VERIFIER_CANARY"
 const PATH_CANARY = "c21-private-path-canary.cjs"
 const CREDENTIAL_CANARY = "C21_CREDENTIAL_CANARY"
 const REMEDIATION =
-  "Use the exact `goppi config baseline-plan draft` syntax with a supported model, safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes."
+  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes."
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -57,7 +57,7 @@ async function fixture(source = `\uFEFF// ${PRIVATE_CANARY} 한글\nprocess.stdo
       args,
       {
         cwd: root,
-        env: { GLM_API_KEY: CREDENTIAL_CANARY, ZAI_API_KEY: CREDENTIAL_CANARY },
+        env: { EXAMPLE_PROVIDER_API_KEY: CREDENTIAL_CANARY },
         platform: process.platform,
         nodeVersion: process.versions.node,
         stdout: (value) => {
@@ -83,8 +83,14 @@ function draftArgs(verifierPath: string): string[] {
     "baseline-plan-1",
     "--approved-draft",
     "approved-evalset-1",
+    "--provider",
+    "openai_compatible",
+    "--endpoint",
+    "https://models.example.com/v1",
     "--model",
-    "glm-5.3-flash",
+    "example-model-1",
+    "--credential-env",
+    "EXAMPLE_PROVIDER_API_KEY",
     "--verifier",
     verifierPath,
     "--max-fresh-runner-attempts",
@@ -103,8 +109,14 @@ describe("baseline plan authoring command", () => {
       "config",
       "baseline-plan",
       "draft",
+      "--credential-env",
+      "EXAMPLE_PROVIDER_API_KEY",
       "--model",
-      "glm-5.3-flash",
+      "example-model-1",
+      "--provider",
+      "openai_compatible",
+      "--endpoint",
+      "https://models.example.com/v1",
       "--max-reported-cost-usd",
       "0.25",
       "--verifier",
@@ -127,9 +139,11 @@ describe("baseline plan authoring command", () => {
       backend: "native",
       runner: {
         profile: "pi_1_8_0",
-        model: "glm-5.3-flash",
+        provider: "openai_compatible",
+        endpoint: "https://models.example.com/v1",
+        model: "example-model-1",
         ordinary_environment_names: [],
-        credential_environment_names: ["ZAI_API_KEY"],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       },
       verifier: {
@@ -168,7 +182,7 @@ describe("baseline plan authoring command", () => {
     expect(human.stdout).toContain(
       "Plan: baseline-plan-1; approved draft reference: approved-evalset-1",
     )
-    expect(human.stdout).toContain("Model: glm-5.3-flash; verifier digest: sha256:")
+    expect(human.stdout).toContain("Model: example-model-1; verifier digest: sha256:")
     expect(human.stdout).toContain("Runner attempts: 20; Pi-reported cost limit: $0.25")
     expect(human.stdout).toContain("timeout 120000 ms")
     expect(human.stdout).toContain("Retention: audit_private; explicit extension entrypoints: 0")
@@ -202,7 +216,7 @@ describe("baseline plan authoring command", () => {
     )
 
     const modelArgs = draftArgs(test.verifierPath)
-    modelArgs[modelArgs.indexOf("--model") + 1] = "glm-5.3"
+    modelArgs[modelArgs.indexOf("--model") + 1] = "example-model-2"
     const changedModel = JSON.parse((await test.invoke([...modelArgs, "--json"])).stdout)
     expect({ ...changedModel.runner, model: initial.runner.model }).toEqual(initial.runner)
     expect({ ...changedModel, runner: initial.runner }).toEqual(initial)
@@ -253,7 +267,7 @@ describe("baseline plan authoring command", () => {
     ["cost NaN", "--max-reported-cost-usd", "NaN"],
     ["cost Infinity", "--max-reported-cost-usd", "Infinity"],
     ["cost overflow", "--max-reported-cost-usd", "9".repeat(400)],
-    ["unsupported model", "--model", "glm-other"],
+    ["invalid model", "--model", "bad model!"],
     ["invalid plan alias", "--plan-id", "unsafe alias"],
     ["invalid draft reference", "--approved-draft", "unsafe reference"],
   ])("refuses invalid scalar: %s", async (_name, flag, value) => {
@@ -267,7 +281,7 @@ describe("baseline plan authoring command", () => {
 
   it.each([
     ["missing flag", (args: string[]) => args.filter((value) => value !== "--model")],
-    ["duplicate flag", (args: string[]) => [...args, "--model", "glm-5.3"]],
+    ["duplicate flag", (args: string[]) => [...args, "--model", "example-model-2"]],
     ["unknown flag", (args: string[]) => [...args, "--unknown", "value"]],
     ["missing value", (args: string[]) => [...args.slice(0, args.indexOf("--model") + 1)]],
   ])("refuses %s with the exact private-safe syntax remediation", async (_name, mutate) => {
@@ -342,6 +356,9 @@ describe("baseline plan authoring command", () => {
     expect(isLocalCommand({ ...base, args: ["baseline-plan", "prepare"] })).toBe(false)
     expect(commandUsage("config")).toContain(
       "goppi config baseline-plan draft --plan-id <safe-alias> --approved-draft <alias-or-digest>",
+    )
+    expect(commandUsage("config")).toContain(
+      "The Claude profile command is read-only. New Claude baseline model calls are refused.",
     )
   })
 })

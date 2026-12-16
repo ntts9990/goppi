@@ -1,4 +1,4 @@
-// One-off capture of a Pi 1.8.0 baseline-discovery project at the exact base commit tree.
+// Synthetic neutral Pi 1.8.0 baseline-discovery capture for the current fixture contract.
 import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -120,9 +120,10 @@ const preparation = await prepareBaselineDiscovery({
       profile: "pi_1_8_0",
       executable,
       profile_identity_digest: identity.base_profile_identity_digest,
-      model: "glm-5.3-flash",
+      provider: "example-provider",
+      model: "example-model-1",
       ordinary_environment_names: [],
-      credential_environment_names: ["ZAI_API_KEY"],
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
       pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
     },
     verifier: {
@@ -161,7 +162,9 @@ const result = await executeBaselineDiscovery({
     reported_cost_is_not_provider_billing_cap: true,
   },
   now: new Date("2026-10-11T01:00:00.000Z"),
-  resolvePrivateEnvironment: async () => ({ ZAI_API_KEY: "local-test-only" }),
+  resolvePrivateEnvironment: async () => ({
+    EXAMPLE_PROVIDER_API_KEY: "synthetic-local-test-key-000001",
+  }),
   createExecutor: (options) => {
     const delegate = createLocalNativeExecutor(options)
     return {
@@ -277,8 +280,8 @@ function piStdout(answer: string): string {
     role: "assistant",
     content: [{ type: "text", text: answer }],
     api: "openai-responses",
-    provider: "zai",
-    model: "glm-5.3-flash",
+    provider: "example-provider",
+    model: "example-model-1",
     usage: {
       input: 1,
       output: 1,

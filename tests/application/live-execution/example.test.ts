@@ -391,7 +391,7 @@ describe("local deterministic example", () => {
     expect((await stat(script)).mode & 0o111).not.toBe(0)
     expect(() => execFileSync("sh", ["-n", script])).not.toThrow()
     const shell = await readFile(script, "utf8")
-    expect(shell).toContain("--offline --list-models zai")
+    expect(shell).toContain('"--offline", "--list-models", "goppi_gateway"')
     expect(shell).toContain("verify-closure.mjs")
     expect(shell).toContain("verify-model-catalog.mjs")
   })

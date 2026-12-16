@@ -10,6 +10,7 @@ import {
   createClaudePreviewRunner,
   resolveProjectClaudeCredential,
 } from "../../src/application/live-execution/native-claude-preview.js"
+import { EXAMPLE_MODEL } from "../support/provider-selection.js"
 
 const roots: string[] = []
 
@@ -28,6 +29,7 @@ function runner(baseUrl = "http://127.0.0.1:43123") {
     endpointClass: "loopback_conformance",
   })
   return createClaudePreviewRunner({
+    model: EXAMPLE_MODEL,
     executable: { path: "/opt/homebrew/bin/claude", content_digest: digest("claude") },
     providerPolicy: policy,
   })

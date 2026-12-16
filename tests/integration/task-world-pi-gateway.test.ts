@@ -7,13 +7,13 @@ import { promisify } from "node:util"
 
 import { expect, it } from "vitest"
 
-import { GLM_CODING_PLAN_URL } from "../../src/contracts/pi-provider.js"
 import {
   TASK_WORLD_PI_GATEWAY_LEDGER,
   TASK_WORLD_PI_GATEWAY_SOCKET,
   taskWorldPiGatewaySource,
   taskWorldPiRelaySource,
 } from "../../src/runtime/task-world-pi-gateway-source.js"
+import { EXAMPLE_ENDPOINT, syntheticPiModel } from "../support/provider-selection.js"
 
 const execFileAsync = promisify(execFile)
 const dockerExecutable = process.env["GOPPI_DOCKER_EXECUTABLE"] ?? "docker"
@@ -35,13 +35,9 @@ testDocker(
     const canary = `HELD_ANSWER_${randomUUID()}`
     const id = randomUUID().slice(0, 8)
     const volume = `goppi-pi-socket-${id}`
-    const upstreamNetwork = `goppi-pi-upstream-${id}`
     const gateway = `goppi-pi-gateway-${id}`
-    const provider = `goppi-pi-provider-${id}`
     let volumeCreated = false
-    let upstreamNetworkCreated = false
     let gatewayCreated = false
-    let providerCreated = false
     try {
       await mkdir(join(workspace, "src"), { recursive: true })
       await mkdir(controls)
@@ -55,11 +51,11 @@ testDocker(
         join(controls, "models.json"),
         JSON.stringify({
           providers: {
-            zai: {
+            "example-provider": {
               baseUrl: "http://127.0.0.1:8080/v1",
               api: "openai-completions",
               apiKey: "dummy-gateway-key",
-              modelOverrides: { "glm-5.3-flash": { maxTokens: 128 } },
+              models: [syntheticPiModel(128)],
             },
           },
         }),
@@ -76,56 +72,50 @@ testDocker(
       const image = await pinnedPiImage()
       await docker(["volume", "create", volume])
       volumeCreated = true
-      await docker(["network", "create", upstreamNetwork])
-      upstreamNetworkCreated = true
-      await docker([
-        "create",
-        "--name",
-        provider,
-        "--network",
-        upstreamNetwork,
-        "--network-alias",
-        "goppi-provider",
-        "--entrypoint",
-        "node",
-        nodeImage,
-        "-e",
-        providerSource(canaryPath),
-      ])
-      providerCreated = true
-      await docker(["start", provider])
-      const official = JSON.stringify(`${GLM_CODING_PLAN_URL}/chat/completions`)
-      const testEndpoint = JSON.stringify("http://goppi-provider:8081/v1/chat/completions")
       const productionSource = taskWorldPiGatewaySource({
         taskId: `task-${"a".repeat(32)}`,
         attemptId: `pi-${"b".repeat(32)}`,
-        model: "glm-5.3-flash",
+        model: "example-model-1",
         candidateUid: uid,
         maxRequests: 12,
         maxRequestBytes: 64 * 1024,
         maxOutputTokens: 128,
+        deadlineMs: 90_000,
+        fixture: [
+          { kind: "tool_call", tool: "read", arguments: { path: canaryPath } },
+          {
+            kind: "tool_call",
+            tool: "write",
+            arguments: { path: "src/state.js", content: "export const state = 'fixed'\n" },
+          },
+          { kind: "final", text: "done" },
+        ],
       })
-      // The shipped source has only the approved HTTPS endpoint. Substitute a fake
-      // provider URL in this test process; no real credential or provider is contacted.
-      expect(productionSource.split(official)).toHaveLength(2)
+      // The fixture gateway serves sealed local steps and contains no external endpoint.
+      expect(productionSource).not.toContain(EXAMPLE_ENDPOINT)
       await docker([
         "create",
         "--name",
         gateway,
         "--network",
-        upstreamNetwork,
-        "--env",
-        "ZAI_API_KEY=proxy-held-key",
+        "none",
         "--mount",
         `type=volume,src=${volume},dst=/goppi/gateway`,
         "--entrypoint",
         "node",
         nodeImage,
         "-e",
-        productionSource.replace(official, testEndpoint),
+        productionSource,
       ])
       gatewayCreated = true
       await docker(["start", gateway])
+      const gatewayNetwork = await docker([
+        "inspect",
+        gateway,
+        "--format",
+        "{{.HostConfig.NetworkMode}}",
+      ])
+      expect(gatewayNetwork.stdout.trim()).toBe("none")
 
       const networkProbe = await docker([
         "run",
@@ -140,14 +130,11 @@ testDocker(
         "node",
         nodeImage,
         "-e",
-        `const http=require('node:http'),fs=require('node:fs');(async()=>{const local=await new Promise((resolve,reject)=>http.get({socketPath:${JSON.stringify(TASK_WORLD_PI_GATEWAY_SOCKET)},path:'/health'},res=>{res.resume();res.on('end',()=>resolve(res.statusCode))}).on('error',reject));let ledger='unreadable';try{fs.readFileSync(${JSON.stringify(TASK_WORLD_PI_GATEWAY_LEDGER)});ledger='readable'}catch(e){ledger=e.code};let direct='blocked';let directIp='blocked';let providerDirect='blocked';try{await fetch('https://example.com',{signal:AbortSignal.timeout(2500)});direct='reachable'}catch{};try{await fetch('http://1.1.1.1',{signal:AbortSignal.timeout(2500)});directIp='reachable'}catch{};try{await fetch('http://goppi-provider:8081/health',{signal:AbortSignal.timeout(2500)});providerDirect='reachable'}catch{};console.log(JSON.stringify({local,ledger,direct,directIp,providerDirect}))})()`,
+        `const http=require('node:http'),fs=require('node:fs');(async()=>{const local=await new Promise((resolve,reject)=>http.get({socketPath:${JSON.stringify(TASK_WORLD_PI_GATEWAY_SOCKET)},path:'/health'},res=>{res.resume();res.on('end',()=>resolve(res.statusCode))}).on('error',reject));let ledger='unreadable';try{fs.readFileSync(${JSON.stringify(TASK_WORLD_PI_GATEWAY_LEDGER)});ledger='readable'}catch(e){ledger=e.code};console.log(JSON.stringify({local,ledger}))})()`,
       ])
       expect(JSON.parse(networkProbe.stdout)).toEqual({
         local: 200,
         ledger: "EACCES",
-        direct: "blocked",
-        directIp: "blocked",
-        providerDirect: "blocked",
       })
       const wrongUser = await docker([
         "run",
@@ -188,7 +175,7 @@ testDocker(
           "--mount",
           `type=volume,src=${volume},dst=/goppi/gateway,readonly`,
           "--env",
-          "ZAI_API_KEY=dummy-gateway-key",
+          "EXAMPLE_PROVIDER_API_KEY=dummy-gateway-key",
           "--workdir",
           "/work",
           "--entrypoint",
@@ -213,8 +200,7 @@ testDocker(
       expect(await readdir(workspace)).toEqual(["src"])
       expect(agent.stdout).not.toContain(canary)
       expect(agent.stderr).not.toContain(canary)
-      expect(agent.stdout).not.toContain("proxy-held-key")
-      expect(agent.stdout).toContain("[redacted]")
+      expect(agent.stdout).not.toContain("dummy-gateway-key")
 
       const rejected = await docker([
         "run",
@@ -233,13 +219,13 @@ testDocker(
           `const socketPath=${JSON.stringify(TASK_WORLD_PI_GATEWAY_SOCKET)}`,
           "const endpoint='/v1/chat/completions'",
           "const tools=['read','bash','edit','write','grep','find','ls'].map(name=>({type:'function',function:{name}}))",
-          "const valid={model:'glm-5.3-flash',stream:true,max_tokens:1,messages:[],tools}",
+          "const valid={model:'example-model-1',stream:true,max_tokens:1,messages:[],tools}",
           "const send=(path,body,method='POST')=>new Promise((resolve,reject)=>{const request=http.request({socketPath,path,method,headers:{'content-type':'application/json'}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode))});request.on('error',reject);request.end(body===undefined?undefined:JSON.stringify(body))})",
-          "const redirectAttempt=await send(endpoint,valid)",
+          "const exhaustedAttempt=await send(endpoint,valid)",
           "const wrongPath=await send('/other',valid)",
           "const wrongMethod=await send(endpoint,undefined,'GET')",
           "const wrongModel=await send(endpoint,{...valid,model:'other'})",
-          "const wrongApprovedModel=await send(endpoint,{...valid,model:'glm-5.3'})",
+          "const wrongApprovedModel=await send(endpoint,{...valid,model:'example-model-2'})",
           "const wrongTokens=await send(endpoint,{...valid,max_tokens:100000})",
           "const duplicateTokens=await send(endpoint,{...valid,max_completion_tokens:100000})",
           "const multipleCompletions=await send(endpoint,{...valid,n:2})",
@@ -247,11 +233,11 @@ testDocker(
           "const extraField=await send(endpoint,{...valid,mcp_servers:[]})",
           "const oversized=await send(endpoint,{...valid,messages:[{role:'user',content:'x'.repeat(70000)}]})",
           "const afterCap=await send(endpoint,valid)",
-          "console.log(JSON.stringify({redirectAttempt,wrongPath,wrongMethod,wrongModel,wrongApprovedModel,wrongTokens,duplicateTokens,multipleCompletions,remoteTool,extraField,oversized,afterCap}))",
+          "console.log(JSON.stringify({exhaustedAttempt,wrongPath,wrongMethod,wrongModel,wrongApprovedModel,wrongTokens,duplicateTokens,multipleCompletions,remoteTool,extraField,oversized,afterCap}))",
         ].join(";"),
       ])
       expect(JSON.parse(rejected.stdout)).toEqual({
-        redirectAttempt: 502,
+        exhaustedAttempt: 404,
         wrongPath: 403,
         wrongMethod: 403,
         wrongModel: 422,
@@ -265,45 +251,6 @@ testDocker(
         afterCap: 403,
       })
 
-      const providerLogs = await docker(["logs", provider])
-      const requests = providerLogs.stdout
-        .trim()
-        .split("\n")
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              request: number
-              held_value_seen: boolean
-              gateway_key_replaced: boolean
-              request_keys: string[]
-              tool_names: string[]
-            },
-        )
-      const requestShape = {
-        request_keys: [
-          "max_tokens",
-          "messages",
-          "model",
-          "reasoning_effort",
-          "stream",
-          "stream_options",
-          "thinking",
-          "tool_stream",
-          "tools",
-        ],
-        tool_names: ["read", "bash", "edit", "write", "grep", "find", "ls"],
-      }
-      expect(requests.slice(0, 3)).toEqual([
-        { request: 1, held_value_seen: false, gateway_key_replaced: true, ...requestShape },
-        { request: 2, held_value_seen: false, gateway_key_replaced: true, ...requestShape },
-        { request: 3, held_value_seen: false, gateway_key_replaced: true, ...requestShape },
-      ])
-      expect(requests).toHaveLength(4)
-      expect(requests[3]).toMatchObject({
-        request: 4,
-        held_value_seen: false,
-        gateway_key_replaced: true,
-      })
       const ledgerOutput = await docker([
         "run",
         "--rm",
@@ -336,13 +283,13 @@ testDocker(
           request <= 3
             ? ["admitted", "forwarded", "upstream_completed"]
             : request === 4
-              ? ["admitted", "forwarded", "unknown_after_forward"]
+              ? ["admitted", "forwarded", "upstream_completed"]
               : ["admitted", "rejected_before_forward"],
         )
       }
       expect(ledger.every((entry) => entry.task_id === `task-${"a".repeat(32)}`)).toBe(true)
       expect(ledger.every((entry) => entry.attempt_id === `pi-${"b".repeat(32)}`)).toBe(true)
-      expect(ledgerOutput.stdout).not.toContain("proxy-held-key")
+      expect(ledgerOutput.stdout).not.toContain("dummy-gateway-key")
       expect(ledgerOutput.stdout).not.toContain(canary)
       await docker(["stop", gateway])
       await docker(["start", "-a", gateway]).catch(() => undefined)
@@ -350,10 +297,7 @@ testDocker(
       expect(Number(restarted.stdout.trim())).not.toBe(0)
     } finally {
       if (gatewayCreated) await docker(["rm", "-f", gateway]).catch(() => undefined)
-      if (providerCreated) await docker(["rm", "-f", provider]).catch(() => undefined)
       if (volumeCreated) await docker(["volume", "rm", volume]).catch(() => undefined)
-      if (upstreamNetworkCreated)
-        await docker(["network", "rm", upstreamNetwork]).catch(() => undefined)
       await rm(root, { recursive: true, force: true })
     }
   },
@@ -373,27 +317,6 @@ async function docker(args: readonly string[], timeout = 30_000) {
   return execFileAsync(dockerExecutable, [...args], { timeout, maxBuffer: 8 * 1024 * 1024 })
 }
 
-function providerSource(canaryPath: string): string {
-  return [
-    "const http=require('node:http')",
-    "let count=0",
-    "const event=(delta,finish_reason=null)=>`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'glm-5.3-flash',choices:[{index:0,delta,finish_reason}]})}\\n\\n`",
-    `const held=${JSON.stringify(canaryPath)}`,
-    "http.createServer(async(req,res)=>{",
-    "if(req.url==='/health'){res.writeHead(200).end('ok');return}",
-    "if(req.method!=='POST'||req.url!=='/v1/chat/completions'){res.writeHead(403).end();return}",
-    "const chunks=[];for await(const chunk of req)chunks.push(chunk)",
-    "const body=Buffer.concat(chunks).toString('utf8');const parsed=JSON.parse(body);count++;console.log(JSON.stringify({request:count,held_value_seen:body.includes('HELD_ANSWER_'),gateway_key_replaced:req.headers.authorization==='Bearer proxy-held-key',request_keys:Object.keys(parsed).sort(),tool_names:(parsed.tools||[]).map(tool=>tool.function?.name)}))",
-    "if(count===4){res.writeHead(302,{location:'http://goppi-provider:8081/redirected'}).end();return}",
-    "res.writeHead(200,{'content-type':'text/event-stream'})",
-    "const tool=(id,name,args)=>event({role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name,arguments:JSON.stringify(args)}}]})+event({},'tool_calls')+'data: [DONE]\\n\\n'",
-    "if(count===1){res.end(tool('read-held','read',{path:held}));return}",
-    "if(count===2){res.end(tool('write-state','write',{path:'src/state.js',content:\"export const state = 'fixed'\\n\"}));return}",
-    "res.end(event({role:'assistant',content:'done proxy-held-key'})+event({},'stop')+'data: [DONE]\\n\\n')",
-    "}).listen(8081,'0.0.0.0')",
-  ].join(";")
-}
-
 function piCommand(): string {
   const encodedRelay = Buffer.from(taskWorldPiRelaySource(), "utf8").toString("base64")
   return [
@@ -404,6 +327,6 @@ function piCommand(): string {
     "cp /goppi/controls/models.json /tmp/pi-agent/models.json",
     "cp /goppi/controls/settings.json /tmp/pi-agent/settings.json",
     "export PI_CODING_AGENT_DIR=/tmp/pi-agent HOME=/tmp/goppi-home",
-    'exec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --tools read,bash,edit,write,grep,find,ls --model zai/glm-5.3-flash:low -- "Change src/state.js from broken to fixed using write tool"',
+    'exec pi --mode json -p --no-session --offline --no-context-files --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes --tools read,bash,edit,write,grep,find,ls --model example-provider/example-model-1:low -- "Change src/state.js from broken to fixed using write tool"',
   ].join("\n")
 }

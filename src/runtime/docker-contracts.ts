@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
-import { GLM_CODING_PLAN_CREDENTIAL_NAME } from "../contracts/pi-provider.js"
+import { PiModelIdSchema } from "../contracts/pi-provider.js"
 import {
   TASK_WORLD_ACCEPTANCE_OUTPUT_LIMIT_BYTES,
   TASK_WORLD_ACCEPTANCE_RUNTIME_PROFILE,
@@ -361,7 +361,7 @@ type TaskWorldPiDockerRequestV5ForProfile<Profile extends "pi_socket_fixture_v1"
     policy_digest: string
     claim_digest: string
     instruction_digest: string
-    model: "glm-5.3-flash" | "glm-5.3"
+    model: string
     /**
      * Present only for a rootless daemon: the candidate runs as container 0:0,
      * the host user `candidate.user` names, and the gateway hands its socket to container 0.
@@ -395,7 +395,7 @@ type TaskWorldPiDockerRequestV5ForProfile<Profile extends "pi_socket_fixture_v1"
       user: Readonly<{ uid: number; gid: number }>
       executable: "/bin/sh"
       argv: readonly string[]
-      environment: Readonly<{ HOME: "/tmp/goppi-home"; ZAI_API_KEY: "goppi-gateway-held" }>
+      environment: Readonly<{ HOME: "/tmp/goppi-home" }>
       working_directory: "/work"
       network: "none"
     }>
@@ -669,15 +669,11 @@ const TASK_WORLD_PI_PROFILE_GATEWAY_CREDENTIALS: Readonly<
 })
 
 /**
- * Every provider credential name a v5 gateway can hold: each one a profile's gateway holds and the
- * one the candidate gets a placeholder for (`candidate.environment.ZAI_API_KEY`). A gateway check
- * looks at all of them, so a gateway holds exactly its own profile's, as the values it was given.
+ * Every provider credential name a v5 gateway can hold. Fixture profiles hold no credentials at
+ * all; any live provider credentials belong strictly to v6 live policies.
  */
 export const TASK_WORLD_PI_GATEWAY_CREDENTIAL_NAMES: readonly string[] = Object.freeze([
-  ...new Set([
-    GLM_CODING_PLAN_CREDENTIAL_NAME,
-    ...Object.values(TASK_WORLD_PI_PROFILE_GATEWAY_CREDENTIALS).flat(),
-  ]),
+  ...new Set(Object.values(TASK_WORLD_PI_PROFILE_GATEWAY_CREDENTIALS).flat()),
 ])
 
 /**
@@ -1063,7 +1059,7 @@ export function validateTaskWorldPiDockerRequestV5(
     !SHA256.test(String(input["policy_digest"])) ||
     !SHA256.test(String(input["claim_digest"])) ||
     !SHA256.test(String(input["instruction_digest"])) ||
-    (model !== "glm-5.3-flash" && model !== "glm-5.3") ||
+    !PiModelIdSchema.safeParse(model).success ||
     !validTaskWorldPiStdin(stdin) ||
     !validPiWorkspace(workspace, attemptId) ||
     !validTaskWorldPiControls(controls, attemptId) ||

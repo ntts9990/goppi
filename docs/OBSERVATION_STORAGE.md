@@ -328,7 +328,7 @@ whitespace are preserved. Binary harness resources remain outside this contract.
 | `.goppi/objects/sha256/<raw-digest>.blob` | Private exact-byte canonical source/control payload |
 | `.goppi/records/native-workspace-graphs/` | Portable relative-path graph, excluding host paths and authority |
 | `.goppi/records/native-workspace-bindings/` | Completion binding the graph and object closure to the current data identity |
-| `.goppi/cache/workspaces-v2/<source-digest>/` | Exact reconstructed runtime tree used by current Pi/Claude baseline launches |
+| `.goppi/cache/workspaces-v2/<source-digest>/` | Exact reconstructed tree for current Pi baseline launches and historical Claude preview material |
 | `.goppi/cache/workspaces-v2-control/` | Cache publication intent and completion; no execution grant |
 
 Logical graph identity stays the same when identical content is captured in a

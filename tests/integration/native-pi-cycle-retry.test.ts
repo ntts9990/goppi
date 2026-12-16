@@ -21,6 +21,7 @@ import { localRunView } from "../../src/application/live-execution/run-view.js"
 import { openNativeAttemptReader } from "../../src/runtime/native-store.js"
 import { preparePairedTrajectoryCycleFixture } from "../application/live-execution/paired-trajectory-fixture.js"
 import { respondToPiLoopbackRequest } from "../e2e/pi-loopback-response.mjs"
+import { EXAMPLE_ENDPOINT, syntheticPiModel } from "../support/provider-selection.js"
 
 type FaultMode = "rate_limit" | "failure" | "drop_before_headers" | "drop_after_partial" | "success"
 const roots = new Set<string>()
@@ -263,6 +264,8 @@ async function faultPlan(
       schema: "goppi.local_native_cycle_plan_authoring.v1",
       runner: {
         ...stored.runner,
+        provider: "openai_compatible",
+        endpoint: EXAMPLE_ENDPOINT,
         max_consecutive_transport_failures: 1,
         pi_resources: {
           extension_entrypoints: [EXTENSION],
@@ -298,7 +301,7 @@ net.Socket.prototype.connect = function (...args) {
   return originalConnect.apply(this, args)
 }
 
-for (const host of ["api.z.ai", "203.0.113.1"]) {
+for (const host of ["api.example-provider.test", "203.0.113.1"]) {
   const socket = new net.Socket()
   let blocked = false
   try { socket.connect({ host, port: 443 }) }
@@ -308,10 +311,15 @@ for (const host of ["api.z.ai", "203.0.113.1"]) {
 }
 
 export default function (pi) {
-  pi.registerProvider("zai", { baseUrl: ${JSON.stringify(baseUrl)} })
+  pi.registerProvider("openai_compatible", {
+    baseUrl: ${JSON.stringify(baseUrl)},
+    api: "openai-completions",
+    apiKey: "$EXAMPLE_PROVIDER_API_KEY",
+    models: ${JSON.stringify([syntheticPiModel(128)])},
+  })
   pi.on("session_start", async (_event, ctx) => {
     await ctx.modelRegistry.refresh({ allowNetwork: false })
-    const refreshed = ctx.modelRegistry.find("zai", "glm-5.3-flash")
+    const refreshed = ctx.modelRegistry.find("openai_compatible", "example-model-1")
     if (refreshed?.baseUrl !== ${JSON.stringify(baseUrl)} || !(await pi.setModel(refreshed)))
       throw new Error("PI_LOOPBACK_MODEL_NOT_SELECTED")
   })

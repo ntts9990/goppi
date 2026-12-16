@@ -1517,7 +1517,7 @@ describe("baseline verifier-control adversarial boundaries", () => {
         now: new Date("2026-10-11T01:00:00.000Z"),
         resolvePrivateEnvironment: async () => {
           credentials += 1
-          return { ZAI_API_KEY: "must-not-resolve" }
+          return { EXAMPLE_PROVIDER_API_KEY: "must-not-resolve" }
         },
       }),
     ).rejects.toMatchObject({ code: "BASELINE_DISCOVERY_BUSY" })
@@ -2234,9 +2234,11 @@ async function preparedFixture(alias: string) {
         profile: "pi_1_8_0",
         executable: fixture.plan.runner.executable,
         profile_identity_digest: identity.base_profile_identity_digest,
-        model: "glm-5.3-flash",
+        provider: "openai_compatible",
+        endpoint: "https://models.example.com/v1",
+        model: "example-model-1",
         ordinary_environment_names: [],
-        credential_environment_names: ["ZAI_API_KEY"],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       },
       verifier: fixture.plan.verifier,

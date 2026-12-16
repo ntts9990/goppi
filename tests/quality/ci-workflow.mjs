@@ -95,9 +95,10 @@ export function assertNoFailureTurnedGreen(workflow) {
  *   clean checkout, before the tests, must equal that SHA-256;
  * - the plan job, on a tag push before the approval as on a manual run, has no environment and no
  *   write permission, and passes `--dry-run` to every publishing command;
- * - only the publish job, on a tag push, after the plan and behind the `npm` environment, may
- *   write: OIDC for npm and `contents: write` for the GitHub Release, which it prepares as a draft
- *   before npm and makes public only after the npm read-back;
+ * - the publish job, on a tag push, after the plan and behind the `npm` environment, uses OIDC
+ *   and prepares the GitHub Release as a draft before submitting npm publication;
+ * - the readback job depends on successful submission, reads the exact npm tarball, and only then
+ *   uses `contents: write` to make the GitHub Release public;
  * - every step has an ID and every job ends with the summary step, which runs after a failure too,
  *   so the run summary names the step that stopped a job;
  * - nothing else builds, packs, publishes or touches a GitHub Release.
@@ -114,7 +115,7 @@ export function assertReleaseWorkflow(workflow) {
   )
   assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m)
   const jobs = workflowJobs(workflow)
-  assert.deepEqual([...jobs.keys()], ["verify", "plan", "publish"])
+  assert.deepEqual([...jobs.keys()], ["verify", "plan", "publish", "readback"])
   const stepsOf = (job) =>
     code(jobs.get(job))
       .split(/^(?= {6}- )/m)
@@ -182,11 +183,10 @@ export function assertReleaseWorkflow(workflow) {
   const read = index(publishSteps, /^ {6}- name: Read the release tag$/m)
   const draft = index(publishSteps, /^ {6}- name: Prepare the GitHub Release as a draft$/m)
   const npm = index(publishSteps, /^ {6}- name: Publish the verified bytes to npm$/m)
-  const release = index(publishSteps, /^ {6}- name: Publish the GitHub Release$/m)
-  assert.ok(read >= 0 && read < draft && draft < npm && npm < release)
-  assert.equal(release, publishSteps.length - 2)
+  assert.ok(read >= 0 && read < draft && draft < npm)
+  assert.equal(npm, publishSteps.length - 2)
   tagStep(publishSteps[read])
-  for (const step of [publishSteps[draft], publishSteps[npm], publishSteps[release]]) {
+  for (const step of [publishSteps[draft], publishSteps[npm]]) {
     assert.ok(
       step.includes(`          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256")}\n`),
     )
@@ -196,14 +196,39 @@ export function assertReleaseWorkflow(workflow) {
     publishSteps[draft],
     new RegExp(`^ {8}run: ${script} github-release .* --draft$`, "m"),
   )
-  assert.match(publishSteps[npm], new RegExp(`^ {8}run: ${script} publish `, "m"))
-  assert.match(publishSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
-  assert.doesNotMatch(publishSteps[release], /--draft/)
+  assert.match(publishSteps[npm], new RegExp(`^ {8}run: ${script} publish .* --submit-only$`, "m"))
+  assert.doesNotMatch(publish, new RegExp(`${script} read-back `))
+
+  const readback = code(jobs.get("readback"))
+  assert.match(readback, /^ {4}needs: \[verify, publish\]$/m)
+  assert.match(readback, /^ {4}if: github\.event_name == 'push'$/m)
+  assert.match(readback, /^ {4}permissions:\n {6}contents: write\n {4}steps:$/m)
+  assert.doesNotMatch(
+    readback,
+    /^ {4}environment:|^ {6}id-token: write|node scripts\/release-workflow\.mjs publish /m,
+  )
+  const readbackSteps = stepsOf("readback")
+  const reread = index(readbackSteps, /^ {6}- name: Read the release tag$/m)
+  const npmRead = index(readbackSteps, /^ {6}- name: Verify npm tarball read-back$/m)
+  const release = index(readbackSteps, /^ {6}- name: Publish the GitHub Release$/m)
+  assert.ok(reread >= 0 && reread < npmRead && npmRead < release)
+  assert.equal(release, readbackSteps.length - 2)
+  tagStep(readbackSteps[reread])
+  for (const step of [readbackSteps[npmRead], readbackSteps[release]]) {
+    assert.ok(
+      step.includes(`          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256")}\n`),
+    )
+    assert.doesNotMatch(step, /--dry-run/)
+  }
+  assert.match(readbackSteps[npmRead], new RegExp(`^ {8}run: ${script} read-back `, "m"))
+  assert.match(readbackSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
+  assert.doesNotMatch(readbackSteps[release], /--draft/)
 
   for (const [job, name] of [
     ["verify", "Verify release tarball"],
     ["plan", "Plan npm and the GitHub Release"],
-    ["publish", "Publish to npm and GitHub"],
+    ["publish", "Submit npm publication"],
+    ["readback", "Verify npm and publish GitHub Release"],
   ]) {
     const steps = stepsOf(job)
     for (const step of steps.slice(0, -1))

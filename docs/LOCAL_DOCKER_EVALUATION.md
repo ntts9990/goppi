@@ -372,20 +372,21 @@ Pi 계획의 runner 필드는 다음 형태다.
   "image_repo_digest": "실제 빌드에서 출력된 repository@sha256:digest",
   "executable": "/bin/sh",
   "network": "bridge",
-  "model": "glm-5.3-flash",
+  "provider": "openai_compatible",
+  "endpoint": "https://api.example-provider.test/v1",
+  "model": "example-model-1",
   "thinking_level": "high",
   "ordinary_environment_names": [],
-  "credential_environment_names": ["GLM_API_KEY"],
+  "credential_environment_names": ["EXAMPLE_API_KEY"],
   "pi_resources": { "extension_entrypoints": [] }
 }
 ```
 
-모델은 쓰는 Z.ai 플랜이 제공하는 이름이어야 한다. 위 예는 `glm-5.3-flash`를 쓴다. 2026-11-23에 확인한 Coding Plan
-키로 보낸 `glm-5.3` 요청은 모두 HTTP 400(code 1210)으로 거부됐다.
+위의 공급자·endpoint·모델·자격 증명 변수는 자리 표시자다. 실제 사용할 OpenAI 호환 API의
+문서와 자기 계정에 맞는 값으로 교체한다. Goppi는 현재 쓰는 에이전트 세션의 설정을 자동 상속하지 않는다.
 
-`thinking_level`은 선택 필드이며 `low`·`high`·`max` 세 값만 받는다. Pi는 일곱 단계 이름을 받지만
-Z.ai coding plan의 `glm-5.3`과 `glm-5.3-flash`는 이 셋만 공급자 값으로 매핑하고 나머지는 null로
-떨어뜨린다. 필드를 생략하면 `max`로 동작하므로, 이 필드가 생기기 전에 봉인된 계획의 argv와
+`thinking_level`은 선택 필드이며 `low`·`high`·`max` 세 값만 받는다. 공급자별 지원 수준은
+선택한 API에서 따로 확인해야 한다. 필드를 생략하면 `max`로 동작하므로, 이 필드가 생기기 전에 봉인된 계획의 argv와
 content digest는 그대로 재현된다. 값은 계획 digest에 묶이므로 실행 도중 바꿀 수 없다.
 
 사고 수준은 비교의 교란 변수가 아니라 선언해야 할 동작점이다. 두 비교군이 같은 프로필을 공유하기
@@ -393,15 +394,14 @@ content digest는 그대로 재현된다. 값은 계획 digest에 묶이므로 �
 `resources.workload_timeout_ms` 안에 과제를 끝내지 못할 수 있다. 사례 난이도에 맞는 수준을 고르고
 timeout과 함께 보고한다.
 
-프로젝트의 private `.env`에 `GLM_API_KEY`를 저장하고 권한을
-`0600`으로 유지한다. endpoint는 Z.ai GLM Coding Plan의 `https://api.z.ai/api/coding/paas/v4`다.
-프로세스 환경의 명시적 키가 우선하며, 다른 endpoint 설정은 키를 전달하기 전에 거부한다.
-키를 JSON spec이나 argv에 넣지 않는다. 실행 시에만 선택된 키를 컨테이너의 `ZAI_API_KEY`로 전달한다.
+프로젝트의 private `.env`에 계획의 `credential_environment_names`가 명시한 이름으로 키를 저장하고 권한을
+`0600`으로 유지한다. 프로세스 환경의 명시적 키가 우선한다.
+키를 JSON spec이나 argv에 넣지 않는다. 실행 시에만 선택된 키를 컨테이너로 전달한다.
 runner 컨테이너는 그 키를 환경으로 받고 bridge 네트워크를 쓰므로, 평가받는 모델은 키를 읽어 다른
 곳으로 보낼 수 있다. 누출 검사는 Goppi가 저장하는 출력만 본다. 저장할 출력에 키가 원문이나
 [실행과 격리의 경계](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.ko.md#native와-docker의-신뢰-경계)가
 적은 인코딩으로 보이면 그 출력을 남기기 전에 `CREDENTIAL_LEAK_DETECTED`로 멈춘다. 16자보다 짧은
-값은 평범한 글과 구별해 찾을 수 없으므로, 그런 키는 모델을 부르기 전에 `GLM_CREDENTIAL_TOO_SHORT`로
+값은 평범한 글과 구별해 찾을 수 없으므로, 그런 키는 모델을 부르기 전에 `PROVIDER_CREDENTIAL_TOO_SHORT`로
 거부한다. provider가 발급한 키 전체를 쓴다.
 
 하네스는 `harness/` 아래에 둔다. system prompt와 memory Markdown은 명시적인 prompt 파일로,
@@ -632,7 +632,7 @@ instruction과 131071 UTF-8 byte를 넘는 instruction을 실행 전에 거부�
   몇 건이 전송 실패였는지 시도 기록의 `unknown_cost`에서 세어 따로 적는다.
 
   그다음 시도를 바로 시작하지 않고 엔드포인트가 다시 응답하기를 기다린다. probe는 호스트 프로세스에서
-  `api.z.ai:443`으로 TCP 연결만 열어보는 것이고 요청 본문도 자격증명도 보내지 않는다. 즉시 한 번,
+  계획에 명시한 endpoint의 host:port로 TCP 연결만 열어보는 것이고 요청 본문도 자격증명도 보내지 않는다. 즉시 한 번,
   실패하면 15·30·60·120·300초로 물러나며 마지막 간격을 반복한다. 불안정한 휴대폰 핫스팟 같은 링크는
   몇 분씩 끊길 수 있고, 링크가 없으면 새 시도가 즉시 죽을 수 있다. 기다리지 않고 실패를 세면 네트워크가
   스스로 복구할 끊김에 run이 끝난다. 대기에는 예산 두 개가 걸린다.

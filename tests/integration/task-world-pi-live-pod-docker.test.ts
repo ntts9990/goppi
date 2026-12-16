@@ -34,7 +34,7 @@ const workers = new Set<ChildProcess>()
 const closers: Array<() => Promise<void>> = []
 const options = {
   confirmBinding: () => true,
-  privateEnvironment: () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+  privateEnvironment: () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
 }
 
 afterEach(async () => {
@@ -220,7 +220,7 @@ describe.skipIf(!enabled)("v6 live Pi pod on Docker (test profile, synthetic key
     expect(await attemptResources(fixture.attemptId)).toEqual([])
     for (const role of ["relay", "candidate", "holder", "relay_logs", "gateway_logs"])
       expect(leakStatus([Buffer.from(inspections[role] ?? "missing")]), role).toBe("clean")
-    expect(inspections["gateway"]).toContain(`ZAI_API_KEY=${SYNTHETIC_KEY}`)
+    expect(inspections["gateway"]).toContain(`EXAMPLE_PROVIDER_API_KEY=${SYNTHETIC_KEY}`)
     expect(leakStatus([...(await hostBytes(fixture)), ...visibleBytes(result)])).toBe("clean")
     await measure("clean_completion", elapsedMs, snapshot)
   }, 600_000)

@@ -27,7 +27,7 @@ process.once("message", (message: unknown) => {
   void executeTaskWorldPiLivePod(
     livePodContext({ projectRoot, workspaceRoot }, { host, port: Number(port) }, ca),
     request,
-    { confirmBinding: () => true, privateEnvironment: () => ({ ZAI_API_KEY: key }) },
+    { confirmBinding: () => true, privateEnvironment: () => ({ EXAMPLE_PROVIDER_API_KEY: key }) },
   ).then(
     (result) =>
       process.send?.({ finished: result.kind === "unavailable" ? result : { kind: result.kind } }),

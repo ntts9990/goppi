@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { parseUtf8Json } from "../content-addressing/exact-utf8.js"
+import { PiModelIdSchema } from "../contracts/pi-provider.js"
 import {
   TASK_WORLD_PI_ATTEMPT_ID_PATTERN,
   TASK_WORLD_TASK_ID_PATTERN,
@@ -195,7 +196,7 @@ export type TaskWorldPiExchangeV2GatewayInput = Readonly<{
   profile: typeof TASK_WORLD_PI_SOCKET_V2_PROFILE
   taskId: string
   attemptId: string
-  model: "glm-5.3-flash" | "glm-5.3"
+  model: string
   candidateUid: number
   maxRequests: number
   maxRequestBytes: number
@@ -222,7 +223,7 @@ export function taskWorldPiExchangeV2GatewaySource(
     input.profile !== TASK_WORLD_PI_SOCKET_V2_PROFILE ||
     !TASK_WORLD_TASK_ID_PATTERN.test(input.taskId) ||
     !TASK_WORLD_PI_ATTEMPT_ID_PATTERN.test(input.attemptId) ||
-    (input.model !== "glm-5.3-flash" && input.model !== "glm-5.3") ||
+    !PiModelIdSchema.safeParse(input.model).success ||
     !Number.isSafeInteger(input.candidateUid) ||
     // 0 only as the container user a rootless daemon maps to the host user.
     input.candidateUid < 0 ||
@@ -404,7 +405,7 @@ export function validatePiSocketV2DerivedFields(input: TaskWorldPiExchangeV2Sour
     input.profile !== TASK_WORLD_PI_SOCKET_V2_PROFILE ||
     typeof input.task_id !== "string" ||
     typeof input.attempt_id !== "string" ||
-    (input.model !== "glm-5.3-flash" && input.model !== "glm-5.3") ||
+    !PiModelIdSchema.safeParse(input.model).success ||
     candidate === null ||
     user === null ||
     gateway === null ||
@@ -415,7 +416,8 @@ export function validatePiSocketV2DerivedFields(input: TaskWorldPiExchangeV2Sour
       TASK_WORLD_PI_SOCKET_FIXTURE_V1_CANDIDATE.working_directory ||
     candidate["network"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_CANDIDATE.network ||
     !Array.isArray(candidate["argv"]) ||
-    canonicalJson(candidate["argv"]) !== canonicalJson(taskWorldPiCandidateArgv(input.model)) ||
+    canonicalJson(candidate["argv"]) !==
+      canonicalJson(taskWorldPiCandidateArgv(input.model as string)) ||
     gateway["executable"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_GATEWAY.executable ||
     gateway["network"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_GATEWAY.network ||
     !isTaskWorldPiFixture(gateway["fixture"]) ||
@@ -429,7 +431,7 @@ export function validatePiSocketV2DerivedFields(input: TaskWorldPiExchangeV2Sour
         taskWorldPiExchangeV2RequestGatewaySource({
           task_id: input.task_id,
           attempt_id: input.attempt_id,
-          model: input.model,
+          model: input.model as string,
           ...(input.user_namespace === "rootless" ? { user_namespace: "rootless" as const } : {}),
           candidate: { user: { uid: user["uid"] as number } },
           gateway: {

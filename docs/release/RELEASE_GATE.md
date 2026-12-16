@@ -122,18 +122,18 @@ adds the packed install and eosa checks on Linux.
 
 ### eosa pin
 
-eosa `0.0.2` is [published on PyPI](https://pypi.org/project/eosa/0.0.2/). For the `0.0.3`
-candidate, `EOSA_PIN` in `scripts/release-gate.mjs` expects eosa version `0.0.3` in
-[`ntts9990/eosa`](https://github.com/ntts9990/eosa) while keeping its default commit at the last
-released `0.0.2` baseline `b4557d79b9ab92331a17b34253f763ba0e0ffad7`. The `docs` check holds both
+eosa `0.0.3` is the published baseline. For the `0.0.4`
+candidate, `EOSA_PIN` in `scripts/release-gate.mjs` expects eosa version `0.0.4` in
+[`ntts9990/eosa`](https://github.com/ntts9990/eosa). Its default commit stays at the recorded
+`0.0.2` baseline `b4557d79b9ab92331a17b34253f763ba0e0ffad7`. The `docs` check holds both
 READMEs to `EOSA_PIN.version`.
 
 eosa in turn pins the goppi tarball it tests, in `goppi_tarball_sha256` of
 `fixtures/conformance/goppi-execution-v2/pins.json`, and the `eosa` check fails unless that value is
 the tarball the gate packed (maintainer decision (2026-12-10)). A goppi change that changes the
-tarball therefore needs an eosa commit that pins the new tarball. Pass that confirmed eosa `0.0.3`
+tarball therefore needs an eosa commit that pins the new tarball. Pass that confirmed eosa `0.0.4`
 commit with `--eosa-ref <commit>` rather than editing `EOSA_PIN.commit`, so neither source has to
-pin the other first; omitting `--eosa-ref` on a `0.0.3` candidate fails closed against the `0.0.2`
+pin the other first; omitting `--eosa-ref` on a `0.0.4` candidate fails closed against the `0.0.2`
 baseline commit. The result records the pin and whether `--eosa-ref` was explicit
 (`options.eosa_ref_explicit`), and `merge` refuses runs checked against different eosa commits or
 without an explicit `--eosa-ref`. Use the same `--eosa-ref` for the Linux and macOS runs of one

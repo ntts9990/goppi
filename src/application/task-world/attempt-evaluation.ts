@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { z } from "zod"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
+import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
 import type {
   TaskWorldAcceptanceCandidateV1,
   TaskWorldAcceptanceCandidateV2,
@@ -83,6 +84,7 @@ import {
   type TaskWorldExecutionStore,
   type TaskWorldExecutionStored,
   type TaskWorldExecutionStoredV2,
+  type TaskWorldExternalSubmissionStored,
   type VerifiedPatchSealRead,
 } from "../../runtime/task-world-execution-store.js"
 import type { TaskWorldPiLiveAttemptObservation } from "../../runtime/task-world-pi-live-observation.js"
@@ -154,6 +156,10 @@ export type TaskWorldAttemptEvaluationOptions = Readonly<{
    * Production wiring never sets it.
    */
   testProfileEvidence?: "admitted"
+  /** @internal Test replacement for the Docker acceptance executor; production wiring never sets it. */
+  createExecutor?: (
+    input: Readonly<{ projectRoot: string; workspaceRoot: string; dockerExecutable: string }>,
+  ) => TaskWorldDockerExecutor
 }>
 // A stopped copy whose reread fails with these lost, replaced or linked an entry `60` had read.
 const COPY_CHANGED_ERRORS: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ELOOP"])
@@ -214,19 +220,24 @@ export async function evaluateTaskWorldPiAttempt(
           )
     return evaluationResult(request.task_id, refusals, executorCode, state, verdictIntegrity)
   }
-  // 1. The policy, its claim and the current sealed test and calibration, bound as at the claim.
-  // A task reserves its attempt under a fixture (v1) or a live (v2 or v3) policy, never both.
+  // 1. The policy (or external submission) and the current sealed test and calibration.
+  // A task reserves its attempt under a fixture (v1), live (v3), or external submission, never more than one.
   let store: TaskWorldExecutionStore
   let stored: TaskWorldExecutionStored
   let live: TaskWorldExecutionStoredV2
+  let external: TaskWorldExternalSubmissionStored
   try {
     store = await openTaskWorldExecutionStore(projectRoot, request.task_id)
     stored = await store.inspect()
     live = stored.policy === null ? await store.inspectV2() : NO_LIVE_RECORDS
+    external =
+      stored.policy === null && live.policy === null
+        ? await store.inspectExternalSubmission()
+        : NO_EXTERNAL_RECORDS
   } catch {
     return finish(["execution_evidence_invalid"])
   }
-  const policy = stored.policy ?? live.policy
+  const policy: TaskWorldAttemptPolicy | null = stored.policy ?? live.policy ?? external.submission
   const claim = stored.claim ?? live.claim
   if (policy === null) return finish(["policy_missing"])
   // A live attempt's delta is its observation of the collected workspace, derived once here.
@@ -236,15 +247,20 @@ export async function evaluateTaskWorldPiAttempt(
     } catch {
       return finish(["execution_evidence_invalid"])
     }
-  // 2. A concluded, eligible attempt, as every surface classifies it.
+  // 2. A concluded, eligible attempt or external submission, as every surface classifies it.
   const executionRead = await readTaskWorldExecutionAttemptJournal(projectRoot, request.task_id)
   const state = executionRead.state
   if (state.gate === "execution_evidence_invalid") return finish(["execution_evidence_invalid"])
   if (state.gate !== "attempt_recorded") return finish(["attempt_not_recorded"])
-  if (state.provider !== (live.policy === null ? "fixture" : "zai_coding_plan"))
-    return finish(["provider_profile_not_enabled"])
+  const expectedProvider =
+    external.submission !== null
+      ? "external_submission"
+      : live.policy === null
+        ? "fixture"
+        : OPENAI_COMPATIBLE_PROVIDER
+  if (state.provider !== expectedProvider) return finish(["provider_profile_not_enabled"])
   if (
-    claim === null ||
+    (external.submission === null && claim === null) ||
     state.patch_receipt === "unknown" ||
     state.evaluation_reason === "evaluation_evidence_invalid"
   )
@@ -265,7 +281,22 @@ export async function evaluateTaskWorldPiAttempt(
   // A retired test starts no new run, so nothing is sealed for one.
   if (state.evaluation_reason === "test_profile_retired") return finish(["test_profile_retired"])
   let inputs: SealInputs
-  if (live.policy === null || live.claim === null) {
+  if (external.submission !== null && external.seal !== null) {
+    let intent: TaskWorldTaskIntent | null
+    try {
+      intent = await readTaskIntent(projectRoot, request.task_id)
+    } catch {
+      return finish(["execution_evidence_invalid"])
+    }
+    if (intent === null) return finish(["execution_evidence_invalid"])
+    inputs = {
+      kind: "ready",
+      seal: external.seal,
+      baseFiles: taskWorldPiBaseFiles(intent),
+      attemptRoot: null,
+      intent,
+    }
+  } else if (live.policy === null || live.claim === null) {
     const evidence = executionRead.dockerEvidence
     const observation = executionRead.observation
     if (
@@ -322,7 +353,7 @@ export async function evaluateTaskWorldPiAttempt(
       projectRoot,
       intent.repository_path,
       intent.workspace_path,
-      attemptRoot,
+      ...(attemptRoot === null ? [] : [attemptRoot]),
     ])
   } catch {
     return finish(["evaluation_root_invalid"])
@@ -371,6 +402,9 @@ export async function evaluateTaskWorldPiAttempt(
           testSeal,
           generations,
           recordNotRun: (note) => store.recordEvaluationNotRun(note),
+          ...(options.createExecutor === undefined
+            ? {}
+            : { createExecutor: options.createExecutor }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         })
       : await resumeRetiredAttempt({
@@ -440,6 +474,7 @@ async function evaluateIsolatedAttempt(
     generations: readonly TaskWorldAcceptanceGeneration[]
     /** Durably names why a refused new generation has no run, for the stored result. */
     recordNotRun: (note: TaskWorldEvaluationNotRun) => Promise<void>
+    createExecutor?: TaskWorldAttemptEvaluationOptions["createExecutor"]
     signal?: AbortSignal
   }>,
 ): Promise<AcceptanceCallOutcome> {
@@ -473,7 +508,7 @@ async function evaluateIsolatedAttempt(
       }),
     )
   }
-  const executor = createLocalDockerExecutor({
+  const executor = (input.createExecutor ?? createLocalDockerExecutor)({
     projectRoot,
     workspaceRoot: root,
     dockerExecutable: input.dockerExecutable,
@@ -854,7 +889,7 @@ type SealInputs =
       seal: TaskWorldPatchSeal
       /** The journaled request's base roster, which the acceptance copy starts from. */
       baseFiles: readonly TaskWorldBaseFile[]
-      attemptRoot: string
+      attemptRoot: string | null
       intent: TaskWorldTaskIntent
     }>
   | Readonly<{ kind: "refused"; refusals: readonly TaskWorldAttemptEvaluationRefusal[] }>
@@ -863,6 +898,11 @@ const NO_LIVE_RECORDS: TaskWorldExecutionStoredV2 = Object.freeze({
   policy: null,
   grant: null,
   claim: null,
+})
+
+const NO_EXTERNAL_RECORDS: TaskWorldExternalSubmissionStored = Object.freeze({
+  submission: null,
+  seal: null,
 })
 
 /**

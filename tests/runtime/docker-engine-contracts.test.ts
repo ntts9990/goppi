@@ -48,7 +48,9 @@ const labelArgs = ownedLabelArgs(
   reservation.project_scope_id,
   "gateway",
 )
-const spec = taskWorldPiGatewayContainerSpec(reservation, labels, { ZAI_API_KEY: SYNTHETIC })
+const spec = taskWorldPiGatewayContainerSpec(reservation, labels, {
+  EXAMPLE_PROVIDER_API_KEY: SYNTHETIC,
+})
 
 function ready(value: DockerEngineContainerSpec) {
   const request = dockerEngineCreateRequest(value)
@@ -130,8 +132,8 @@ function engineCreateFromArgv(argv: readonly string[], environment: Record<strin
 
 describe("Engine create body", () => {
   it("means what the v5 gateway create argv means, flag by flag", () => {
-    const argv = taskWorldPiGatewayCreateArgv(reservation, labelArgs, ["ZAI_API_KEY"])
-    expect(ready(spec)).toEqual(engineCreateFromArgv(argv, { ZAI_API_KEY: SYNTHETIC }))
+    const argv = taskWorldPiGatewayCreateArgv(reservation, labelArgs, ["EXAMPLE_PROVIDER_API_KEY"])
+    expect(ready(spec)).toEqual(engineCreateFromArgv(argv, { EXAMPLE_PROVIDER_API_KEY: SYNTHETIC }))
   })
 
   it("names a user-defined network as its one endpoint, never the host namespace", () => {
@@ -181,14 +183,14 @@ describe("Engine create body", () => {
     ["a Docker name", { DOCKER_HOST: SYNTHETIC }],
     ["a proxy name", { HTTPS_PROXY: SYNTHETIC }],
     ["a leading digit", { "1KEY": SYNTHETIC }],
-    ["a dash", { "ZAI-KEY": SYNTHETIC }],
+    ["a dash", { "PROVIDER-KEY": SYNTHETIC }],
     ["an overlong name", { [`K${"A".repeat(128)}`]: SYNTHETIC }],
-    ["a NUL in the value", { ZAI_API_KEY: `${SYNTHETIC}\0` }],
-    ["a newline in the value", { ZAI_API_KEY: `${SYNTHETIC}\n` }],
-    ["a carriage return in the value", { ZAI_API_KEY: `${SYNTHETIC}\r` }],
-    ["a lone surrogate in the value", { ZAI_API_KEY: `${SYNTHETIC}\uD800` }],
-    ["an oversized value", { ZAI_API_KEY: "k".repeat(8 * 1024 + 1) }],
-    ["a non-string value", { ZAI_API_KEY: 7 as unknown as string }],
+    ["a NUL in the value", { EXAMPLE_PROVIDER_API_KEY: `${SYNTHETIC}\0` }],
+    ["a newline in the value", { EXAMPLE_PROVIDER_API_KEY: `${SYNTHETIC}\n` }],
+    ["a carriage return in the value", { EXAMPLE_PROVIDER_API_KEY: `${SYNTHETIC}\r` }],
+    ["a lone surrogate in the value", { EXAMPLE_PROVIDER_API_KEY: `${SYNTHETIC}\uD800` }],
+    ["an oversized value", { EXAMPLE_PROVIDER_API_KEY: "k".repeat(8 * 1024 + 1) }],
+    ["a non-string value", { EXAMPLE_PROVIDER_API_KEY: 7 as unknown as string }],
     [
       "too many entries",
       Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`K${index}`, SYNTHETIC])),
@@ -200,7 +202,9 @@ describe("Engine create body", () => {
   })
 
   it("accepts the credential entry grammar it refuses around", () => {
-    expect(dockerEngineEnvironmentEntry("ZAI_API_KEY", SYNTHETIC)).toBe(`ZAI_API_KEY=${SYNTHETIC}`)
+    expect(dockerEngineEnvironmentEntry("EXAMPLE_PROVIDER_API_KEY", SYNTHETIC)).toBe(
+      `EXAMPLE_PROVIDER_API_KEY=${SYNTHETIC}`,
+    )
     expect(dockerEngineEnvironmentEntry("_K9", "")).toBe("_K9=")
     expect(dockerEngineEnvironmentEntry("K", 'a "quoted" \\ value')).toBe('K=a "quoted" \\ value')
   })

@@ -13,7 +13,7 @@ import { capturedOutput } from "../runtime/captured-output.js"
 import { hexdumpCanonical, od, xxd } from "./dump-formats.js"
 
 // Synthetic stand-ins only; no provider issued any of them.
-const SECRET = "glm-live-key-0123456789abcdef"
+const SECRET = "provider-live-key-0123456789abcdef"
 // Its base64, URL-safe base64 and percent-encoded forms all differ from one another.
 const SYMBOLS = "goppi-canary-?>~0123456789/abcdef+"
 // Upper- and lower-case letters, as an `id.secret` key has.
@@ -124,13 +124,13 @@ describe("credential leak scan", () => {
       stderr_digest: output.stderr.digest("stderr"),
     }
     const first = scanAndAttestProducerCredentials({
-      credentials: { ZAI_API_KEY: SECRET, SECOND_PROVIDER_TOKEN: PLAIN },
+      credentials: { EXAMPLE_PROVIDER_API_KEY: SECRET, SECOND_PROVIDER_TOKEN: PLAIN },
       output,
       receipt,
       integrityKey: key,
     })
     const reversed = scanAndAttestProducerCredentials({
-      credentials: { SECOND_PROVIDER_TOKEN: PLAIN, ZAI_API_KEY: SECRET },
+      credentials: { SECOND_PROVIDER_TOKEN: PLAIN, EXAMPLE_PROVIDER_API_KEY: SECRET },
       output,
       receipt,
       integrityKey: key,
@@ -146,7 +146,7 @@ describe("credential leak scan", () => {
     })
     expect(reversed).toEqual(first)
     const changed = scanAndAttestProducerCredentials({
-      credentials: { SECOND_PROVIDER_TOKEN: `${PLAIN}x`, ZAI_API_KEY: SECRET },
+      credentials: { SECOND_PROVIDER_TOKEN: `${PLAIN}x`, EXAMPLE_PROVIDER_API_KEY: SECRET },
       output,
       receipt,
       integrityKey: key,
@@ -158,7 +158,7 @@ describe("credential leak scan", () => {
     const leaked = capturedOutput(`tool output: ${SECRET}\n`)
     expect(
       scanAndAttestProducerCredentials({
-        credentials: { ZAI_API_KEY: SECRET },
+        credentials: { EXAMPLE_PROVIDER_API_KEY: SECRET },
         output: leaked,
         receipt: {
           ...receipt,
@@ -207,7 +207,7 @@ describe("credential leak scan", () => {
 
   it("finds base64 of the value wherever it starts in the encoded bytes", () => {
     for (const secret of [SECRET, SYMBOLS, MIXED])
-      for (const before of ["", "A", "AB", "ZAI_API_KEY=", "user:"])
+      for (const before of ["", "A", "AB", "EXAMPLE_PROVIDER_API_KEY=", "user:"])
         for (const after of ["", "\n", "ÿ", "xyz"]) {
           const plain = Buffer.concat([bytes(before), bytes(secret), Buffer.from(after, "latin1")])
           for (const encoded of [plain.toString("base64"), plain.toString("base64url")])
@@ -216,7 +216,7 @@ describe("credential leak scan", () => {
   })
 
   it("finds base64 wrapped at 64 or 76 columns, by LF or CRLF", () => {
-    const plain = bytes(`-----\nZAI_API_KEY=${SYMBOLS}\n-----\n`)
+    const plain = bytes(`-----\nEXAMPLE_PROVIDER_API_KEY=${SYMBOLS}\n-----\n`)
     for (const columns of [64, 76])
       for (const lineBreak of ["\n", "\r\n"])
         expect(found(SYMBOLS, wrap(plain.toString("base64"), columns, lineBreak))).toBe(true)
@@ -366,7 +366,7 @@ describe("credential leak scan", () => {
   })
 
   it("finds the value in hex and character dumps, with or without an offset column", () => {
-    const dumped = bytes(`ZAI_API_KEY=${MIXED}\n`)
+    const dumped = bytes(`EXAMPLE_PROVIDER_API_KEY=${MIXED}\n`)
     const hex = dumped.toString("hex")
     const pairs = hex.match(/../gu) ?? []
     for (const written of [

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { lstatSync } from "node:fs"
 
 import { z } from "zod"
+import { PiModelIdSchema } from "../../contracts/pi-provider.js"
 import { RelativeProjectPathSchema } from "../../contracts/relative-project-path.js"
 import { TaskWorldTestIdSchema } from "../../contracts/task-world-acceptance.js"
 import {
@@ -21,7 +22,7 @@ import {
   type TaskWorldExecutionGrantV2,
   type TaskWorldExecutionGrantV2Refusal,
   type TaskWorldLiveExecutionPolicy,
-  taskWorldLivePolicyModelRetired,
+  taskWorldLivePolicyRetired,
   verifyTaskWorldExecutionGrantV2,
 } from "../../contracts/task-world-execution-v2.js"
 import {
@@ -73,7 +74,7 @@ const Request = z
     test_id: TaskWorldTestIdSchema,
     pi_image_repo_digest: Image,
     gateway_image_repo_digest: Image,
-    model: z.enum(["glm-5.3-flash", "glm-5.3"]),
+    model: PiModelIdSchema,
     allowed_new_paths: z.array(RelativeProjectPathSchema).max(100).default([]),
     max_gateway_requests: z.number().int().min(1).max(100),
     max_gateway_request_bytes: z
@@ -407,9 +408,6 @@ export async function claimTaskWorldExecutionGrant(
 
 /**
  * Every reason a live claim refuses. Beyond the v1 claim refusals:
- * - `policy_model_retired` (the grant decision's): the live policy names a model this build no
- *   longer starts; it is read and verified but never claimed, so only a new task can run. An
- *   unclaimed one is refused before the grant, host or task is read.
  * - `candidate_identity_unsupported`: the observed operator is the dedicated candidate identity.
  * - `host_binding_mismatch`: another operator UID, host or Docker daemon than the policy and grant
  *   bind, or a MAC that does not verify under this account's host key.
@@ -501,9 +499,7 @@ export async function checkTaskWorldExecutionClaimV2(
   const stored = await store.inspectV2()
   const policy = stored.policy
   if (policy === null) return refused("policy_missing")
-  // No grant, host or task state can make a retired model's policy run, so an unclaimed one is
-  // refused first; a recorded claim keeps the grant decision's own answer.
-  if (stored.claim === null && taskWorldLivePolicyModelRetired(policy))
+  if (stored.claim === null && taskWorldLivePolicyRetired(policy))
     return refused("policy_model_retired")
   if (grant === null) return refused("grant_invalid")
   const observed = hostStore.observeBinding(input.daemon)

@@ -556,29 +556,8 @@ describe("one classification of the patch receipt and acceptance run", () => {
       )
   })
 
-  it("names no run for a retired model's attempt", () => {
-    const retired = {
-      execution_gate: "policy_prepared",
-      attempt_outcome: null,
-      agent_execution: "not_started",
-      model_execution: "not_started",
-      patch_receipt: "not_applicable",
-      acceptance_run: "not_applicable",
-      policy_attempt: "model_retired",
-    }
-    expect(
-      sealTaskWorldTaskView(viewInput({ ...retired, next_action: "create_new_task" })),
-    ).toMatchObject({ policy_attempt: "model_retired", next_action: "create_new_task" })
-    for (const change of [
-      { ...retired, next_action: "run_attempt" },
-      { ...retired, next_action: "run_on_policy_host" },
-      // Only an unclaimed, unjournaled attempt can be retired; a claimed one reads as claimed.
-      { policy_attempt: "model_retired" },
-      { ...retired, execution_gate: "grant_claimed_not_started", next_action: "create_new_task" },
-    ])
-      expect(() => sealTaskWorldTaskView(viewInput(change))).toThrow(
-        "TASK_WORLD_TASK_EXECUTION_GATE_INVALID",
-      )
+  it("refuses a retired-model marker that the provider-neutral policy no longer produces", () => {
+    expect(() => sealTaskWorldTaskView(viewInput({ policy_attempt: "model_retired" }))).toThrow()
   })
 
   it("refuses states no surface may show", () => {

@@ -99,7 +99,10 @@ export async function readNativeProfileInfo(): Promise<z.infer<typeof NativeProf
 }
 
 export async function readNativeBaselineProfileInfo(input: {
+  provider: NativePiRunnerInput["provider"]
   model: NativePiRunnerInput["model"]
+  credentialEnvName: string
+  endpoint?: string
 }): Promise<z.infer<typeof NativeBaselineProfileInfoSchema>> {
   const profile = await readNativeProfileInfo()
   return NativeBaselineProfileInfoSchema.parse({
@@ -111,9 +114,11 @@ export async function readNativeBaselineProfileInfo(input: {
       profile: profile.pi.runner_profile,
       executable: profile.executable,
       profile_identity_digest: profile.pi.base_profile_identity_digest,
+      provider: input.provider,
       model: input.model,
+      ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
       ordinary_environment_names: [],
-      credential_environment_names: ["ZAI_API_KEY"],
+      credential_environment_names: [input.credentialEnvName],
       pi_resources: { extension_entrypoints: [] },
     }),
     support_limits: {
@@ -128,6 +133,7 @@ export async function readNativeBaselineProfileInfo(input: {
 export async function readNativeClaudeProfileInfo(input: {
   executable: string
   providerBaseUrl: string
+  model: string
 }): Promise<z.infer<typeof NativeClaudeProfileInfoSchema>> {
   if (!isAbsolute(input.executable)) throw new TypeError("CLAUDE_EXECUTABLE_PATH_INVALID")
   const inspectedExecutable = await inspectNativeExecutable(input.executable)
@@ -147,7 +153,7 @@ export async function readNativeClaudeProfileInfo(input: {
     action: "native_claude_plan_profile",
     backend: "native",
     agent: "claude",
-    runner: createClaudePreviewRunner({ executable, providerPolicy }),
+    runner: createClaudePreviewRunner({ executable, providerPolicy, model: input.model }),
     expected_version_output: CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
     support_limits: {
       support_scope: "offline_protocol_only",
@@ -200,7 +206,7 @@ export function renderNativeBaselineProfileInfo(
     "goppi config plan profile --context baseline-no-extensions: success (read-only)",
     `Node executable: ${runner.executable.path}`,
     `Node executable digest: ${runner.executable.content_digest}`,
-    `Pi runner profile: ${runner.profile}; model: ${runner.model}`,
+    `Pi runner profile: ${runner.profile}; provider: ${runner.provider}; model: ${runner.model}; credential env: ${runner.credential_environment_names[0]}${runner.endpoint === undefined ? "" : `; endpoint: ${runner.endpoint}`}`,
     `Pi base profile digest: ${runner.profile_identity_digest}`,
     "No explicit extension entrypoints; baseline prepare may still bind reviewed system prompt, memory, and skill material.",
     "Credentials loaded: false; model contacted: false.",

@@ -19,15 +19,14 @@ import {
   prepareTaskWorldExecutionPolicy,
   type TaskWorldExecutionClaimV2Result,
 } from "../../src/application/task-world/execution-policy.js"
-import { GLM_CODING_PLAN_URL } from "../../src/contracts/pi-provider.js"
+
 import { taskWorldExecutionInstructionDigest } from "../../src/contracts/task-world-execution.js"
 import {
   sealTaskWorldExecutionGrantV2,
-  sealTaskWorldExecutionPolicyV3,
-  TASK_WORLD_LIVE_MODEL,
+  sealTaskWorldExecutionPolicyV4,
   TASK_WORLD_LIVE_WORKSPACE_LIMITS,
   type TaskWorldExecutionGrantV2,
-  type TaskWorldExecutionPolicyV3,
+  type TaskWorldExecutionPolicyV4,
   type TaskWorldLiveExecutionPolicy,
 } from "../../src/contracts/task-world-execution-v2.js"
 import { taskWorldHostAuthorizationKeys } from "../../src/contracts/task-world-host-authorization.js"
@@ -42,6 +41,7 @@ import {
 } from "../../src/runtime/task-world-host-authorization-store.js"
 import { openTaskWorldTaskStore } from "../../src/runtime/task-world-task-store.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import { EXAMPLE_ENDPOINT, EXAMPLE_MODEL } from "../support/provider-selection.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
@@ -51,7 +51,6 @@ import {
   registerExecutionWorker,
   snapshotTask,
 } from "./execution-run-fixture.js"
-import { writeHistoricalLivePolicyV2 } from "./live-policy-history-fixture.js"
 
 const WORKER = new URL("./live-claim-worker.ts", import.meta.url)
 const EUID = process.geteuid?.() ?? 0
@@ -99,7 +98,7 @@ async function publishLivePolicy(
 }
 
 /** A live policy for the ready task, MAC-bound by `home`'s host key as preparation would. */
-async function sealLivePolicy(project: Project, home: string): Promise<TaskWorldExecutionPolicyV3> {
+async function sealLivePolicy(project: Project, home: string): Promise<TaskWorldExecutionPolicyV4> {
   const { projectRoot, taskId, testId } = project
   const task = await (await openTaskWorldTaskStore(projectRoot, taskId)).inspect()
   const acceptance = await (
@@ -119,7 +118,7 @@ async function sealLivePolicy(project: Project, home: string): Promise<TaskWorld
   const observed = hostStore(home).observeBinding(DAEMON)
   if (observed.state !== "observed") throw new Error("unsupported host")
   const body = {
-    schema: "goppi.task_world_execution_policy.v3",
+    schema: "goppi.task_world_execution_policy.v4",
     task_id: taskId,
     test_id: testId,
     attempt_id: `pi-${randomBytes(16).toString("hex")}`,
@@ -150,23 +149,23 @@ async function sealLivePolicy(project: Project, home: string): Promise<TaskWorld
     reported_cost_is_not_provider_billing_cap: true,
     independent_acceptance: "local_controls_unverified",
     merge_authority: "none",
-    provider: "zai_coding_plan",
-    endpoint: GLM_CODING_PLAN_URL,
-    model: TASK_WORLD_LIVE_MODEL,
+    provider: "openai_compatible",
+    endpoint: EXAMPLE_ENDPOINT,
+    model: EXAMPLE_MODEL,
     candidate_uid: 61_000,
     candidate_gid: 61_000,
     workspace_layout: "docker_tmpfs_volume_v1",
     workspace_limits: { ...TASK_WORLD_LIVE_WORKSPACE_LIMITS },
     network_profile: "internal_gateway_connect_relay_v1",
-    egress_authority: "api.z.ai:443",
-    gateway_credential_name: "ZAI_API_KEY",
+    egress_authority: "api.example-provider.test:443",
+    gateway_credential_name: "EXAMPLE_PROVIDER_API_KEY",
     gateway_source_digest: `sha256:${"1".repeat(64)}`,
     relay_source_digest: `sha256:${"2".repeat(64)}`,
     host_binding: observed.binding,
   } as const
   const sealed = await hostStore(home).sealPolicyBinding(body)
   if (sealed.state !== "sealed") throw new Error(`policy not sealed: ${sealed.state}`)
-  return sealTaskWorldExecutionPolicyV3({ ...body, host_binding_mac: sealed.host_binding_mac })
+  return sealTaskWorldExecutionPolicyV4({ ...body, host_binding_mac: sealed.host_binding_mac })
 }
 
 async function liveGrant(
@@ -463,41 +462,6 @@ describePosix("live task-world grant claim", { timeout: 120_000 }, () => {
     })
   })
 
-  it("never claims the grant of a retired glm-5.3 policy and consumes nothing", async () => {
-    const project = await readyProject()
-    const home = await newHome()
-    const policy = await writeHistoricalLivePolicyV2({
-      ...project,
-      piImage: PI_IMAGE,
-      gatewayImage: GATEWAY_IMAGE,
-      hostStore: hostStore(home),
-      daemon: DAEMON,
-    })
-    const grant = await liveGrant(policy, home)
-    expect(await claim(project, grant, hostStore(home))).toEqual(refused("policy_model_retired"))
-    expect(await hostStore(home).inspect(hostRequest(policy, grant))).toEqual({
-      state: "not_consumed",
-    })
-    // The store's own write decision refuses it too, whatever a caller acquired before.
-    const observed = hostStore(home).observeBinding(DAEMON)
-    const verifier = await hostStore(home).verifyBinding()
-    if (observed.state !== "observed" || verifier.state !== "ready") throw new Error("host")
-    const store = await openTaskWorldExecutionStore(project.projectRoot, project.taskId)
-    await expect(
-      store.claimGrantV2({
-        grant,
-        hostAuthorization: {
-          authorization_id_record_digest: `sha256:${"3".repeat(64)}`,
-          policy_attempt_record_digest: `sha256:${"4".repeat(64)}`,
-        },
-        observed: observed.binding,
-        verifyHostBindingMac: verifier.verify,
-        nowMs: Date.now(),
-      }),
-    ).rejects.toThrow("TASK_WORLD_EXECUTION_POLICY_MODEL_RETIRED")
-    expect(await liveRecords(project)).toEqual(["31-live-execution-policy.json"])
-  })
-
   it("never claims a live grant through a fixture policy", async () => {
     const project = await readyProject()
     const home = await newHome()
@@ -507,7 +471,7 @@ describePosix("live task-world grant claim", { timeout: 120_000 }, () => {
       test_id: project.testId,
       pi_image_repo_digest: PI_IMAGE,
       gateway_image_repo_digest: GATEWAY_IMAGE,
-      model: "glm-5.3",
+      model: "example-model-2",
       max_gateway_requests: 4,
       max_gateway_request_bytes: 64 * 1024,
       max_output_tokens: 256,
@@ -537,7 +501,7 @@ describePosix("live task-world grant claim", { timeout: 120_000 }, () => {
         test_id: project.testId,
         pi_image_repo_digest: PI_IMAGE,
         gateway_image_repo_digest: GATEWAY_IMAGE,
-        model: "glm-5.3",
+        model: "example-model-2",
         max_gateway_requests: 4,
         max_gateway_request_bytes: 64 * 1024,
         max_output_tokens: 256,

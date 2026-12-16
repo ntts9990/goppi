@@ -2,6 +2,13 @@ import { isAbsolute } from "node:path"
 import { z } from "zod"
 import { DigestSchema } from "../../contracts/common.js"
 import { HarnessPathSchema } from "../../contracts/harness-path.js"
+import {
+  OPENAI_COMPATIBLE_PROVIDER,
+  OpenAiCompatibleEndpointSchema,
+  PiModelIdSchema,
+  PiProviderIdSchema,
+  ProviderCredentialEnvNameSchema,
+} from "../../contracts/pi-provider.js"
 import { isNativeEnvironmentName } from "../../runtime/native-contracts.js"
 import { PI_THINKING_LEVELS } from "./pi-profile.js"
 import {
@@ -39,9 +46,16 @@ export const NativeDeterministicRunnerSchema = z
   .readonly()
 const nativePiRunnerFields = {
   ...runnerBase,
-  model: z.enum(["glm-5.3-flash", "glm-5.3"]),
+  /**
+   * Optional only so that plans sealed before a provider had to be declared stay readable as
+   * evidence. Every newly authored plan requires it (`NativeAuthoringPiRunnerSchema`), and a plan
+   * without one never executes (`PROVIDER_UNDECLARED`).
+   */
+  provider: PiProviderIdSchema.optional(),
+  model: PiModelIdSchema,
+  endpoint: OpenAiCompatibleEndpointSchema.optional(),
   thinking_level: z.enum(PI_THINKING_LEVELS).optional(),
-  credential_environment_names: z.tuple([z.literal("ZAI_API_KEY")]).readonly(),
+  credential_environment_names: z.tuple([ProviderCredentialEnvNameSchema]).readonly(),
   pi_resources: z
     .object({ extension_entrypoints: z.array(HarnessPathSchema).max(256).readonly() })
     .strict()
@@ -52,6 +66,41 @@ const nativePiRunnerFields = {
   transport_wait_total_seconds: z.number().int().min(0).max(604800).optional(),
 }
 
+function validateNativePiProviderBinding(
+  runner: Readonly<{
+    provider?: string | undefined
+    endpoint?: string | undefined
+  }>,
+  context: z.RefinementCtx,
+): void {
+  if ("endpoint" in runner && runner.endpoint === undefined) {
+    context.addIssue({
+      code: "custom",
+      message: "endpoint must be omitted rather than set to undefined",
+      path: ["endpoint"],
+    })
+  }
+  if (runner.provider === OPENAI_COMPATIBLE_PROVIDER && runner.endpoint === undefined) {
+    context.addIssue({
+      code: "custom",
+      message: "openai_compatible requires an explicit HTTPS endpoint",
+      path: ["endpoint"],
+    })
+  }
+  if (
+    runner.provider !== undefined &&
+    runner.endpoint !== undefined &&
+    runner.provider !== OPENAI_COMPATIBLE_PROVIDER
+  ) {
+    context.addIssue({
+      code: "custom",
+      message:
+        "endpoint is declared only for openai_compatible; a built-in Pi provider uses its own",
+      path: ["endpoint"],
+    })
+  }
+}
+
 /** Stored evidence only. New native plans cannot author this historical runtime. */
 export const LegacyNativePiRunnerSchema = z
   .object({
@@ -60,40 +109,46 @@ export const LegacyNativePiRunnerSchema = z
   })
   .strict()
   .readonly()
+  .superRefine(validateNativePiProviderBinding)
 
 /** Readable stored Pi profiles; parsing a historical profile grants no execution authority. */
-export const NativePiRunnerSchema = z.discriminatedUnion("profile", [
+export const NativePiRunnerSchema = z.union([
   z
     .object({
       ...nativePiRunnerFields,
       profile: z.literal(PI_1_3_0_PROFILE_DESCRIPTOR.runnerProfile),
     })
     .strict()
-    .readonly(),
+    .readonly()
+    .superRefine(validateNativePiProviderBinding),
   z
     .object({
       ...nativePiRunnerFields,
       profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
     })
     .strict()
-    .readonly(),
+    .readonly()
+    .superRefine(validateNativePiProviderBinding),
 ])
 
-/** Selected native runtime for every newly authored plan. */
-export const NativeAuthoringPiRunnerSchema = z
+const NativeAuthoringPiRunnerObjectSchema = z
   .object({
     ...nativePiRunnerFields,
     profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
+    provider: PiProviderIdSchema,
   })
   .strict()
-  .readonly()
+
+/** Selected native runtime for every newly authored plan. */
+export const NativeAuthoringPiRunnerSchema =
+  NativeAuthoringPiRunnerObjectSchema.readonly().superRefine(validateNativePiProviderBinding)
 
 export const NativeRunnerSchema = z.union([
   NativeDeterministicRunnerSchema,
   LegacyNativePiRunnerSchema,
   NativePiRunnerSchema,
 ])
-export const NativeAuthoringRunnerSchema = z.discriminatedUnion("profile", [
+export const NativeAuthoringRunnerSchema = z.union([
   NativeDeterministicRunnerSchema,
   NativeAuthoringPiRunnerSchema,
 ])

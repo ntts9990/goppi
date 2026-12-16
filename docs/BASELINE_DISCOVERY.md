@@ -12,8 +12,8 @@
 ## 실행 전에 준비할 것
 
 `goppi try`의 합성 예제는 결정적 paired-cycle plan이다. 이를 `baseline prepare`의 spec으로
-사용할 수 없다. 실제 기준선 탐색은 모델 기반 Pi plan 또는 opt-in Claude baseline preview를
-사용하며, 실행 시 provider credential과 별도의 input-bound grant가 필요하다. Draft와
+사용할 수 없다. 새 기준선 탐색은 명시한 OpenAI 호환 엔드포인트의 Pi plan을 사용한다.
+실행 시 provider credential과 별도의 input-bound grant가 필요하다. Draft와
 `baseline prepare`는 평가 모델을 호출하지 않지만 `baseline execute`에는 모델 비용이 들 수 있다.
 
 1. 별도 프로젝트에서 `goppi init --target harness`를 완료하고 실제 하네스 파일을 둔다.
@@ -45,7 +45,10 @@ chmod 600 verifier/verify.cjs
 goppi config baseline-plan draft \
   --plan-id first-baseline \
   --approved-draft my-approved-evalset \
-  --model glm-5.3-flash \
+  --provider openai_compatible \
+  --endpoint https://api.example-provider.test/v1 \
+  --model example-model-1 \
+  --credential-env EXAMPLE_API_KEY \
   --verifier verifier/verify.cjs \
   --max-fresh-runner-attempts 10 \
   --max-reported-cost-usd 0.25 \
@@ -62,12 +65,12 @@ harness, 실행 파일, resource와 budget을 결속하지만 credential을 읽�
 
 확장 진입점이나 다른 Pi runner 설정이 필요하면 기존 `goppi config plan profile --json`의
 identity와 [native runner 작성 안내](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan)를
-사용한다. Claude profile 명령도 spec에 넣을 완성된 `runner` 객체를 반환한다. 두 경로 모두
+사용한다. 이 경로에서도 OpenAI 호환 엔드포인트를 명시한다. 각 경로는
 verifier, 승인 평가셋, resources, budget, retention은 별도로 작성하고 검토해야 한다.
 Spec과 grant 파일은 비공개 권한(예: `chmod 600 <파일>`)으로 저장한다.
 새 프로젝트에는 canonical graph/cache와 data identity를 결속하는 현재 authoring 경로를 사용한다.
 단순 Pi 명령도 아래의 versioned wire contract를 출력한다. 기존 Pi 기록은 기존 읽기 계약으로
-유지되며, Claude preview와 explicit Pi extension도 같은 현재 경로를 사용한다.
+유지된다. 새 Claude preview 모델 호출은 거부된다. Explicit Pi extension은 같은 현재 경로를 사용한다.
 
 ```json
 {
@@ -201,45 +204,12 @@ receipt로 보여 준다. 답 본문을
 결측 표현이며 paired 효과가 아니다. 저장·export 계약은
 [Observation storage](OBSERVATION_STORAGE.md)를 참고한다.
 
-## Claude 기준선 preview
+## Claude preview 과거 기록
 
-Claude Code `2.1.283`과 `claude-sonnet-4-20250514`는 opt-in 기준선 preview를 사용한다.
-기존 Pi 기록의 읽기 계약은 유지된다. 먼저 설치된 실행 파일과 사용할 endpoint를
-명시해 runner 설정을 만든다. 이 명령은 실행 파일 digest를 읽을 뿐, 버전 프로세스·모델을
-호출하거나 credential을 읽지 않는다.
-
-```sh
-goppi config plan profile --agent claude --executable /absolute/path/to/claude --provider https://api.anthropic.com --json
-```
-
-현재 portable workspace 경로는 기존 data identity가 필요하다. 새 `init` 프로젝트에는 이미 있고, legacy 프로젝트는
-`goppi config identity enroll --json`으로 명시적으로 등록한다. 준비 과정이 identity를
-자동 생성하지 않는다. Pi도 현재 baseline plan으로 이 저장 경로를 사용한다.
-
-반환된 `runner`를 `goppi.baseline_discovery_plan_authoring.v2` spec에 넣고, 나머지
-승인 평가셋·verifier·resources·budget·retention 설정을 고정한다. 이후 prepare/execute/
-inspect 명령과 별도 input-bound grant 절차는 같다. Prepare는 비밀키 없는 실제 `--version`
-프로세스로 버전을 확인하고 그 영수증을 입력에 결속한다. 따라서 준비는 모델 호출은 하지
-않지만 로컬 버전 확인 프로세스는 실행한다. 이 경로는 원본과 생성 설정을 canonical graph에
-보존하고 `.goppi/cache/workspaces-v2/`에서 실제 실행한다. 캐시 전체가 없어진 경우 같은
-alias/spec의 `baseline prepare`를 다시 실행하면 원본으로 복원한다. `execute`와 조회는
-캐시를 자동 생성하지 않으며, 일부 파일이 손상된 완료 캐시는 거부한다.
-
-지원하는 하네스는 `system_prompt`와 `memory` 내용이다. 순서와 원문을 고정해 생성한
-system-prompt control을 snapshot에 포함하고 실제 CLI에 전달한다. 다른 하네스 구성요소는
-조용히 무시하지 않고 거부한다. 내부 `StructuredOutput`은 결과 전송용이며 환경 도구는
-허용하지 않는다. 그 안의 `answer` 문자열을 수정하지 않고 검증기에 전달한다.
-
-Credential은 해당 프로젝트의 비공개 `.env`에 있는 `ANTHROPIC_API_KEY`만 사용한다.
-환경변수·로그인·부모/형제 폴더의 키로 자동 대체하지 않는다. `.env`에 endpoint나 model
-override가 있다면 plan과 일치해야 하며 다른 인증/provider 방식은 거부한다. 키는 grant나
-결과에 저장하지 않는다. 비용은 Claude CLI의 보고값으로 기록하며 provider 청구 확인을
-의미하지 않는다. 실제 CLI를 로컬 가짜 provider에 연결한 제품 경로 검증은 통과했지만,
-실제 provider 인증·과금·답 품질은 검증하지 않았다.
-
-Claude 결과와 평가 범위 metadata도 `run export-baseline`으로 내보낸다. 명령이 현재 형식을
-자동 선택하며, 필요한 승인 source metadata가 없거나 손상되면 더 약한 형식으로 fallback하지 않고
-거부한다.
+`claude_code_2_1_283_preview`로 저장한 완료 기록은 기존 읽기·export 계약으로 확인할 수 있다.
+새 `baseline execute`는 이 profile의 모델 호출을 자격 증명 판독과 grant 소비 전에 거부한다.
+기존 에이전트 세션에서 작성한 결과는 별도의 CLI 입력 경로로 제출한다.
+새 Goppi 모델 호출에는 OpenAI 호환 Pi plan을 사용한다.
 
 ## 저장과 보존
 

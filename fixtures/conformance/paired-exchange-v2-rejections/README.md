@@ -13,7 +13,7 @@ exits `3` with outer `code: "COMMAND_FAILED"` and `data.storage_code:
 
 | Case | Input | Defect |
 | --- | --- | --- |
-| `runner-model-mismatch/` | Golden outer directory with this `trajectory/` | Every trajectory case context names `runner_model: "glm-5.3"`; the runner declaration names `glm-5.3-flash` |
+| `runner-model-mismatch/` | Golden outer directory with this `trajectory/` | Every trajectory case context names `runner_model: "example-model-2"`; the runner declaration names `example-model-1` |
 | `not-run-stage-rows/` | Golden `paired/` with this `paired/` | A row names the not-run `held_out` stage; the manifest counts 49 rows while execution counts 48 |
 | `unknown-not-run-reason/` | Golden `paired/` with this `paired/` | `held_out` has `not_run_reason: "operator_paused"`, outside the closed enum |
 | `unknown-classification/` | Golden `paired/` with this `paired/` | `same_batch` has `classification: "promising"` |
