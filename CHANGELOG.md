@@ -7,9 +7,10 @@ All notable changes to this project are recorded here. The format follows
 Entries describe what was verified. Capabilities that were not measured are written as
 limitations rather than omitted.
 
-## [0.0.4] - local candidate
+## [0.0.4] - 2026-12-16
 
-This local candidate contains changes after `0.0.3`. It has not been published.
+This is the target release date. This entry does not confirm publication.
+The candidate contains changes after `0.0.3`.
 
 ### Changed
 
