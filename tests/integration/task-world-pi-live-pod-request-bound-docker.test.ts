@@ -48,12 +48,12 @@ function productionContext(fixture: LivePodFixture): TaskWorldPiLivePodContext {
 
 describe.skipIf(!enabled)("v6 live Pi pod on Docker (request-bound programs)", () => {
   it("journals the request's own relay and gateway by their sealed digests", async () => {
-    // No upstream: the production relay dials only Z.ai, and this run never reaches a request.
+    // No upstream: the production relay dials only the declared endpoint, and this run never reaches a request.
     const fixture = await createLivePodFixture({ upstreamPort: 0 })
     fixtures.add(fixture)
     const result = await executeTaskWorldPiLivePod(productionContext(fixture), fixture.request, {
       confirmBinding: () => false,
-      privateEnvironment: () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+      privateEnvironment: () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     })
     expect(result, canonicalJson(result)).toEqual({
       kind: "unavailable",

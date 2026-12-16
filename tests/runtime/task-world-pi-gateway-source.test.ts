@@ -21,7 +21,7 @@ import {
 const config = {
   taskId: `task-${"a".repeat(32)}`,
   attemptId: `pi-${"b".repeat(32)}`,
-  model: "glm-5.3-flash",
+  model: "example-model-1",
   candidateUid: 501,
   maxRequests: 6,
   maxRequestBytes: 64 * 1024,
@@ -35,17 +35,16 @@ const fixture: readonly TaskWorldPiFixtureStep[] = [
   },
   { kind: "final", text: "done" },
 ]
-const official = "https://api.z.ai/api/coding/paas/v4/chat/completions"
-
+const externalHost = "api.example-provider.test"
 it("builds deterministic, parseable gateway bytes without a credential value", () => {
   const source = taskWorldPiGatewaySource(config)
   expect(() => new Script(source)).not.toThrow()
   expect(taskWorldPiGatewaySource(config)).toBe(source)
   expect(taskWorldPiGatewaySourceDigest(source)).toBe(
-    "sha256:949c6255ecd63bceb2e2fc5d249f7ed6cc61ca7ba4bbbcd860faa7760b9d39e9",
+    "sha256:7222369bb9389d902e06ab1fa5e46af208ea1d5bc5c6dd51b8e95e019571ac90",
   )
-  expect(source).toContain("process.env.ZAI_API_KEY")
-  expect(source.split(official)).toHaveLength(2)
+  expect(source).not.toContain("process.env.EXAMPLE_PROVIDER_API_KEY")
+  expect(source).not.toContain(externalHost)
   expect(source).toContain(TASK_WORLD_PI_GATEWAY_SOCKET)
   expect(source).toContain(TASK_WORLD_PI_GATEWAY_LEDGER)
   expect(source).not.toContain("deadlineAt")
@@ -58,7 +57,7 @@ it("refuses an invalid task, attempt or model identity", () => {
   for (const input of [
     { ...config, taskId: "task-other" },
     { ...config, attemptId: "pi-other" },
-    { ...config, model: "unapproved" },
+    { ...config, model: "bad model!" },
     { ...config, candidateUid: -1 },
   ]) {
     expect(() => taskWorldPiGatewaySource(input as typeof config)).toThrow(
@@ -89,10 +88,10 @@ it("builds a network-free fixture profile that never reads a provider key", () =
   const source = taskWorldPiGatewaySource({ ...config, deadlineMs: 5_000, fixture })
   expect(() => new Script(source)).not.toThrow()
   expect(taskWorldPiGatewaySourceDigest(source)).toBe(
-    "sha256:4018b0579039bdd96a0bacbc5651f54312493a10b45adc2e6bf8d91b6a0627c8",
+    "sha256:db3a4c7064193ffb9dfd97d9d34460ea223f05e5a347da75d291b4df66ce1c78",
   )
-  expect(source).not.toContain("ZAI_API_KEY")
-  expect(source).not.toContain(official)
+  expect(source).not.toContain("EXAMPLE_PROVIDER_API_KEY")
+  expect(source).not.toContain(externalHost)
   expect(source).not.toContain("fetch(")
   expect(source).toContain("deadlineAt")
   expect(taskWorldPiFixtureDigest(fixture)).toBe(taskWorldPiFixtureDigest([...fixture]))
@@ -141,7 +140,7 @@ it("serves fixture responses, rejects after the deadline and exits at the deadli
   const first = await gateway.request(validBody())
   expect(first.status).toBe(200)
   expect(first.body).toContain('"name":"write"')
-  const wrongModel = await gateway.request({ ...validBody(), model: "glm-5.3" })
+  const wrongModel = await gateway.request({ ...validBody(), model: "example-model-2" })
   expect(wrongModel.status).toBe(422)
   const final = await gateway.request(validBody())
   expect(final.status).toBe(200)
@@ -266,7 +265,7 @@ it("prints a bounded ledger collector without reading other volume entries", () 
 
 function validBody(): Record<string, unknown> {
   return {
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     stream: true,
     max_tokens: 64,
     messages: [{ role: "user", content: "fix" }],
@@ -324,7 +323,7 @@ function loadGateway(source: string) {
   const context = createContext({
     require: (name: string) => modules[name],
     process: {
-      env: { ZAI_API_KEY: "must-not-be-read" },
+      env: { EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" },
       exit: (code: number) => state.exits.push(code),
       stdout: { write: (text: string) => state.stdout.push(text) },
     },

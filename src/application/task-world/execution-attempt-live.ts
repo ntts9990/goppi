@@ -11,7 +11,7 @@ import {
   type TaskWorldExecutionGrantV2,
   type TaskWorldLiveExecutionPolicy,
   taskWorldExecutionV2BoundHere,
-  taskWorldLivePolicyModelRetired,
+  taskWorldLivePolicyRetired,
 } from "../../contracts/task-world-execution-v2.js"
 import {
   TASK_WORLD_LIVE_ATTEMPT_NOT_STARTED,
@@ -333,15 +333,12 @@ export function classifyTaskWorldLiveAttempt(
         grant_consumption: "consumed",
         policy_attempt: "consumed",
       }
-    // A retired model never runs, and an expired recorded grant leaves the attempt to no grant on
-    // any host; anything else is available only as far as the records where its claim is
-    // acquired show.
     const elsewhere = input.hostRecords === "not_here"
     return {
       ...unjournaled,
       gate: "policy_prepared",
       grant_consumption: elsewhere ? "unknown" : "not_consumed",
-      policy_attempt: taskWorldLivePolicyModelRetired(policy)
+      policy_attempt: taskWorldLivePolicyRetired(policy)
         ? "model_retired"
         : grant !== null &&
             taskWorldExecutionGrantWindowRefusal(grant, input.nowMs) === "grant_expired"

@@ -167,7 +167,7 @@ describeFlow("sealing a fixture attempt's patch and running its sealed test (fak
     )
     // A later profile whose gateway holds the provider key: the patch and the acceptance test's
     // output would be stored without a credential scan, so the attempt never reaches them.
-    profile.gatewayCredentials = ["ZAI_API_KEY"]
+    profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
     // Reading the copy would answer patch_seal_unavailable; it is never read.
     const changed = join(attempt.attemptWorkspace, "src/state.js")
     await chmod(changed, 0o000)
@@ -195,7 +195,7 @@ describeFlow("sealing a fixture attempt's patch and running its sealed test (fak
       test_id: task.fixture.testId,
       pi_image_repo_digest: PI_IMAGE,
       gateway_image_repo_digest: GATEWAY_IMAGE,
-      model: "glm-5.3-flash",
+      model: "example-model-1",
       allowed_new_paths: ["src/large-a.js", "src/large-b.js"],
       max_gateway_requests: 4,
       max_gateway_request_bytes: 256 * 1024,
@@ -247,7 +247,8 @@ describeFlow("sealing a fixture attempt's patch and running its sealed test (fak
     const result = await attempt.evaluate()
     const store = await openTaskWorldExecutionStore(attempt.project, attempt.taskId)
     const seal = await attempt.seal()
-    if (seal === null) throw new Error("SEAL_MISSING")
+    if (seal === null || seal.schema === "goppi.task_world_patch_seal.v3")
+      throw new Error("SEAL_MISSING")
     expect(await store.publishPatchSeal(seal)).toBe("existing")
     // A refusal bound to the same attempt is another outcome at the one path: a conflict.
     const { content_digest: _digest, changes: _changes, ...binding } = seal

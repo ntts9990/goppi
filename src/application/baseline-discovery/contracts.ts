@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { DigestSchema, HarnessManifestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { ProviderCredentialEnvNameSchema } from "../../contracts/pi-provider.js"
 import {
   NativeHarnessSnapshotBindSchema,
   NativeHarnessSnapshotBindV2Schema,
@@ -127,7 +128,7 @@ const profileFields = {
     .strict()
     .readonly(),
   argv: z.array(z.string()).readonly(),
-  environmentNames: z.tuple([z.literal("ZAI_API_KEY")]).readonly(),
+  environmentNames: z.tuple([ProviderCredentialEnvNameSchema]).readonly(),
   controlFiles: z
     .object({
       models: z.object({ content: z.string(), sha256: DigestSchema }).strict().readonly(),

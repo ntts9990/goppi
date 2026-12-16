@@ -1,8 +1,8 @@
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { DOCKER_CREATE_WITHOUT_PULL } from "./docker-container-ops.js"
 import {
-  TASK_WORLD_PI_GATEWAY_CREDENTIAL_NAMES,
   taskWorldPiGatewayArgv,
+  taskWorldPiGatewayCredentialName,
   taskWorldPiGatewayCredentialNames,
 } from "./docker-contracts.js"
 import type { DockerEngineContainerSpec } from "./docker-engine-contracts.js"
@@ -152,11 +152,9 @@ export function taskWorldPiCandidateCreateArgv(
     `type=bind,${quoteMountCsv(`src=${request.controls.canonical_path}`)},dst=/goppi/controls,readonly,bind-recursive=disabled`,
     "--mount",
     `type=volume,src=${reservation.volume_name},dst=/goppi/gateway,readonly`,
-    // Constant placeholders only; the fixture profile has no provider key at all.
+    // Constant placeholder only; the fixture profile has no provider key at all.
     "--env",
     `HOME=${request.candidate.environment.HOME}`,
-    "--env",
-    `ZAI_API_KEY=${request.candidate.environment.ZAI_API_KEY}`,
     "--workdir",
     request.candidate.working_directory,
     "--entrypoint",
@@ -254,12 +252,13 @@ export function checkTaskWorldPiGatewayInspection(
     !sameJson(config["Entrypoint"], [reservation.request.gateway.executable]) ||
     sourceDigest !== reservation.request.gateway.source_digest ||
     environment === null ||
-    !TASK_WORLD_PI_GATEWAY_CREDENTIAL_NAMES.every((name) => {
+    !held.every((name) => {
       const entries = environment.filter((entry) => entry.startsWith(`${name}=`))
       return held.includes(name)
         ? entries.length === 1 && entries[0] === `${name}=${credentials[name]}`
         : entries.length === 0
     }) ||
+    hasUndeclaredCredential(environment, held) ||
     !sameJson(host["CapAdd"], ["CAP_CHOWN"]) ||
     !absentOrEmpty(host["Tmpfs"]) ||
     !commonHostPolicy(host, limits)
@@ -333,7 +332,7 @@ export function checkTaskWorldPiCandidateInspection(
     !sameJson(config["Entrypoint"], [request.candidate.executable]) ||
     !sameJson(config["Cmd"], request.candidate.argv) ||
     !environment.includes(`HOME=${request.candidate.environment.HOME}`) ||
-    !environment.includes(`ZAI_API_KEY=${request.candidate.environment.ZAI_API_KEY}`) ||
+    hasUndeclaredCredential(environment, []) ||
     !logConfig(host["LogConfig"], "none") ||
     !absentOrEmpty(host["CapAdd"]) ||
     !isRecord(tmpfs) ||
@@ -467,6 +466,20 @@ function configuredVolume(value: unknown, name: string, readonly: boolean): bool
     value["Target"] === "/goppi/gateway" &&
     (value["ReadOnly"] === true) === readonly
   )
+}
+
+/** Refuse a credential-shaped image or container environment entry that the profile did not name. */
+function hasUndeclaredCredential(
+  environment: readonly unknown[],
+  declared: readonly string[],
+): boolean {
+  return environment.some((entry) => {
+    if (typeof entry !== "string") return true
+    const equal = entry.indexOf("=")
+    if (equal <= 0) return true
+    const name = entry.slice(0, equal)
+    return taskWorldPiGatewayCredentialName(name) && !declared.includes(name)
+  })
 }
 
 function sameJson(actual: unknown, expected: unknown): boolean {

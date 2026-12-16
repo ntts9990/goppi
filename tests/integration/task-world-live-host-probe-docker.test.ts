@@ -24,7 +24,7 @@ function executable(): string {
 
 /** The environment Docker runs with here, without a provider credential. */
 function dockerEnvironment(): NodeJS.ProcessEnv {
-  const { ZAI_API_KEY: _zai, GLM_API_KEY: _glm, ...env } = process.env
+  const { EXAMPLE_PROVIDER_API_KEY: _providerKey, ...env } = process.env
   return env
 }
 

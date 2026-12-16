@@ -29,7 +29,7 @@ type Case = Readonly<{
 }>
 
 // Synthetic stand-ins only; no provider issued any of them.
-const KEY = "glm-live-key-0123456789abcdef"
+const KEY = "provider-live-key-0123456789abcdef"
 // Its base64 holds `+` and `/`. Its URL-safe base64 has the same letters and digits, so the
 // alphanumeric view finds either and this corpus cannot tell the two alphabets apart.
 const SYMBOLS = "goppi-canary-?>~0123456789/abcdef+"

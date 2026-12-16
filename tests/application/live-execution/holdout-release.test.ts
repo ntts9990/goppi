@@ -34,6 +34,7 @@ import {
 import { createCompareVerifierProgram } from "../../../src/verifier/compare-verifier-scripts.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
 import { UNALLOCATABLE_PID } from "../../runtime/unallocatable-pid.js"
+import { PI_SELECTION } from "../../support/provider-selection.js"
 import { createFixture } from "../cycle-fixtures.js"
 import { RECEIPT_KEY, receiptDirectory, storageInventory } from "./holdout-exposure-fixtures.js"
 
@@ -117,7 +118,7 @@ describe("held-out release boundary", () => {
       execute,
       privateEnvironment: async () => {
         events.push("credential")
-        return { GLM_API_KEY: "never-a-real-key" }
+        return { EXAMPLE_PROVIDER_API_KEY: "never-a-real-key" }
       },
       admitHeldOutRelease: recordingAdmission(fixture, events),
     })
@@ -361,7 +362,9 @@ async function releaseFixture(options: {
             profile: "pi_1_8_0",
             image_repo_digest: IMAGE,
             network: "bridge",
-            credential_environment_names: ["GLM_API_KEY"],
+            provider: "example-provider",
+            model: "example-model-1",
+            credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           }
         : {
             profile: "deterministic_node_conformance",
@@ -420,7 +423,8 @@ async function releaseFixture(options: {
     files: [],
   })
   const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-    model: "glm-5.3-flash",
+    ...PI_SELECTION,
+    model: "example-model-1",
     maxTokens: 64,
     systemPromptPaths: [],
     extensionPaths: [],

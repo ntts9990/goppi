@@ -2,9 +2,13 @@ import { z } from "zod"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
+import { OPENAI_COMPATIBLE_PROVIDER, PiModelIdSchema } from "./pi-provider.js"
 import { RelativeProjectPathSchema } from "./relative-project-path.js"
 import { TaskWorldTestIdSchema } from "./task-world-acceptance.js"
-import { TASK_WORLD_PI_ATTEMPT_ID_PATTERN } from "./task-world-id.js"
+import {
+  TASK_WORLD_EXTERNAL_SUBMISSION_ID_PATTERN,
+  TASK_WORLD_PI_ATTEMPT_ID_PATTERN,
+} from "./task-world-id.js"
 import {
   TaskWorldAcceptanceRunSchema,
   TaskWorldAgentExecutionSchema,
@@ -27,6 +31,13 @@ export const TaskWorldImageRepoDigestSchema = z
   .regex(/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/u)
 const Image = TaskWorldImageRepoDigestSchema
 export const TaskWorldPiAttemptIdSchema = z.string().regex(TASK_WORLD_PI_ATTEMPT_ID_PATTERN)
+export const TaskWorldExternalSubmissionIdSchema = z
+  .string()
+  .regex(TASK_WORLD_EXTERNAL_SUBMISSION_ID_PATTERN)
+export const TaskWorldAttemptIdSchema = z.union([
+  TaskWorldPiAttemptIdSchema,
+  TaskWorldExternalSubmissionIdSchema,
+])
 /** The operator-declared grant's identifier; a host authorization record names it too. */
 export const TaskWorldExecutionAuthorizationIdSchema = z.string().regex(/^grant-[a-f0-9]{32}$/u)
 /** The Docker executor code a task-world result reports for a run it could not conclude. */
@@ -77,7 +88,7 @@ const PolicyObject = z
   .object({
     schema: z.literal("goppi.task_world_execution_policy.v1"),
     ...TASK_WORLD_EXECUTION_POLICY_SHARED_FIELDS,
-    model: z.enum(["glm-5.3-flash", "glm-5.3"]),
+    model: PiModelIdSchema,
     candidate_uid: z.number().int().min(1).max(2_147_483_647),
     candidate_gid: z.number().int().min(0).max(2_147_483_647),
     gateway_source_digest: Digest,
@@ -256,10 +267,15 @@ export function taskWorldExecutionGrantStateRefusal(
 }
 
 /**
- * `fixture` replays caller-supplied steps in the gateway; `zai_coding_plan` is a live attempt under
- * a live policy, whose provider contact and model completion are its separate live outcome dimensions.
+ * `fixture` replays caller-supplied steps in the gateway; `openai_compatible` is a live attempt
+ * against a user-declared HTTPS OpenAI-compatible endpoint; `external_submission` is a locally
+ * prepared external patch submitted without calling any model.
  */
-export const TaskWorldPiProviderKindSchema = z.enum(["fixture", "zai_coding_plan"])
+export const TaskWorldPiProviderKindSchema = z.enum([
+  "fixture",
+  OPENAI_COMPATIBLE_PROVIDER,
+  "external_submission",
+])
 export type TaskWorldPiProviderKind = z.infer<typeof TaskWorldPiProviderKindSchema>
 
 /**
@@ -419,7 +435,7 @@ const AttemptResultObject = z
     schema: z.literal("goppi.task_world_pi_attempt_result.v1"),
     operation: z.enum(["run", "recover"]),
     task_id: TaskWorldTaskIdSchema,
-    attempt_id: TaskWorldPiAttemptIdSchema.nullable(),
+    attempt_id: TaskWorldAttemptIdSchema.nullable(),
     provider: TaskWorldPiProviderKindSchema.nullable(),
     execution_gate: TaskWorldExecutionGateSchema,
     refusals: Refusals,

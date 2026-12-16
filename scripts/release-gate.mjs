@@ -31,12 +31,12 @@ const MINUTE = 60_000
 
 /**
  * eosa is published on PyPI. The gate installs the source commit from ntts9990/eosa so it can
- * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.3`),
+ * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.4`),
  * while `commit` remains the last released `0.0.2` baseline so neither source has to pin the other
- * first; pass the confirmed eosa `0.0.3` commit explicitly with `--eosa-ref` on every run.
+ * first; pass the confirmed eosa `0.0.4` commit explicitly with `--eosa-ref` on every run.
  */
 export const EOSA_PIN = Object.freeze({
-  version: "0.0.3",
+  version: "0.0.4",
   repository: "https://github.com/ntts9990/eosa",
   commit: "b4557d79b9ab92331a17b34253f763ba0e0ffad7",
 })

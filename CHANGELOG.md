@@ -7,15 +7,52 @@ All notable changes to this project are recorded here. The format follows
 Entries describe what was verified. Capabilities that were not measured are written as
 limitations rather than omitted.
 
-## [Unreleased]
+## [0.0.4] - 2026-12-16
 
-Changes after `0.0.3` are recorded here.
+This is the target release date. This entry does not confirm publication.
+The candidate contains changes after `0.0.3`.
 
-## [0.0.3] - candidate
+### Changed
 
-The source declares `0.0.3` for local candidate verification. No matching GitHub Release or npm
-package is claimed until explicit release authorization and the manual same-byte verification in
-[the release guide](docs/RELEASING.md).
+- Task policy input now requires an explicitly selected OpenAI-compatible HTTPS endpoint, model,
+  and credential environment name. The live gateway seals the exact egress authority. No provider
+  or model is inferred from the caller's agent session.
+- New live policies use schema v4 with separate content and host binding digest domains. Stored
+  v2 and v3 policies keep their original domains and remain read-only.
+- `goppi task submit` seals an externally prepared local patch without a model key, grant, Docker,
+  or network call. `task evaluate` runs the already sealed acceptance test; producer identity and
+  patch attribution remain unverified, and no result authorizes merge.
+- Public examples and synthetic conformance vectors use neutral provider and model labels.
+  Historical vendor names in older entries below are anonymized; their dated outcomes are not
+  new verification of this candidate.
+
+### Fixed
+
+- Stored live v2 and earlier v3 policies keep their original digest and host binding checks.
+  Goppi reads their evidence but refuses a new attempt under those retired policies.
+- `goppi task submit` completes an interrupted seal publication when the submitted bytes match.
+  A different submission remains a conflict.
+- The task quickstart names the local `0.0.4` tarball and CLI version.
+
+### Known limitations
+
+- Homebrew's `node` is refused with `NODE_EXECUTABLE_LOCATION_DEPENDENT`.
+  Use a self-contained Node.js 24 or 26 from nodejs.org, nvm, or fnm.
+
+### Security advisories
+
+- Pi `1.8.0` pins `semver 7.8.5`. The moderate advisory `GHSA-rfgr-cjwv-66j6`
+  applies to the repository lock, Docker image, and a clean npm consumer install.
+- A clean npm consumer installs `minimatch 11.0.9` through Pi. The low advisory
+  `GHSA-3924-r96c-gp9w` remains there. The repository lock and Docker bootstrap
+  use `minimatch 11.0.10`.
+- **유지관리자 결정(2026-12-16):** Record both advisories. Continue release
+  preparation after the required checks and human review of protected files.
+  Neither advisory is resolved by those checks.
+
+## [0.0.3] - 2026-12-14
+
+The `0.0.3` package is published. The compatibility baseline starts at this version.
 
 ### Compatibility baseline and companion compatibility
 
@@ -313,7 +350,7 @@ Detailed development entries recorded prior to the `0.0.2` release:
   written first to a private `assignment-salt.json` outside the exchange. Its stage inventory lists
   every planned stage with the producer stage classification and, for a stage never run, a closed
   `not_run_reason` and its planned case count only. `source.runner_declaration` declares the model
-  and thinking level from the sealed plan (`max` when the plan omits the level) with provider `zai`,
+  and thinking level from the sealed plan (`max` when the plan omits the level) with provider `historical-provider`,
   which every Pi profile selects, or no model for the deterministic runner; export and verification
   refuse a trajectory case context whose runner differs from it. v1 stays the default with
   unchanged bytes and can be pinned with `--exchange-format v1`; `run verify-paired` reads both,
@@ -562,15 +599,15 @@ Detailed development entries recorded prior to the `0.0.2` release:
   it cannot approve, prepare, run, export or resume that work, and a mixed-build cycle fails at that
   read. After a downgrade, draft a new `evalset_id`. See
   [schema versions](docs/OPERATIONS_RUNBOOK.md#schema-versions).
-- The live model is `glm-5.3-flash`: on 2026-11-23 the Z.ai Coding Plan answered every `glm-5.3`
+- The live model is `historical-live-model`: on 2026-11-23 the historical provider Coding Plan answered every `historical-retired-model`
   request with HTTP 400 code 1210. `goppi task policy` now seals the new
   `goppi.task_world_execution_policy.v3`, whose model is one of the live models, an append-only
   list that `src/contracts/task-world-execution-v2.ts` alone keeps (a listed model must also be in
   the pinned Pi image's catalog); the v6 request, the gateway program, the candidate's `--model`
   argument and its model controls take it from the policy. Its policy file keeps the schema
-  `goppi.task_world_execution_policy_input.v2` but must name `glm-5.3-flash`, and another model is
+  `goppi.task_world_execution_policy_input.v2` but must name `historical-live-model`, and another model is
   refused as `policy_input_invalid` with the cause `model_retired` or `model_unsupported`. A stored
-  `goppi.task_world_execution_policy.v2` (which names `glm-5.3`) and its grant, claim, v6 journal
+  `goppi.task_world_execution_policy.v2` (which names `historical-retired-model`) and its grant, claim, v6 journal
   and results stay readable and verifiable (regression tests pin the policy, grant, v6 request and
   program bytes), but its attempt never runs: `task policy` and `task grant` refuse it as
   `policy_model_retired` before any host probe, and so does the live claim decision behind

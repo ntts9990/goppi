@@ -9,7 +9,6 @@ import {
   readTaskWorldTaskResultForHosts,
   recoverTaskWorldAttemptForHosts,
   TASK_WORLD_CLAIM_SETTLE_MS,
-  TASK_WORLD_LIVE_MODEL,
 } from "../application/assembly/task-world.js"
 import { TaskWorldCandidateScopeError } from "../application/task-world/candidate-scope.js"
 import { TaskWorldDraftError } from "../application/task-world/draft.js"
@@ -43,6 +42,7 @@ import {
   runTaskRunCli,
   type TaskWorldLiveHostDependencies,
 } from "./task-live.js"
+import { runTaskSubmitCli } from "./task-submit.js"
 import { runTaskTestCli } from "./task-test.js"
 import type { WorldCliContext } from "./world.js"
 import {
@@ -74,6 +74,9 @@ const USAGE = [
   "       goppi task policy --project <evidence-directory> --task <id> --policy-file <private-absolute-json-path> [--docker <executable>] [--human]",
   "       goppi task grant --project <evidence-directory> --task <id> --authorization-file <private-absolute-json-path> --grant-out <new-absolute-json-path> [--human]",
   "       goppi task run --project <evidence-directory> --task <id> --workspace-root <private-0700-directory> --grant-file <private-absolute-grant-path> [--docker <executable>] [--human]",
+  "       goppi task submit --project <evidence-directory> --task <id> --test <test-id> --workspace <edited-directory>",
+  "       [--allowed-new-path <relative-path>]... [--producer-label <label>] [--human]",
+  "       goppi task recover --project <evidence-directory> --task <id> [--docker <executable>] [--human]",
   "       goppi task recover --project <evidence-directory> --task <id> [--docker <executable>] [--human]",
   "       goppi task evaluate --project <evidence-directory> --task <id> --workspace-root <evaluator-only-directory> [--docker <executable>] [--human]",
   "       goppi task result --project <evidence-directory> --task <id> [--private|--human|--json-envelope [--paths-offset <n>]]",
@@ -81,12 +84,13 @@ const USAGE = [
   "",
   "Create records a task ID before making a selected base workspace. Show reads its stored state; check also inspects current workspace bytes and Git history.",
   "The source repository, evidence project and workspace-root directories must already exist and be separate. A task workspace is created below workspace-root.",
-  "Check remains blocked until file review, independent acceptance and execution policy are separately completed. Show and check also report the execution gate: policy, the one-use grant claim, and the policy's single Docker attempt; under another account, host or host key than a live policy's, an attempt the project has not claimed is decided_on_policy_host unless its recorded grant has expired, and one whose records verify and that neither the project nor this account's host records show claimed or consumed is model_retired when its live policy names a retired model: it never runs, and only a new task can try again. Task run starts the one live Pi attempt; task evaluate starts its acceptance test.",
+  "Check remains blocked until file review, independent acceptance and an execution policy or external submission are separately completed. Show and check also report the execution gate: policy, the one-use grant claim, the policy's single Docker attempt, or the sealed external submission; under another account, host or host key than a live policy's, an attempt the project has not claimed is decided_on_policy_host unless its recorded grant has expired. Task run starts the optional live Pi attempt; task submit seals a locally prepared external patch without a model key; task evaluate starts the sealed acceptance test.",
   "Recover finishes an attempt whose owner stopped: it stops its containers, records the outcome, collects the gateway ledger (for a live attempt also the relay, and the workspace when this process started its holder) and cleans up. It never restarts Pi, the gateway or the relay and calls no provider; an outcome after a start stays unknown, and a live exchange forwarded without a known answer stays contact_unknown_after_forward. It refuses while a process with the recorded owner PID exists on this host or when the owner was recorded on another host. Exit 0 means the attempt is recorded.",
-  `Policy prepares the task's one live attempt in the live model ${TASK_WORLD_LIVE_MODEL} on the Z.ai Coding Plan. It reads a mode-0600 JSON file with schema goppi.task_world_execution_policy_input.v2: test_id, pi_image_repo_digest, gateway_image_repo_digest (the relay and workspace holder use it too; nothing is pulled), model ${TASK_WORLD_LIVE_MODEL} (a retired or another model is refused), allowed_new_paths, the limits the attempt enforces (max_gateway_requests, max_gateway_request_bytes, max_output_tokens as the most any one request may ask for, and workload_timeout_ms) and max_reported_cost_usd, a declaration rather than a limit: the live attempt does not measure reported cost or stop on it, and reported cost is not a provider billing cap. It refuses a task that is not ready or already reserved its attempt under a fixture or another live policy, a task whose live policy names a retired model (only a new task can run), files that do not fit the live workspace (64 MiB in 4 KiB pages and 5,000 entries including directories), the candidate UID 61000 as operator, and a host that fails its no-provider capability check: the Docker context's local Engine API socket, API version and engine ID, then both pinned images, refused before anything is made when one is not present locally or Docker does not list it under exactly that repo@sha256 reference (a repo:tag@digest spelling is refused with the references Docker does list), then a tmpfs workspace volume made, measured and removed. It computes every digest itself, binds your UID, host and Docker daemon under your account's host key, and contacts no provider. Running it again with the same file on the same account, host and daemon answers the recorded policy (publication existing) and what its one attempt already holds, from the project claim and this account's host records. Exit 0 means the policy is recorded, 3 a refusal, and 130 or 143 that Ctrl-C or SIGTERM arrived: the check's resources are removed first, and the printed result says whether a policy was recorded before the signal.`,
+  "Policy prepares the task's one live attempt against an explicitly declared provider. It reads a mode-0600 JSON file with schema goppi.task_world_execution_policy_input.v2: test_id, pi_image_repo_digest, gateway_image_repo_digest (the relay and workspace holder use it too; nothing is pulled), provider (openai_compatible), endpoint (a canonical HTTPS base URL), model (the provider's model identifier you select), credential_env (the uppercase environment variable name that holds the key at run time; no default and no built-in key name), allowed_new_paths, the limits the attempt enforces (max_gateway_requests, max_gateway_request_bytes, max_output_tokens as the most any one request may ask for, and workload_timeout_ms) and max_reported_cost_usd, a declaration rather than a limit: the live attempt does not measure reported cost or stop on it, and reported cost is not a provider billing cap. It refuses a task that is not ready or already reserved its attempt under a fixture or another live policy or an external submission, files that do not fit the live workspace (64 MiB in 4 KiB pages and 5,000 entries including directories), the candidate UID 61000 as operator, and a host that fails its no-provider capability check: the Docker context's local Engine API socket, API version and engine ID, then both pinned images, refused before anything is made when one is not present locally or Docker does not list it under exactly that repo@sha256 reference, then a tmpfs workspace volume made, measured and removed. It computes every digest itself, binds your UID, host and Docker daemon under your account's host key, and contacts no provider. Running it again with the same file on the same account, host and daemon answers the recorded policy (publication existing) and what its one attempt already holds. Exit 0 means the policy is recorded, 3 a refusal, and 130 or 143 that Ctrl-C or SIGTERM arrived.",
   "Grant reads a mode-0600 JSON file with schema goppi.task_world_execution_authorization_input.v1: operator_label, expires_at (within 24 hours), max_gateway_requests (the policy's), max_reported_cost_usd (a declaration at most the policy's, never measured), accepts_unverified_local_review true and reported_cost_is_not_provider_billing_cap true. It creates the sealed one-use grant as a new mode-0600 file at --grant-out and never replaces one. The --grant-out directory must already exist, be yours with mode 0700 and have no symbolic link on its path (on macOS /tmp is a link to /private/tmp), apart from (neither inside nor containing) the evidence project, source repository and task workspace: for example run mkdir -m 700 ~/goppi-authorizations and pass a new file in it. Exit 0 means your declaration is recorded, not independent approval, and 3 a refusal; nothing is consumed. No option takes a key or grant bytes.",
-  `Run starts the task's one live attempt in the live model ${TASK_WORLD_LIVE_MODEL} with the grant file task grant created; while no claim is recorded, a policy that names a retired model is refused before any host probe, credential read or claim. Before it claims anything it checks the grant and policy against this account, host and Docker daemon, the task's readiness, the --workspace-root directory (yours, mode 0700, apart from the project, source and task workspace), that GLM_API_KEY is set in its environment or in the evidence project's mode-0600 .env file (never as an option), the no-provider host capability check, the pinned images and the Pi version; a refusal there consumes nothing and contacts no provider. Then it claims the grant in this account's host records and in the project, so the grant is consumed whatever follows. A run whose claim finds the grant or the policy's attempt taken since its own checks, by another run of this grant or of another grant for the same policy, waits without printing up to ${TASK_WORLD_CLAIM_SETTLE_MS / 1_000} seconds for that run's attempt to show itself, then refuses as a run started then would be refused: usually grant_already_claimed, or grant_conflict for another grant, with the task view's next step; authorization_state_unknown where the host records left hold one of two records or another grant's, and grant_expired if the grant's window closed meanwhile. Host records that a stopped acquisition left are answered the same way, after the whole wait. The winner copies the reviewed files into a private attempt copy and runs Pi as UID 61000 without a network against a gateway that alone holds the key and reaches only api.z.ai:443 through a CONNECT relay. It prints the provider contact of the attempt it names, which on a refusal can be another run's (not_contacted, pending while that attempt runs, contact_unknown_after_forward, http_response_received with its status, or unknown), the model completion, the gateway's credential scan (Q5), the workspace quota and collection, whether the grant is consumed and the next action. It also prints grant_consumption: consumed, not_consumed, or unknown, which you must treat as consumed: never count on such a grant, and never delete, replace or restore host authorization state (its key or records) to retry. Only the host records where the policy was sealed show a grant unconsumed, and while they survive unchanged a run there refuses a consumed one before contacting any provider. Exit 0 means a durable terminal record of a completed run with HTTP 2xx, a complete model turn and a clean credential scan was read; the workspace quota and collection are reported but not part of it, and it never means acceptance or a billed amount. 3 is anything else; 130 or 143 means Ctrl-C or SIGTERM arrived and the attempt was settled first. An exchange forwarded without a known answer is never retried: recover or inspect it on the same host. A fixture-provider rehearsal exists only in the application API used by tests.`,
-  "Evaluate seals a recorded attempt's patch and runs the sealed acceptance test once in local read-only Docker without network, a model, a provider or a grant. A live attempt's patch is its collected workspace's delta and needs a complete provider turn (HTTP 2xx, a complete model turn and a clean credential scan) and a workspace collected within quota. Pass an existing owner-only evaluator directory apart from the project, source, task workspace and Pi attempt copy; a resumed run needs the root it started with. A started run is final even if interrupted: its verdict is then unknown and it is never rerun. Exit 0 means the run is recorded, not accepted; an accept stays local and unverified and grants no merge.",
+  `Run starts the task's one live attempt in the model the policy names, against the endpoint the policy declares, with the grant file task grant created. Before it claims anything it checks the grant and policy against this account, host and Docker daemon, the task's readiness, the --workspace-root directory (yours, mode 0700, apart from the project, source and task workspace), that the policy's declared credential environment variable is set in its environment or in the evidence project's mode-0600 .env file (never as an option), the no-provider host capability check, the pinned images and the Pi version; a refusal there consumes nothing and contacts no provider. Then it claims the grant in this account's host records and in the project, so the grant is consumed whatever follows. A run whose claim finds the grant or the policy's attempt taken since its own checks waits without printing up to ${TASK_WORLD_CLAIM_SETTLE_MS / 1_000} seconds for that run's attempt to show itself, then refuses as a run started then would be refused: usually grant_already_claimed, or grant_conflict for another grant. The winner copies the reviewed files into a private attempt copy and runs Pi as UID 61000 without a network against a gateway that alone holds the key and reaches only the policy's declared host:port through a CONNECT relay. It prints the provider contact of the attempt it names, the model completion, the gateway's credential scan (Q5), the workspace quota and collection, whether the grant is consumed and the next action. grant_consumption is consumed, not_consumed, or unknown, which you must treat as consumed: never count on such a grant, and never delete, replace or restore host authorization state to retry. Exit 0 means a durable terminal record of a completed run with HTTP 2xx, a complete model turn and a clean credential scan was read; it never means acceptance or a billed amount. 3 is anything else; 130 or 143 means Ctrl-C or SIGTERM arrived and the attempt was settled first. A fixture-provider rehearsal exists only in the application API used by tests.`,
+  "Submit seals a locally prepared external workspace patch without calling a model, reading any API key, using Docker, or consuming a grant. Give the edited directory with --workspace, the calibrated sealed test with --test, and every new path the patch adds with --allowed-new-path; modified or deleted files must already be among the task's selected files. It reuses the task's immutable base files, its current file review and the sealed calibrated acceptance test; it cannot change them. The patch is sealed as producer external_local_submission, attribution unattributed, producer authenticity operator_declared_unverified, and it never authorizes merge. The same workspace submitted again answers the recorded submission; a different one is refused (submission_conflict), as is a task that already has an execution policy. Exit 0 means the patch is sealed, not accepted: run goppi task evaluate to execute the acceptance test without a model or network.",
+  "Evaluate seals a recorded attempt's patch (or reads the sealed external submission) and runs the sealed acceptance test once in local read-only Docker without network, a model, a provider or a grant. A live attempt's patch is its collected workspace's delta and needs a complete provider turn (HTTP 2xx, a complete model turn and a clean credential scan) and a workspace collected within quota. Pass an existing owner-only evaluator directory apart from the project, source, task workspace and Pi attempt copy; a resumed run needs the root it started with. A started run is final even if interrupted: its verdict is then unknown and it is never rerun. Exit 0 means the run is recorded, not accepted; an accept stays local and unverified and grants no merge.",
   "Result reads the task's view, attempt evidence, patch seal, acceptance verdict, limits and next action without Docker or writes, even after the source and workspaces are gone. Exit 0 means it was read. Result --private prints evaluator-only verified candidate output bytes as base64; it is local disclosure, not authentication, and cannot be combined with other output flags. Show, check and result print the same public text with --human, and with --json-envelope the agent result MCP goppi_get_task returns (goppi.agent_result.v1), its changed paths 100 to a page from --paths-offset; list does the same for goppi_list_tasks.",
   "Files lists the selected file paths and hashes for operator review; open every listed workspace file yourself. Review reads a mode-0600 JSON file with schema goppi.task_world_file_review_input.v1, reviewer_label and reason, then stores one immutable caller declaration for that manifest. Reviewer identity and content safety are not independently verified; review never authorizes candidate access.",
   "Resume verifies an intact workspace after an interrupted create, even if the source is gone. A partial or missing workspace is left intact for inspection.",
@@ -117,7 +121,11 @@ const OPTIONS = new Set([
   "--authorization-file",
   "--grant-out",
   "--grant-file",
+  "--test",
+  "--workspace",
+  "--producer-label",
 ])
+const REPEATABLE_OPTIONS = new Set(["--include", "--allowed-new-path"])
 const TASK_ACTIONS: ReadonlySet<string> = new Set([
   "create",
   "show",
@@ -129,6 +137,7 @@ const TASK_ACTIONS: ReadonlySet<string> = new Set([
   "policy",
   "grant",
   "run",
+  "submit",
   "recover",
   "evaluate",
   "result",
@@ -154,7 +163,7 @@ export async function runTaskCli(
   const parsed = taken === null ? null : parseOptions(taken.argv)
   if (taken === null || parsed === null) return usageError(context, argv.includes("--human"))
   const { sourceRoots } = taken
-  const { values, includes, human, envelope, privateView } = parsed
+  const { values, includes, human, envelope, privateView, allowedNewPaths } = parsed
   const pathsOffset = values.get("--paths-offset")
   if (
     values.get("--project") === undefined ||
@@ -162,6 +171,7 @@ export async function runTaskCli(
     (!["recover", "evaluate", "policy", "run"].includes(action) && values.has("--docker")) ||
     (envelope && !["list", "show", "check", "result"].includes(action)) ||
     (privateView && (action !== "result" || human || envelope || pathsOffset !== undefined)) ||
+    (allowedNewPaths.length !== 0 && action !== "submit") ||
     (pathsOffset !== undefined &&
       (!envelope ||
         action === "list" ||
@@ -315,6 +325,18 @@ export async function runTaskCli(
       (signal) => runTaskRunCli(context, values, human, signal, context.live),
       context.signalSource,
     )
+  }
+  if (action === "submit") {
+    if (
+      !["--task", "--test", "--workspace"].every((key) => values.has(key)) ||
+      includes.length !== 0 ||
+      [...values.keys()].some(
+        (key) =>
+          !["--project", "--task", "--test", "--workspace", "--producer-label"].includes(key),
+      )
+    )
+      return usageError(context, human)
+    return runTaskSubmitCli(context, values, allowedNewPaths, human)
   }
   if (action === "recover") {
     if (
@@ -624,16 +646,18 @@ function taskActionError(
   return 3
 }
 
-/** The options, `--include` values and output flags. */
+/** The options, repeatable path options and output flags. */
 function parseOptions(argv: readonly string[]): Readonly<{
   values: Map<string, string>
   includes: readonly string[]
+  allowedNewPaths: readonly string[]
   human: boolean
   envelope: boolean
   privateView: boolean
 }> | null {
   const values = new Map<string, string>()
   const includes: string[] = []
+  const allowedNewPaths: string[] = []
   let human = false
   let envelope = false
   let privateView = false
@@ -655,10 +679,11 @@ function parseOptions(argv: readonly string[]): Readonly<{
     if (
       key === undefined ||
       value === undefined ||
-      !OPTIONS.has(key) ||
-      (key !== "--include" && values.has(key)) ||
+      !(OPTIONS.has(key) || key === "--allowed-new-path") ||
+      (!REPEATABLE_OPTIONS.has(key) && values.has(key)) ||
       (value.startsWith("--") &&
         (OPTIONS.has(value) ||
+          value === "--allowed-new-path" ||
           value === "--human" ||
           value === "--json-envelope" ||
           value === "--private" ||
@@ -666,10 +691,11 @@ function parseOptions(argv: readonly string[]): Readonly<{
     )
       return null
     if (key === "--include") includes.push(value)
+    else if (key === "--allowed-new-path") allowedNewPaths.push(value)
     else values.set(key, value)
     index += 1
   }
-  return { values, includes, human, envelope, privateView }
+  return { values, includes, allowedNewPaths, human, envelope, privateView }
 }
 
 function outputView(

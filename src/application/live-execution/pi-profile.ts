@@ -2,6 +2,13 @@ import { createHash } from "node:crypto"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import {
+  OPENAI_COMPATIBLE_PROVIDER,
+  OpenAiCompatibleEndpointSchema,
+  PiModelIdSchema,
+  PiProviderIdSchema,
+  ProviderCredentialEnvNameSchema,
+} from "../../contracts/pi-provider.js"
+import {
   type KnownPiProfileDescriptor,
   matchesPiProfileDescriptor,
   PI_0_84_4_PROFILE_DESCRIPTOR,
@@ -9,7 +16,7 @@ import {
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
-/** Legacy aliases retained so sealed 0.84.4 plans and their bytes do not change. */
+/** Legacy aliases retained for historical descriptor references. */
 export const PI_PROFILE_ID = PI_0_84_4_PROFILE_DESCRIPTOR.runnerProfile
 export const PI_VERSION = PI_0_84_4_PROFILE_DESCRIPTOR.version
 export const PI_1_3_0_PROFILE_ID = PI_1_3_0_PROFILE_DESCRIPTOR.runnerProfile
@@ -19,23 +26,32 @@ export const PI_1_8_0_VERSION = PI_1_8_0_PROFILE_DESCRIPTOR.version
 export const PI_HARNESS_ROOT = "/goppi/harness" as const
 export const PI_AGENT_SCRATCH = "/tmp/pi-agent" as const
 
-export type PiModel = "glm-5.3-flash" | "glm-5.3"
-/** The provider every Pi profile selects, in `--model` and in the models.json control file. */
-export const PI_MODEL_PROVIDER = "zai" as const
+export type PiProvider = string
+export type PiModel = string
 
 /**
- * Thinking levels the Z.ai coding-plan GLM models actually map to a provider value.
- * Pi accepts seven level names, but `glm-5.3` and `glm-5.3-flash` map only these three;
- * the rest resolve to null and silently fall back.
+ * Supported Pi thinking levels selectable in plans.
+ * Omitting the field keeps the historical default `max` for compatibility with older sealed plans.
  */
 export const PI_THINKING_LEVELS = ["low", "high", "max"] as const
 export type PiThinkingLevel = (typeof PI_THINKING_LEVELS)[number]
 
-/** Kept for plans sealed before the level became declarable, whose argv must not change. */
+/** Kept for plans sealed without an explicit level so their runner_default marker stays consistent. */
 export const PI_DEFAULT_THINKING_LEVEL: PiThinkingLevel = "max"
 
+/** A runner selection as a sealed plan may carry it: a plan sealed before providers were declared has none. */
+export type PiProviderSelection = Readonly<{
+  readonly provider?: string | undefined
+  readonly model: string
+  readonly credentialEnvName: string
+  readonly endpoint?: string | undefined
+}>
+
 export type PiProfileInput = Readonly<{
+  readonly provider?: string | undefined
   readonly model: PiModel
+  readonly credentialEnvName: string
+  readonly endpoint?: string
   readonly thinkingLevel?: PiThinkingLevel
   readonly maxTokens: number
   readonly systemPromptPaths: readonly string[]
@@ -51,7 +67,7 @@ export type PiProfileMaterializationForDescriptor<Descriptor extends KnownPiProf
     readonly version: Descriptor["version"]
     readonly executable: "/bin/sh"
     readonly argv: readonly string[]
-    readonly environmentNames: readonly ["ZAI_API_KEY"]
+    readonly environmentNames: readonly [string]
     readonly controlFiles: Readonly<{
       readonly models: Readonly<{ path: string; content: string; sha256: string }>
       readonly settings: Readonly<{ path: string; content: string; sha256: string }>
@@ -85,6 +101,7 @@ function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescript
   descriptor: Descriptor,
   input: PiProfileInput,
 ): PiProfileMaterializationForDescriptor<Descriptor> {
+  assertValidPiProviderSelection(input)
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1) {
     throw new PiProfileError("INVALID_MODEL_LIMIT", "Pi maxTokens must be a positive safe integer")
   }
@@ -110,7 +127,10 @@ function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescript
   const controlId =
     input.controlId ??
     createHash("sha256")
-      .update(`${input.model}:${input.maxTokens}`, "utf8")
+      .update(
+        `${input.provider}:${input.model}:${input.credentialEnvName}:${input.endpoint ?? ""}:${input.maxTokens}`,
+        "utf8",
+      )
       .digest("hex")
       .slice(0, 16)
   if (!/^[a-f0-9]{16,64}$/.test(controlId)) {
@@ -141,7 +161,7 @@ function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescript
     "--tools",
     "read,bash,edit,write,grep,find,ls",
     "--model",
-    `${PI_MODEL_PROVIDER}/${input.model}:${thinkingLevel}`,
+    `${input.provider}/${input.model}:${thinkingLevel}`,
   ]
 
   return Object.freeze({
@@ -158,17 +178,48 @@ function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescript
       settings.sha256.slice("sha256:".length),
       ...piArgs,
     ]),
-    environmentNames: Object.freeze(["ZAI_API_KEY"] as const),
+    environmentNames: Object.freeze([input.credentialEnvName] as const),
     controlFiles: Object.freeze({ models, settings }),
   })
 }
 
-/** Shared Pi control bytes; native and Docker profiles bind the same model policy. */
-export function buildPiControlContents(input: Pick<PiProfileInput, "model" | "maxTokens">) {
+/**
+ * Shared Pi control bytes; native and Docker profiles bind the same explicit user-selected
+ * provider, model, credential environment variable reference, and optional OpenAI-compatible
+ * endpoint. No secret value is ever embedded in `models.json`.
+ */
+export function buildPiControlContents(
+  input: PiProviderSelection & Pick<PiProfileInput, "maxTokens">,
+) {
+  assertValidPiProviderSelection(input)
+  const provider = input.provider
+  const providerConfig =
+    provider === OPENAI_COMPATIBLE_PROVIDER || input.endpoint !== undefined
+      ? {
+          api: "openai-completions",
+          apiKey: `\${${input.credentialEnvName}}`,
+          baseUrl: input.endpoint,
+          models: [
+            {
+              id: input.model,
+              name: input.model,
+              reasoning: false,
+              input: ["text"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 128_000,
+              maxTokens: input.maxTokens,
+              compat: { supportsStore: false, maxTokensField: "max_tokens" },
+            },
+          ],
+        }
+      : {
+          apiKey: `\${${input.credentialEnvName}}`,
+          modelOverrides: { [input.model]: { maxTokens: input.maxTokens } },
+        }
   return Object.freeze({
     modelsContent: canonicalJson({
       providers: {
-        [PI_MODEL_PROVIDER]: { modelOverrides: { [input.model]: { maxTokens: input.maxTokens } } },
+        [provider]: providerConfig,
       },
     }),
     settingsContent: canonicalJson({
@@ -182,8 +233,50 @@ export function buildPiControlContents(input: Pick<PiProfileInput, "model" | "ma
   })
 }
 
+/**
+ * The one owner of the rule that a model-backed run needs an explicitly declared provider, model
+ * and credential environment variable. A plan sealed before a provider had to be declared stays
+ * readable, but nothing starts under it: `PROVIDER_UNDECLARED`.
+ */
+export function assertValidPiProviderSelection(
+  input: Pick<PiProviderSelection, "provider" | "model" | "credentialEnvName" | "endpoint">,
+): asserts input is PiProviderSelection & Readonly<{ provider: string }> {
+  if (input.provider === undefined) {
+    throw new PiProfileError(
+      "PROVIDER_UNDECLARED",
+      "This plan declares no provider: it was sealed before one had to be declared, stays readable as evidence, and cannot start an attempt. Author a new plan with an explicit provider, model and credential environment variable.",
+    )
+  }
+  if (!PiProviderIdSchema.safeParse(input.provider).success) {
+    throw new PiProfileError("INVALID_PROVIDER", "Pi provider identifier is invalid")
+  }
+  if (!PiModelIdSchema.safeParse(input.model).success) {
+    throw new PiProfileError("INVALID_MODEL", "Pi model identifier is invalid")
+  }
+  if (!ProviderCredentialEnvNameSchema.safeParse(input.credentialEnvName).success) {
+    throw new PiProfileError("INVALID_CREDENTIAL_ENV", "Pi credential environment name is invalid")
+  }
+  if (input.provider === OPENAI_COMPATIBLE_PROVIDER && input.endpoint === undefined) {
+    throw new PiProfileError(
+      "INVALID_ENDPOINT",
+      "An explicit HTTPS endpoint is required for openai_compatible",
+    )
+  }
+  if (
+    input.endpoint !== undefined &&
+    !OpenAiCompatibleEndpointSchema.safeParse(input.endpoint).success
+  ) {
+    throw new PiProfileError("INVALID_ENDPOINT", "Pi endpoint must be a canonical HTTPS URL")
+  }
+}
+
 export class PiProfileError extends Error {
   readonly code:
+    | "PROVIDER_UNDECLARED"
+    | "INVALID_PROVIDER"
+    | "INVALID_MODEL"
+    | "INVALID_CREDENTIAL_ENV"
+    | "INVALID_ENDPOINT"
     | "INVALID_MODEL_LIMIT"
     | "INVALID_THINKING_LEVEL"
     | "INVALID_CONTROL_ID"
@@ -213,8 +306,7 @@ const PI_SCRATCH_BOOTSTRAP = [
   'test "$(sha256sum "$scratch/models.json" | cut -d " " -f 1)" = "$models_digest"',
   'test "$(sha256sum "$scratch/settings.json" | cut -d " " -f 1)" = "$settings_digest"',
   `export PI_CODING_AGENT_DIR=${PI_AGENT_SCRATCH}`,
-  // Pi 0.84.4 trims piped stdin. The sentinel keeps trailing newlines through POSIX command
-  // substitution; the stage rejects NUL before execution because shell variables cannot carry it.
+  // Preserve trailing newlines through POSIX command substitution; the stage rejects NUL before execution.
   "instruction_with_sentinel=$(cat; printf x)",
   "instruction=\u0024{instruction_with_sentinel%x}",
   'exec pi "$@" -- "$instruction"',

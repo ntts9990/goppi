@@ -22,6 +22,9 @@ export function isLocalCommand(request: ApplicationCommandRequest): boolean {
     case "evalset":
       return (
         ((args[0] === "draft" || args[0] === "approve") && args.includes("--spec")) ||
+        (args[0] === "generate" && request.host.kind === "cli") ||
+        args[0] === "export-authoring" ||
+        args[0] === "verify-authoring-exchange" ||
         args[0] === "export-assessment" ||
         args[0] === "verify-assessment-exchange" ||
         args[0] === "compare-assessments"

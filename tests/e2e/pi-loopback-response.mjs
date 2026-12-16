@@ -3,7 +3,7 @@ function completionEvent(delta, finishReason = null) {
     id: "fixture",
     object: "chat.completion.chunk",
     created: 1,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     choices: [{ index: 0, delta, finish_reason: finishReason }],
   })}\n\n`
 }
@@ -15,7 +15,7 @@ function usageEvent(promptTokens, completionTokens, reasoningTokens) {
     id: "fixture",
     object: "chat.completion.chunk",
     created: 1,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     choices: [],
     usage: {
       prompt_tokens: promptTokens,

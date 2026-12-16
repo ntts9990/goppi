@@ -2,11 +2,13 @@ import { isAbsolute, relative, sep } from "node:path"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
+import { PiModelIdSchema, PiProviderIdSchema } from "../../contracts/pi-provider.js"
 import {
   PI_DEFAULT_THINKING_LEVEL,
   PI_THINKING_LEVELS,
   type PI_VERSION,
   type PiModel,
+  type PiProvider,
   type PiThinkingLevel,
 } from "./pi-profile.js"
 import {
@@ -18,7 +20,6 @@ import {
 } from "./pi-profile-descriptor.js"
 
 const DigestPattern = /^sha256:[a-f0-9]{64}$/u
-const PiModels = ["glm-5.3-flash", "glm-5.3"] as const satisfies readonly PiModel[]
 
 export const NATIVE_PI_LOGICAL_PROFILE_SCHEMA = "goppi.native_pi_logical_profile.v1" as const
 export const NATIVE_PI_LOGICAL_PROFILE_V2_SCHEMA = "goppi.native_pi_logical_profile.v2" as const
@@ -32,6 +33,7 @@ export type NativePiLogicalResourceInput = Readonly<{
 
 export type NativePiLogicalProfileInput = Readonly<{
   harnessRoot: string
+  provider?: string | undefined
   model: PiModel
   thinkingLevel?: PiThinkingLevel
   maxTokens: number
@@ -54,6 +56,8 @@ export type NativePiLogicalResource = Readonly<{
 export type NativePiLogicalProfileMaterial = Readonly<{
   profile: "native_pi"
   version: typeof PI_VERSION
+  /** Null for a plan sealed before a provider had to be declared; such a plan never executes. */
+  provider: PiProvider | null
   model: PiModel
   thinking_level: PiThinkingLevel
   max_tokens: number
@@ -130,7 +134,10 @@ function createLogicalIdentity(
       "Native Pi logical harness root must be absolute",
     )
   }
-  if (!PiModels.includes(input.model)) {
+  if (input.provider !== undefined && !PiProviderIdSchema.safeParse(input.provider).success) {
+    throw new NativePiLogicalProfileError("INVALID_PROVIDER", "Unsupported Pi provider")
+  }
+  if (!PiModelIdSchema.safeParse(input.model).success) {
     throw new NativePiLogicalProfileError("INVALID_MODEL", "Unsupported Pi model")
   }
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1) {
@@ -173,6 +180,7 @@ function createLogicalIdentity(
   const material = Object.freeze({
     profile: selected ? descriptor.nativeProfile : "native_pi",
     version: descriptor.version,
+    provider: input.provider ?? null,
     model: input.model,
     thinking_level: thinkingLevel,
     max_tokens: input.maxTokens,
@@ -203,6 +211,7 @@ export class NativePiLogicalProfileError extends Error {
   constructor(
     readonly code:
       | "INVALID_HARNESS_ROOT"
+      | "INVALID_PROVIDER"
       | "INVALID_MODEL"
       | "INVALID_MODEL_LIMIT"
       | "INVALID_THINKING_LEVEL"

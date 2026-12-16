@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 // What a profile's gateway holds: a later profile's provider key, which this build's only profile
 // does not hold, or, set to null, nothing this build describes.
 const profile = vi.hoisted(() => ({
-  gatewayCredentials: ["ZAI_API_KEY"] as readonly string[] | null,
+  gatewayCredentials: ["EXAMPLE_PROVIDER_API_KEY"] as readonly string[] | null,
 }))
 vi.mock("../../src/runtime/docker-contracts.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/runtime/docker-contracts.js")>()),
@@ -38,7 +38,7 @@ const inspected = JSON.parse(
 }>
 
 afterEach(async () => {
-  profile.gatewayCredentials = ["ZAI_API_KEY"]
+  profile.gatewayCredentials = ["EXAMPLE_PROVIDER_API_KEY"]
   for (const root of roots) await rm(root, { recursive: true, force: true })
   roots.clear()
 })
@@ -79,13 +79,13 @@ describe("a v5 profile whose gateway holds a provider credential", () => {
     for (const gatewayEnvironment of [
       {},
       { OTHER_API_KEY: KEY },
-      { ZAI_API_KEY: KEY, OTHER_API_KEY: KEY },
-      { ZAI_API_KEY: 42 },
+      { EXAMPLE_PROVIDER_API_KEY: KEY, OTHER_API_KEY: KEY },
+      { EXAMPLE_PROVIDER_API_KEY: 42 },
       // Values no environment carries as given.
-      { ZAI_API_KEY: `${KEY}\u0000` },
-      { ZAI_API_KEY: `${KEY}\n` },
-      { ZAI_API_KEY: ` ${KEY}` },
-      { ZAI_API_KEY: "k".repeat(8_193) },
+      { EXAMPLE_PROVIDER_API_KEY: `${KEY}\u0000` },
+      { EXAMPLE_PROVIDER_API_KEY: `${KEY}\n` },
+      { EXAMPLE_PROVIDER_API_KEY: ` ${KEY}` },
+      { EXAMPLE_PROVIDER_API_KEY: "k".repeat(8_193) },
       [KEY],
       undefined,
     ])
@@ -94,40 +94,44 @@ describe("a v5 profile whose gateway holds a provider credential", () => {
         reserved: false,
       })
     // Too short for the leak scan to look for.
-    expect(await attempt({ ZAI_API_KEY: KEY.slice(0, 15) })).toEqual({
+    expect(await attempt({ EXAMPLE_PROVIDER_API_KEY: KEY.slice(0, 15) })).toEqual({
       result: refused("GATEWAY_CREDENTIAL_TOO_SHORT"),
       reserved: false,
     })
     // With it the attempt passes this check and stops at the next: here its fixture workspace,
     // which no host has.
-    expect(await attempt({ ZAI_API_KEY: KEY })).toEqual({
+    expect(await attempt({ EXAMPLE_PROVIDER_API_KEY: KEY })).toEqual({
       result: { kind: "unavailable", code: "WORKSPACE_SOURCE_INVALID", retryable: false },
       reserved: false,
     })
   })
 
   it("names each credential in the gateway's create argv, never its value", () => {
-    const argv = taskWorldPiGatewayCreateArgv(inspected.reservation, [], ["ZAI_API_KEY"])
+    const argv = taskWorldPiGatewayCreateArgv(
+      inspected.reservation,
+      [],
+      ["EXAMPLE_PROVIDER_API_KEY"],
+    )
     const at = argv.indexOf("--env")
-    expect(argv.slice(at, at + 2)).toEqual(["--env", "ZAI_API_KEY"])
+    expect(argv.slice(at, at + 2)).toEqual(["--env", "EXAMPLE_PROVIDER_API_KEY"])
     expect(at).toBeLessThan(argv.indexOf(inspected.reservation.request.gateway.image_repo_digest))
     expect(argv.filter((argument) => argument === "--env")).toHaveLength(1)
   })
 
   it("accepts a created gateway only while it holds exactly the value it was handed", () => {
-    const handed = { ZAI_API_KEY: KEY }
-    expect(gatewayHolding([`ZAI_API_KEY=${KEY}`], handed)).toMatchObject({
+    const handed = { EXAMPLE_PROVIDER_API_KEY: KEY }
+    expect(gatewayHolding([`EXAMPLE_PROVIDER_API_KEY=${KEY}`], handed)).toMatchObject({
       schema: "goppi.task_world_pi_gateway_checked.v1",
     })
     for (const environment of [
       [],
-      [`ZAI_API_KEY=${KEY}x`],
-      [`ZAI_API_KEY=${KEY.toUpperCase()}`],
-      [`ZAI_API_KEY=${KEY}`, `ZAI_API_KEY=${KEY}`],
+      [`EXAMPLE_PROVIDER_API_KEY=${KEY}x`],
+      [`EXAMPLE_PROVIDER_API_KEY=${KEY.toUpperCase()}`],
+      [`EXAMPLE_PROVIDER_API_KEY=${KEY}`, `EXAMPLE_PROVIDER_API_KEY=${KEY}`],
     ])
       expect(gatewayHolding(environment, handed), JSON.stringify(environment)).toBeNull()
     // Checked against what the pod handed, not against the name alone.
-    expect(gatewayHolding([`ZAI_API_KEY=${KEY}`], {})).toBeNull()
+    expect(gatewayHolding([`EXAMPLE_PROVIDER_API_KEY=${KEY}`], {})).toBeNull()
   })
 })
 
@@ -138,24 +142,24 @@ describe("this build's fixture profile, whose gateway holds no credential", () =
       result: { code: "WORKSPACE_SOURCE_INVALID" },
       reserved: false,
     })
-    expect(await attempt({ ZAI_API_KEY: KEY })).toEqual({
+    expect(await attempt({ EXAMPLE_PROVIDER_API_KEY: KEY })).toEqual({
       result: refused("GATEWAY_ENVIRONMENT_INVALID"),
       reserved: false,
     })
     expect(gatewayHolding([])).toMatchObject({ schema: "goppi.task_world_pi_gateway_checked.v1" })
-    expect(gatewayHolding([`ZAI_API_KEY=${KEY}`])).toBeNull()
+    expect(gatewayHolding([`EXAMPLE_PROVIDER_API_KEY=${KEY}`])).toBeNull()
   })
 })
 
 describe("a v5 profile this build does not describe", () => {
   it("refuses every attempt and every gateway", async () => {
     profile.gatewayCredentials = null
-    for (const gatewayEnvironment of [{}, { ZAI_API_KEY: KEY }])
+    for (const gatewayEnvironment of [{}, { EXAMPLE_PROVIDER_API_KEY: KEY }])
       expect(await attempt(gatewayEnvironment)).toEqual({
         result: refused("GATEWAY_ENVIRONMENT_INVALID"),
         reserved: false,
       })
     expect(gatewayHolding([])).toBeNull()
-    expect(gatewayHolding([`ZAI_API_KEY=${KEY}`])).toBeNull()
+    expect(gatewayHolding([`EXAMPLE_PROVIDER_API_KEY=${KEY}`])).toBeNull()
   })
 })

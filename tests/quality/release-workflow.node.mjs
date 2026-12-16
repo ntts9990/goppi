@@ -14,6 +14,7 @@ import {
   expectedPackSha256,
   githubRelease,
   jobSummaryLine,
+  main,
   olderRelease,
   pack,
   parseArguments,
@@ -21,6 +22,7 @@ import {
   publicationAction,
   publish,
   ReleaseError,
+  readBack,
   readReleaseTag,
   registrySha256,
   releaseActions,
@@ -431,6 +433,120 @@ test("publish skips bytes npm already has, so a re-run is safe", async () => {
     assert.deepEqual(calls.npm, [])
     assert.equal(result.npm, "skip")
     assert.equal(result.registry_sha256, sha)
+  })
+})
+
+test("accepted publication can wait, time out, and resume without another npm command", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const submitted = publishWith({ reads: [undefined] })
+    const result = await publish({
+      tarball: file,
+      expectedSha256: sha,
+      tag: "v0.0.3",
+      submitOnly: true,
+      ...submitted.options,
+    })
+    assert.equal(result.npm, "publish")
+    assert.equal(result.registry_sha256, undefined)
+    assert.equal(submitted.calls.npm.length, 1)
+    assert.equal(submitted.calls.reads, 1)
+
+    const waiting = publishWith({ reads: [undefined] })
+    await assert.rejects(
+      readBack({ tarball: file, expectedSha256: sha, tag: "v0.0.3", ...waiting.options }),
+      /did not serve .* after 3 reads/,
+    )
+    assert.equal(waiting.calls.reads, 3)
+    assert.deepEqual(waiting.calls.npm, [])
+
+    const recovered = publishWith({ reads: [undefined, sha] })
+    assert.equal(
+      (await readBack({ tarball: file, expectedSha256: sha, tag: "v0.0.3", ...recovered.options }))
+        .registry_sha256,
+      sha,
+    )
+    assert.deepEqual(recovered.calls.npm, [])
+    assert.equal(submitted.calls.npm.length, 1)
+  })
+})
+
+test("the read-back command checks synthetic registry tarball bytes before succeeding", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    const metadata = "https://registry.npmjs.org/@ntts9990%2fgoppi"
+    const tarballUrl = "https://registry.example/goppi-0.0.3.tgz"
+    const originalFetch = globalThis.fetch
+    let served = bytes
+    const asked = []
+    globalThis.fetch = async (url) => {
+      asked.push(url)
+      return new Response(
+        url === metadata
+          ? JSON.stringify({ versions: { "0.0.3": { dist: { tarball: tarballUrl } } } })
+          : served,
+      )
+    }
+    try {
+      const args = ["read-back", "--tarball", file, "--expected-sha256", sha, "--tag", "v0.0.3"]
+      assert.equal((await main(args)).registry_sha256, sha)
+      assert.deepEqual(asked, [metadata, tarballUrl])
+      served = Buffer.from("other bytes")
+      await assert.rejects(main(args), /npm serves .* not the verified/)
+      assert.equal(asked.length, 4)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+})
+
+test("existing exact bytes pass read-back; different bytes and npm refusal stop separately", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const existing = publishWith({ reads: [sha] })
+    assert.equal(
+      (
+        await publish({
+          tarball: file,
+          expectedSha256: sha,
+          submitOnly: true,
+          ...existing.options,
+        })
+      ).npm,
+      "skip",
+    )
+    assert.deepEqual(existing.calls.npm, [])
+    assert.equal(
+      (
+        await readBack({
+          tarball: file,
+          expectedSha256: sha,
+          ...existing.options,
+        })
+      ).registry_sha256,
+      sha,
+    )
+
+    const other = publishWith({ reads: [A] })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, submitOnly: true, ...other.options }),
+      /npm already has this version with SHA-256/,
+    )
+    await assert.rejects(
+      readBack({ tarball: file, expectedSha256: sha, ...other.options }),
+      /npm serves .* not the verified/,
+    )
+    assert.deepEqual(other.calls.npm, [])
+    await assert.rejects(
+      readBack({ tarball: file, expectedSha256: A, ...existing.options }),
+      /has SHA-256 .* not the verified/,
+    )
+
+    const refused = publishWith({ reads: [undefined], status: 1 })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, submitOnly: true, ...refused.options }),
+      /npm publish .* exited 1/,
+    )
+    assert.equal(refused.calls.reads, 1)
+    assert.equal(refused.calls.npm.length, 1)
   })
 })
 
@@ -1146,6 +1262,33 @@ test("the command line names each command's required arguments", () => {
     () => parseArguments(["publish", "--force", "x"]),
     /unknown or incomplete argument "--force"/,
   )
+  assert.equal(
+    parseArguments(["publish", "--tarball", "t", "--expected-sha256", A, "--submit-only"])[
+      "submit-only"
+    ],
+    true,
+  )
+  assert.equal(
+    parseArguments(["read-back", "--tarball", "t", "--expected-sha256", A]).command,
+    "read-back",
+  )
+  assert.throws(
+    () => parseArguments(["read-back", "--tarball", "t", "--expected-sha256", A, "--dry-run"]),
+    /read-back does not accept --dry-run/,
+  )
+  assert.throws(
+    () =>
+      parseArguments([
+        "publish",
+        "--tarball",
+        "t",
+        "--expected-sha256",
+        A,
+        "--submit-only",
+        "--dry-run",
+      ]),
+    /--submit-only goes only with a real publish/,
+  )
   assert.throws(() => parseArguments(["ship"]), /unknown command "ship"/)
   // An empty value is still a value, so the pack step's empty dry-run input reaches pack().
   assert.equal(
@@ -1339,6 +1482,18 @@ test("each result has one summary line: the pack, npm, its read-back and the Git
     /^- npm: skipped the publication; npm already had `x@1\.0\.0` with these bytes\.\n- npm read-back: /,
   )
   assert.match(
+    resultLine(
+      "publish",
+      { ...npm, npm: "publish", dry_run: false, registry_sha256: undefined },
+      context,
+    ),
+    /npm read-back: pending in the next job/,
+  )
+  assert.match(
+    resultLine("read-back", npm, context),
+    /npm read-back: `x@1\.0\.0` tarball SHA-256 `a+` equals the approved SHA-256/,
+  )
+  assert.match(
     resultLine("publish", { ...npm, npm: "publish", dry_run: true }, context),
     /^- npm \(plan\): the publish job would publish `x@1\.0\.0` to `latest`; `npm publish --dry-run` passed/,
   )
@@ -1413,11 +1568,11 @@ test("each result has one summary line: the pack, npm, its read-back and the Git
 
 // The release workflow: what its check accepts, and the changes it must refuse.
 const workflowPath = ".github/workflows/release.yml"
-const releaseWorkflow = await read(workflowPath).catch(() => undefined)
+const releaseWorkflow = await read(workflowPath).catch(() =>
+  read(["release", "public-snapshot", "overlay", ".github", "workflows", "release.yml"].join("/")),
+)
 
-test("the release workflow starts from a tag push or a dry run and keeps decisions in the script", {
-  skip: releaseWorkflow === undefined && "the development tree checks its overlay copy",
-}, () => {
+test("the release workflow starts from a tag push or a dry run and keeps decisions in the script", () => {
   assertReleaseWorkflow(releaseWorkflow)
 })
 
@@ -1498,10 +1653,7 @@ const releaseMutations = [
   ],
   [
     "a tag push that only dry-runs",
-    replaceIn(
-      '--tag "$RELEASE_TAG"\n      # Only after',
-      '--tag "$RELEASE_TAG" --dry-run\n      # Only after',
-    ),
+    replaceIn('--tag "$RELEASE_TAG" --submit-only\n', '--tag "$RELEASE_TAG" --dry-run\n'),
   ],
   [
     "the tag read after the install",
@@ -1572,17 +1724,13 @@ const releaseMutations = [
 ]
 
 for (const [name, mutate] of releaseMutations)
-  test(`the release workflow check refuses ${name}`, {
-    skip: releaseWorkflow === undefined && "the development tree checks its overlay copy",
-  }, () => {
+  test(`the release workflow check refuses ${name}`, () => {
     const mutated = mutate(releaseWorkflow)
     assert.notEqual(mutated, releaseWorkflow)
     assert.throws(() => assertReleaseWorkflow(mutated), assert.AssertionError)
   })
 
-test("every command of the release workflow parses: verify, plan, then publish", {
-  skip: releaseWorkflow === undefined && "the development tree checks its overlay copy",
-}, () => {
+test("every release workflow command parses across verify, plan, submit and readback", () => {
   // Every script command in the workflow parses, with placeholder values for its variables.
   const commands = [...releaseWorkflow.matchAll(/node scripts\/release-workflow\.mjs (.*)$/gm)].map(
     (match) => match[1].replace(/"[^"]*"/g, "x").split(" "),
@@ -1592,7 +1740,8 @@ test("every command of the release workflow parses: verify, plan, then publish",
     [
       ...["tag", "pack", "acceptance", "summary"],
       ...["publish", "github-release", "summary"],
-      ...["tag", "github-release", "publish", "github-release", "summary"],
+      ...["tag", "github-release", "publish", "summary"],
+      ...["tag", "read-back", "github-release", "summary"],
     ],
   )
 })

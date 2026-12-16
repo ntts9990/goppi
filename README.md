@@ -96,9 +96,10 @@ node ../dist/cli.mjs report --run try-1 --human
   default; an optional Docker route adds stronger resource isolation.
 - **Check one answer from any producer.** Score one final-message file against one reviewed binary
   case and your verifier, without running or integrating the producer.
-- **Run one coding task with a live model.** Your own Git repository and a sealed acceptance test,
-  one `glm-5.3-flash` attempt on the Z.ai Coding Plan with your own key, run in Docker; the verdict
-  is local and unverified.
+- **Run one coding task or submit a local patch.** Prepare your Git repository and a sealed
+  acceptance test. Run one Docker attempt with an explicitly selected model, endpoint and
+  credential, or submit a prepared local patch without a model key. The verdict is local and
+  unverified.
 - **Let agents read the evidence.** A CLI with structured JSON output and a local stdio MCP server
   that is read-only by default.
 - **Hand evidence to other tools.** Baseline, paired-run and answer exchanges with documented
@@ -113,7 +114,7 @@ node ../dist/cli.mjs report --run try-1 --human
 | Operating system | macOS, Linux | Native Windows is refused; WSL2 is unverified |
 | Node.js version | Any 24.x or 26.x release | Other majors, such as 25 and 27: `NODE_VERSION_UNSUPPORTED` |
 | Node.js build | Self-contained binaries from nodejs.org, nvm or fnm | Homebrew's `node` on macOS: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| Evaluated runner | Pi `1.8.0` for new baseline and paired runs; Claude Code as an opt-in, baseline-only preview | Other agents can read evidence through the CLI or MCP but are not evaluated runners |
+| Evaluated runner | Pi `1.8.0` with an explicit OpenAI-compatible endpoint for new baseline and paired runs | New Claude preview and other Pi provider calls are refused. Historical records remain readable. Other agents can read evidence through CLI or MCP. |
 | Isolation | Native: a trusted local process with time and output limits; optional Docker route for stronger resource isolation | Native runs have no memory, CPU, PID, filesystem or network isolation; Docker still trusts the host, operator and daemon |
 
 Known limits:
@@ -141,6 +142,17 @@ guide explains what native and Docker execution trust and enforce.
 
 ## Use with AI agents (MCP)
 
+In your existing agent session, ask the agent to run the installed Goppi CLI. The agent can write
+an evaluation spec and pass it to `goppi evalset draft --spec <private-project-file>`. For a coding
+task, the agent can edit a separate copy of the task workspace and pass it to `goppi task submit`.
+Read each command's JSON or human result in the same session, then continue the work. These commands
+do not start a second model call or need a Goppi provider key. They do not approve a draft or patch.
+See [first evaluation](docs/FIRST_OWN_EVALUATION.md) and [task submission](docs/TASK_QUICKSTART.md).
+
+The installed `0.0.4` candidate connected to Claude Code 2.1.341 with isolated local settings.
+This check did not start a model turn. Codex and Cursor were not checked on this candidate.
+The Codex command below shows registration syntax.
+
 From the project directory where you run goppi, such as `goppi-try`, register the local MCP server
 with your client:
 
@@ -149,9 +161,10 @@ claude mcp add --scope local goppi -- "$(command -v goppi)" mcp --project "$PWD"
 codex mcp add goppi -- "$(command -v goppi)" mcp --project "$PWD"
 ```
 
-Its tools are read-only by default. Only `--allow-execution` at server startup exposes evaluation.
+Its tools are read-only by default. MCP does not expose `evalset draft` or `task submit`.
+Only `--allow-execution` at server startup exposes evaluation.
 The setting limits goppi's own tools, not the client's terminal or other permissions. An agent with
-a terminal can use the same evidence through the CLI:
+a terminal can use the CLI to submit work and read the same evidence:
 
 ```sh
 goppi run list --human
@@ -179,8 +192,11 @@ repository for one-case answer assessment. See [MCP setup and trust boundaries](
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.4` (npm `@ntts9990/goppi`) | `0.0.4` (PyPI `eosa`) |
 > | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
+
+The `0.0.4` row describes a local candidate pairing. Neither `0.0.4` package is published.
 
 `0.0.3` is the first specification for which forward compatibility is maintained (maintainer
 decision (2026-12-14)). Compatibility with and migration from earlier specifications and records

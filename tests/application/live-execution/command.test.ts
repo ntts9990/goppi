@@ -22,7 +22,7 @@ describe("local Docker command port", () => {
   it("refuses unsupported Node through CLI before example writes or credentials", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-example-node-refusal-"))
     const original = Object.getOwnPropertyDescriptor(process.versions, "node")
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "must-not-be-read" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" }))
     const execute = createApplicationCommandService({
       executeLiveCommand: refuseLiveCommand,
       executeLocalCommand: createLocalDockerCommandPort({ resolveCredential }),
@@ -72,7 +72,7 @@ describe("local Docker command port", () => {
   it("runs explicit authoring, approval, import, and plan sealing without resolving credentials", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-local-command-"))
     const docker = await fakeDocker(root)
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "must-not-be-read" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" }))
     const execute = createLocalDockerCommandPort({ resolveCredential, dockerExecutable: docker })
 
     const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
@@ -240,7 +240,7 @@ describe("local Docker command port", () => {
 
   it("refuses placeholder approval metadata and malformed command arguments", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-local-command-invalid-"))
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "unused" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "unused" }))
     const execute = createLocalDockerCommandPort({ resolveCredential })
     const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
     const paths = LocalPathsSchema.parse(initialized.data).paths
@@ -275,7 +275,9 @@ describe("local Docker command port", () => {
   it("identifies a paired-cycle spec supplied to baseline preparation without revealing it", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-baseline-wrong-spec-"))
     try {
-      const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "must-not-be-read" }))
+      const resolveCredential = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: "must-not-be-read",
+      }))
       const execute = createLocalDockerCommandPort({ resolveCredential })
       const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
       const paths = LocalPathsSchema.parse(initialized.data).paths
@@ -343,7 +345,7 @@ describe("local Docker command port", () => {
 
   it("accepts an 8 MiB spec read and refuses one byte more before effects", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-local-command-limit-"))
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "must-not-be-read" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" }))
     const execute = createLocalDockerCommandPort({ resolveCredential })
     const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
     const paths = LocalPathsSchema.parse(initialized.data).paths
@@ -378,7 +380,7 @@ describe("local Docker command port", () => {
     const docker = join(root, "docker-probe.sh")
     await writeFile(docker, `#!/bin/sh\nprintf x >> '${marker}'\nexit 1\n`, "utf8")
     await chmod(docker, 0o700)
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "unused" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "unused" }))
     const execute = createLocalDockerCommandPort({ resolveCredential, dockerExecutable: docker })
 
     for (const command of ["report", "measure", "gate"] as const) {
@@ -397,7 +399,9 @@ describe("local Docker command port", () => {
       const docker = join(root, "docker-probe.sh")
       await writeFile(docker, `#!/bin/sh\nprintf x >> '${marker}'\nexit 1\n`)
       await chmod(docker, 0o700)
-      const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "PRIVATE_CREDENTIAL_CANARY" }))
+      const resolveCredential = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: "PRIVATE_CREDENTIAL_CANARY",
+      }))
       const execute = createLocalDockerCommandPort({ resolveCredential, dockerExecutable: docker })
       const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
       const paths = LocalPathsSchema.parse(initialized.data).paths

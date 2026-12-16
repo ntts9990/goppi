@@ -499,7 +499,7 @@ const context: PairedTrajectorySourceContext = {
   assignment_digest: DIGEST_B,
   config_digest: DIGEST_B,
   runner_profile: "pi_1_3_0",
-  runner_model: "glm-5.3-flash",
+  runner_model: "example-model-1",
   runner_base_identity_digest: DIGEST_A,
   verifier_profile_identity_digest: DIGEST_B,
   verifier_runtime_digest: DIGEST_A,

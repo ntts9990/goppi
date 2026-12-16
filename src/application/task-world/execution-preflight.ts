@@ -7,6 +7,10 @@ import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import {
+  OPENAI_COMPATIBLE_PROVIDER,
+  ProviderCredentialEnvNameSchema,
+} from "../../contracts/pi-provider.js"
+import {
   TASK_WORLD_PI_EXPECTED_VERSION,
   TASK_WORLD_PI_EXPECTED_VERSION_OUTPUT,
   type TaskWorldExecutionPolicy,
@@ -41,8 +45,8 @@ import {
 import { openTaskWorldTaskStore } from "../../runtime/task-world-task-store.js"
 import {
   LocalCredentialError,
-  normalizeLocalGlmCredential,
-  resolveLocalGlmCredential,
+  normalizeLocalProviderCredential,
+  resolveLocalProviderCredential,
 } from "../live-execution/credentials.js"
 import { canonicalTaskWorldAttemptRoot } from "./calibration-materialize.js"
 import {
@@ -61,7 +65,12 @@ const ProviderSchema = z.discriminatedUnion("kind", [
       steps: z.custom<readonly TaskWorldPiFixtureStep[]>(isTaskWorldPiFixture),
     })
     .strict(),
-  z.object({ kind: z.literal("zai_coding_plan") }).strict(),
+  z
+    .object({
+      kind: z.literal(OPENAI_COMPATIBLE_PROVIDER),
+      credential_env: ProviderCredentialEnvNameSchema,
+    })
+    .strict(),
 ])
 
 /** One attempt request. The grant is checked by the claim decision, so a bad one is a refusal. */
@@ -79,7 +88,7 @@ export type TaskWorldPiAttemptRequest = z.infer<typeof TaskWorldPiAttemptRequest
 
 export type TaskWorldExecutionDependencies = Readonly<{
   /** Private credential port, called only for a real provider profile; its value is discarded. */
-  resolveCredential?: (projectRoot: string) => Promise<unknown>
+  resolveCredential?: (projectRoot: string, credentialEnvName: string) => Promise<unknown>
 }>
 
 /** Inconclusive probe records (killed, timed out, transport failure) allow this many tries. */
@@ -157,9 +166,14 @@ export async function inspectTaskWorldExecutionReadinessWith(
         ? ("not_checked" as const)
         : await taskWorldCredentialReadiness(
             request.project_root,
+            request.provider.credential_env,
             dependencies.resolveCredential ??
-              ((projectRoot) =>
-                resolveLocalGlmCredential({ projectRoot, environment: process.env })),
+              ((projectRoot, credentialEnvName) =>
+                resolveLocalProviderCredential({
+                  projectRoot,
+                  credentialEnvName,
+                  environment: process.env,
+                })),
           )
   if (credential === "missing") refusals.push("credential_missing")
   if (credential === "invalid") refusals.push("credential_invalid")
@@ -282,14 +296,18 @@ export function taskWorldPiVersionProbe(
  */
 export async function taskWorldCredentialReadiness(
   projectRoot: string,
-  resolve: (projectRoot: string) => Promise<unknown>,
+  credentialEnvName: string,
+  resolve: (projectRoot: string, credentialEnvName: string) => Promise<unknown>,
 ): Promise<"ready" | "missing" | "invalid"> {
   try {
     // The shared owner rechecks presence and shape; the value is dropped here and never stored.
-    normalizeLocalGlmCredential((await resolve(projectRoot)) as Readonly<Record<string, string>>)
+    normalizeLocalProviderCredential(
+      (await resolve(projectRoot, credentialEnvName)) as Readonly<Record<string, string>>,
+      credentialEnvName,
+    )
     return "ready"
   } catch (cause) {
-    return cause instanceof LocalCredentialError && cause.code === "GLM_CREDENTIAL_MISSING"
+    return cause instanceof LocalCredentialError && cause.code === "PROVIDER_CREDENTIAL_MISSING"
       ? "missing"
       : "invalid"
   }

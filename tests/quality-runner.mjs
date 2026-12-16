@@ -697,7 +697,7 @@ test("manual Docker CI runs the installed task path up to the claim in its own j
   // hand it a credential or name the secrets context at all, in any expression form or case.
   const header = workflow.slice(0, workflow.search(/^jobs:$/m))
   for (const scope of [job, header])
-    assert.doesNotMatch(scope, /GLM_API_KEY|ZAI_API_KEY|\bsecrets\b/i)
+    assert.doesNotMatch(scope, /EXAMPLE_PROVIDER_API_KEY|EXAMPLE_PROVIDER_API_KEY|\bsecrets\b/i)
 })
 
 test("manual Docker integration CI runs every integration file in one of five bounded shards", async () => {

@@ -10,7 +10,7 @@ import {
   loadAuthenticatedNativePairedRun,
   PairedRunProjectionError,
 } from "./live-execution/paired-run-projection.js"
-import { PI_DEFAULT_THINKING_LEVEL, PI_MODEL_PROVIDER } from "./live-execution/pi-profile.js"
+import { PI_DEFAULT_THINKING_LEVEL } from "./live-execution/pi-profile.js"
 import { type PackageMeasurement, processPackageMeasurement } from "./package-measurement.js"
 import {
   calculatePairedManifestDigest,
@@ -529,9 +529,10 @@ function buildExecutionV2(
 }
 
 /**
- * Copies the sealed plan's runner: the model and thinking level the plan names, defaulted exactly
- * as the Pi launch does, and the provider every Pi profile selects. It is a declaration, not an
- * authenticated provider identity.
+ * Copies the sealed plan's runner: the provider the plan declares (`undeclared` for a plan sealed
+ * before a provider had to be declared), the model, and the thinking level defaulted for thinking
+ * level only where older plans omitted it. It is a declaration, not an authenticated provider
+ * identity.
  */
 function pairedRunnerDeclaration(runner: LocalNativeCyclePlan["runner"]): PairedRunnerDeclaration {
   if (runner.profile === "deterministic_node_conformance")
@@ -544,7 +545,7 @@ function pairedRunnerDeclaration(runner: LocalNativeCyclePlan["runner"]): Paired
       identity_assurance: "declared",
     }
   return {
-    provider: PI_MODEL_PROVIDER,
+    provider: runner.provider ?? "undeclared",
     model: runner.model,
     thinking_level: runner.thinking_level ?? PI_DEFAULT_THINKING_LEVEL,
     thinking_level_source: runner.thinking_level === undefined ? "runner_default" : "plan",

@@ -483,7 +483,7 @@ describe("MCP tool result guards", () => {
       [
         "credential-plan",
         failureResult(
-          "GLM_CREDENTIAL_MISSING",
+          "PROVIDER_CREDENTIAL_MISSING",
           "Inspect the referenced local artifact or Docker prerequisite, then retry.",
         ),
       ],
@@ -580,7 +580,7 @@ describe("MCP tool result guards", () => {
       [
         4,
         "credential-plan",
-        "GLM_CREDENTIAL_MISSING",
+        "PROVIDER_CREDENTIAL_MISSING",
         "COMMAND_FAILED",
         ["get_execution_state", "run_doctor"],
       ],

@@ -20,7 +20,7 @@ const config = {
   profile: "pi_socket_v2",
   taskId: `task-${"a".repeat(32)}`,
   attemptId: `pi-${"b".repeat(32)}`,
-  model: "glm-5.3-flash",
+  model: "example-model-1",
   candidateUid: 501,
   maxRequests: 1,
   maxRequestBytes: 1024 * 1024,
@@ -69,7 +69,7 @@ describe("dormant provider-neutral Pi exchange v2", () => {
       profile: "pi_socket_v2",
       taskId: `task-${"a".repeat(32)}`,
       attemptId: `pi-${"b".repeat(32)}`,
-      model: "glm-5.3",
+      model: "example-model-2",
       candidateUid: 61_000,
       maxRequests: 2,
       maxRequestBytes: 65_536,
@@ -78,7 +78,7 @@ describe("dormant provider-neutral Pi exchange v2", () => {
       fixture: [{ kind: "final", text: "canary-text" }],
     } as unknown as Parameters<typeof taskWorldPiGatewaySource>[0])
     expect(createHash("sha256").update(source).digest("hex")).toBe(
-      "663a8a0e55134db8eb1b7d41e92bce3f6053ba3256d8f65df64001301351e86b",
+      "613440fd145d41ebd976f1195dae9775539e14036804f645e599257b8a6784df",
     )
   })
 
@@ -279,7 +279,7 @@ describe("dormant provider-neutral Pi exchange v2", () => {
 
 function validBody(content: string): Record<string, unknown> {
   return {
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     stream: true,
     max_tokens: 64,
     messages: [{ role: "user", content }],
@@ -484,7 +484,7 @@ function loadV2Gateway(
         throw new Error(`unexpected module: ${name}`)
       },
       process: {
-        env: { ZAI_API_KEY: "must-not-be-read" },
+        env: { EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" },
         exit: () => undefined,
         stdout: { write: () => undefined },
       },

@@ -3406,7 +3406,7 @@ async function vouch(
   await pod.store.persistReceipt(pod.attemptId, receipt)
 }
 
-const SECRET = "glm-live-key-0123456789abcdef"
+const SECRET = "provider-live-key-0123456789abcdef"
 
 /** A completed receipt for the pod's candidate that vouches for these streams. */
 function outputReceipt(

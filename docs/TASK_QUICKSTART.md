@@ -1,7 +1,8 @@
-# task 경로 첫 실행: 과제 하나를 실제 모델로 끝까지
+# task 경로 첫 실행: 로컬 패치 또는 명시한 모델로 과제 평가
 
-이 문서는 tarball 후보 설치본에서 자기 팀 저장소의 과제 하나를 준비하고, 실제 `glm-5.3-flash` 실행 뒤
-평가와 결과를 읽는 명령을 기록한다. 하네스 변경을 비교하는 기존 경로는 [첫 실행](QUICKSTART.md)에
+이 문서는 tarball 후보 설치본에서 자기 팀 저장소의 과제 하나를 준비하고, 로컬 패치를 제출하거나
+명시한 모델로 실행한 뒤 평가와 결과를 읽는 명령을 기록한다. 로컬 제출은 모델이나 키를 사용하지
+않는다. 하네스 변경을 비교하는 기존 경로는 [첫 실행](QUICKSTART.md)에
 있다. 참가자용 프로토콜과 M5 사례 재생 자료는 tarball에 포함되지 않으며, 유지관리자가 별도로 제공하고
 봉인해야 한다.
 
@@ -15,11 +16,11 @@
 
 **어디까지 확인했나.**
 
-- **2026-11-23 작성자 리허설.** 실행 상태는 작성자가 실제 `glm-5.3-flash`로 한 과제를 과제 선택부터
+- **2026-11-23 작성자 리허설.** 실행 상태는 작성자가 당시 선택한 모델로 한 과제를 과제 선택부터
   결과 조회까지 끝낸 리허설을 기록한다. 이 안내의 단계별 시간 표는 다섯 작성자 과제의 명령 시간을 적은
   표본이며 독립 사용자가 완료한 횟수가 아니다.
   - 기록된 환경은 macOS arm64와 Docker Desktop, Node 26.7.0이다(Node 24가 아니며 엔진 경고가 있었다).
-  - 설치 tarball을 썼고, 실행은 설치된 `dist/cli.mjs`, 키는 `task run`의 `GLM_API_KEY`, Pi 이미지는 미리 빌드한 이미지였다.
+  - 설치 tarball을 썼고, 실행은 설치된 `dist/cli.mjs`, 자격 증명은 당시 정책의 환경 변수, Pi 이미지는 미리 빌드한 이미지였다.
 - **원격 CI의 Linux 수동 Docker 작업.** Pi 이미지를 빌드하고 설치본에서 과제 생성부터 `task run`의 claim 전 거부까지 확인한다. 공급자를 부르지 않으므로 실제 Linux 모델 run 검증은 아니다.
 - **아직 확인되지 않은 것.** Node 24에서의 전체 실제 모델 run, Linux에서의 실제 모델 run, 외부 사용자의
   두 저장소 첫 사용, `.env` 자격 증명 경로다. 아래 명령 전체의 Node 24·Linux 설치본 실행도 아직
@@ -34,18 +35,18 @@
 - **호스트.** macOS 또는 Linux, 로컬 Engine API 소켓이 있는 Docker, Node 24.x 또는 26.x와 npm이
   필요하다. 개발 기준 버전은 `.nvmrc`의 26.14.0이다. 현재 실제 모델 run 증거는 Node 26.7.0의 macOS arm64·Docker
   Desktop뿐이다. Linux는 지원 대상이지만 이 경로의 실제 모델 run은 미검증이다.
-- **키와 비용.** `task run`은 `GLM_API_KEY`를 읽는다. 2026-11-23 리허설은 작성자가 자기 키를 환경
+- **키와 비용.** `task run`은 정책의 `credential_env`에 명시한 환경 변수만 읽는다. 2026-11-23 리허설은 작성자가 자기 키를 환경
   변수로 넘겼다. 첫 사용자 실행에서 참가자 본인 키를 요구할지, 운영자가 키/환경을 제공할지와
   구독·사용량 비용 부담은 미결이다(별도 제공되는 봉인 프로토콜 §3에서 결정한다). 소유자가 정하고
   참가자가 동의하기 전에는 참가자에게 키나 비용을 요구하지 않는다. 어떤 실행 옵션에도
   키를 쓰지 않는다.
 - **goppi 설치본.** 이 문서는 tarball 설치를 예로 든다. 받은 파일의 SHA-256을 받은 값과 맞춰 본다
-  (`shasum -a 256 ntts9990-goppi-0.0.3.tgz`).
+  (`shasum -a 256 ntts9990-goppi-0.0.4.tgz`).
 - **Docker 이미지 두 개.** 1절에서 만든다.
   - 시험과 gateway가 쓰는 Node 이미지
   - Pi 이미지. 설치한 패키지의 빌드 스크립트가 만든다.
     - RepoDigest를 기록하는 이미지 저장소(containerd)가 필요하다. 설정은
-      [실제 Pi / GLM 구성](LOCAL_DOCKER_EVALUATION.md#실제-pi--glm-구성)을 따른다.
+      [실제 Pi 구성](LOCAL_DOCKER_EVALUATION.md)을 따른다.
     - 원격 CI에서 빌드는 35~51초 걸렸다.
 
 ## 1. 작업 폴더, Node 24 또는 26, 설치, 이미지
@@ -68,15 +69,14 @@ npm --version
 mkdir -p ~/goppi-first-use && cd ~/goppi-first-use
 cd "$(pwd -P)"
 npm init -y
-npm install /absolute/path/to/ntts9990-goppi-0.0.3.tgz
-npx --no-install goppi --version   # @ntts9990/goppi 0.0.3
+npm install /absolute/path/to/ntts9990-goppi-0.0.4.tgz
+npx --no-install goppi --version   # @ntts9990/goppi 0.0.4
 docker pull node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
 bash node_modules/@ntts9990/goppi/docker/pi-1.8.0/build-and-inspect.sh
 ```
 
 - `npx --no-install`은 이 폴더에 설치한 goppi만 쓴다. 레지스트리에서 같은 이름을 내려받지 않는다.
-- 빌드 스크립트는 `goppi-pi:1.8.0`을 만들고 다음을 확인한다: Pi 1.8.0, Node v24.20.0, 의존 폐포, 모델
-  카탈로그(`glm-5.3-flash` 포함).
+- 빌드 스크립트는 `goppi-pi:1.8.0`을 만들고 Pi 1.8.0, Node v24.20.0 및 의존 폐포를 확인한다.
 - 스크립트의 마지막 출력 `{"image_repo_digest":"goppi-pi@sha256:…",…}`의 값이 정책의
   `pi_image_repo_digest`다.
 
@@ -334,7 +334,36 @@ npx --no-install goppi task test calibrate --project "$PWD/project" --task <task
 - 제품은 모든 시험의 작성자가 기준 상태만 봤다고 기록한다(`author_exposure: base_only_declared_unverified`).
   3절에서 기준 수정을 직접 만든 사람이 시험도 썼다면 이 기록은 사실과 다르다. 그 사실을 따로 적어 둔다.
 
-## 6. 정책과 grant
+## 6A. 이미 만든 로컬 패치 제출
+
+기존 에이전트 세션에서 이 절의 명령을 실행할 수 있다. 에이전트는 평소 계정으로 패치를 만든다.
+Goppi는 별도 모델 호출을 시작하지 않는다. 같은 세션에서 `task result`를 읽고 다음 작업을
+정한다. MCP `goppi_get_task`는 과제 상태를 읽을 수 있다. 패치 제출은 CLI에서 한다.
+
+`task show`의 `workspace_path`에 있는 검토된 과제 작업공간을 별도의 자기 소유 디렉터리에 복사하고,
+그 복사본에서만 패치를 만든다. 직접 편집해도 되고 다른 도구의 결과를 복사해도 된다. Goppi는
+어떤 도구가 실제로 작성했는지 확인하지 못한다. 원본 과제 작업공간과 봉인된 시험은 바꾸지 않는다.
+
+```sh
+mkdir -m 700 external-copies
+cp -R <task-show의-workspace_path> "$PWD/external-copies/edited"
+# external-copies/edited에서 허용된 파일을 수정한다.
+npx --no-install goppi task submit --project "$PWD/project" --task <task> \
+  --test <test> --workspace "$PWD/external-copies/edited" --producer-label <직접-선택한-표기>
+npx --no-install goppi task evaluate --project "$PWD/project" --task <task> \
+  --workspace-root "$PWD/evaluation" --docker docker
+npx --no-install goppi task result --project "$PWD/project" --task <task> --human
+```
+
+새 파일은 `task submit`에 `--allowed-new-path <상대-경로>`를 파일마다 추가해야 한다.
+기존 파일의 수정·삭제는 과제의 검토된 파일 목록에 있어야 한다. 제출은 Docker·모델·키·grant를
+사용하지 않고 기준 파일과 패치만 봉인한다. `evaluate`는 봉인된 시험을 네트워크 없이 로컬
+Docker에서 실행한다. 시험 통과는 `observed_accept_local_unverified`, 실패는
+`observed_reject`, 검사 불충분은 미판정 또는 명시적 거부로 남는다. 출처 표기는 운영자 선언이며
+`unattributed`로 남고 병합 권한을 만들지 않는다. 같은 패치를 다시 제출하면 기존 봉인을
+읽고, 다른 패치나 live 정책이 이미 있으면 거부한다. 새 시도에는 새 과제가 필요하다.
+
+## 6B. 명시한 모델을 쓰는 정책과 grant
 
 정책 입력(`inputs/policy.json`):
 
@@ -342,7 +371,8 @@ npx --no-install goppi task test calibrate --project "$PWD/project" --task <task
 {"schema":"goppi.task_world_execution_policy_input.v2","test_id":"<test>",
  "pi_image_repo_digest":"<build-and-inspect.sh가 출력한 image_repo_digest 값 그대로>",
  "gateway_image_repo_digest":"node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e",
- "model":"glm-5.3-flash","allowed_new_paths":[],
+ "provider":"openai_compatible","endpoint":"https://api.example-provider.test/v1",
+ "model":"example-model-1","credential_env":"EXAMPLE_API_KEY","allowed_new_paths":[],
  "max_gateway_requests":8,"max_gateway_request_bytes":524288,"max_output_tokens":2048,
  "workload_timeout_ms":300000,"max_reported_cost_usd":0.5}
 ```
@@ -352,7 +382,10 @@ chmod 600 inputs/*.json
 npx --no-install goppi task policy --project "$PWD/project" --task <task> --docker docker --policy-file "$PWD/inputs/policy.json"
 ```
 
-`task policy`는 공급자를 부르지 않는다. 호스트와 이미지를 확인하고 정책을 봉인한다. 출력의
+`endpoint`·`model`·`credential_env`는 자리 표시자다. 실제 사용할 공급자의 문서와
+본인 환경에 맞게 모두 교체한다. URL은 정규 HTTPS API base URL이어야 하고 Goppi는
+그 URL에서 `/chat/completions`를 호출한다. 모델·공급자·키를 자동으로 상속하거나
+추측하지 않는다. `task policy`는 공급자를 부르지 않는다. 호스트와 이미지를 확인하고 정책을 봉인한다. 출력의
 `attempt_id`가 이 과제의 단 한 번 시도다.
 
 아래의 `Limits:`·`Workspace:`·`Declared reported cost:` 줄은 `--human`을 붙였을 때의 출력이다. 기본
@@ -362,12 +395,7 @@ JSON에서는 `limits`와 `declared_reported_cost`(`measurement: "not_measured"`
   - 요청 수
   - 요청 크기
   - 요청마다 요구할 수 있는 출력 토큰. gateway는 요청이 요구하는 상한을 검사하고, 응답 토큰은 세지
-    않는다. Z.ai는 추론 토큰도 이 상한 안에서 센다.
-    - 2026-11-23(UTC) `glm-5.3-flash`에 같은 질문을 추론 수준 `high`로 두 번 보내 확인했다.
-      - 상한 64: 생성 토큰 64개 가운데 62개가 추론이었고, 본문 없이 `finish_reason: "length"`로 끝났다.
-      - 상한 2048: 추론 278개와 본문 5개를 만들고 끝났다(`completion_tokens` 283).
-    - 그래서 이 한도는 응답마다 추론을 포함한 생성 토큰 전체를 묶는다. 다만 gateway가 직접 세지는
-      않으므로, 공급자가 요청의 상한을 지킨다는 전제가 붙는다.
+    않는다. 공급자가 요청의 상한을 지킨다는 전제가 붙는다.
   - 작업 시간
   - 작업공간
   - 교환 예산: 요청과 응답을 합쳐 시도마다 524288바이트다. 이 빌드에 고정되어 있고 정책 필드가 없다.
@@ -410,16 +438,16 @@ grant는 자기 선언이지 독립 승인이 아니다. 이 계정, 호스트, 
 실행되어 화면과 셸 기록에 남는다.
 
 ```sh
-read -rs GLM_API_KEY && export GLM_API_KEY
+read -rs EXAMPLE_API_KEY && export EXAMPLE_API_KEY
 ```
 
 ```sh
 npx --no-install goppi task run --project "$PWD/project" --task <task> \
   --workspace-root "$PWD/attempts" --grant-file "$PWD/grants/grant.json" --docker docker
-unset GLM_API_KEY
+unset EXAMPLE_API_KEY
 ```
 
-키를 프로젝트의 mode-0600 `.env`(`GLM_API_KEY=…`)에 둘 수도 있다. 그 경우 프로젝트 폴더를 남과
+키를 프로젝트의 mode-0600 `.env`(`EXAMPLE_API_KEY=…`)에 둘 수도 있다. 그 경우 프로젝트 폴더를 남과
 공유하지 않는다.
 
 - **claim 전.** grant, 정책, 호스트, 이미지, Pi 버전, 키 모양을 확인한다.

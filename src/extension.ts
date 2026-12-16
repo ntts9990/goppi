@@ -10,7 +10,7 @@ import {
 } from "./application/command-presentation.js"
 import { refuseLiveCommand } from "./application/live-command.js"
 import { createLocalCommandPort } from "./application/live-execution/command.js"
-import { resolveLocalGlmCredential } from "./application/live-execution/credentials.js"
+import { resolveLocalProviderCredential } from "./application/live-execution/credentials.js"
 import {
   createApplicationCommandService,
   executeApplicationCommand,
@@ -250,7 +250,7 @@ async function executeLocal(
     executeLiveCommand: refuseLiveCommand,
     executeLocalCommand: createLocalCommandPort({
       ...options,
-      resolveCredential: (projectRoot) => resolveLocalGlmCredential({ projectRoot, environment }),
+      resolveCredential: (input) => resolveLocalProviderCredential({ ...input, environment }),
       ...(dockerExecutable === undefined ? {} : { dockerExecutable }),
     }),
   })(request)

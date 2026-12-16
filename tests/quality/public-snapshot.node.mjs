@@ -347,6 +347,25 @@ test("public workflows must use hosted runners, read-only tokens and safe trigge
   assert.deepEqual(check(job("    permissions:\n      contents: write\n")), [
     "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
   ])
+  const approvedReadback = `${hostedWorkflow}  publish:\n    needs: [verify, plan]\n    if: github.event_name == 'push'\n    environment: npm\n    permissions:\n      id-token: write\n  readback:\n    needs: [verify, publish]\n    if: github.event_name == 'push'\n    permissions:\n      contents: write\n`
+  const releaseCheck = (text) =>
+    checkWorkflow({ path: ".github/workflows/release.yml", text }).map((finding) => finding.detail)
+  assert.deepEqual(releaseCheck(approvedReadback), [])
+  assert.deepEqual(
+    releaseCheck(approvedReadback.replace("needs: [verify, publish]", "needs: verify")),
+    [
+      "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
+    ],
+  )
+  assert.deepEqual(
+    releaseCheck(approvedReadback.replace("environment: npm", "environment: other")),
+    [
+      "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
+    ],
+  )
+  assert.deepEqual(check(approvedReadback), [
+    "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
+  ])
   assert.deepEqual(check(job("    environment: npm\n    permissions:\n      packages: write\n")), [
     "write permission packages: write is allowed only as id-token: write or contents: write in a job with an environment",
   ])

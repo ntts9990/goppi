@@ -6,7 +6,7 @@ import { refuseLiveCommand } from "./application/live-command.js"
 import { createLocalCommandPort } from "./application/live-execution/command.js"
 import { createApplicationCommandService } from "./application/orchestration/command-service.js"
 import { createCycleProgressReporter, createStderrAvailability } from "./cli/cycle-progress.js"
-import { resolveLocalGlmCredential } from "./cli/local-credentials.js"
+import { resolveLocalProviderCredential } from "./cli/local-credentials.js"
 import { runCli } from "./cli/run.js"
 import {
   localCliExitCode,
@@ -135,8 +135,8 @@ async function runLocalCli(): Promise<0 | 2 | 3 | 130 | 143> {
   const executeLocalCommand = createLocalCommandPort({
     codexSkillAssetUrl: new URL("../resources/codex/goppi-assessment/SKILL.md", import.meta.url),
     signal: controller.signal,
-    resolveCredential: (projectRoot) =>
-      resolveLocalGlmCredential({ projectRoot, environment: hostEnvironment }),
+    resolveCredential: (input) =>
+      resolveLocalProviderCredential({ ...input, environment: hostEnvironment }),
     // Built before argv is parsed, so this cannot know `--json` from `--human` yet; it shows on
     // standard error whenever that is a terminal, in either mode (`./cli/cycle-progress.ts`).
     onProgress: createCycleProgressReporter({

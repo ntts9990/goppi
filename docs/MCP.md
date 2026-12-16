@@ -3,7 +3,7 @@
 The local stdio adapter supports MCP 2025-06-18, 2025-11-25, and 2026-07-28.
 Raw-wire tests cover tool discovery and read-only calls on each protocol;
 packed-package smoke covers 2026-07-28, and lifecycle tests cover owned process
-cleanup on connection shutdown. A current isolated check of the rebuilt local
+cleanup on connection shutdown. An earlier isolated check of the rebuilt local
 server on 2026-10-18 passed with Claude Code 2.1.283 (`claude mcp get`: connected) and Codex CLI
 0.157.1 (app-server: connected with the five read tools available then). The Claude result establishes
 connection only; the Codex result also establishes discovery of the five tools listed
@@ -12,6 +12,15 @@ The check used temporary client settings and started no model turn. It does not
 establish model-driven tool selection, invocation, or evaluated-runner support. From a
 repository checkout with both clients installed, repeat the opt-in check with
 `pnpm run test:e2e:agent-clients` under Node 24 or 26 after building.
+
+On 2026-12-15, the installed `0.0.4` candidate connected through Claude Code 2.1.341 with isolated
+local settings. An independent stdio client listed eight default tools. It called
+`goppi_list_runs`, `goppi_get_execution_state`, and `goppi_inspect_project`. The server refused
+`goppi_evaluate_plan` without `--allow-execution`. The client observed no network request.
+The CLI accepted a synthetic evaluation draft in the same local session without a provider key.
+An installed CLI fixture submitted a local patch and read a fake-Docker result. MCP does not expose
+draft or patch submission tools. These checks did not start a Claude model turn or test Codex
+or Cursor on this candidate.
 
 Goppi uses the same stored cycle evaluation results from the CLI, Pi, and MCP. A run
 alias is the user-facing identifier; callers do not need to copy artifact digests.
@@ -341,7 +350,7 @@ not claimed is `decided_on_policy_host` and a ready task's next action is
 grant still reads `recorded_grant_expired` with `create_new_task`). On every host,
 while its records verify and neither the project nor the host records read there show
 its attempt claimed or consumed, a live policy sealed for a model this build no longer
-starts (policy v2 named the retired `glm-5.3`) reads `model_retired` with
+starts (a historical policy v2) reads `model_retired` with
 `create_new_task`: its attempt never runs, and only a new task, whose policy names the
 live model, can try again. A
 fixture-provider rehearsal records `not_performed_fixture_provider`: it is not a
@@ -411,7 +420,7 @@ adds `create_new_task` after `inspect_attempt_result`. `attempt.outcome: timeout
 the attempt did not complete; it does not identify which limit ended it, so the result does not
 claim `workload_timeout_ms` was spent or add `create_new_task` for that reason.
 
-For a live attempt (`provider: zai_coding_plan`, started by `goppi task run`; MCP starts nothing),
+For a live attempt (`provider: openai_compatible`, started by `goppi task run`; MCP starts nothing),
 `attempt.live` adds its separately sealed outcome dimensions: `provider_contact`
 (`not_contacted`, `contact_unknown_after_forward`, `http_response_received` with its
 status, `unknown` or `pending`), `model_completion` (`incomplete` with the gateway's refusal as

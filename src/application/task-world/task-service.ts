@@ -4,7 +4,6 @@ import { isAbsolute, join, resolve, sep } from "node:path"
 import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import type { TaskWorldCandidateWorkspaceReceipt } from "../../contracts/task-world-candidate-workspace.js"
-import { TASK_WORLD_LIVE_MODEL } from "../../contracts/task-world-execution-v2.js"
 import {
   createTaskWorldTaskFileManifest,
   sealTaskWorldTaskCreated,
@@ -516,7 +515,7 @@ function executionNextAction(
     // A sealable or unrecorded sealed patch is evaluated next; a concluded one is inspected.
     case "attempt_recorded":
       return taskWorldAttemptEvaluationNextAction(execution) ?? "inspect_attempt_result"
-    // No grant can claim an attempt pinned to a grant that has expired, and none runs a retired model.
+    // No grant can claim an attempt pinned to a grant that has expired.
     case "policy_prepared":
       return execution.policy_attempt === "recorded_grant_expired" ||
         execution.policy_attempt === "model_retired"
@@ -528,7 +527,7 @@ function executionNextAction(
 }
 
 const NO_POLICY_COMMAND =
-  "goppi task policy prepares the task's one live attempt (see goppi task --help); a fixture policy exists only in the application API used by tests."
+  "Submit a locally prepared external patch without a model key using goppi task submit, or prepare an optional direct live attempt with goppi task policy (see goppi task --help)."
 const NO_RUN_COMMAND =
   "For a live policy, goppi task run starts it with its sealed grant file; a fixture policy's rehearsal exists only in the application API used by tests, and MCP starts nothing."
 const UNFINISHED =
@@ -616,10 +615,10 @@ export function describeTaskWorldExecution(view: TaskWorldTaskView, project: str
     case "execution_evidence_invalid":
       return `${gate}: the stored execution policy, grant, claim or Docker journal could not be verified against this task and this build, so nothing can start from it and the attempt's state is unknown. Preserve the project directory for diagnosis.`
     case "policy_prepared":
+      if (view.policy_attempt === "model_retired")
+        return `${gate}: this stored live policy uses a retired provider and cannot start another attempt. Preserve its evidence; create a new task for a new policy.`
       if (view.policy_attempt === "recorded_grant_expired")
         return `${gate}: a grant was recorded for the policy's single attempt without a claim and has expired, so no grant can claim this attempt; only a new task can try again.`
-      if (view.policy_attempt === "model_retired")
-        return `${gate}: the live policy names a model this build no longer starts (the live model is ${TASK_WORLD_LIVE_MODEL}), so goppi task run refuses its single attempt before any claim; only a new task, whose policy names the live model, can try again.`
       if (view.policy_attempt === "decided_on_policy_host")
         return `${gate}: the project records no claim, but only the host authorization records of the account, host and host key that sealed the live policy can show whether its single attempt is still available, and none of them is read here. Check it and run it only there, where goppi task run refuses a consumed grant while those records survive; MCP starts nothing.`
       return `${gate}: ${view.policy_attempt === "available_to_recorded_grant" ? "a grant is recorded without a claim, so only that grant can claim the policy's single attempt, and only until it expires" : "the policy admits one fresh attempt, still available"}. ${NO_RUN_COMMAND}`

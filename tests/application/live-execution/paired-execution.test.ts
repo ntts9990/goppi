@@ -70,6 +70,7 @@ import { calculateVerifierRuntimeDigest } from "../../../src/verifier/docker-pro
 import { calculateNativeVerifierRuntimeDigest } from "../../../src/verifier/native-runtime-identity.js"
 import { expectAttackOutcome, nativeAttackOutcome } from "../../evaluator-attack/suite-v1.js"
 import { capturedOutput, capturedStream } from "../../runtime/captured-output.js"
+import { PI_SELECTION } from "../../support/provider-selection.js"
 import { publishHistoricalLocalObservation } from "./historical-run-artifacts.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
@@ -983,7 +984,8 @@ describe("endpoint failure cost accounting", () => {
     const fixture = await piFixture()
     const requests: DockerProcessRequest[] = []
     const legacy = materializePiProfile({
-      model: "glm-5.3-flash",
+      ...PI_SELECTION,
+      model: "example-model-1",
       maxTokens: 1_024,
       systemPromptPaths: [],
       extensionPaths: [],
@@ -2265,14 +2267,14 @@ describe("agent answer attribution", () => {
           "callbacks=observation:runner>trajectory",
         ],
         "runner_answer_byte_limit": [
-          "outcome-bytes=sha256:b596daced305022e88025297cf274c2efb87d43eb0dd4c833194b01b8f824dc5",
-          "bundle=sha256:0da50a3099c0bdf6e175a9585286a2032961efd416cee38e31d575abcd70fc31",
+          "outcome-bytes=sha256:11ad823b230d86e6db699da80ab41c74a4f774a0889d8bed5b31213a42ca682f",
+          "bundle=sha256:54350e97739a149c4804e2309ac3b74b36ba2da4cf8c24db05e9eb38919fb5de",
           "outcome=[{"case_id":"endpoint-2","outcome":{"detail":"answer_byte_limit","kind":"unknown","reason":"agent_answer"}}]",
           "callbacks=observation:runner>trajectory",
         ],
         "runner_no_answer": [
-          "outcome-bytes=sha256:2baf167bbbaa41b0063e0e85d5f79fa75a4758bfd585190979d7cf7dc4ff9549",
-          "bundle=sha256:a5d9fab4cc63fb719ee536f4832a3f4295b05900d1e08f512525d4ca0c702b42",
+          "outcome-bytes=sha256:8038f442b7a8cbb43a319a0f4b368b04306b7b37b4c021f0cac41c30b76a1089",
+          "bundle=sha256:62e6ad41e98bb6ee66ecb13f51f1918dfb3be11b923f56c8ecd409366ff20e9e",
           "outcome=[{"case_id":"endpoint-2","outcome":{"detail":"no_answer","kind":"unknown","reason":"agent_answer"}}]",
           "callbacks=observation:runner>trajectory",
         ],
@@ -2354,7 +2356,7 @@ describe("agent answer attribution", () => {
           "observation:runner:endpoint-2",
         ],
         "outcome": "[{"case_id":"endpoint-2","outcome":{"detail":"no_answer","kind":"unknown","reason":"agent_answer"}}]",
-        "outcome_bytes_sha256": "sha256:2baf167bbbaa41b0063e0e85d5f79fa75a4758bfd585190979d7cf7dc4ff9549",
+        "outcome_bytes_sha256": "sha256:8038f442b7a8cbb43a319a0f4b368b04306b7b37b4c021f0cac41c30b76a1089",
       }
     `)
   })
@@ -3160,7 +3162,7 @@ describe("arm terminal unit publication", () => {
     expect(result.partialOutcomes).toHaveLength(1)
     expect(
       `sha256:${createHash("sha256").update(canonicalJson(result.partialOutcomes)).digest("hex")}`,
-    ).toBe("sha256:2baf167bbbaa41b0063e0e85d5f79fa75a4758bfd585190979d7cf7dc4ff9549")
+    ).toBe("sha256:8038f442b7a8cbb43a319a0f4b368b04306b7b37b4c021f0cac41c30b76a1089")
     expect(terminalCalls).toBe(0)
     expect(captures).toBe(0)
   }, 60_000)
@@ -3472,7 +3474,8 @@ async function piFixture(
     files: [],
   }
   const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-    model: "glm-5.3-flash",
+    ...PI_SELECTION,
+    model: "example-model-1",
     maxTokens: 1_024,
     systemPromptPaths: [],
     extensionPaths: [],
@@ -3483,9 +3486,11 @@ async function piFixture(
     image_repo_digest: IMAGE,
     executable: "/bin/sh",
     network: "bridge",
-    model: "glm-5.3-flash",
+    provider: "openai_compatible",
+    endpoint: "https://api.example-provider.test/v1",
+    model: "example-model-1",
     ordinary_environment_names: [],
-    credential_environment_names: ["GLM_API_KEY"],
+    credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
     pi_resources: { extension_entrypoints: [] },
     ...(transportWaitSeconds === undefined ? {} : { transport_wait_seconds: transportWaitSeconds }),
     ...(maxConsecutiveTransportFailures === undefined
@@ -3558,7 +3563,8 @@ async function piFixture(
     piProfilesByCaseId: new Map(
       approved.evalset.cases.map((evalCase) => [evalCase.case_id, profile]),
     ),
-    privateEnvironment: () => ({ GLM_API_KEY: CREDENTIAL }),
+    privateEnvironment: () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+    transportWait: recordingPorts([true]).ports,
     execute: fakeExecutor([]),
   }
   return { input, caseIds, root }

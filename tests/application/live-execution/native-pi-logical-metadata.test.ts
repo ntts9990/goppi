@@ -10,6 +10,7 @@ import { materializeNativePiProfileForDescriptor } from "../../../src/applicatio
 import type { NativeHarnessSnapshot } from "../../../src/application/live-execution/native-snapshot.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { enrollProjectDataIdentity } from "../../../src/project/project-identity-store.js"
+import { PI_SELECTION } from "../../support/provider-selection.js"
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`
 const roots: string[] = []
@@ -19,8 +20,9 @@ afterEach(async () => {
 
 async function fixture(root: string, helperDigest = digest("b")) {
   const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+    ...PI_SELECTION,
     harnessRoot: root,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     maxTokens: 100,
     systemPromptPaths: [join(root, "system.md")],
     extensionPaths: [],

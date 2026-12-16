@@ -10,6 +10,7 @@ import {
   readNativePiBaseIdentityForProfile,
 } from "./native-pi-identity.js"
 import {
+  assertValidPiProviderSelection,
   buildPiControlContents,
   PI_DEFAULT_THINKING_LEVEL,
   PI_THINKING_LEVELS,
@@ -24,7 +25,7 @@ import {
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
-/** Legacy alias retained so sealed 0.84.4 native plans and their bytes do not change. */
+/** Legacy alias retained for historical profile descriptors. */
 export const NATIVE_PI_PROFILE_ID = PI_0_84_4_PROFILE_DESCRIPTOR.nativeProfile
 export const NATIVE_PI_1_8_0_PROFILE_ID = PI_1_8_0_PROFILE_DESCRIPTOR.nativeProfile
 export type AnyNativePiProfileMaterialization =
@@ -32,7 +33,10 @@ export type AnyNativePiProfileMaterialization =
   | Awaited<ReturnType<typeof materializeNativePiProfileForDescriptor>>
 export type NativePiProfileInput = Readonly<{
   harnessRoot: string
+  provider?: string | undefined
   model: PiModel
+  credentialEnvName: string
+  endpoint?: string
   thinkingLevel?: PiThinkingLevel
   maxTokens: number
   systemPromptPaths: readonly string[]
@@ -49,7 +53,10 @@ export type NativePiControlFiles = Readonly<{
 }>
 
 export function createNativePiControlFiles(input: {
+  provider?: string | undefined
   model: PiModel
+  credentialEnvName: string
+  endpoint?: string
   maxTokens: number
 }): NativePiControlFiles {
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1)
@@ -84,9 +91,11 @@ export async function materializeNativePiProfileForDescriptor(
 
 async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiProfileDescriptor>(
   descriptor: Descriptor,
-  input: NativePiProfileInput,
+  selection: NativePiProfileInput,
   verifiedBase?: NativePiBaseIdentity,
 ) {
+  assertValidPiProviderSelection(selection)
+  const input: NativePiProfileInput & Readonly<{ provider: string }> = selection
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1)
     throw new PiProfileError("INVALID_MODEL_LIMIT", "Pi maxTokens must be a positive safe integer")
   const thinkingLevel = input.thinkingLevel ?? PI_DEFAULT_THINKING_LEVEL
@@ -125,13 +134,17 @@ async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiPro
   }
   const launcherPath = base.launcherPath
   const controlFiles = createNativePiControlFiles({
+    provider: input.provider,
     model: input.model,
+    credentialEnvName: input.credentialEnvName,
+    ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
     maxTokens: input.maxTokens,
   })
   const modelsContent = controlFiles.models.content
   const settingsContent = controlFiles.settings.content
   const material = {
     version: descriptor.version,
+    provider: input.provider,
     model: input.model,
     thinkingLevel,
     modelsContent,
@@ -152,7 +165,7 @@ async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiPro
       content_digest: inspectedExecutable.contentDigest,
     }),
     argv,
-    environmentNames: Object.freeze(["ZAI_API_KEY"] as const),
+    environmentNames: Object.freeze([input.credentialEnvName] as const),
     controlFiles: Object.freeze({
       models: controlFiles.models,
       settings: controlFiles.settings,

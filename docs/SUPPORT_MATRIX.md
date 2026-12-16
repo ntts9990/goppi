@@ -1,20 +1,20 @@
 # OSS candidate support matrix
 
-This policy covers Goppi `0.0.3`, published on npm as `@ntts9990/goppi`. Install that package or
-build the matching source; see [Quickstart](QUICKSTART.en.md).
-The release covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
+This policy covers the local Goppi `0.0.4` candidate. The published `0.0.3` package remains on npm.
+Build the candidate source to test `0.0.4`; see [Quickstart](QUICKSTART.en.md).
+The candidate covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
 stored-run recovery, and `goppi try` onboarding. The `compare` user command is not wired or supported.
 Demo scenarios and future evaluation designs are not candidate prerequisites.
 
 | Surface | Supported runtime/platform | Compatibility policy |
 | --- | --- | --- |
-| SDK root facade | Node.js `24.x` or `26.x`, ESM only | The candidate's sole intended SDK entry point is `goppi`. The `0.0.3` package exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
+| SDK root facade | Node.js `24.x` or `26.x`, ESM only | The candidate's sole intended SDK entry point is `goppi`. The `0.0.4` package exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
 | CLI | Node.js `24.x` or `26.x` on macOS and Linux | CLI JSON and file artifacts are a `0.x` compatibility surface. `evalset inventory` requires Git `>=2.45`, reads source bytes only to derive metadata/digests, and never executes historical code. CLI surfaces must be versioned, documented, and exercised by a packed-package consumer before a release. |
 | One-case answer assessment | Node.js `24.x` or `26.x` on macOS/Linux; native local verifier | `goppi assessment` binds one strict UTF-8 final-message file to one reviewed binary case and two operator-declared controls. Preparation and review start no verifier or model; execution uses the captured unsandboxed CommonJS verifier with ordinary filesystem and network access. Goppi injects no model credentials. Reviewer and producer identities and source claims are unauthenticated declarations; the result has no comparative-effect claim. Historical `goppi.offline_answer_assessment.v1` show/export/verify/compare remains read-only compatible. |
 | Reviewed answer exchange | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi assessment export` writes a new private five-file exchange from a locally authenticated terminal reviewed assessment and, outside it, a private salt directory; the exchange carries only a salted commitment to the retained answer. `assessment verify-exchange` checks the portable content closure and, given both the retained answer and its salt directory, that commitment. Portable verification does not reauthenticate the project key or establish provenance, result quality, insurance coverage, payment authority or ROI. The historical `evalset export-assessment` path remains separate. No SDK root export, subpath or MCP tool is added. |
 | Local A/A CLI | Node.js `24.x` or `26.x` on macOS/Linux; native and explicit Docker backends | Installed `goppi aa` runs conformance-only pairs with frozen enrollment, authenticated observations and offline replay; it does not establish statistical calibration or authorize confirmation/merge/revert. |
 | Pi extension | Pi `1.8.0`, host Node.js `24.x` or `26.x`; acceptance on the `.nvmrc` version | Real Pi resource loading and slash-command dispatch are exercised through native evaluation, visible reports, cancellation, shutdown and fresh-session recovery. `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)); compatibility with and migration from earlier specifications and records (including `0.0.2` and Pi `1.5.0`) are outside the guarantee. |
-| Claude evaluated runner | Opt-in native baseline preview; Claude Code `2.1.283`, `claude-sonnet-4-20250514` | The actual CLI and product prepare/execute path are verified against a sandboxed loopback provider. System-prompt and memory content are supported; environment tools, native paired-cycle selection and Docker are not. Real provider authentication, billing and output quality remain unverified. |
+| Claude evaluated runner | Historical records only | New Claude preview model calls are refused. Older recorded results remain readable. Existing-agent CLI and MCP access is separate from an evaluated runner. |
 | OMP | Structural capability compatibility only, same legacy `pi` manifest | The package contains no OMP-specific branch, adapter or runtime import. A structural host test registers five commands. OMP-native execution and equivalent trust semantics are not claimed. |
 | Codex skill setup | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi setup codex` installs into a repository whose root and `.agents` directories other users cannot write. On Linux it also accepts group write for the account's user private group (login.defs `USERGROUPS_ENAB`: not root, UID equal to GID, named after the account in `/etc/group`, no other member), the default Ubuntu umask-002 shape; anything it cannot decide is refused with a `chmod go-w` fix. It reads no POSIX ACL and no account source but `/etc/group`. That rule is tested with injected account data; `goppi setup codex` has not yet been checked on a real Ubuntu host. See [answer assessment](OPERATOR_ANSWER_ASSESSMENT.md). |
 | Windows | Native win32 unsupported; WSL2 compatibility unverified | WSL2 reports a Linux Node platform and may run the Linux path, but no Windows-hosted WSL2 execution has been verified. Native Windows (cmd/PowerShell) is refused by the CLI doctor with a stable unsupported-platform code; it must not silently claim native support. |
@@ -113,17 +113,11 @@ decision rather than an unversioned public SDK commitment.
 
 The internal AgentRunner port separates event interpretation from native/Docker
 process execution. Pi 1.8.0 is selected for new work; `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)), and compatibility with pre-`0.0.3` records is outside the guarantee. Deterministic conformance retains its
-plain-process path. Claude Code has an opt-in `claude_code_2_1_283_preview` profile
-in the current baseline-discovery path. Preparation records an actual, credential-free version
-probe and binds supported frozen harness content into a generated system-prompt
-control. Execution admits one internal `StructuredOutput` formatter, no environment
-tools, and matching requested/init/result sessions. The formatter's inner answer
-string reaches the verifier unchanged. Generic CLI-reported cost is not labeled
-as Pi usage or verified billing. The same product path supports an explicitly
-configured HTTPS provider and was tested with a sandboxed loopback provider and
-fake credential. Retry controls are fixed in the plan; real provider behavior,
-authentication, billing and answer quality remain unverified. CLI/MCP client
-support is separate from evaluated-agent support.
+plain-process path. New model calls require an explicit OpenAI-compatible endpoint.
+The historical `claude_code_2_1_283_preview` records remain readable. New Claude preview
+execution is refused before credential resolution or grant consumption. Real provider behavior,
+authentication, billing and answer quality remain unverified. CLI/MCP client support is separate
+from evaluated-agent support.
 
 The native product also provides [baseline discovery](BASELINE_DISCOVERY.md)
 without a proposal and [private observation archives](OBSERVATION_STORAGE.md).
@@ -212,7 +206,7 @@ the versioned independent-verifier protocol, manual cycle, measurement and repor
 offline replay, packaged scenarios, concurrency, crash recovery and tamper rejection are covered by
 the Docker regression lanes.
 
-See [Local Docker evaluation](LOCAL_DOCKER_EVALUATION.md) for setup, GLM Coding Plan configuration,
+See [Local Docker evaluation](LOCAL_DOCKER_EVALUATION.md) for setup and explicit provider configuration,
 immutable run aliases, cost and trust limitations. Model keys are resolved only for unevaluated Pi
 stages. Stored report/measure/gate views never instantiate an executor or read model credentials.
 

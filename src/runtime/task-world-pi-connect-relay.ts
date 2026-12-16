@@ -1,9 +1,11 @@
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
-import { GLM_CODING_PLAN_CHAT_COMPLETIONS } from "../contracts/pi-provider.js"
+import { parseOpenAiCompatibleEndpoint } from "../contracts/pi-provider.js"
 
 export const TASK_WORLD_PI_CONNECT_RELAY_READY = "goppi-relay-ready" as const
 
 export type TaskWorldPiConnectRelayInput = Readonly<{
+  /** Operator-declared canonical HTTPS endpoint whose exact `host:port` this relay admits. */
+  endpoint: string
   /** TCP port the relay listens on, on every interface of its container. */
   listenPort: number
   /** Absolute limit from accepting a connection to receiving its complete CONNECT head. */
@@ -15,16 +17,18 @@ export type TaskWorldPiConnectRelayInput = Readonly<{
 type RelayDial = Readonly<{ host: string; port: number }>
 
 /**
- * Relay program for the gateway's only egress. It admits exactly `CONNECT api.z.ai:443 HTTP/1.1`,
- * resolves and dials that host itself, and then copies TLS ciphertext both ways. It never reads,
- * logs or stores tunnel bytes and holds no credential.
+ * Relay program for the gateway's only egress. It admits exactly `CONNECT <host>:<port> HTTP/1.1`
+ * for the policy's declared HTTPS endpoint authority, resolves and dials that host itself, and
+ * then copies TLS ciphertext both ways. It never reads, logs or stores tunnel bytes and holds no
+ * credential.
  *
  * It listens on every interface because its internal-network address is assigned only when the
  * container starts. The runner must therefore attach the relay's egress network to this attempt
  * alone, with no other container on it, so only the internal-network gateway can reach the relay.
  */
 export function taskWorldPiConnectRelaySource(input: TaskWorldPiConnectRelayInput): string {
-  return connectRelaySource(input, GLM_CODING_PLAN_CHAT_COMPLETIONS)
+  const allowed = parseOpenAiCompatibleEndpoint(input.endpoint)
+  return connectRelaySource(input, { host: allowed.host, port: allowed.port }, allowed)
 }
 
 /**
@@ -35,7 +39,8 @@ export function taskWorldPiConnectRelayTestProfileSource(
   input: TaskWorldPiConnectRelayInput,
   dial: RelayDial,
 ): string {
-  return connectRelaySource(input, dial)
+  const allowed = parseOpenAiCompatibleEndpoint(input.endpoint)
+  return connectRelaySource(input, dial, allowed)
 }
 
 export function taskWorldPiConnectRelaySourceDigest(source: string): string {
@@ -46,9 +51,13 @@ export function taskWorldPiConnectRelaySourceDigest(source: string): string {
 // line folding) and RFC 9110 5.1/5.5 (field names are tokens, values exclude CR, LF and NUL). The
 // method token and the HTTP version are case-sensitive (RFC 9110 9.1, RFC 9112 2.3); the
 // authority-form target (RFC 9112 3.2.3) compares its host case-insensitively (RFC 3986 3.2.2) and
-// its port as the exact decimal "443". A trailing-dot host, userinfo, IPv6 literal or any other
-// authority refuses. A Host field, when present, must name the same authority.
-function connectRelaySource(input: TaskWorldPiConnectRelayInput, dial: RelayDial): string {
+// its port as the exact decimal declared by the endpoint. A trailing-dot host, userinfo, IPv6
+// literal or any other authority refuses. A Host field, when present, must name the same authority.
+function connectRelaySource(
+  input: TaskWorldPiConnectRelayInput,
+  dial: RelayDial,
+  allowed: Readonly<{ host: string; port: number }>,
+): string {
   if (
     !Number.isSafeInteger(input.listenPort) ||
     input.listenPort < 1 ||
@@ -67,8 +76,8 @@ function connectRelaySource(input: TaskWorldPiConnectRelayInput, dial: RelayDial
     throw new TypeError("TASK_WORLD_PI_CONNECT_RELAY_CONFIG_INVALID")
   return [
     'const net = require("node:net")',
-    `const allowedHost = ${JSON.stringify(GLM_CODING_PLAN_CHAT_COMPLETIONS.host)}`,
-    `const allowedPort = ${JSON.stringify(String(GLM_CODING_PLAN_CHAT_COMPLETIONS.port))}`,
+    `const allowedHost = ${JSON.stringify(allowed.host)}`,
+    `const allowedPort = ${JSON.stringify(String(allowed.port))}`,
     `const dialHost = ${JSON.stringify(dial.host)}`,
     `const dialPort = ${dial.port}`,
     `const listenPort = ${input.listenPort}`,

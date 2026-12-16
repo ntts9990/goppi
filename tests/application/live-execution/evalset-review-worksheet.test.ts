@@ -95,7 +95,9 @@ describe("automatic evalset approval worksheet", () => {
   })
 
   it("refuses the untouched worksheet without authority effects, then approves an explicit synthetic review without rebuilding IDs", async () => {
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "PRIVATE_CREDENTIAL_CANARY" }))
+    const resolveCredential = vi.fn(async () => ({
+      EXAMPLE_PROVIDER_API_KEY: "PRIVATE_CREDENTIAL_CANARY",
+    }))
     const fixture = await fixtureWithCases(24, { resolveCredential })
     const drafted = await fixture.execute(
       request(fixture.root, "evalset", ["draft", "--spec", fixture.specPath]),
@@ -144,7 +146,7 @@ describe("automatic evalset approval worksheet", () => {
     })
     const approvedData = outputData(approved)
     expect(approvedData.next_command).toBe(
-      `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approvedData.draft_digest} --model <model> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
+      `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approvedData.draft_digest} --provider <provider> --model <model> --credential-env <ENV_NAME> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
     )
     expect(approvedData.next_command).not.toContain("propose import")
     expect(resolveCredential).not.toHaveBeenCalled()

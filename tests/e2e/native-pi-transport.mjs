@@ -82,15 +82,27 @@ export async function exerciseNativePiTransport(
       })
     const material = {
       version,
-      model: "glm-5.3-flash",
+      provider: "example-provider",
+      model: "example-model-1",
       thinkingLevel: "max",
       modelsContent: JSON.stringify({
         providers: {
-          zai: {
+          "example-provider": {
             baseUrl,
             api: "openai-completions",
             apiKey: "fixture-local-key",
-            modelOverrides: { "glm-5.3-flash": { maxTokens: 64 } },
+            models: [
+              {
+                id: "example-model-1",
+                name: "Synthetic loopback model",
+                reasoning: false,
+                input: ["text"],
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                contextWindow: 128_000,
+                maxTokens: 64,
+                compat: { supportsStore: false, maxTokensField: "max_tokens" },
+              },
+            ],
           },
         },
       }),
@@ -111,7 +123,7 @@ export async function exerciseNativePiTransport(
         HOME: home,
         TMPDIR: scratch,
         PATH: process.env.PATH ?? "",
-        ZAI_API_KEY: "fixture-local-key",
+        EXAMPLE_PROVIDER_API_KEY: "fixture-local-key",
       },
       stdio: ["pipe", "pipe", "pipe"],
     })

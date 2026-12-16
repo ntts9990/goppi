@@ -97,6 +97,8 @@ export function taskWorldLiveRunPrerequisiteAction(
       return "list_tasks"
     case "policy_missing":
       return "prepare_policy"
+    case "policy_model_retired":
+      return "create_new_task"
     case "task_not_ready":
       return "check_task"
     case "grant_not_yet_valid":
@@ -105,7 +107,6 @@ export function taskWorldLiveRunPrerequisiteAction(
     case "grant_conflict":
     case "grant_already_claimed":
     case "attempt_conflict":
-    case "policy_model_retired":
       return "create_new_task"
     case "candidate_identity_unsupported":
       return "use_another_account"
@@ -202,7 +203,14 @@ export function taskWorldLiveRunReport(
     (result.grant_consumption === "consumed" || result.refusal === "policy_model_retired") &&
     view !== null
       ? { next: view.next_action, line: `Next: ${view.next_action}. ${view.sentence}` }
-      : { next: ownStep, line: nextText(ownStep, result.task_id) }
+      : {
+          next: ownStep,
+          line: nextText(
+            ownStep,
+            result.task_id,
+            result.attempt.records?.policy.gateway_credential_name,
+          ),
+        }
   const next = step.next
   const nextLine = step.line
   const { attempt } = result
@@ -369,7 +377,7 @@ function refusalText(result: TaskWorldLiveRunResult): string {
     case "policy_missing":
       return `Refused: ${task} has no live policy. Run goppi task policy first.`
     case "policy_model_retired":
-      return `Refused: the live policy of ${task} was sealed for a retired model; this run claimed, probed and started nothing.`
+      return `Refused: the stored live policy of ${task} uses a retired provider; this run claimed, probed and started nothing.`
     case "task_not_ready":
       return `Refused: ${task} is not ready (workspace, file review or calibration). Run goppi task check.`
     case "grant_not_yet_valid":
@@ -400,7 +408,7 @@ function refusalText(result: TaskWorldLiveRunResult): string {
     case "credential_missing":
       return "Refused: no provider credential is configured."
     case "credential_invalid":
-      return "Refused: the configured provider credential is malformed, too short to scan for leaks, or conflicts with GOPPI_GLM_BASE_URL."
+      return "Refused: the configured provider credential is malformed or too short to scan for leaks."
     case "docker_unavailable":
       return "Refused: the Docker executable could not be resolved or did not answer."
     case "pi_image_unavailable":
@@ -432,11 +440,20 @@ function refusalText(result: TaskWorldLiveRunResult): string {
 }
 
 /** The sentence of a prerequisite action, which only a run that consumed nothing names. */
-function nextText(next: TaskWorldLiveRunPrerequisiteAction, taskId: string): string {
+function nextText(
+  next: TaskWorldLiveRunPrerequisiteAction,
+  taskId: string,
+  credentialEnvName?: string,
+): string {
   const sentence = ((): string => {
     switch (next) {
-      case "configure_credential":
-        return "Set GLM_API_KEY in the environment of goppi task run, or in the evidence project's protected .env file (mode 0600), then run the same command again. No option takes the key."
+      case "configure_credential": {
+        const envLabel =
+          credentialEnvName === undefined
+            ? "the policy's declared credential environment variable"
+            : credentialEnvName
+        return `Set ${envLabel} in the environment of goppi task run, or in the evidence project's protected .env file (mode 0600), then run the same command again. No option takes the key.`
+      }
       case "fix_host_prerequisite":
         return "Fix the named host prerequisite, then run the same command again."
       case "fix_grant_file":

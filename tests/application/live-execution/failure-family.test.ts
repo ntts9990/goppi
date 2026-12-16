@@ -33,7 +33,11 @@ describe("local failure families", () => {
   })
 
   it("leaves any other failure a precondition a change can meet", () => {
-    for (const code of ["GLM_CREDENTIAL_MISSING", "PROJECT_CONFIG_MISSING", "LOCAL_COMMAND_FAILED"])
+    for (const code of [
+      "PROVIDER_CREDENTIAL_MISSING",
+      "PROJECT_CONFIG_MISSING",
+      "LOCAL_COMMAND_FAILED",
+    ])
       expect(localFailureFamily(code)).toBeNull()
   })
 })

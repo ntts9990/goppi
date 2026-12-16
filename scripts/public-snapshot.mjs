@@ -21,7 +21,7 @@ const TEXT_PROBE_BYTES = 8192
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const MARKDOWN_FILE = /\.md$/
 const WORKFLOW_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/
-/** The write scopes a public workflow job may hold, and only behind an environment. */
+/** The write scopes a public workflow job may hold behind an environment. */
 const ENVIRONMENT_WRITE_SCOPES = new Set(["id-token", "contents"])
 const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g
 
@@ -389,7 +389,8 @@ function yamlStructure(text) {
 /**
  * Public workflows: GitHub-hosted runners, a read-only top-level token, and no write scope
  * except `id-token: write` (npm trusted publishing) and `contents: write` (the GitHub Release) in
- * a job that runs behind an environment, whose reviewers approve each run. Triggers that run with
+ * an approved job. The readback job may publish a Release only after the approved publish job
+ * succeeds. Triggers that run with
  * the base repository's secrets for untrusted code are forbidden. The check reads block-style
  * YAML; flow mappings, anchors, aliases and merge keys could hide keys from it, so they fail.
  */
@@ -431,6 +432,20 @@ export function checkWorkflow(file) {
       body.push(lines[line])
     return body.join("\n")
   }
+  const publishStart = lines.indexOf("  publish:")
+  const publishBody = publishStart === -1 ? "" : jobLines(publishStart)
+  const approvedReadback = (job, grant) => {
+    if (file.path !== ".github/workflows/release.yml" || lines[job] !== "  readback:") return false
+    const body = jobLines(job)
+    return (
+      grant === "contents: write" &&
+      /^ {4}needs: \[verify, publish\]$/m.test(body) &&
+      /^ {4}if: github\.event_name == 'push'$/m.test(body) &&
+      /^ {4}needs: \[verify, plan\]$/m.test(publishBody) &&
+      /^ {4}if: github\.event_name == 'push'$/m.test(publishBody) &&
+      /^ {4}environment: npm$/m.test(publishBody)
+    )
+  }
   let topLevel = false
   lines.forEach((line, index) => {
     const match = line.match(new RegExp(`^(\\s*)${yamlKey("permissions")}[ \\t]*([^#]*)`))
@@ -448,6 +463,7 @@ export function checkWorkflow(file) {
       if (level === "read" || level === "none") continue
       if (indent > 0 && environment && ENVIRONMENT_WRITE_SCOPES.has(scope) && level === "write")
         continue
+      if (indent > 0 && approvedReadback(job, grant)) continue
       report(
         offsets[index],
         indent === 0

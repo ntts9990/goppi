@@ -32,7 +32,7 @@ import {
 } from "../../runtime/task-world-live-host-probe.js"
 import { openTaskWorldTaskStore } from "../../runtime/task-world-task-store.js"
 import { writeTaskWorldPiControlFile } from "../../runtime/task-world-workspace-writer.js"
-import { resolveLocalGlmCredential } from "../live-execution/credentials.js"
+import { resolveLocalProviderCredential } from "../live-execution/credentials.js"
 import {
   canonicalTaskWorldAttemptRoot,
   publishTaskWorldAttemptCopy,
@@ -83,9 +83,7 @@ import { readTaskWorldTask } from "./task-service.js"
 /**
  * Every reason `task run` stops before the pod owner reserves an attempt.
  * - Before the claim (grant unconsumed): `grant_file_invalid` (the private file; `cause` names
- *   the file condition), the claim decision's refusals (`policy_model_retired` among them: the
- *   policy names a model this build no longer starts, refused before anything is probed),
- *   `task_not_found`,
+ *   the file condition), the claim decision's refusals, `task_not_found`,
  *   `workspace_roster_refused`, `attempt_root_invalid`, `credential_missing`, `credential_invalid`,
  *   `host_unsupported` (the no-provider capability check; `cause`), the image and Pi version
  *   refusals, `docker_unavailable` and `interrupted`.
@@ -174,7 +172,10 @@ export type TaskWorldLiveRunDependencies = Readonly<{
    * default. It is called for the readiness check, whose value is dropped, and again only when the
    * pod owner asks, right before the gateway create.
    */
-  resolveCredential?: (projectRoot: string) => Promise<Readonly<Record<string, string>>>
+  resolveCredential?: (
+    projectRoot: string,
+    credentialEnvName: string,
+  ) => Promise<Readonly<Record<string, string>>>
   /** @internal The live pod owner's test profile; production wiring never sets it. */
   testPrograms?: TaskWorldPiLiveTestPrograms
   /**
@@ -313,7 +314,12 @@ export async function runTaskWorldLiveAttempt(
   const hostStore = dependencies.hostStore ?? openTaskWorldHostAuthorizationStore()
   const resolveCredential =
     dependencies.resolveCredential ??
-    ((root: string) => resolveLocalGlmCredential({ projectRoot: root, environment: process.env }))
+    ((root: string, credentialEnvName: string) =>
+      resolveLocalProviderCredential({
+        projectRoot: root,
+        credentialEnvName,
+        environment: process.env,
+      }))
   const signal = dependencies.signal
   // A malformed ID names no stored task, so it is not found and nothing is read.
   const known = TaskWorldTaskIdSchema.safeParse(taskId).success
@@ -436,7 +442,11 @@ export async function runTaskWorldLiveAttempt(
     return refused("attempt_conflict")
 
   // 4. The credential's presence and shape; its value is dropped until the owner asks for it.
-  const credential = await taskWorldCredentialReadiness(projectRoot, resolveCredential)
+  const credential = await taskWorldCredentialReadiness(
+    projectRoot,
+    policy.gateway_credential_name,
+    resolveCredential,
+  )
   if (credential !== "ready")
     return refused(credential === "missing" ? "credential_missing" : "credential_invalid")
 
@@ -543,7 +553,7 @@ export async function runTaskWorldLiveAttempt(
     executor.executeTaskWorldPiLive(request, {
       confirmBinding: (check) =>
         confirmTaskWorldPiLiveBinding(projectRoot, request, expectedDaemon, check),
-      privateEnvironment: () => resolveCredential(projectRoot),
+      privateEnvironment: () => resolveCredential(projectRoot, policy.gateway_credential_name),
       ...(signal === undefined ? {} : { signal }),
     }),
   )

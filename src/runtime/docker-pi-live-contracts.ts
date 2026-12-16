@@ -2,12 +2,16 @@ import { createHash } from "node:crypto"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
-import { GLM_CODING_PLAN_CREDENTIAL_NAME, GLM_CODING_PLAN_URL } from "../contracts/pi-provider.js"
+import {
+  isValidOpenAiCompatibleEndpoint,
+  ProviderCredentialEnvNameSchema,
+  parseOpenAiCompatibleEndpoint,
+} from "../contracts/pi-provider.js"
 import {
   isTaskWorldLivePolicyModel,
+  TASK_WORLD_LEGACY_LIVE,
   TASK_WORLD_LIVE_CANDIDATE_GID,
   TASK_WORLD_LIVE_CANDIDATE_UID,
-  TASK_WORLD_LIVE_EGRESS_AUTHORITY,
   TASK_WORLD_LIVE_WORKSPACE_LIMITS,
   type TaskWorldLivePolicyModel,
 } from "../contracts/task-world-execution-v2.js"
@@ -35,7 +39,8 @@ import {
   taskWorldPiConnectRelaySourceDigest,
 } from "./task-world-pi-connect-relay.js"
 import {
-  TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE,
+  TASK_WORLD_PI_LIVE_LEGACY_PROFILE,
+  TASK_WORLD_PI_LIVE_PROFILE,
   taskWorldPiLiveGatewaySource,
 } from "./task-world-pi-live-gateway.js"
 import {
@@ -46,13 +51,12 @@ import {
 import { TASK_WORLD_WORKSPACE_MOUNT } from "./task-world-workspace-volume.js"
 
 /**
- * The v6 Docker request of one live Pi attempt (profile `pi_live_zai_v1`), and the one judgment of
- * its derived fields. It never widens v5: a v5 request names a network-none fixture gateway, while
- * v6 names a credential-holding gateway on a per-attempt internal network whose only egress is a
- * CONNECT relay, and a candidate whose workspace is a Docker-owned tmpfs volume under the dedicated
- * candidate identity. The live policy owner (`task-world-execution-v2.ts`) owns the model, the
- * candidate identity, workspace limits and egress authority; this module only binds them. The
- * model is its policy's, so a request of a retired `glm-5.3` policy regenerates byte for byte.
+ * The v6 Docker request of one provider-neutral live Pi attempt (profile
+ * `pi_live_openai_compatible_v1`), and the one judgment of its derived fields. It never widens v5:
+ * a v5 request names a network-none fixture gateway, while v6 names a credential-holding gateway
+ * on a per-attempt internal network whose only egress is a CONNECT relay limited to the policy's
+ * declared HTTPS endpoint authority, and a candidate whose workspace is a Docker-owned tmpfs
+ * volume under the dedicated candidate identity.
  */
 
 /** The relay's fixed alias on the attempt's internal network, the host the gateway dials. */
@@ -80,7 +84,7 @@ export type TaskWorldPiLiveWorkspaceLimits = Readonly<{
 export type TaskWorldPiDockerRequestV6 = Readonly<{
   schema: "goppi.docker_process_request.v6"
   operation: "task_world_pi_live_attempt"
-  profile: typeof TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE
+  profile: typeof TASK_WORLD_PI_LIVE_PROFILE | typeof TASK_WORLD_PI_LIVE_LEGACY_PROFILE
   attempt_id: string
   task_id: string
   /** The sealed live execution policy this attempt runs under. */
@@ -128,8 +132,8 @@ export type TaskWorldPiDockerRequestV6 = Readonly<{
     executable: "/usr/local/bin/node"
     /** Digest of the production live gateway program these fields generate. */
     source_digest: string
-    credential_name: typeof GLM_CODING_PLAN_CREDENTIAL_NAME
-    endpoint: typeof GLM_CODING_PLAN_URL
+    credential_name: string
+    endpoint: string
     max_requests: number
     max_request_bytes: number
     max_output_tokens: number
@@ -140,7 +144,7 @@ export type TaskWorldPiDockerRequestV6 = Readonly<{
   /** The CONNECT relay runs on the gateway image and holds no credential. */
   relay: Readonly<{
     source_digest: string
-    egress_authority: typeof TASK_WORLD_LIVE_EGRESS_AUTHORITY
+    egress_authority: string
   }>
   limits: Readonly<{
     workload_timeout_ms: number
@@ -153,8 +157,8 @@ export type TaskWorldPiDockerRequestV6 = Readonly<{
 
 /**
  * Validates a v6 request: its own keys only, the shared v5 workspace, stdin and controls meanings,
- * the live policy constants and models, and the candidate argv and both program digests recomputed
- * here.
+ * the live policy constants, endpoint/egress authority consistency, and the candidate argv and
+ * both program digests recomputed here.
  */
 export function validateTaskWorldPiDockerRequestV6(
   input: unknown,
@@ -174,7 +178,8 @@ export function validateTaskWorldPiDockerRequestV6(
   if (
     input["schema"] !== "goppi.docker_process_request.v6" ||
     input["operation"] !== "task_world_pi_live_attempt" ||
-    input["profile"] !== TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE ||
+    (input["profile"] !== TASK_WORLD_PI_LIVE_PROFILE &&
+      input["profile"] !== TASK_WORLD_PI_LIVE_LEGACY_PROFILE) ||
     typeof attemptId !== "string" ||
     !TASK_WORLD_PI_ATTEMPT_ID_PATTERN.test(attemptId) ||
     typeof taskId !== "string" ||
@@ -198,7 +203,13 @@ export function validateTaskWorldPiDockerRequestV6(
     canonicalJson(candidate["user"]) !==
       canonicalJson({ uid: TASK_WORLD_LIVE_CANDIDATE_UID, gid: TASK_WORLD_LIVE_CANDIDATE_GID }) ||
     candidate["executable"] !== "/bin/sh" ||
-    canonicalJson(candidate["argv"]) !== canonicalJson(taskWorldPiCandidateArgv(model)) ||
+    canonicalJson(candidate["argv"]) !==
+      canonicalJson(
+        taskWorldPiCandidateArgv(
+          model,
+          input["profile"] === TASK_WORLD_PI_LIVE_LEGACY_PROFILE ? "historical" : "current",
+        ),
+      ) ||
     canonicalJson(candidate["environment"]) !== canonicalJson({ HOME: "/tmp/goppi-home" }) ||
     candidate["working_directory"] !== "/work" ||
     candidate["network"] !== "none" ||
@@ -207,12 +218,12 @@ export function validateTaskWorldPiDockerRequestV6(
     typeof gateway["image_repo_digest"] !== "string" ||
     !dockerImageRepoDigest(gateway["image_repo_digest"]) ||
     gateway["executable"] !== TASK_WORLD_PI_SOCKET_FIXTURE_V1_GATEWAY.executable ||
-    gateway["credential_name"] !== GLM_CODING_PLAN_CREDENTIAL_NAME ||
-    gateway["endpoint"] !== GLM_CODING_PLAN_URL ||
+    !ProviderCredentialEnvNameSchema.safeParse(gateway["credential_name"]).success ||
+    !isValidOpenAiCompatibleEndpoint(gateway["endpoint"]) ||
     gateway["network"] !== "internal" ||
     !isRecord(relay) ||
     !exactKeys(relay, RELAY_KEYS) ||
-    relay["egress_authority"] !== TASK_WORLD_LIVE_EGRESS_AUTHORITY ||
+    relay["egress_authority"] !== parseOpenAiCompatibleEndpoint(gateway["endpoint"]).authority ||
     !isRecord(limits) ||
     !exactKeys(limits, LIMIT_KEYS) ||
     !positiveInteger(limits["workload_timeout_ms"], 600_000) ||
@@ -233,11 +244,19 @@ export function validateTaskWorldPiDockerRequestV6(
   )
     return invalid
   const request = input as TaskWorldPiDockerRequestV6
+  if (
+    request.profile === TASK_WORLD_PI_LIVE_LEGACY_PROFILE &&
+    (request.gateway.endpoint !== TASK_WORLD_LEGACY_LIVE.endpoint ||
+      request.gateway.credential_name !== TASK_WORLD_LEGACY_LIVE.credentialName ||
+      request.relay.egress_authority !== TASK_WORLD_LEGACY_LIVE.egressAuthority ||
+      (request.model !== TASK_WORLD_LEGACY_LIVE.v2Model &&
+        request.model !== TASK_WORLD_LEGACY_LIVE.v3Model))
+  )
+    return invalid
   let digests: TaskWorldPiLiveProgramDigests
   try {
     digests = taskWorldPiLiveProgramDigests(taskWorldPiLiveProgramFields(request))
   } catch {
-    // A gateway field outside the generator's bounds generates no program.
     return invalid
   }
   if (
@@ -257,9 +276,8 @@ export function validateTaskWorldPiDockerRequestV6(
 }
 
 /**
- * Whether a v6 request is its live policy's: the same task, attempt and policy digest, the policy's
- * model, and the gateway and relay programs the policy sealed, which also bind its limits. A
- * request built for another model or other limits never reads as that policy's attempt.
+ * Whether a v6 request is its live policy's: the same task, attempt, policy digest, endpoint,
+ * egress authority, credential name, model, and both sealed program digests.
  */
 export function taskWorldPiLiveRequestBindsPolicy(
   request: TaskWorldPiDockerRequestV6,
@@ -267,6 +285,9 @@ export function taskWorldPiLiveRequestBindsPolicy(
     task_id: string
     attempt_id: string
     content_digest: string
+    endpoint: string
+    egress_authority: string
+    gateway_credential_name: string
     model: TaskWorldLivePolicyModel
     gateway_source_digest: string
     relay_source_digest: string
@@ -277,6 +298,9 @@ export function taskWorldPiLiveRequestBindsPolicy(
     request.attempt_id === policy.attempt_id &&
     request.policy_digest === policy.content_digest &&
     request.model === policy.model &&
+    request.gateway.endpoint === policy.endpoint &&
+    request.gateway.credential_name === policy.gateway_credential_name &&
+    request.relay.egress_authority === policy.egress_authority &&
     request.gateway.source_digest === policy.gateway_source_digest &&
     request.relay.source_digest === policy.relay_source_digest
   )
@@ -291,6 +315,10 @@ export type TaskWorldPiLiveRequestInput = Readonly<{
   instructionDigest: string
   /** The policy's model. */
   model: TaskWorldLivePolicyModel
+  /** The policy's declared HTTPS OpenAI-compatible endpoint. */
+  endpoint: string
+  /** The policy's declared credential environment variable name. */
+  credentialName: string
   instruction: string
   workspace: Readonly<{
     canonicalPath: string
@@ -318,17 +346,17 @@ export type TaskWorldPiLiveRequestInput = Readonly<{
 }>
 
 /**
- * Builds the v6 request for one attempt: the live policy constants, the candidate argv and both
- * program digests, so no caller copies a constant or computes a digest. The result still passes
- * through `validateTaskWorldPiDockerRequestV6` wherever it is used.
+ * Builds the v6 request for one attempt: the live policy constants, derived egress authority,
+ * candidate argv, and both program digests.
  */
 export function buildTaskWorldPiDockerRequestV6(
   input: TaskWorldPiLiveRequestInput,
 ): TaskWorldPiDockerRequestV6 {
+  const parsedEndpoint = parseOpenAiCompatibleEndpoint(input.endpoint)
   const draft = {
     schema: "goppi.docker_process_request.v6",
     operation: "task_world_pi_live_attempt",
-    profile: TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE,
+    profile: TASK_WORLD_PI_LIVE_PROFILE,
     attempt_id: input.attemptId,
     task_id: input.taskId,
     policy_digest: input.policyDigest,
@@ -376,8 +404,8 @@ export function buildTaskWorldPiDockerRequestV6(
       image_repo_digest: input.gatewayImage,
       executable: TASK_WORLD_PI_SOCKET_FIXTURE_V1_GATEWAY.executable,
       source_digest: "",
-      credential_name: GLM_CODING_PLAN_CREDENTIAL_NAME,
-      endpoint: GLM_CODING_PLAN_URL,
+      credential_name: input.credentialName,
+      endpoint: parsedEndpoint.baseUrl,
       max_requests: input.gateway.maxRequests,
       max_request_bytes: input.gateway.maxRequestBytes,
       max_output_tokens: input.gateway.maxOutputTokens,
@@ -385,7 +413,7 @@ export function buildTaskWorldPiDockerRequestV6(
       deadline_ms: input.gateway.deadlineMs,
       network: "internal",
     },
-    relay: { source_digest: "", egress_authority: TASK_WORLD_LIVE_EGRESS_AUTHORITY },
+    relay: { source_digest: "", egress_authority: parsedEndpoint.authority },
     limits: input.limits,
   } as const satisfies TaskWorldPiDockerRequestV6
   const digests = taskWorldPiLiveProgramDigests(taskWorldPiLiveProgramFields(draft))
@@ -396,14 +424,51 @@ export function buildTaskWorldPiDockerRequestV6(
   }
 }
 
-/**
- * The attempt fields the live gateway and relay programs are generated from. A sealed live policy
- * binds the same programs before any request exists, so they are named without one; the policy's
- * owner chooses the model and timing values, and a request built from that policy carries them.
- */
+/** Rebuilds stored pre-0.0.4 request bytes for read and recovery. No new run selects it. */
+export function buildTaskWorldHistoricalPiDockerRequestV6(
+  input: TaskWorldPiLiveRequestInput,
+): TaskWorldPiDockerRequestV6 {
+  if (
+    input.endpoint !== TASK_WORLD_LEGACY_LIVE.endpoint ||
+    input.credentialName !== TASK_WORLD_LEGACY_LIVE.credentialName ||
+    (input.model !== TASK_WORLD_LEGACY_LIVE.v2Model &&
+      input.model !== TASK_WORLD_LEGACY_LIVE.v3Model)
+  )
+    throw new TypeError("TASK_WORLD_PI_LEGACY_REQUEST_INVALID")
+  const current = buildTaskWorldPiDockerRequestV6(input)
+  const programs = taskWorldPiLiveProgramDigests({
+    profile: TASK_WORLD_PI_LIVE_LEGACY_PROFILE,
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    endpoint: input.endpoint,
+    credentialEnvName: input.credentialName,
+    model: input.model,
+    maxRequests: input.gateway.maxRequests,
+    maxRequestBytes: input.gateway.maxRequestBytes,
+    maxOutputTokens: input.gateway.maxOutputTokens,
+    requestTimeoutMs: input.gateway.requestTimeoutMs,
+    deadlineMs: input.gateway.deadlineMs,
+  })
+  return {
+    ...current,
+    profile: TASK_WORLD_PI_LIVE_LEGACY_PROFILE,
+    candidate: {
+      ...current.candidate,
+      argv: taskWorldPiCandidateArgv(input.model, "historical"),
+    },
+    gateway: { ...current.gateway, source_digest: programs.gateway_source_digest },
+    relay: { ...current.relay, source_digest: programs.relay_source_digest },
+  }
+}
+
+/** The attempt fields the live gateway and relay programs are generated from. */
 export type TaskWorldPiLiveProgramFields = Readonly<{
+  /** Omitted by new writers; retained only for an old request's program digest. */
+  profile?: typeof TASK_WORLD_PI_LIVE_LEGACY_PROFILE
   taskId: string
   attemptId: string
+  endpoint: string
+  credentialEnvName: string
   model: TaskWorldLivePolicyModel
   maxRequests: number
   maxRequestBytes: number
@@ -422,10 +487,6 @@ export type TaskWorldPiLiveProgramDigests = Readonly<{
 /** The two programs of a live pod: the credential-holding gateway and the CONNECT relay. */
 export type TaskWorldPiLiveProgramRole = "gateway" | "relay"
 
-/**
- * The digest of one live program by role, in the domain a live policy seals and a v6 request binds:
- * the gateway's and the relay's are distinct domains, so a program is digested only as its own role.
- */
 export function taskWorldPiLiveProgramDigest(
   role: TaskWorldPiLiveProgramRole,
   source: string,
@@ -435,10 +496,6 @@ export function taskWorldPiLiveProgramDigest(
     : taskWorldPiConnectRelaySourceDigest(source)
 }
 
-/**
- * The one judgment of the production live programs' digests: what a live policy seals and what a v6
- * request binds and is validated against. Throws when a field is outside the generators' bounds.
- */
 export function taskWorldPiLiveProgramDigests(
   fields: TaskWorldPiLiveProgramFields,
 ): TaskWorldPiLiveProgramDigests {
@@ -458,8 +515,13 @@ function taskWorldPiLiveProgramFields(
   request: TaskWorldPiDockerRequestV6,
 ): TaskWorldPiLiveProgramFields {
   return {
+    ...(request.profile === TASK_WORLD_PI_LIVE_LEGACY_PROFILE
+      ? { profile: TASK_WORLD_PI_LIVE_LEGACY_PROFILE }
+      : {}),
     taskId: request.task_id,
     attemptId: request.attempt_id,
+    endpoint: request.gateway.endpoint,
+    credentialEnvName: request.gateway.credential_name,
     model: request.model,
     maxRequests: request.gateway.max_requests,
     maxRequestBytes: request.gateway.max_request_bytes,
@@ -471,9 +533,11 @@ function taskWorldPiLiveProgramFields(
 
 function liveGatewayInput(fields: TaskWorldPiLiveProgramFields) {
   return {
-    profile: TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE,
+    profile: fields.profile ?? TASK_WORLD_PI_LIVE_PROFILE,
     taskId: fields.taskId,
     attemptId: fields.attemptId,
+    endpoint: fields.endpoint,
+    credentialEnvName: fields.credentialEnvName,
     model: fields.model,
     candidateUid: TASK_WORLD_LIVE_CANDIDATE_UID,
     relay: { host: TASK_WORLD_PI_LIVE_RELAY_ALIAS, port: TASK_WORLD_PI_LIVE_RELAY_PORT },
@@ -488,6 +552,7 @@ function liveGatewayInput(fields: TaskWorldPiLiveProgramFields) {
 /** A tunnel stays open no longer idle than one provider exchange may take. */
 function liveRelayInput(fields: TaskWorldPiLiveProgramFields) {
   return {
+    endpoint: fields.endpoint,
     listenPort: TASK_WORLD_PI_LIVE_RELAY_PORT,
     headerTimeoutMs: RELAY_HEADER_TIMEOUT_MS,
     idleTimeoutMs: fields.requestTimeoutMs,
@@ -514,13 +579,6 @@ export function taskWorldPiLiveRelayInput(request: TaskWorldPiDockerRequestV6) {
   return liveRelayInput(taskWorldPiLiveProgramFields(request))
 }
 
-/**
- * Run options of a v6 attempt. `privateEnvironment` is the existing private-environment seam: the
- * caller resolves the provider credential only when the owner asks, after every check that needs no
- * credential and before the gateway create, and it must answer exactly the gateway's credential.
- * The value enters only the Engine API create body and the in-memory scans of the candidate's
- * streams; no record, log or answer keeps it. `confirmBinding` has the v5 meaning.
- */
 export type TaskWorldPiLiveExecutionOptions = Pick<DockerExecutionOptions, "signal"> &
   Readonly<{
     confirmBinding: (signal: AbortSignal) => boolean | Promise<boolean>
@@ -529,9 +587,8 @@ export type TaskWorldPiLiveExecutionOptions = Pick<DockerExecutionOptions, "sign
 
 /**
  * @internal The test profile: the gateway and relay programs to run instead of a request's
- * production ones, generated by the TR3-F1 test-profile generators (a test CA, an injected relay
- * dial) from the request's own fields. The journal records them as `test_profile`. Production
- * wiring never sets it.
+ * production ones, generated by the test-profile generators (a test CA, an injected relay dial)
+ * from the request's own fields. Production wiring never sets it.
  */
 export type TaskWorldPiLiveTestPrograms = (
   request: TaskWorldPiDockerRequestV6,

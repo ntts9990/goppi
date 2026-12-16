@@ -113,8 +113,13 @@ async function readTaskWorldResultSnapshot(
     read.dockerRead,
     execution.attempt_id,
     execution.gate,
+    execution.provider,
   )
-  const gatewayExchange = await gatewayExchangeFromDockerRead(read.dockerRead, execution.attempt_id)
+  const gatewayExchange = await gatewayExchangeFromDockerRead(
+    read.dockerRead,
+    execution.attempt_id,
+    execution.provider,
+  )
   const result = sealTaskWorldTaskResult({
     schema: "goppi.task_world_task_result.v1",
     view,
@@ -153,7 +158,9 @@ function candidateOutputFromDockerRead(
   dockerRead: TaskWorldTaskDockerRead | null | undefined,
   attemptId: string | null,
   executionGate: TaskWorldTaskView["execution_gate"],
+  provider: TaskWorldTaskResult["attempt"]["provider"],
 ): TaskWorldPiCandidateOutputReading {
+  if (provider === "external_submission") return { kind: "not_available" }
   if (attemptId === null)
     return executionGate === "not_prepared" ? { kind: "not_available" } : { kind: "invalid" }
   if (dockerRead === null || dockerRead === undefined)
@@ -231,7 +238,9 @@ function candidateOutputFromDockerRead(
 async function gatewayExchangeFromDockerRead(
   dockerRead: TaskWorldTaskDockerRead | null | undefined,
   attemptId: string | null,
+  provider: TaskWorldTaskResult["attempt"]["provider"],
 ): Promise<TaskWorldPiGatewayExchangeReading> {
+  if (provider === "external_submission") return { kind: "not_recorded" }
   if (attemptId === null) return { kind: "not_recorded" }
   if (dockerRead === null || dockerRead === undefined) return { kind: "invalid" }
   const { evidence } = dockerRead

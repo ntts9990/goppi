@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
+import { PiModelIdSchema } from "../contracts/pi-provider.js"
 import { EvalTraceSchema } from "../contracts/trace.js"
 import {
   type AgentRunnerAdapter,
@@ -17,7 +18,6 @@ import {
 export const CLAUDE_CODE_ADAPTER_VERSION = "2.1.283" as const
 export const CLAUDE_CODE_ADAPTER_PROFILE = "claude_code_2_1_283_development" as const
 export const CLAUDE_CODE_ADAPTER_SUPPORT = "offline_protocol_only" as const
-export const CLAUDE_CODE_ADAPTER_MODEL = "claude-sonnet-4-20250514" as const
 export const CLAUDE_CODE_FORMATTER_NAME = "StructuredOutput" as const
 export const CLAUDE_CODE_CAPTURE_LIMIT_BYTES = 8 * 1_024 * 1_024
 
@@ -84,6 +84,7 @@ const StructuredOutputSchema = z.object({ answer: z.string() }).strict().readonl
 const ClaudeAgentTraceContextSchema = AgentRunnerTraceContextSchema.unwrap()
   .extend({
     claude_session_id: z.string().uuid(),
+    claude_model: PiModelIdSchema,
   })
   .strict()
   .readonly()
@@ -127,7 +128,7 @@ export function createClaudeAgentExecutionPlan(
   const executable = z.string().min(1).parse(input.executable)
   z.literal(CLAUDE_CODE_ADAPTER_VERSION).parse(input.expectedVersion)
   const systemPromptFile = z.string().min(1).refine(isAbsolute).parse(input.systemPromptFile)
-  const model = z.literal(CLAUDE_CODE_ADAPTER_MODEL).parse(input.model)
+  const model = PiModelIdSchema.parse(input.model)
   const sessionId = z.string().uuid().parse(input.sessionId)
   const maxSteps = z.number().int().positive().parse(input.maxSteps)
   const maxBudgetUsd = z.number().finite().positive().parse(input.maxBudgetUsd)
@@ -314,7 +315,7 @@ export function parseClaudeAgentExecution(
     if (terminalCapture === undefined) return { disposition: "malformed" }
     const terminal = ResultEventSchema.parse(terminalCapture.event)
     if (terminal.session_id !== init.sessionId) return { disposition: "malformed" }
-    const formatter = formatterEvidence(state.events)
+    const formatter = formatterEvidence(state.events, context.claude_model)
     if (formatter.kind === "environment_tool") {
       return {
         disposition: "infra",
@@ -422,17 +423,17 @@ type FormatterEvidenceResult =
   | Readonly<{ kind: "environment_tool" }>
   | Readonly<{ kind: "malformed" }>
 
-function formatterEvidence(events: readonly CaptureEnvelope[]): FormatterEvidenceResult {
+function formatterEvidence(
+  events: readonly CaptureEnvelope[],
+  expectedModel: string,
+): FormatterEvidenceResult {
   const toolUses: unknown[] = []
   const toolResults: unknown[] = []
   for (const capture of events) {
     if (capture.event.type !== "assistant" && capture.event.type !== "user") continue
     const message = Reflect.get(capture.event, "message")
     if (!isRecord(message)) continue
-    if (
-      capture.event.type === "assistant" &&
-      Reflect.get(message, "model") !== CLAUDE_CODE_ADAPTER_MODEL
-    )
+    if (capture.event.type === "assistant" && Reflect.get(message, "model") !== expectedModel)
       return { kind: "malformed" }
     const content = Reflect.get(message, "content")
     if (!Array.isArray(content)) continue

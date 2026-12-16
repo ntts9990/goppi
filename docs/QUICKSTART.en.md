@@ -140,8 +140,8 @@ Do not reuse the synthetic cases, approval, or observed result. Start with [your
 evaluation](FIRST_OWN_EVALUATION.md) and make each boundary explicit:
 
 The no-model-call `try` example uses a deterministic paired-cycle plan; it cannot become a baseline
-discovery plan. A real baseline needs a reviewed evalset and verifier, a model-backed Pi plan (or the
-opt-in Claude baseline preview), provider credentials for execution, and a separate input-bound
+discovery plan. A real baseline needs a reviewed evalset and verifier, an OpenAI-compatible Pi plan,
+provider credentials for execution, and a separate input-bound
 execution grant. Drafting and `baseline prepare` make no evaluated-model call. The verifier check
 runs your verifier code, which may have its own external effects. `baseline execute` can incur model
 charges; review the grant and provider billing separately.

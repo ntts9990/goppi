@@ -1,6 +1,6 @@
 {
   "name": "@ntts9990/goppi",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Reviewable evidence for AI agent changes under fixed evaluation conditions.",
   "type": "module",
   "sideEffects": false,
@@ -129,6 +129,12 @@
     "tsdown": "0.22.14",
     "tsx": "4.23.12",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "4.1.11"
+    "vite": "8.2.4",
+    "vitest": "4.1.12"
+  },
+  "pnpm": {
+    "overrides": {
+      "@earendil-works/pi-coding-agent>minimatch": "11.0.10"
+    }
   }
 }

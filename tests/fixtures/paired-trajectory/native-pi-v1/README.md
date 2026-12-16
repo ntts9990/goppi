@@ -11,9 +11,10 @@ There are 24 authored cases (12 explore and 12 confirm), two repeats, three eval
 true/ok control. The controlled executor supplies synthetic events and process receipts; these are
 not independently observed provider executions. No paid model was called.
 
-The packed CLI exported and verified the source. `claims.json` records its exact package SHA-256,
-the generator's byte hash and each member's byte count/hash. The source checkout is identified by
-the delivery handoff; this fixture does not invent a self-referential commit pin. The private
+The original source was exported and verified with a packed CLI. On 2026-12-14 the synthetic
+trajectory model labels were neutralized and the closure was resealed; this transformed fixture
+does not claim an exact package or generator hash. `claims.json` records each current member's
+byte count and hash. The private
 integrity key and source payloads are not part of this public fixture.
 
 The `.raw` suffix preserves exact portable bytes in the repository. Copy the seven files to a

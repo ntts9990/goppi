@@ -6,7 +6,7 @@ import { createServer, isIPv4 } from "node:net"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
-import { TASK_WORLD_LIVE_MODEL } from "../../src/contracts/task-world-execution-v2.js"
+import { TASK_WORLD_PI_GATEWAY_PROVIDER_ID } from "../../src/contracts/pi-provider.js"
 import type { TaskWorldWorkspaceIdentity } from "../../src/runtime/docker-contracts.js"
 import {
   type TaskWorldPiDockerRequestV6,
@@ -21,11 +21,12 @@ import { scanTaskWorldWorkspace } from "../../src/runtime/task-world-workspace-r
 import { authority, startUpstream } from "../runtime/task-world-pi-live-harness.js"
 import { taskWorldPiLiveRequest } from "../runtime/task-world-pi-live-request-fixture.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import { EXAMPLE_MODEL, syntheticPiModel } from "../support/provider-selection.js"
 import { TASK_WORLD_NODE_IMAGE } from "./task-world-task-fixture.js"
 
 // One live Pi pod on a real daemon under the TR3-F1 test profile: the relay dials a fake TLS
 // upstream on this host, and the gateway trusts the test CA. Every resource is named and labelled
-// by the product for its attempt; nothing contacts Z.ai.
+// by the product for its attempt; nothing contacts any external provider.
 
 const execFileAsync = promisify(execFile)
 export const DOCKER = process.env["GOPPI_DOCKER_EXECUTABLE"] ?? "docker"
@@ -184,11 +185,11 @@ export async function createLivePodFixture(
   await mkdir(controls, { mode: 0o755 })
   const models = canonicalJson({
     providers: {
-      zai: {
+      [TASK_WORLD_PI_GATEWAY_PROVIDER_ID]: {
         api: "openai-completions",
         apiKey: "goppi-gateway-held",
         baseUrl: "http://127.0.0.1:8080/v1",
-        modelOverrides: { [TASK_WORLD_LIVE_MODEL]: { maxTokens: 128 } },
+        models: [syntheticPiModel(128)],
       },
     },
   })
@@ -268,7 +269,7 @@ const chunk = (delta: Readonly<Record<string, unknown>>, finish: string | null) 
     id: "chatcmpl-tr3f2",
     object: "chat.completion.chunk",
     created: 1,
-    model: TASK_WORLD_LIVE_MODEL,
+    model: EXAMPLE_MODEL,
     choices: [{ index: 0, delta, finish_reason: finish }],
   })}\n\n`
 

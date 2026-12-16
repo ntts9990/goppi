@@ -590,7 +590,7 @@ async function policyFor(task: CalibratedTask, options: PolicyOptions, runRegist
     test_id: fixture.testId,
     pi_image_repo_digest: options.piImage ?? (await repoDigest(piImageName())),
     gateway_image_repo_digest: await repoDigest(gatewayImageName()),
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     allowed_new_paths: ["src/new.js"],
     max_gateway_requests: 4,
     max_gateway_request_bytes: 256 * 1024,

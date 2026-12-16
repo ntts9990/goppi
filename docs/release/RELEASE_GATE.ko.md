@@ -110,17 +110,17 @@ eosa 검사를 더합니다.
 
 ### eosa 고정값
 
-eosa `0.0.2`는 [PyPI에 공개되어 있습니다](https://pypi.org/project/eosa/0.0.2/). `0.0.3` 후보에서는
+eosa `0.0.3`이 공개 기준입니다. `0.0.4` 후보에서는
 `scripts/release-gate.mjs`의 `EOSA_PIN`이 [`ntts9990/eosa`](https://github.com/ntts9990/eosa)의
-eosa 버전 `0.0.3`을 기대하되, 기본 커밋은 직전 공개 `0.0.2` 기준 커밋
+eosa 버전 `0.0.4`를 기대하되, 기본 커밋은 기록된 `0.0.2` 기준 커밋
 `b4557d79b9ab92331a17b34253f763ba0e0ffad7`에 둡니다. `docs` 검사가 두 README의 eosa 버전을
 `EOSA_PIN.version`에 묶습니다.
 
 eosa도 자신이 시험한 goppi tarball을 `fixtures/conformance/goppi-execution-v2/pins.json`의
 `goppi_tarball_sha256`에 고정합니다. `eosa` 검사는 이 값이 관문이 만든 tarball과 다르면 실패합니다
 (유지관리자 결정(2026-12-10)). 그래서 tarball을 바꾸는 goppi 변경에는 새 tarball을 고정한 eosa 커밋이
-필요합니다. `EOSA_PIN.commit`을 고치지 말고 확정한 eosa `0.0.3` 커밋을 `--eosa-ref <commit>`으로
-넘기세요. 그러면 두 소스가 서로를 먼저 고정할 필요가 없으며, `0.0.3` 후보에서 `--eosa-ref`를 생략하면
+필요합니다. `EOSA_PIN.commit`을 고치지 말고 확정한 eosa `0.0.4` 커밋을 `--eosa-ref <commit>`으로
+넘기세요. 그러면 두 소스가 서로를 먼저 고정할 필요가 없으며, `0.0.4` 후보에서 `--eosa-ref`를 생략하면
 `0.0.2` 기준 커밋 대조에서 fail-closed로 거부됩니다. 결과에 그 커밋과 `--eosa-ref`를 명시했는지
 (`options.eosa_ref_explicit`)가 함께 남고, `merge`는 다른 eosa 커밋으로 검사했거나 `--eosa-ref`를
 명시하지 않은 실행을 거절합니다. 한 후보의 Linux 실행과 macOS 실행에는 같은 `--eosa-ref`를 쓰세요.

@@ -12,8 +12,8 @@ draft PR does not authorize a tag push: pushing a release tag is an external pub
 use of the `latest` channel, requires explicit release authority. This guide does not change
 repository visibility or security settings.
 
-The first public release, `0.0.2`, was published to npm on 2026-12-10. The `0.0.3` candidate
-changes are tracked under `[0.0.3]` in the [changelog](../CHANGELOG.md).
+The first public release, `0.0.2`, was published to npm on 2026-12-10. The local `0.0.4` candidate
+changes are tracked under `[0.0.4]` in the [changelog](../CHANGELOG.md).
 
 ## At a glance
 
@@ -35,8 +35,8 @@ changes are tracked under `[0.0.3]` in the [changelog](../CHANGELOG.md).
 8. Publish job                 the GitHub Release prepared as a draft with the tarball; npm
                                publish with OIDC and provenance, skipped when npm already has
                                these exact bytes
-9. Read back from npm          the registry tarball's SHA-256 must equal the tag's
-10. GitHub Release             made public, with the tarball and the tag message as notes,
+9. Readback job                reads the registry tarball; its SHA-256 must equal the tag's
+10. GitHub Release             made public by the readback job, with the tarball and notes,
                                only after that match
 ```
 
@@ -450,7 +450,7 @@ rest.
    test "$(git ls-remote "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG^{}" | cut -f 1)" = "$GOPPI_RELEASE_COMMIT" && gh api "repos/ntts9990/goppi/compare/main...$GOPPI_RELEASE_COMMIT" --jq .status
    ```
 
-5. **Publish to npm and GitHub** then runs to the end without further input:
+5. **Submit npm publication** runs after approval:
    - It reads the tag again, and requires the artifact's SHA-256 to equal the tag message's and the
      version in the tarball's own `package.json` to match the tag.
    - Before npm, it prepares the GitHub Release as a draft. Without one, it creates a draft from
@@ -463,9 +463,11 @@ rest.
      on the channel from [At a glance](#at-a-glance) with a short-lived OIDC credential. When npm
      already has the same bytes, from an earlier attempt of the run, it skips the publication. When
      npm has other bytes for the version, it stops.
-   - It reads the registry tarball back, retrying for up to five minutes while the new version
-     propagates, and requires the same SHA-256. On a mismatch it fails and the Release stays a draft.
-   - Only then does it check the Release's tarball again and make the Release public, marked latest
+6. **Verify npm and publish GitHub Release** starts after submission succeeds. It reads the
+   registry tarball for up to five minutes. The tarball SHA-256 must equal the tag's SHA-256.
+   A missing version or a mismatch leaves the Release as a draft. A retry of this job does not
+   call `npm publish`.
+   - After that match, it checks the Release's tarball again and makes the Release public, marked latest
      unless it is a prerelease or the latest GitHub Release is already a higher version.
    - An attached tarball in the state `uploaded` is checked by downloading it, with up to three
      attempts ten seconds apart: its SHA-256 must equal the tag's, and so must the digest GitHub
@@ -524,11 +526,10 @@ gh run list --workflow release.yml --limit 5
 gh run rerun <run-id> --failed
 ```
 
-That re-runs only the failed jobs, with the same tag and, for the publish job, the same
-`npm-package` artifact, while it exists (30 days). A re-run publish job asks for the `npm` approval
-again. Every step is safe to run again: npm is skipped when it already has the bytes, and an
-existing GitHub Release is checked, not replaced. A re-run cannot fix a problem in the tag, the
-source or the bytes, which fails the same way again.
+That re-runs only failed jobs. A failed readback job uses the original `npm-package` artifact.
+It does not repeat npm publication. If the publish job fails, its retry asks for `npm` approval
+again. The artifact remains available for 30 days. A retry cannot fix a wrong tag, source or
+tarball hash.
 
 - **The tag message is refused, or Verify release tarball failed on the SHA-256, the version or a
   commit that `main` does not contain.**
@@ -564,16 +565,18 @@ source or the bytes, which fails the same way again.
 - **The `npm` deployment was rejected or not approved in time.** The publish job fails and nothing
   is published. To publish later, re-run the failed job while the run is less than 30 days old and
   approve it.
-- **Publish to npm and GitHub failed.** Read its log, then:
+- **Submit npm publication failed.** Read its log, then:
   - `403 Forbidden ... OIDC permission denied for this action`: the trusted publisher lacks
     **Allow npm publish**, or its owner, repository, workflow or environment differs from
     [One-time setup](#one-time-setup). Correct it on npmjs.com, then re-run the failed job.
-  - A transient registry or GitHub failure, or a failure after npm accepted the upload (the
-    read-back timed out, the last GitHub Release step failed): re-run the failed job. It finds its
-    draft, skips npm because npm has these bytes, reads them back and completes the GitHub Release.
+  - A transient registry or GitHub failure before npm accepted the upload: inspect the npm status
+    before a retry. A nonzero npm status is a publication failure, not a readback delay.
   - npm older than 11.5.1, a tarball whose SHA-256 or version does not match the tag, or
     `npm already has this version with SHA-256 ...`: do not re-run; the same run fails the same way.
     Treat it as a mismatch before npm publication and fix the source.
+- **Verify npm and publish GitHub Release failed.** If readback timed out, re-run only the failed
+  job. It continues checking the published version without another npm command. If the registry
+  serves other bytes, stop. The Release stays a draft until exact bytes match the approved hash.
 - **The version is already on npm with other bytes, or was removed.** The plan job stops before
   approval. npm never accepts a second publication of a name and version, even after an unpublish. Corrected bytes need a new version, together with eosa.
 - **The npm read-back does not match, or the published version is unsafe or unusable.** The run

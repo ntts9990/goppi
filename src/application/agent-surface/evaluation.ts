@@ -3,7 +3,7 @@ import type { ApplicationCommandResult } from "../command-contracts.js"
 import { refuseLiveCommand } from "../live-command.js"
 import type { LocalExecutionProgressEvent } from "../live-execution/cancellation.js"
 import { createLocalCommandPort } from "../live-execution/command.js"
-import { resolveLocalGlmCredential } from "../live-execution/credentials.js"
+import { resolveLocalProviderCredential } from "../live-execution/credentials.js"
 import { resolveLocalPlanReference } from "../live-execution/references.js"
 import { createApplicationCommandService } from "../orchestration/command-service.js"
 import { AgentArgumentError } from "./envelope.js"
@@ -39,7 +39,8 @@ export function createPlanEvaluation(
   return async (input, options) => {
     const signal = AbortSignal.any([options.signal, shutdownSignal])
     const executeLocalCommand = createLocalCommandPort({
-      resolveCredential: (root) => resolveLocalGlmCredential({ projectRoot: root, environment }),
+      resolveCredential: (credentialInput) =>
+        resolveLocalProviderCredential({ ...credentialInput, environment }),
       signal,
       onProgress: options.onProgress,
       ...(dockerExecutable === undefined ? {} : { dockerExecutable }),

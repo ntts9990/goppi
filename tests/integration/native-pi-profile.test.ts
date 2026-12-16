@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { materializeNativePiProfileForDescriptor } from "../../src/application/live-execution/native-pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { PI_SELECTION } from "../support/provider-selection.js"
 
 const launcherPath = fileURLToPath(
   new URL("../../src/runtime/native-pi-launcher-v3.ts", import.meta.url),
@@ -12,8 +13,9 @@ describe("native Pi material integrity", () => {
   it("rejects changed profile material before provider access", async () => {
     // Given
     const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...PI_SELECTION,
       harnessRoot: "/tmp/harness",
-      model: "glm-5.3-flash",
+      model: "example-model-1",
       maxTokens: 100,
       systemPromptPaths: [],
       extensionPaths: [],
@@ -38,18 +40,20 @@ describe("native Pi material integrity", () => {
     // Given
     const input = {
       harnessRoot: "/tmp/harness",
-      model: "glm-5.3-flash" as const,
+      model: "example-model-1" as const,
       systemPromptPaths: [],
       extensionPaths: [],
       skillPaths: [],
       launcherPath,
     }
     const before = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...PI_SELECTION,
       ...input,
       maxTokens: 100,
     })
     // When
     const after = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...PI_SELECTION,
       ...input,
       maxTokens: 101,
     })

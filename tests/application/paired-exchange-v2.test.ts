@@ -380,8 +380,8 @@ describe("paired exchange v2", () => {
     })
     const executionSource = execution["source"] as Json
     expect(executionSource["runner_declaration"]).toEqual({
-      provider: "zai",
-      model: "glm-5.3-flash",
+      provider: "openai_compatible",
+      model: "example-model-1",
       thinking_level: "max",
       thinking_level_source: "runner_default",
       profile: "pi_1_8_0",
@@ -546,12 +546,14 @@ describe("paired exchange v2", () => {
       identity_assurance: "declared",
     }
     expect(parse("deterministic_node_conformance", none)).toBe(true)
-    expect(parse("deterministic_node_conformance", { ...none, model: "glm-5.3-flash" })).toBe(false)
+    expect(parse("deterministic_node_conformance", { ...none, model: "example-model-1" })).toBe(
+      false,
+    )
     const declared = source["runner_declaration"] as Json
     expect(parse("pi_1_8_0", declared)).toBe(true)
     expect(parse("pi_1_8_0", { ...declared, model: null })).toBe(false)
     expect(parse("pi_1_8_0", { ...declared, identity_assurance: "verified" })).toBe(false)
-    expect(parse("pi_1_8_0", { ...declared, model: "api_key-glm" })).toBe(false)
+    expect(parse("pi_1_8_0", { ...declared, model: "api_key-example" })).toBe(false)
   })
 
   it("refuses at export a trajectory context whose runner differs from the declaration", async () => {
@@ -562,7 +564,7 @@ describe("paired exchange v2", () => {
       context: {
         ...(unit["context"] as Json),
         assignment_digest: plainAssignmentDigest,
-        runner_model: "glm-5.3",
+        runner_model: "example-model-2",
       },
     }))
     expect(() =>
@@ -570,7 +572,7 @@ describe("paired exchange v2", () => {
     ).toThrow("PAIRED_TRAJECTORY_BINDING_INVALID")
     const matching = units.map((unit) => ({
       ...unit,
-      context: { ...unit.context, runner_model: "glm-5.3-flash" },
+      context: { ...unit.context, runner_model: "example-model-1" },
     }))
     expect(
       prepareTrajectoryExchangeV2(paired as never, matching as never, plainAssignmentDigest).bytes[
@@ -583,7 +585,7 @@ describe("paired exchange v2", () => {
     [
       "runner model mismatch",
       "PAIRED_TRAJECTORY_BINDING_INVALID",
-      (doc: Json) => setContexts(doc, { runner_model: "glm-5.3" }),
+      (doc: Json) => setContexts(doc, { runner_model: "example-model-2" }),
     ],
     [
       "runner profile mismatch",

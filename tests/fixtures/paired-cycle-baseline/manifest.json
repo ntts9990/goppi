@@ -14,32 +14,32 @@
     {
       "path": ".goppi/baseline-discoveries/pi-baseline/activity-owners/00000000-released.json",
       "bytes": 702,
-      "sha256": "3507b9822c5e66292d4d9d0278ae0b2dcf43e6da974b8b5b913ec69a285aa11e"
+      "sha256": "c14a64f08354ab34d7e95e1fd6b15819f07f79c92538d5a9eec6fbcf4ab2f488"
     },
     {
       "path": ".goppi/baseline-discoveries/pi-baseline/activity-owners/00000000-reserved.json",
       "bytes": 653,
-      "sha256": "a207cc2402f9f6a452b519d5a28aa24831e5ea303453f4ce1aaa321dea39ff22"
+      "sha256": "b54e2a2153c606bf098a21c7442a18379a6358e6c2546d8bff5ce2c4d6359684"
     },
     {
       "path": ".goppi/baseline-discoveries/pi-baseline/grant-consumption.json",
       "bytes": 577,
-      "sha256": "ba7771d320eee68eea17d62e6716807cab20721508c4e3553dcd0d3345018c4e"
+      "sha256": "4e12375c216411b1ed2d58eef1100f23fd884dd7f30603316342703db073409e"
     },
     {
       "path": ".goppi/baseline-discoveries/pi-baseline/plan.json",
-      "bytes": 2096,
-      "sha256": "4eb31d9fff54342fa97ef1cbff24ff281936dbd73bfe0940412fc751683506e7"
+      "bytes": 2141,
+      "sha256": "fb850682dfdb2585ef7c7b1e0d8dacdf9bb2d073ef35aead5a40c60007b85c0b"
     },
     {
       "path": ".goppi/baseline-discoveries/pi-baseline/preparation.json",
-      "bytes": 6537,
-      "sha256": "ea59ba281466efad9f02c6660e412426b684dc886e97c161a922e2ac60ed354b"
+      "bytes": 6883,
+      "sha256": "4f0b5979cb79f3a7e6aed82a41b75c4e93bd283dcdebbf182ef608123f8ecc5e"
     },
     {
       "path": ".goppi/baseline-discoveries/pi-baseline/result.json",
       "bytes": 5086,
-      "sha256": "aaf3f33d5996b9570b312e6267b40766ecfa2d9ed25759ca87a9acae6545022b"
+      "sha256": "6a5d4069ae07ca887c9b4c88ac532d27c22a12d1ec78ac1c6ca5ac43f58b208f"
     },
     {
       "path": ".goppi/config.json",
@@ -84,17 +84,17 @@
     {
       "path": ".goppi/identity/data.json",
       "bytes": 184,
-      "sha256": "df5cc1b2b6c9726b7d9149db2aba851a97553eab3eb0dadda8b36fef6694f3d3"
+      "sha256": "a23168a5e88573f8cb9ec68f7e3554f4963422db96ed81bbbd96fb1dadb4c95f"
     },
     {
-      "path": ".goppi/identity/logical-profile-bindings/2ca4aa5488402ac4bb404ec8407cea669cc35bd1e50fda33c49cb005dcb16202.json",
+      "path": ".goppi/identity/logical-profile-bindings/a4f5e10bc05ea065376432428206c05e265cb6be29fa257b32e7f924ddc05d43.json",
       "bytes": 980,
-      "sha256": "f1d4ad9e5292798d61fa4cc00e053735eab15c314dbc8c49ad8a03df960da2a6"
+      "sha256": "bf9b542f3062dfed4d92c382667cffee5737a77e5459403505c53f09d5d5ea5a"
     },
     {
-      "path": ".goppi/identity/logical-profiles/0bae50a430c876b7007f04f09479884e89caeaf05d16dba5c17c5bea02d40319.json",
-      "bytes": 867,
-      "sha256": "fff3aef6bee8b139ea8635dcd2c99e27504b6af229d778da1a09a6c7d3420cd1"
+      "path": ".goppi/identity/logical-profiles/c358dd8abc6be678f24d5040379065baa3b2c5d5f4aa616880f58b5a57f118aa.json",
+      "bytes": 899,
+      "sha256": "02e4c0fd2ebfbfea8db1a89d67ea21f4bcb27e612e926a67218687d249a8f08f"
     },
     {
       "path": ".goppi/local-integrity/identity.json",
@@ -109,7 +109,7 @@
     {
       "path": ".goppi/local-references/proposal/reviewed-proposal.json",
       "bytes": 167,
-      "sha256": "7593bc5116171843daf3479abb30b26bd0da98e144b8de18b497a00c947d2d1c"
+      "sha256": "1d866141a6d61669bfcf22464285679172f55e7190fbe3b7d1550374637364f8"
     },
     {
       "path": ".goppi/objects/sha256/796ebba550a93f5886392e4bd2f475c4062f1adf8010ac227000244611faa44d.blob",
@@ -122,94 +122,89 @@
       "sha256": "8afc875ae45b59a184b0e0c66c48796164a605991f2ee59a43e998c897afee45"
     },
     {
-      "path": ".goppi/objects/sha256/c47ef64e8ed517fde4dc898a46f73272e172161b13cd767401b31f0bb6b7cc15.blob",
-      "bytes": 75,
-      "sha256": "c47ef64e8ed517fde4dc898a46f73272e172161b13cd767401b31f0bb6b7cc15"
+      "path": ".goppi/objects/sha256/c9bf7f57ccbf5463ef1859e2f24002fdefe136ea99cfe4aaee2cb83db6c35618.blob",
+      "bytes": 129,
+      "sha256": "c9bf7f57ccbf5463ef1859e2f24002fdefe136ea99cfe4aaee2cb83db6c35618"
     },
     {
-      "path": ".goppi/objects/sha256/dae6527fbc77328e3f71d66205455e207af9470c45f17bd705028ab74b5392ed.blob",
-      "bytes": 1345,
-      "sha256": "dae6527fbc77328e3f71d66205455e207af9470c45f17bd705028ab74b5392ed"
+      "path": ".goppi/objects/sha256/d0db2cfd5d066d73090536e520e6630b4c7d5bf5c4a3115edb3652563d8c3135.blob",
+      "bytes": 1346,
+      "sha256": "d0db2cfd5d066d73090536e520e6630b4c7d5bf5c4a3115edb3652563d8c3135"
     },
     {
-      "path": ".goppi/observations/private/baseline/8d03cf449805108906fbcbcc82ec82cda4fe7d4a006089c5d13aca3051491fc7.json",
+      "path": ".goppi/observations/private/baseline/80f0e7e2f78076824f31b2feb8af7b11ac8ebf243c7d215cd848d794fd2c9e0b.json",
       "bytes": 1177,
-      "sha256": "62fa524ebe7e53b4dcde17e5d4520ffd188193f69879e297996178a16cb9264b"
+      "sha256": "1ea405a10c65eacec1d554ff1e92db951fe7006641a49c3c38397711ceca5cc1"
     },
     {
-      "path": ".goppi/observations/private/baseline/abb3de03cef5b7d56f1a8dbc9dc83600f93d01c96f00a4cad35667db82bff464.json",
+      "path": ".goppi/observations/private/baseline/ee76e18ace16c2731224750ddeb6cd1c38042fc0edd31d5913f1ff56cb72c3f3.json",
       "bytes": 1177,
-      "sha256": "ac9223a57ab04d788119db3195bb3f369898c231b3781d2133b208f81617a1d4"
+      "sha256": "2f8185fe03ab7697d6cc2ac1569bc73311f3f96332ea1ab293953ebe3ca24698"
     },
     {
-      "path": ".goppi/observations/private/control/completions/0adcd5084b29243ba5406236a36605546aafc5497357d42c1b3fd3bb057d3f04.json",
+      "path": ".goppi/observations/private/control/completions/3657bc844b1ee4ce40856e3579567d388b33bba7980fac5def13fab7bec04d0c.json",
       "bytes": 237,
-      "sha256": "628dd0e1e7b48710d824c9026d81f433d0dff00fe69184ddb1277ecba811fe6d"
+      "sha256": "95c120c7ea3cd113ec3cf700a9c522d3b5aa2e1d3af71b2f013ba191ea54db47"
     },
     {
-      "path": ".goppi/observations/private/control/completions/3a2afacf4b99cab1ca206c9bac8729406588a0987e458f993cce042b1544de3a.json",
+      "path": ".goppi/observations/private/control/completions/41e86fba2d2dc97aadab284ab9221af8245094526c0cb451e87881942d6612d1.json",
       "bytes": 237,
-      "sha256": "906beb12e220c031a7d499c5b49a03cdbeaeeb6ce2b7c017bf6be30191bf3fd4"
+      "sha256": "582d264d92dca1a9993d98595d34c2921b4483424e4ece8011d3aee1b9cffc46"
     },
     {
-      "path": ".goppi/observations/private/control/completions/47847d6d87c53175f89a7789da7224c9231dafc583e9872f20de02a26d90b4ea.json",
+      "path": ".goppi/observations/private/control/completions/55869981fd9fcb3421ff0f622a5a47b0080465991b8c009c619a4290c30befc3.json",
       "bytes": 237,
-      "sha256": "4f14489d89ef0bfdbc495d75e2047830e9ebfa59ed18f57812a6c5e3cd6d1fcb"
+      "sha256": "83f6bd57517ce4988ee2ea12f80d529f048a5e0a17f0ab7f1ff73db554a7cf13"
     },
     {
-      "path": ".goppi/observations/private/control/completions/b69dcc833833033f85ce8bbb89bd4beafbd3321e2e61697801ff1f5394f719a7.json",
+      "path": ".goppi/observations/private/control/completions/b7311e293896d691d9b12f58a6201fb6a92a06852ba24851fa07640b59dfef75.json",
       "bytes": 237,
-      "sha256": "d2c0dbf3ca66728672ec539f68e94272e843bc1bbb8212101a62a15161b86928"
+      "sha256": "f4a4cabd2109fc0cfaa1baac4ad4335121dcff441e7269eae88f1fa0f713190d"
     },
     {
-      "path": ".goppi/observations/private/control/intents/1589f2830841c6003ad9b3809c8fffac3d706be42b999d5e0af83bfccfb7026d.json",
-      "bytes": 556,
-      "sha256": "15276fda634bfb355d80cfc9c7854d9f8749909a44ca8a0ea043da9cd450ec21"
-    },
-    {
-      "path": ".goppi/observations/private/control/intents/16d814d5c83c0824f551b92281dc1a2bd507896f67dd8be52d7c92d8eaedf51b.json",
+      "path": ".goppi/observations/private/control/intents/02ca9bda4b9b6d47095bdd71a18469e56d5cedc5acad3df3ce0ccb2da3d2ab4b.json",
       "bytes": 622,
-      "sha256": "b834074b17d085981624f49092815ce223d5beb45b551516c5463459f9a60ee8"
+      "sha256": "18ba09bdf8bd731a5b846543270b4504d4501c68584f4c33a1a0ff7beb47d008"
     },
     {
-      "path": ".goppi/observations/private/control/intents/340ac0efdd3e3a3572382d6c2c78bf79a110532b05eff9a4935747aabd87f5c9.json",
+      "path": ".goppi/observations/private/control/intents/3535fc8cf173f955c81dba31aeab8d9d922d3e82a8eb16c82a703ecaa42e98e9.json",
       "bytes": 556,
-      "sha256": "850c173d31740ae75d30db230c4944b52b584a6e4a13a73fd7aad651c30beedf"
+      "sha256": "8840424208ffd35f81cb1fe553729cd984107f5bd6fc131b2e3685b92a63226c"
     },
     {
-      "path": ".goppi/observations/private/control/intents/e9599e6def3f25dbe50fd6a091043475e1a57673ef13b3f21bf22a86c7f1b9e7.json",
+      "path": ".goppi/observations/private/control/intents/586b1d98cca138bf5990b58076688c290e000b41018aad95fc3b9fcf1c0bbe5c.json",
+      "bytes": 556,
+      "sha256": "30b54ae047ba66f3a18ab3d03e5627f1f411c75c6bd5babd172f719ed7dfc38e"
+    },
+    {
+      "path": ".goppi/observations/private/control/intents/fd62ff4d51179d194b730b3b621fd996dea8bf215fa88e0f6ae332dd0e6b59a4.json",
       "bytes": 622,
-      "sha256": "182da0341b2911a5d730cf6094cb70d65ddb99b1d352a8313d56199ceb971814"
+      "sha256": "69b9776111f49a7359a0b3fb88a23310da1094cc17bc78157736e5259ea0db7e"
     },
     {
-      "path": ".goppi/observations/private/objects/sha256/10d0ecac0dde1616bee00be3efafb2c07d63d43199fc85ae44b693afeff93fbc.json",
-      "bytes": 1614,
-      "sha256": "7dc3f36a5de4920fb1a29c9b392b1b0726cca222f43b4f9e376636f9574f8d9c"
-    },
-    {
-      "path": ".goppi/observations/private/objects/sha256/385d6fdc08767515e5ef08145e21170061f99563ab546521759245c6e435f7f5.json",
-      "bytes": 2980,
-      "sha256": "bb3a4efbdcabb5b3a3110e4410a74ff2701034cfd6b9ab042c85a8eee86dca42"
-    },
-    {
-      "path": ".goppi/observations/private/objects/sha256/3f79b718dbe5bcbdff999bd0c588d3217da58eefc432869c32c76f099c3b8af7.json",
-      "bytes": 1729,
-      "sha256": "20baf762d52824daa97c5fac576b6c30f01cc3409f6ec27e363747f45fd7609b"
-    },
-    {
-      "path": ".goppi/observations/private/objects/sha256/68078e9081508d64a8a36ab1457b01a3ca60dfc5c72e29c9b75cdf2c6705e948.json",
+      "path": ".goppi/observations/private/objects/sha256/1e1b5db962347cec38cd8520865bce8153d093111038bd8444182a88987732be.json",
       "bytes": 1730,
-      "sha256": "ab1da5c7b01b501f7895b5772245163f14fc5f7eb270bc1178657f6cdffc3d8f"
+      "sha256": "3e88234935192ead0fb958b8040b333c6d697ab7e92c604076f0fe75bbafba58"
     },
     {
-      "path": ".goppi/observations/private/objects/sha256/72c7f07504e28154a9b28db6724ea28b3694a1e45914b4bc2cb5a6f8c53494ee.json",
+      "path": ".goppi/observations/private/objects/sha256/63204f61b0759d9816222b218ca313f7fc3930c68ae303b74b79ab01df284614.json",
+      "bytes": 1729,
+      "sha256": "181a8e0bf572b53091ce79afa5672837d7afeb8df27cba2c659dc54cbad52b3c"
+    },
+    {
+      "path": ".goppi/observations/private/objects/sha256/8fe99bf8422603469513c7b13fe009eb090e341b60b440978a93e40d2a0fe7ec.json",
+      "bytes": 2981,
+      "sha256": "17f2cb0caf6998927eceaebfaa7bdca29a3a65fc10e0f277c2578f2bfb53b3ad"
+    },
+    {
+      "path": ".goppi/observations/private/objects/sha256/9d570eb4aed720adaaf0b4047b0c62197c50e34c4dd07c5afffc4ea1ee208495.json",
       "bytes": 1614,
-      "sha256": "0190e080b337c7464e73a73c5fbf9e279aca4ac64c80dcccbe30d6918a3bfd5b"
+      "sha256": "d974d569877aeaf3e04d3094be046d31368b6389d3a60c4575cd9239430e4f5e"
     },
     {
-      "path": ".goppi/observations/private/objects/sha256/9da1f4a90db64188d8cc9bebeeb472bbc4cb3310698658c89748e3c513caee5b.json",
-      "bytes": 2980,
-      "sha256": "0c472c012a69733c23f534c8448f62c928225d043f6884ef71a90568d88f3d5b"
+      "path": ".goppi/observations/private/objects/sha256/c617d0054625521d50b533753dd99305bc9ba1ab3b456da70b5eb039ebbfd85d.json",
+      "bytes": 1614,
+      "sha256": "e6b25890d70e853085da947bcd2e34d6c4864a54dfae15fed52043c96e05a6fd"
     },
     {
       "path": ".goppi/observations/private/objects/sha256/cd2e5c7f7449fe29691b9d01bbb52ecc7b2555275634c0924e841e8d7815bfa8.json",
@@ -217,19 +212,24 @@
       "sha256": "f51948cd50dcdcf78366c7941ab216aa3241f83fa18b2055079c37efad2ba330"
     },
     {
+      "path": ".goppi/observations/private/objects/sha256/e8dba86197787b66524b7537c84566ce80a32ca30977cf9e8ed67f4654df2aa9.json",
+      "bytes": 2981,
+      "sha256": "1c3c22f628d25b9ad46c7dc0f702809f38dcf193ce8bd3e112688d1294120e95"
+    },
+    {
       "path": ".goppi/observations/private/objects/sha256/ff21584a83fbf56c8b5dca65198fa07a27e45dec23c552c2bafdb8190599c69f.json",
       "bytes": 192,
       "sha256": "579a61c50a8cc05ded2214b8cbeb006740bcd53ca1da91722f500e8b77d9b287"
     },
     {
-      "path": ".goppi/observations/private/pending-baseline/8d03cf449805108906fbcbcc82ec82cda4fe7d4a006089c5d13aca3051491fc7.json",
+      "path": ".goppi/observations/private/pending-baseline/80f0e7e2f78076824f31b2feb8af7b11ac8ebf243c7d215cd848d794fd2c9e0b.json",
       "bytes": 1068,
-      "sha256": "b3167adcfb3c2a59ab9d580931ad02a0b9f2ef554ea98566cc7c88ee275753fb"
+      "sha256": "a97898a9b434528b9337c6aa133197c4dc66ac4a375284021adfabca0f001c3e"
     },
     {
-      "path": ".goppi/observations/private/pending-baseline/abb3de03cef5b7d56f1a8dbc9dc83600f93d01c96f00a4cad35667db82bff464.json",
+      "path": ".goppi/observations/private/pending-baseline/ee76e18ace16c2731224750ddeb6cd1c38042fc0edd31d5913f1ff56cb72c3f3.json",
       "bytes": 1068,
-      "sha256": "96d5dfad6494e4a9a228111850b284cee12092ac2adbe6cca7e7ecbe104e5a31"
+      "sha256": "9554deed1f83a99cef898622400f597ff67af83f19c170fb2f82ade83e442df5"
     },
     {
       "path": ".goppi/policy.json",
@@ -237,24 +237,24 @@
       "sha256": "66f57df1f535114a2ecac4a5d8653c2f34c978bf80f0b0d53c3d5cbe406a3c0e"
     },
     {
-      "path": ".goppi/proposals/eba80c1860cbaddbbb3fd4477aba566699208d39fe4638ff63f75ae48e54bbb6.diff",
+      "path": ".goppi/proposals/353e3da3a6372fb2e41f9e37f97d5199fc2b27f4e1a08bba6f1622f8b4756065.diff",
       "bytes": 221,
       "sha256": "65f1b9c17d50b5c5463263630542b97f13bba0998c9a8a71ad0399a03298d5f6"
     },
     {
-      "path": ".goppi/proposals/eba80c1860cbaddbbb3fd4477aba566699208d39fe4638ff63f75ae48e54bbb6.json",
+      "path": ".goppi/proposals/353e3da3a6372fb2e41f9e37f97d5199fc2b27f4e1a08bba6f1622f8b4756065.json",
       "bytes": 3688,
-      "sha256": "7f7f4ec6bc876c54261011c03dbb50c918ac1332cfb443b0f68328aaafd3a47e"
+      "sha256": "e05539e919ef697aee02fadba96f9788a85f4d2006bd8bef8b60bd02534d6b2f"
     },
     {
-      "path": ".goppi/records/native-workspace-bindings/ac7de2ba1b5d764f19973c317a28410f37a237cfa87d67f4c62041076b7da07f.json",
-      "bytes": 882,
-      "sha256": "ecb57f1951622471791afe69b456699748dd576b10e3b6cbd51362247d62ff95"
+      "path": ".goppi/records/native-workspace-bindings/2d72440a70900f3025505a9acf37fc762803b0447ffccace0749fab6fc25141c.json",
+      "bytes": 883,
+      "sha256": "4eefddf23eaf61264dad0c8636568d29b609814357107ce2c4bafdd22f3e4d58"
     },
     {
-      "path": ".goppi/records/native-workspace-graphs/7cb82c59a3b78258f94ef4af736bf55199ff4569922415581be476f7e539bcf8.json",
-      "bytes": 2230,
-      "sha256": "53a0fd53e233149b85f5ec5c13dfb9141cb1684351168883c6eca2454296f189"
+      "path": ".goppi/records/native-workspace-graphs/ea1cc1e95988a12500ec03ba4d4a9d3179a08dcc37e39430928dfe4d52ea8ad3.json",
+      "bytes": 2231,
+      "sha256": "cedff58f542e65a87b39fa289b27543adc8778d98dc3e43950775a264ec0513e"
     },
     {
       "path": "harness/tools/task-runner.mjs",

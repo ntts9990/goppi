@@ -67,7 +67,7 @@ describeDocker("task-bound Docker acceptance calibration", () => {
         test_id: fixture.testId,
         pi_image_repo_digest: `goppi-pi@sha256:${"b".repeat(64)}`,
         gateway_image_repo_digest: image,
-        model: "glm-5.3-flash",
+        model: "example-model-1",
         allowed_new_paths: ["src/new.js"],
         max_gateway_requests: 8,
         max_gateway_request_bytes: 64 * 1024,
@@ -93,7 +93,7 @@ describeDocker("task-bound Docker acceptance calibration", () => {
       })
       expect(await prepareTaskWorldExecutionPolicy(request)).toEqual(policy)
       await expect(
-        prepareTaskWorldExecutionPolicy({ ...request, model: "glm-5.3" }),
+        prepareTaskWorldExecutionPolicy({ ...request, model: "example-model-2" }),
       ).rejects.toMatchObject({
         code: "policy_conflict",
       })

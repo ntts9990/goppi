@@ -146,6 +146,7 @@ import type {
 import type { ScorerSettlementCheckpoint } from "./scorer-settlement.js"
 import {
   createTcpTransportProbe,
+  resolveRunnerTransportProbeTarget,
   type TransportWaitRecord,
   waitForTransport,
 } from "./transport-wait.js"
@@ -1407,7 +1408,11 @@ function agentRuntime<A extends string, P extends number>(
       argv: execution.argv,
       privateEnvironmentNames: ["ANTHROPIC_API_KEY"],
       environment: claudePreviewPublicEnvironment(input.runner),
-      parseContext: { ...traceContext, claude_session_id: sessionId },
+      parseContext: {
+        ...traceContext,
+        claude_session_id: sessionId,
+        claude_model: input.runner.model,
+      },
     }
   }
   const profile = input.piProfilesByCaseId?.get(privateCase.case_id)
@@ -2202,10 +2207,21 @@ async function settleTransportOutage<A extends string, P extends number>(
     perOutageSeconds,
     Math.max(0, ceilingSeconds - ledger.transportWaitedSeconds),
   )
+  const probeTarget =
+    input.transportWait === undefined && input.runner.profile !== "deterministic_node_conformance"
+      ? resolveRunnerTransportProbeTarget(input.runner)
+      : null
+  if (input.transportWait === undefined && probeTarget === null) {
+    return "Transport failure ended this stage without an endpoint connectivity probe: no explicit endpoint was declared on the runner, so Goppi did not guess a provider host to probe."
+  }
   const wait = await waitForTransport({
     attemptId,
     budgetSeconds,
-    ports: input.transportWait ?? { probe: createTcpTransportProbe() },
+    ports:
+      input.transportWait ??
+      (probeTarget !== null
+        ? { probe: createTcpTransportProbe(probeTarget.host, probeTarget.port) }
+        : { probe: async () => false }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     onUpdate: async (snapshot) => {
       reportTransportWaitProgress(input, snapshot)

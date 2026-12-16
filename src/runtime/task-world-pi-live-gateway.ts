@@ -1,9 +1,10 @@
 import {
-  GLM_CODING_PLAN_CHAT_COMPLETIONS,
-  GLM_CODING_PLAN_CREDENTIAL_NAME,
+  ProviderCredentialEnvNameSchema,
+  parseOpenAiCompatibleEndpoint,
 } from "../contracts/pi-provider.js"
 import {
   isTaskWorldLivePolicyModel,
+  TASK_WORLD_LEGACY_LIVE,
   type TaskWorldLivePolicyModel,
 } from "../contracts/task-world-execution-v2.js"
 import {
@@ -29,11 +30,11 @@ import {
   TASK_WORLD_PI_GATEWAY_SOCKET,
 } from "./task-world-pi-socket-fixture-v1.js"
 
-export const TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE = "pi_live_zai_v1" as const
+export const TASK_WORLD_PI_LIVE_PROFILE = "pi_live_openai_compatible_v1" as const
+/** Read and recovery only. New requests always use TASK_WORLD_PI_LIVE_PROFILE. */
+export const TASK_WORLD_PI_LIVE_LEGACY_PROFILE = "pi_live_zai_v1" as const
 /** Every live ledger line names this schema; fixture ledger readers refuse its states. */
 export const TASK_WORLD_PI_LIVE_LEDGER_SCHEMA = "goppi.task_world_pi_live_ledger.v1" as const
-/** The only environment variable the live gateway reads; it is removed after startup. */
-export const TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_ENV = GLM_CODING_PLAN_CREDENTIAL_NAME
 /** Exit status when the credential is absent or not a scannable visible-ASCII token. */
 export const TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_EXIT = 2
 
@@ -42,27 +43,28 @@ const MAX_CREDENTIAL_LENGTH = 4096
 const EXCHANGE_DIRECTORY = "/goppi/gateway"
 /**
  * Stream terminations that complete an exchange: `length` is a cut at our own `max_tokens`. Every
- * other or missing finish_reason (Z.ai also documents `sensitive`, `model_context_window_exceeded`
- * and `network_error`) is a provider-side incompletion.
+ * other or missing finish_reason (such as content filtering or context window exceeded) is a
+ * provider-side incompletion.
  */
 const COMPLETE_FINISH_REASONS = ["stop", "tool_calls", "length"] as const
 const RELAY_HOST_PATTERN =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u
 
 export type TaskWorldPiLiveGatewayInput = Readonly<{
-  profile: typeof TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE
+  profile: typeof TASK_WORLD_PI_LIVE_PROFILE | typeof TASK_WORLD_PI_LIVE_LEGACY_PROFILE
   taskId: string
   attemptId: string
+  /** Operator-declared canonical HTTPS OpenAI-compatible base URL. */
+  endpoint: string
+  /** Operator-declared environment variable name carrying the gateway's API key. */
+  credentialEnvName: string
   /** The attempt's policy model; Pi's requests must name it. */
   model: TaskWorldLivePolicyModel
   candidateUid: number
   /** The CONNECT relay on the gateway's internal network: a lowercase DNS name or IPv4 address. */
   relay: Readonly<{ host: string; port: number }>
   maxRequests: number
-  /**
-   * At most the cumulative raw exchange budget (512 KiB over all slots of the attempt). Whether
-   * real multi-turn sessions exhaust that budget is a rehearsal measurement, not yet known.
-   */
+  /** At most the cumulative raw exchange budget (512 KiB over all slots of the attempt). */
   maxRequestBytes: number
   maxOutputTokens: number
   /** Limit for one provider exchange, from forward intent to the end of the response body. */
@@ -72,36 +74,12 @@ export type TaskWorldPiLiveGatewayInput = Readonly<{
 }>
 
 /**
- * Generates the live Z.ai gateway: Pi's chat-completions requests arrive on the attempt socket and
- * reach `api.z.ai:443` only through an HTTP CONNECT tunnel to the relay, with TLS verified against
- * Node's default CAs. Each exchange is durable in the live ledger before its next effect:
- *
- * - `admitted`, then `rejected_before_forward` (reason) or, after the received request slot is
- *   committed, `forward_intent` before the tunnel is opened.
- * - `contact_unknown_after_forward` (reason) for any relay, DNS, TLS, send, close or timeout failure
- *   before response headers.
- * - `http_response_received` (status) once headers arrive, then `response_settled`: body state,
- *   leak-scan result, slot (`recorded`, `withheld` digest-only or `none`), model completion and the
- *   delivery decision. HTTP status alone never means model completion; redirects are not followed.
- *
- * Pi receives provider bytes only for a clean, committed 2xx body whose stream reached `[DONE]`
- * after a finish_reason of `stop`, `tool_calls` or `length`, under fixed headers. Every other
- * outcome gets a fixed 502 and halts the gateway, so Pi cannot make it dispatch again. At the
- * deadline an in-flight exchange is settled (`contact_unknown_after_forward` or `response_settled`
- * with reason `deadline`) before `deadline_reached`.
- *
- * Reader contract for the live ledger (TR3-F2): a `forward_intent` with no later
- * `contact_unknown_after_forward` or `response_settled` for that request means contact unknown
- * after forward; an `http_response_received` without `response_settled` means received, model
- * incomplete, delivery unknown. A `rejected_before_forward` (reason `exception`) after a
- * `forward_intent` of the same request means that intent's write or fsync failed before the tunnel
- * was opened, so the provider was not contacted.
- *
- * The key is read once from `ZAI_API_KEY` and is written only to the upstream `Authorization`
- * header; no ledger, slot, stdout or stderr byte carries it. Deleting it from `process.env` does not
- * erase the process's initial environment (`/proc/1/environ`), so the runner must deliver it
- * through the Docker Engine API request body and must not share the gateway's PID namespace with
- * the candidate or relay.
+ * Generates the provider-neutral live OpenAI-compatible gateway: Pi's chat-completions requests
+ * arrive on the attempt socket and reach only the policy's declared `host:port` through an HTTP
+ * CONNECT tunnel to the relay, with TLS verified against Node's default CAs. Each exchange is
+ * durable in the live ledger before its next effect, redirects are never followed, and the key is
+ * read once from `credentialEnvName`, deleted from `process.env`, and scanned against every
+ * upstream response header and body before delivery.
  */
 export function taskWorldPiLiveGatewaySource(input: TaskWorldPiLiveGatewayInput): string {
   return liveGatewaySource(input, null)
@@ -109,7 +87,8 @@ export function taskWorldPiLiveGatewaySource(input: TaskWorldPiLiveGatewayInput)
 
 /**
  * @internal Test profile: identical program text except the trusted CA bundle, so loopback tests can
- * terminate TLS for `api.z.ai` with a test CA. Production callers use the function above.
+ * terminate TLS for the declared endpoint host with a test CA. Production callers use the function
+ * above.
  */
 export function taskWorldPiLiveGatewayTestProfileSource(
   input: TaskWorldPiLiveGatewayInput,
@@ -125,10 +104,23 @@ export function taskWorldPiLiveGatewayTestProfileSource(
 }
 
 function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string | null): string {
+  let upstream: ReturnType<typeof parseOpenAiCompatibleEndpoint>
+  try {
+    upstream = parseOpenAiCompatibleEndpoint(input.endpoint)
+  } catch {
+    throw new TypeError("TASK_WORLD_PI_GATEWAY_CONFIG_INVALID")
+  }
   if (
-    input.profile !== TASK_WORLD_PI_LIVE_ZAI_V1_PROFILE ||
+    (input.profile !== TASK_WORLD_PI_LIVE_PROFILE &&
+      input.profile !== TASK_WORLD_PI_LIVE_LEGACY_PROFILE) ||
+    (input.profile === TASK_WORLD_PI_LIVE_LEGACY_PROFILE &&
+      (input.endpoint !== TASK_WORLD_LEGACY_LIVE.endpoint ||
+        input.credentialEnvName !== TASK_WORLD_LEGACY_LIVE.credentialName ||
+        (input.model !== TASK_WORLD_LEGACY_LIVE.v2Model &&
+          input.model !== TASK_WORLD_LEGACY_LIVE.v3Model))) ||
     !TASK_WORLD_TASK_ID_PATTERN.test(input.taskId) ||
     !TASK_WORLD_PI_ATTEMPT_ID_PATTERN.test(input.attemptId) ||
+    !ProviderCredentialEnvNameSchema.safeParse(input.credentialEnvName).success ||
     !isTaskWorldLivePolicyModel(input.model) ||
     !boundedInteger(input.candidateUid, 1, 2_147_483_647) ||
     !RELAY_HOST_PATTERN.test(input.relay.host) ||
@@ -140,8 +132,8 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     !boundedInteger(input.deadlineMs, 1_000, 1_200_000)
   )
     throw new TypeError("TASK_WORLD_PI_GATEWAY_CONFIG_INVALID")
-  const upstream = GLM_CODING_PLAN_CHAT_COMPLETIONS
-  const upstreamAuthority = `${upstream.host}:${upstream.port}`
+  const upstreamAuthority = upstream.authority
+  const hostHeader = upstream.port === 443 ? upstream.host : upstream.authority
   const source = [
     'const http = require("node:http")',
     'const tls = require("node:tls")',
@@ -158,8 +150,11 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     `const relayHost = ${JSON.stringify(input.relay.host)}`,
     `const relayPort = ${input.relay.port}`,
     `const upstreamHost = ${JSON.stringify(upstream.host)}`,
+    ...(input.profile === TASK_WORLD_PI_LIVE_LEGACY_PROFILE
+      ? []
+      : [`const upstreamHostHeader = ${JSON.stringify(hostHeader)}`]),
     `const upstreamAuthority = ${JSON.stringify(upstreamAuthority)}`,
-    `const upstreamPath = ${JSON.stringify(upstream.path)}`,
+    `const upstreamPath = ${JSON.stringify(upstream.chatCompletionsPath)}`,
     `const trustedCa = ${JSON.stringify(trustedCa)}`,
     `const maxRequests = ${input.maxRequests}`,
     `const maxRequestBytes = ${input.maxRequestBytes}`,
@@ -173,15 +168,14 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     `const completeFinishReasons = new Set(${JSON.stringify(COMPLETE_FINISH_REASONS)})`,
     ...TASK_WORLD_PI_EXCHANGE_V2_REQUEST_POLICY_SOURCE.declarations,
     // The key must be a visible-ASCII token the leak scan looks for (CREDENTIAL_LEAK_MINIMUM_LENGTH).
-    `const key = process.env[${JSON.stringify(TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_ENV)}]`,
-    `delete process.env[${JSON.stringify(TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_ENV)}]`,
+    `const key = process.env[${JSON.stringify(input.credentialEnvName)}]`,
+    `delete process.env[${JSON.stringify(input.credentialEnvName)}]`,
     `if (typeof key !== 'string' || key.length < ${CREDENTIAL_LEAK_MINIMUM_LENGTH} || key.length > ${MAX_CREDENTIAL_LENGTH} || !/^[\\x21-\\x7e]+$/u.test(key)) process.exit(${TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_EXIT})`,
     ...TASK_WORLD_PI_EXCHANGE_V2_SLOT_CODEC_SOURCE,
     "const ledger = fs.openSync(ledgerPath, 'wx', 0o600)",
     "fs.fsyncSync(ledger)",
     "syncDirectory()",
     "const durable = event => { const bytes = Buffer.from(`${JSON.stringify({ schema: ledgerSchema, task_id: taskId, attempt_id: attemptId, ...event })}\\n`, 'utf8'); let offset = 0; while (offset < bytes.byteLength) { const written = fs.writeSync(ledger, bytes, offset, bytes.byteLength - offset); if (written <= 0) throw new Error('GATEWAY_LEDGER_WRITE_FAILED'); offset += written }; fs.fsyncSync(ledger) }",
-    // Unlike the frozen fixture writer, one no-replace commit serves recorded and withheld slots.
     "const commitSlot = (number, side, slotBytes) => {",
     "  if (slotBytes.byteLength > maxTransportBytes) return 'exchange_budget_exceeded'",
     "  const stem = `${String(number).padStart(6, '0')}-${side}`",
@@ -205,11 +199,6 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     "  }",
     "}",
     "const tryCommit = (number, side, slotBytes) => { try { return commitSlot(number, side, slotBytes) } catch { return 'commit_failed' } }",
-    // OpenAI-compatible chat-completions stream (WHATWG HTML server-sent events): every data payload
-    // is a JSON chunk until one final `[DONE]`. Any finish_reason outside the completing set, in any
-    // choice, makes the exchange incomplete; its value is kept, bounded to 64 token characters.
-    // Otherwise the stream must carry one choice (index 0; a usage-only chunk may carry none) that
-    // finishes exactly once, with no content or tool delta after it.
     "const judgeStream = bytes => {",
     "  let text",
     "  try { text = decodeUtf8(bytes) } catch { return { reason: 'malformed_stream' } }",
@@ -251,7 +240,6 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     "  if (finishReason === null) return { reason: 'missing_finish_reason', finish_reason: null }",
     "  return { reason: null, finish_reason: finishReason }",
     "}",
-    // One provider exchange through the relay tunnel. It never retries and never follows a redirect.
     "const exchange = (body, onHeaders) => new Promise(resolve => {",
     "  let phase = 'relay_connect_failed'",
     "  let head = null",
@@ -276,7 +264,9 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     "    secure.on('close', () => { if (head === null) fail() })",
     "    secure.once('secureConnect', () => {",
     "      phase = 'send_failed'",
-    "      const upstream = http.request({ createConnection: () => secure, method: 'POST', path: upstreamPath, headers: { host: upstreamHost, accept: 'text/event-stream', 'accept-encoding': 'identity', 'content-type': 'application/json', 'content-length': body.byteLength, authorization: `Bearer ${key}` } })",
+    input.profile === TASK_WORLD_PI_LIVE_LEGACY_PROFILE
+      ? "      const upstream = http.request({ createConnection: () => secure, method: 'POST', path: upstreamPath, headers: { host: upstreamHost, accept: 'text/event-stream', 'accept-encoding': 'identity', 'content-type': 'application/json', 'content-length': body.byteLength, authorization: `Bearer ${key}` } })"
+      : "      const upstream = http.request({ createConnection: () => secure, method: 'POST', path: upstreamPath, headers: { host: upstreamHostHeader, accept: 'text/event-stream', 'accept-encoding': 'identity', 'content-type': 'application/json', 'content-length': body.byteLength, authorization: `Bearer ${key}` } })",
     "      upstream.on('error', () => fail())",
     "      upstream.on('finish', () => { phase = 'closed_before_headers' })",
     "      upstream.on('close', () => { if (head === null) fail() })",
@@ -373,7 +363,6 @@ function liveGatewaySource(input: TaskWorldPiLiveGatewayInput, trustedCa: string
     "  } finally { active = false; inFlight = null }",
     "})",
     `server.listen(${JSON.stringify(TASK_WORLD_PI_GATEWAY_SOCKET)}, () => { fs.chmodSync(${JSON.stringify(TASK_WORLD_PI_GATEWAY_SOCKET)}, 0o600); fs.chownSync(${JSON.stringify(TASK_WORLD_PI_GATEWAY_SOCKET)}, candidateUid, 0); process.stdout.write(${JSON.stringify(`${TASK_WORLD_PI_GATEWAY_READY}\n`)}) })`,
-    // Settle the in-flight exchange durably before the deadline marker; then exit without delivery.
     "const settleAtDeadline = () => {",
     "  const flight = inFlight",
     "  if (flight === null) return",

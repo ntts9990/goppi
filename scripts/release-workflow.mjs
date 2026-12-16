@@ -6,7 +6,8 @@
 //   node scripts/release-workflow.mjs tag --tag <vX.Y.Z> --notes <file>
 //   node scripts/release-workflow.mjs pack --event <push|workflow_dispatch> --destination <dir> [--expected-sha256 <hex>]
 //   node scripts/release-workflow.mjs acceptance
-//   node scripts/release-workflow.mjs publish --tarball <file> --expected-sha256 <hex> [--tag <vX.Y.Z>] [--dry-run]
+//   node scripts/release-workflow.mjs publish --tarball <file> --expected-sha256 <hex> [--tag <vX.Y.Z>] [--dry-run|--submit-only]
+//   node scripts/release-workflow.mjs read-back --tarball <file> --expected-sha256 <hex> [--tag <vX.Y.Z>]
 //   node scripts/release-workflow.mjs github-release --tarball <file> --expected-sha256 <hex> (--tag <vX.Y.Z> --title <text> --notes <file> [--draft] | --dry-run)
 //   node scripts/release-workflow.mjs summary --job <name> --status <job.status> --steps <toJSON(steps)>
 //
@@ -289,13 +290,15 @@ const npmEnvironment = () => ({
 /**
  * Publish the verified tarball unless npm already has those exact bytes, then read the registry's
  * tarball back until it appears and require the same SHA-256. With `dryRun`, read npm only and run
- * `npm publish --dry-run` when a real run would publish.
+ * `npm publish --dry-run` when a real run would publish. With `submitOnly`, leave read-back to a
+ * separate job, so a retry of that job never repeats an accepted npm publish.
  */
 export async function publish({
   tarball,
   expectedSha256,
   tag,
   dryRun = false,
+  submitOnly = false,
   npm = (args) => run(["npm", ...args], { env: npmEnvironment(), capture: false }),
   npmVersion = () => run(["npm", "--version"], { env: npmEnvironment() }).stdout.trim(),
   readRegistry = registrySha256,
@@ -320,7 +323,57 @@ export async function publish({
       throw new ReleaseError(`npm ${args.join(" ")}${dryRun ? " --dry-run" : ""} exited ${status}`)
   }
   const result = { name, version, channel, sha256: expectedSha256, npm: action, dry_run: dryRun }
-  if (dryRun) return result
+  if (dryRun || submitOnly) return result
+  return {
+    ...result,
+    registry_sha256: await readBackRegistry({
+      name,
+      version,
+      expectedSha256,
+      readRegistry,
+      sleep,
+      readBackAttempts,
+      readBackDelayMs,
+    }),
+  }
+}
+
+/** Read only: a failed read-back job can repeat without calling npm publish again. */
+export async function readBack({
+  tarball,
+  expectedSha256,
+  tag,
+  readRegistry = registrySha256,
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+  readBackAttempts = 30,
+  readBackDelayMs = 10_000,
+}) {
+  const bytes = await verifiedTarball(tarball, expectedSha256)
+  const { name, version } = tarballPackage(bytes)
+  const releaseTag = tag ?? `v${version}`
+  if (releaseTag !== `v${version}`)
+    throw new ReleaseError(`tarball version ${version} does not match tag ${releaseTag}`)
+  const registrySha = await readBackRegistry({
+    name,
+    version,
+    expectedSha256,
+    readRegistry,
+    sleep,
+    readBackAttempts,
+    readBackDelayMs,
+  })
+  return { name, version, sha256: expectedSha256, registry_sha256: registrySha }
+}
+
+async function readBackRegistry({
+  name,
+  version,
+  expectedSha256,
+  readRegistry,
+  sleep,
+  readBackAttempts,
+  readBackDelayMs,
+}) {
   // The registry can answer before the new version reaches every reader, so wait for it.
   for (let attempt = 1; ; attempt += 1) {
     const published = await readRegistry(name, version)
@@ -329,7 +382,7 @@ export async function publish({
         throw new ReleaseError(
           `npm serves ${name}@${version} with SHA-256 ${published}, not the verified ${expectedSha256}`,
         )
-      return { ...result, registry_sha256: published }
+      return published
     }
     if (attempt >= readBackAttempts)
       throw new ReleaseError(`npm did not serve ${name}@${version} after ${attempt} reads`)
@@ -608,12 +661,16 @@ export function resultLine(command, result, context = runContext()) {
       return result.npm === "publish"
         ? `- npm (plan): the publish job would publish ${id} to ${code(result.channel)}; \`npm publish --dry-run\` passed.\n`
         : `- npm (plan): the publish job would skip the publication; npm already has ${id} with these bytes.\n`
-    return `${
+    const publication =
       result.npm === "publish"
         ? `- npm: published ${id} to ${code(result.channel)}.`
         : `- npm: skipped the publication; npm already had ${id} with these bytes.`
-    }\n- npm read-back: the registry tarball's SHA-256 ${code(result.registry_sha256)} equals the expected SHA-256.\n`
+    if (result.registry_sha256 === undefined)
+      return `${publication}\n- npm read-back: pending in the next job.\n`
+    return `${publication}\n- npm read-back: the registry tarball's SHA-256 ${code(result.registry_sha256)} equals the expected SHA-256.\n`
   }
+  if (command === "read-back")
+    return `- npm read-back: ${code(`${result.name}@${result.version}`)} tarball SHA-256 ${code(result.registry_sha256)} equals the approved SHA-256.\n`
   if (command === "github-release") {
     const url = `${context.server}/${context.repository}/releases/tag/${result.tag}`
     const latest = { true: ", marked latest", false: ", not marked latest" }[result.latest] ?? ""
@@ -653,7 +710,7 @@ export function parseArguments(args) {
   ])
   for (let index = 0; index < rest.length; index += 1) {
     const key = /^--([\w-]+)$/.exec(rest[index])?.[1]
-    if (key === "dry-run" || key === "draft") flags[key] = true
+    if (key === "dry-run" || key === "draft" || key === "submit-only") flags[key] = true
     else if (values.has(key) && index + 1 < rest.length) flags[key] = rest[++index]
     else throw new ReleaseError(`unknown or incomplete argument ${JSON.stringify(rest[index])}`)
   }
@@ -663,6 +720,7 @@ export function parseArguments(args) {
     acceptance: [],
     summary: ["job", "status", "steps"],
     publish: ["tarball", "expected-sha256"],
+    "read-back": ["tarball", "expected-sha256"],
     "github-release": flags["dry-run"]
       ? ["tarball", "expected-sha256"]
       : ["tarball", "expected-sha256", "tag", "title", "notes"],
@@ -672,6 +730,10 @@ export function parseArguments(args) {
     throw new ReleaseError(
       "--draft prepares a real GitHub Release and goes only with github-release",
     )
+  if (flags["submit-only"] && (command !== "publish" || flags["dry-run"]))
+    throw new ReleaseError("--submit-only goes only with a real publish")
+  if (command === "read-back" && flags["dry-run"])
+    throw new ReleaseError("read-back does not accept --dry-run")
   for (const key of required)
     if (flags[key] === undefined) throw new ReleaseError(`${command} needs --${key}`)
   return { command, ...flags }
@@ -774,9 +836,19 @@ export async function main(args) {
       expectedSha256: options["expected-sha256"],
       tag: options.tag,
       dryRun: options["dry-run"],
+      submitOnly: options["submit-only"],
     })
     await writeOutputs({ channel: result.channel, npm: result.npm })
     await appendSummary(resultLine("publish", result, context))
+    return result
+  }
+  if (options.command === "read-back") {
+    const result = await readBack({
+      tarball: options.tarball,
+      expectedSha256: options["expected-sha256"],
+      tag: options.tag,
+    })
+    await appendSummary(resultLine("read-back", result, context))
     return result
   }
   const result = await githubRelease({

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest"
-
 import {
   assertClaudeCodeAdapterVersion,
-  CLAUDE_CODE_ADAPTER_MODEL,
   CLAUDE_CODE_ADAPTER_PROFILE,
   CLAUDE_CODE_ADAPTER_SUPPORT,
   CLAUDE_CODE_ADAPTER_VERSION,
@@ -16,9 +14,14 @@ import {
   parseClaudeAgentExecution,
 } from "../../src/runner/claude-agent-runner.js"
 import { piTraceContext } from "../adapters/fixtures.js"
+import { EXAMPLE_MODEL } from "../support/provider-selection.js"
 
 const SESSION_ID = "550e8400-e29b-41d4-a716-446655440000"
-const CLAUDE_TRACE_CONTEXT = { ...piTraceContext, claude_session_id: SESSION_ID } as const
+const CLAUDE_TRACE_CONTEXT = {
+  ...piTraceContext,
+  claude_session_id: SESSION_ID,
+  claude_model: EXAMPLE_MODEL,
+} as const
 
 describe("Claude Code agent runner", () => {
   it("builds a pinned, shell-free, no-tools invocation", () => {
@@ -27,7 +30,7 @@ describe("Claude Code agent runner", () => {
       expectedVersion: CLAUDE_CODE_ADAPTER_VERSION,
       instruction: "private task",
       systemPromptFile: "/private/snapshot/system-prompt.md",
-      model: CLAUDE_CODE_ADAPTER_MODEL,
+      model: EXAMPLE_MODEL,
       sessionId: SESSION_ID,
       outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA,
       maxSteps: 1,
@@ -47,7 +50,7 @@ describe("Claude Code agent runner", () => {
         "--json-schema",
         '{"additionalProperties":false,"properties":{"answer":{"type":"string"}},"required":["answer"],"type":"object"}',
         "--model",
-        CLAUDE_CODE_ADAPTER_MODEL,
+        EXAMPLE_MODEL,
         "--session-id",
         SESSION_ID,
         "--tools",
@@ -86,7 +89,7 @@ describe("Claude Code agent runner", () => {
     })
   })
 
-  it("rejects moving model aliases and invalid execution bounds", () => {
+  it("rejects malformed models and invalid execution bounds", () => {
     const base = {
       executable: "claude",
       expectedVersion: CLAUDE_CODE_ADAPTER_VERSION,
@@ -99,43 +102,44 @@ describe("Claude Code agent runner", () => {
       maxBudgetUsd: 0.25,
     }
     expect(() => createClaudeAgentExecutionPlan(base)).toThrow()
-    expect(() => createClaudeAgentExecutionPlan({ ...base, model: "default" })).toThrow()
+    // The model is the operator's explicit selection: any well-formed identifier is accepted and
+    // copied verbatim; a malformed identifier is refused before anything starts.
+    const valid = { ...base, outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA }
     expect(() =>
-      createClaudeAgentExecutionPlan({ ...base, model: "claude-sonnet-latest" }),
-    ).toThrow()
+      createClaudeAgentExecutionPlan({ ...valid, model: "claude-sonnet-latest" }),
+    ).not.toThrow()
+    for (const model of ["", " has space", "bad\nmodel", "x".repeat(129)]) {
+      expect(() => createClaudeAgentExecutionPlan({ ...valid, model })).toThrow()
+    }
+    expect(createClaudeAgentExecutionPlan({ ...valid, model: EXAMPLE_MODEL }).argv).toEqual(
+      expect.arrayContaining(["--model", EXAMPLE_MODEL]),
+    )
     expect(() =>
       createClaudeAgentExecutionPlan({
         ...base,
-        model: CLAUDE_CODE_ADAPTER_MODEL,
+        model: EXAMPLE_MODEL,
         maxSteps: 0,
       }),
     ).toThrow()
     expect(() =>
       createClaudeAgentExecutionPlan({
         ...base,
-        model: CLAUDE_CODE_ADAPTER_MODEL,
+        model: EXAMPLE_MODEL,
         maxBudgetUsd: Number.NaN,
       }),
     ).toThrow()
     expect(() =>
       createClaudeAgentExecutionPlan({
         ...base,
-        model: CLAUDE_CODE_ADAPTER_MODEL,
+        model: EXAMPLE_MODEL,
         expectedVersion: "2.1.284",
       }),
     ).toThrow()
     expect(() =>
       createClaudeAgentExecutionPlan({
         ...base,
-        model: CLAUDE_CODE_ADAPTER_MODEL,
+        model: EXAMPLE_MODEL,
         outputSchema: { ...CLAUDE_CODE_OUTPUT_SCHEMA, additionalProperties: true },
-      }),
-    ).toThrow()
-    expect(() =>
-      createClaudeAgentExecutionPlan({
-        ...base,
-        model: "claude-opus-4-20250514",
-        outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA,
       }),
     ).toThrow()
     expect(() => assertClaudeCodeAdapterVersion("2.1.283 (Claude Code)\n")).not.toThrow()
@@ -189,7 +193,7 @@ describe("Claude Code agent runner", () => {
       envelope(2, {
         type: "assistant",
         message: {
-          model: CLAUDE_CODE_ADAPTER_MODEL,
+          model: EXAMPLE_MODEL,
           content: [{ type: "tool_use", id: "toolu_read", name: "Read", input: {} }],
         },
       }),
@@ -461,7 +465,7 @@ function successEvents(
     envelope(2, {
       type: "assistant",
       message: {
-        model: overrides.formatter?.model ?? CLAUDE_CODE_ADAPTER_MODEL,
+        model: overrides.formatter?.model ?? EXAMPLE_MODEL,
         content: [
           {
             type: "tool_use",

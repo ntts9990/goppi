@@ -5,19 +5,44 @@ import { afterEach, describe, expect, it } from "vitest"
 import { LocalExecutionCancellationError } from "../../../src/application/live-execution/cancellation.js"
 import {
   createTcpTransportProbe,
+  resolveRunnerTransportProbeTarget,
   TRANSPORT_BACKOFF_SECONDS,
-  TRANSPORT_PROBE_HOST,
   TRANSPORT_PROBE_PORT,
   type TransportWaitPorts,
   type TransportWaitRecord,
   waitForTransport,
 } from "../../../src/application/live-execution/transport-wait.js"
+import {
+  EXAMPLE_COMPAT_ENDPOINT,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_ENDPOINT_AUTHORITY,
+} from "../../support/provider-selection.js"
 
 describe("connectivity wait", () => {
-  it("probes the allowed provider host on the TLS port and nothing else", () => {
-    // The product refuses any other endpoint, so the probe has exactly one address to dial.
-    expect(TRANSPORT_PROBE_HOST).toBe("api.z.ai")
+  it("derives the probe target only from an endpoint the runner declares", () => {
     expect(TRANSPORT_PROBE_PORT).toBe(443)
+    expect(resolveRunnerTransportProbeTarget({ endpoint: EXAMPLE_ENDPOINT })).toEqual({
+      host: "api.example-provider.test",
+      port: 443,
+    })
+    expect(resolveRunnerTransportProbeTarget({ endpoint: EXAMPLE_COMPAT_ENDPOINT })).toEqual({
+      host: "compat.example-provider.test",
+      port: 8443,
+    })
+    // A Claude preview runner declares a loopback provider URL; the probe dials that loopback port.
+    expect(
+      resolveRunnerTransportProbeTarget({
+        provider_policy: { selected_base_url: "http://127.0.0.1:43123" },
+      }),
+    ).toEqual({ host: "127.0.0.1", port: 43123 })
+  })
+
+  it("never guesses a provider host when no endpoint is declared", () => {
+    expect(resolveRunnerTransportProbeTarget({})).toBeNull()
+    expect(resolveRunnerTransportProbeTarget({ endpoint: "not a url" })).toBeNull()
+    expect(resolveRunnerTransportProbeTarget({ endpoint: "http://example.com/v1" })).toBeNull()
+    expect(EXAMPLE_ENDPOINT_AUTHORITY).toBe("api.example-provider.test:443")
+    expect(() => createTcpTransportProbe("")).toThrowError(/TRANSPORT_PROBE_HOST_REQUIRED/u)
   })
 
   it("costs one probe and no sleep when the endpoint was reachable all along", async () => {

@@ -14,7 +14,7 @@ Goppi는 실제 실패를 찾거나 하네스 변경 전후를 같은 조건에�
 | 이미 있는 하네스 변경을 검증 | [native paired 평가](LOCAL_NATIVE_EVALUATION.md) | 기준선·후보의 같은 조건 비교와 결측 |
 | 다른 AI 에이전트나 분석기에 결과 전달 | `goppi run export-baseline` | 승인 범위가 결속된 consumer-neutral 기준선 export |
 
-Pi 1.8.0은 새 paired cycle과 기준선 실행에 사용합니다. `0.0.3`이 호환성을 유지하는 최초 사양이며 이전 사양·기록과의 호환성 및 마이그레이션은 보장하지 않습니다. Claude Code는 opt-in 기준선 preview입니다.
+Pi 1.8.0은 명시한 OpenAI 호환 엔드포인트로 새 paired cycle과 기준선을 실행합니다. `0.0.3`이 호환성을 유지하는 최초 사양입니다. 이전 사양·기록과의 호환성 및 마이그레이션은 보장하지 않습니다. Claude preview의 과거 기록은 읽을 수 있지만 새 모델 호출은 거부합니다.
 CLI와 MCP를 사용하는 다른 AI 클라이언트는 저장 근거를 읽을 수 있지만, 그 사실만으로 해당
 클라이언트가 평가 runner로 검증된 것은 아닙니다.
 
@@ -237,8 +237,10 @@ goppi report --run preview-1 --human
 
 실제 에이전트로 옮길 때는 자신의 평가셋·독립 verifier·승인·호출 예산을 준비한 뒤
 [첫 실제 평가 순서](FIRST_OWN_EVALUATION.md)에서 먼저 기준선을 관측하세요. 실제 실패를
-찾으려면 합성 paired-cycle 예제 plan이 아닌 모델 기반 Pi plan 또는 opt-in Claude 기준선 spec을
-작성해야 합니다. 실행에는 provider credential과 별도의 input-bound grant가 필요합니다.
+찾으려면 합성 paired-cycle 예제 plan 대신 OpenAI 호환 HTTPS 엔드포인트와 모델을 명시한 Pi 기준선
+plan을 작성해야 합니다. 이미 열린 Claude Code 세션의 평가 명세는 `goppi evalset draft --spec`로
+전달할 수 있습니다. 이 경로는 Goppi 모델을 추가로 호출하지 않습니다. Pi 기준선 실행에는
+provider credential과 별도의 input-bound grant가 필요합니다.
 Draft와 `baseline prepare`는 평가 모델을 호출하지 않으며 `baseline execute`에는 비용이 들 수 있습니다.
 관측한 실패를 근거로 변경안을 만든 다음에만 paired cycle로 효과와 회귀를 비교합니다. 세부 실행 계약은
 [native 평가](LOCAL_NATIVE_EVALUATION.md)와

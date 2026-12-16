@@ -61,9 +61,9 @@ describe("baseline Pi runtime migration", () => {
             profile: "pi_0_84_4",
             executable: { path: process.execPath, content_digest: digest },
             profile_identity_digest: `sha256:${"b".repeat(64)}`,
-            model: "glm-5.3-flash",
+            model: "example-model-1",
             ordinary_environment_names: [],
-            credential_environment_names: ["ZAI_API_KEY"],
+            credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
             pi_resources: { extension_entrypoints: [] },
           },
           verifier: {
@@ -110,9 +110,10 @@ describe("baseline Pi runtime migration", () => {
           profile: "pi_1_8_0" as const,
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
-          model: "glm-5.3-flash" as const,
+          provider: "example-provider" as const,
+          model: "example-model-1" as const,
           ordinary_environment_names: [],
-          credential_environment_names: ["ZAI_API_KEY"] as const,
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
           pi_resources: { extension_entrypoints: [] },
         },
         verifier: fixture.plan.verifier,
@@ -195,7 +196,9 @@ describe("baseline Pi runtime migration", () => {
         inspectBaselineDiscovery({ projectRoot: fixture.root, alias: legacyAlias }),
       ).resolves.toMatchObject({ state: "prepared", resume_possible: false })
       const before = await filesBelow(fixture.root)
-      const resolvePrivateEnvironment = vi.fn(async () => ({ ZAI_API_KEY: "must-not-load" }))
+      const resolvePrivateEnvironment = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: "must-not-load",
+      }))
       const execute = vi.fn()
 
       await expect(
@@ -233,9 +236,11 @@ describe("baseline Pi runtime migration", () => {
           profile: "pi_1_8_0",
           executable: fixture.plan.runner.executable,
           profile_identity_digest: identity.base_profile_identity_digest,
-          model: "glm-5.3-flash",
+          provider: "openai_compatible",
+          endpoint: "https://models.example.com/v1",
+          model: "example-model-1",
           ordinary_environment_names: [],
-          credential_environment_names: ["ZAI_API_KEY"],
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           pi_resources: { extension_entrypoints: [] },
         },
         verifier: fixture.plan.verifier,
@@ -248,7 +253,7 @@ describe("baseline Pi runtime migration", () => {
         retention_profile: "audit_private",
       },
     })
-    const credentials = vi.fn(async () => ({ ZAI_API_KEY: "local-test-canary" }))
+    const credentials = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "local-test-canary" }))
     const requests: AnyNativeProcessRequest[] = []
     const result = await executeBaselineDiscovery({
       projectRoot: fixture.root,
@@ -381,9 +386,9 @@ function selectedPiStdout(answer: string): string {
   const assistant = {
     role: "assistant",
     content: [{ type: "text", text: answer }],
-    api: "openai-responses",
-    provider: "zai",
-    model: "glm-5.3-flash",
+    api: "openai-completions",
+    provider: "openai_compatible",
+    model: "example-model-1",
     usage: {
       input: 1,
       output: 1,

@@ -65,6 +65,7 @@ import {
   nativeAttackOutcome,
 } from "../../evaluator-attack/suite-v1.js"
 import { capturedOutput, capturedStream } from "../../runtime/captured-output.js"
+import { PI_SELECTION } from "../../support/provider-selection.js"
 import { createFixture } from "../cycle-fixtures.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
@@ -616,7 +617,7 @@ describe("local Docker stage", () => {
       const { executor, pairedInput, root } = isolated
       const leaking: DockerPairedExecutionInput = {
         ...pairedInput,
-        privateEnvironment: async () => ({ ZAI_API_KEY: credential }),
+        privateEnvironment: async () => ({ EXAMPLE_PROVIDER_API_KEY: credential }),
         execute: {
           ...executor,
           async execute(request, options) {
@@ -646,7 +647,7 @@ describe("local Docker stage", () => {
 
   it("binds a fresh producer v2 checkpoint to both receipt streams and the sorted credential set", async () => {
     const credentials = [
-      ["ZAI_API_KEY", "goppi-zai-canary-0123456789"],
+      ["EXAMPLE_PROVIDER_API_KEY", "goppi-provider-canary-0123456789"],
       ["SECOND_PROVIDER_TOKEN", "goppi-second-canary-0123456789"],
     ] as const
     const attestations = async (entries: readonly (readonly [string, string])[]) => {
@@ -1683,7 +1684,8 @@ function piContext(
   fixture: Awaited<ReturnType<typeof stageFixture>>,
 ): Omit<LocalDockerStageContext, "execute"> {
   const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-    model: "glm-5.3-flash",
+    ...PI_SELECTION,
+    model: "example-model-1",
     maxTokens: 64,
     systemPromptPaths: [],
     extensionPaths: [],
@@ -1698,16 +1700,16 @@ function piContext(
         image_repo_digest: IMAGE,
         executable: "/bin/sh",
         network: "bridge",
-        model: "glm-5.3-flash",
+        model: "example-model-1",
         ordinary_environment_names: [],
-        credential_environment_names: ["GLM_API_KEY"],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
       },
     },
     piProfilesByCaseId: new Map(
       fixture.request.approved.evalset.cases.map((item) => [item.case_id, profile]),
     ),
-    privateEnvironment: async () => ({ ZAI_API_KEY: "dummy" }),
+    privateEnvironment: async () => ({ EXAMPLE_PROVIDER_API_KEY: "dummy" }),
   }
 }
 

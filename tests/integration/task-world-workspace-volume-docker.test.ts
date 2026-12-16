@@ -49,7 +49,7 @@ function executable(): string {
 }
 
 function environment(): NodeJS.ProcessEnv {
-  const { ZAI_API_KEY: _zai, GLM_API_KEY: _glm, ...rest } = process.env
+  const { EXAMPLE_PROVIDER_API_KEY: _providerKey, ...rest } = process.env
   return rest
 }
 

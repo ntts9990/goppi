@@ -28,10 +28,9 @@ import {
   verifyTaskWorldPatchRefusal,
   verifyTaskWorldPatchSealOutcome,
 } from "../../src/contracts/task-world-attempt-evaluation.js"
-import {
-  TASK_WORLD_LIVE_MODEL,
-  type TaskWorldExecutionGrantV2,
-  type TaskWorldLiveExecutionPolicy,
+import type {
+  TaskWorldExecutionGrantV2,
+  TaskWorldLiveExecutionPolicy,
 } from "../../src/contracts/task-world-execution-v2.js"
 import {
   TASK_WORLD_LIVE_ATTEMPT_NOT_STARTED,
@@ -46,6 +45,7 @@ import {
 import type { DockerPiLiveSnapshot } from "../../src/runtime/docker-pi-live-journal.js"
 import { PROCESS_HOST } from "../../src/runtime/docker-store.js"
 import type { TaskWorldPiLiveAttemptObservation } from "../../src/runtime/task-world-pi-live-observation.js"
+import { EXAMPLE_MODEL } from "../support/provider-selection.js"
 
 // The provider failure-to-CLI oracle as `goppi task run` applies it: each failure point keeps
 // provider contact and model completion apart, and only a durable terminal record of a completed
@@ -327,54 +327,6 @@ describe("task run exit status and outcome dimensions", () => {
       "Neither establishes acceptance of the patch or a billed amount; this attempt measures no cost.",
     )
     expect(report.text).not.toContain("reported cost")
-  })
-})
-
-describe("a retired model's refusal", () => {
-  const taskId = `task-${"b".repeat(32)}`
-  const view = {
-    next_action: "resolve_unstarted_claim",
-    sentence: "The view's own sentence.",
-  } as const
-  const refusedRun: TaskWorldLiveRunResult = {
-    task_id: taskId,
-    attempt_id: `pi-${"a".repeat(32)}`,
-    dispatch: "refused",
-    refusal: "policy_model_retired",
-    grant_consumption: "consumed",
-    executor_code: null,
-    attempt: { ...recorded(), gate: "grant_claimed_not_started", outcome: null },
-  }
-  const policy = (step: typeof view | null) =>
-    taskWorldLivePolicyReport(
-      {
-        state: "refused",
-        refusal: "policy_model_retired",
-        host_capability: { state: "not_checked", duration_ms: null, cleanup: "not_needed" },
-      },
-      taskId,
-      step,
-    )
-  const grant = (step: typeof view | null) =>
-    taskWorldLiveGrantReport({ state: "refused", refusal: "policy_model_retired" }, taskId, step)
-
-  it("names the task view's step and sentence in every command", () => {
-    for (const report of [policy(view), grant(view), taskWorldLiveRunReport(refusedRun, view)]) {
-      expect(JSON.parse(report.json).error.next_action).toBe("resolve_unstarted_claim")
-      expect(report.text).toContain("Next: resolve_unstarted_claim. The view's own sentence.")
-    }
-  })
-
-  it("preserves the records when the task view could not be read", () => {
-    for (const report of [
-      policy(null),
-      grant(null),
-      taskWorldLiveRunReport(refusedRun, null),
-      taskWorldLiveRunReport({ ...refusedRun, grant_consumption: "not_consumed" }, null),
-    ]) {
-      expect(JSON.parse(report.json).error.next_action).toBe("preserve_evidence")
-      expect(report.text).not.toContain("create_new_task")
-    }
   })
 })
 
@@ -694,8 +646,10 @@ describe("an unclaimed live attempt read where its claim is not recorded", () =>
   it("is decided on the policy host, unless its recorded grant already expired", () => {
     const nowMs = Date.parse("2026-11-23T00:00:00.000Z")
     const policy = {
+      schema: "goppi.task_world_execution_policy.v4",
+      provider: "openai_compatible",
       attempt_id: `pi-${"d".repeat(32)}`,
-      model: TASK_WORLD_LIVE_MODEL,
+      model: EXAMPLE_MODEL,
     } as unknown as TaskWorldLiveExecutionPolicy
     const grant = (expiresAt: string) =>
       ({
@@ -737,20 +691,20 @@ describe("an unclaimed live attempt read where its claim is not recorded", () =>
       gate: "grant_consumed_claim_unrecorded",
       policy_attempt: "consumed",
     })
-    // A retired model never runs on any host, whatever its grant or host records show.
-    const retired = { ...policy, model: "glm-5.3" } as TaskWorldLiveExecutionPolicy
-    for (const [hostRecords, recorded] of [
-      ["not_consumed", null],
-      ["not_consumed", later],
-      ["not_here", null],
-      ["not_here", expired],
+    // Another explicitly selected model has the same host/grant state; v3 retires no model name.
+    const alternateModel = { ...policy, model: "example-model-2" } as TaskWorldLiveExecutionPolicy
+    for (const [hostRecords, recorded, expected] of [
+      ["not_consumed", null, "available"],
+      ["not_consumed", later, "available_to_recorded_grant"],
+      ["not_here", null, "decided_on_policy_host"],
+      ["not_here", expired, "recorded_grant_expired"],
     ] as const)
-      expect(read(hostRecords, recorded, retired)).toMatchObject({
+      expect(read(hostRecords, recorded, alternateModel)).toMatchObject({
         gate: "policy_prepared",
-        policy_attempt: "model_retired",
+        policy_attempt: expected,
         grant_consumption: hostRecords === "not_here" ? "unknown" : "not_consumed",
       })
-    expect(read("consumed", later, retired)).toMatchObject({
+    expect(read("consumed", later, alternateModel)).toMatchObject({
       gate: "grant_consumed_claim_unrecorded",
       policy_attempt: "consumed",
     })

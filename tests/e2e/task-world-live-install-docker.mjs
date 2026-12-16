@@ -32,10 +32,9 @@ const testImage =
 const piImage = process.env.GOPPI_DOCKER_PI_IMAGE ?? "goppi-pi:1.8.0"
 const gatewayImage = process.env.GOPPI_DOCKER_GATEWAY_IMAGE ?? testImage
 /**
- * Plainly synthetic and low in entropy, yet long enough for the leak scan; it must reach no output.
- * Its endpoint conflict refuses it before any host check.
+ * Plainly synthetic and too short for the leak scan; it must be refused before any claim.
  */
-const SYNTHETIC_KEY = `SYNTHETIC-NOT-A-KEY-${"y".repeat(24)}`
+const SYNTHETIC_KEY = "not-a-key"
 
 const repository = fileURLToPath(new URL("../..", import.meta.url))
 // The grant directory must be reached without a symbolic link (macOS /tmp and /var are links).
@@ -81,7 +80,7 @@ try {
   const bin = join(consumer, "node_modules/.bin/goppi")
   // No credential reaches the installed CLI from this process's environment.
   const environment = { ...process.env }
-  for (const name of ["GLM_API_KEY", "ZAI_API_KEY", "GOPPI_GLM_BASE_URL"]) delete environment[name]
+  for (const name of ["EXAMPLE_PROVIDER_API_KEY"]) delete environment[name]
   const argvs = []
   const goppi = (args, env = environment) => {
     argvs.push(args)
@@ -259,7 +258,10 @@ try {
       test_id: testId,
       pi_image_repo_digest: repoDigest(piImage),
       gateway_image_repo_digest: repoDigest(gatewayImage),
-      model: "glm-5.3-flash",
+      provider: "openai_compatible",
+      endpoint: "https://api.example-provider.test/v1",
+      model: "example-model-1",
+      credential_env: "EXAMPLE_PROVIDER_API_KEY",
       allowed_new_paths: [],
       max_gateway_requests: 4,
       max_gateway_request_bytes: 256 * 1024,
@@ -317,15 +319,17 @@ try {
   assert.equal(refusal.next_action, "configure_credential")
   const missingHuman = goppi([...runDocker, "--human"])
   assert.equal(missingHuman.status, 3)
-  assert.match(missingHuman.stderr, /Set GLM_API_KEY in the environment of goppi task run/u)
+  assert.match(
+    missingHuman.stderr,
+    /Set EXAMPLE_PROVIDER_API_KEY in the environment of goppi task run/u,
+  )
   assert.match(missingHuman.stderr, /The grant was not consumed and no provider was contacted/u)
 
-  // A configured key whose endpoint conflicts is refused before any host check; it is never
+  // A configured key too short to scan is refused before any host check; it is never
   // echoed, and it never reaches argv.
   const conflicting = goppi(runDocker, {
     ...environment,
-    GLM_API_KEY: SYNTHETIC_KEY,
-    GOPPI_GLM_BASE_URL: "https://example.invalid/v1",
+    EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY,
   })
   assert.equal(conflicting.status, 3)
   assert.equal(JSON.parse(conflicting.stderr).error.code, "credential_invalid")

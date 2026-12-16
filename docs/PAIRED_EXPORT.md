@@ -334,14 +334,14 @@ their planned cases.
 `{provider, model, thinking_level, thinking_level_source, profile, identity_assurance: "declared"}`.
 For a Pi profile the model and thinking level come from the sealed plan;
 `thinking_level_source` is `"plan"` when it is present, or `"runner_default"` when the plan omits
-the level and the launcher applies `max`. The provider is `zai`, which every Pi profile selects; the
-plan has no provider field. The deterministic conformance runner calls no model and declares `null`
+the level and the launcher applies `max`. A current Pi plan explicitly declares its provider; a
+historical plan without one remains readable but cannot start a new run. The deterministic conformance runner calls no model and declares `null`
 provider, model, thinking level and thinking-level source.
 
 `provider`, `model` and `thinking_level` are bounded safe identifiers (1 to 128 ASCII characters: a
 letter or digit, then letters, digits and `._:/+-`, never secret-shaped), deliberately not closed
 enums, so a new provider, model or level does not change the exchange format. The producer currently
-writes provider `zai`, a model the plan names, such as `glm-5.3-flash` or `glm-5.3`, and thinking
+writes the provider and model the plan names, such as `example-provider` and `example-model-1`, and thinking
 level `low`, `high` or `max`. Treat them as declared labels.
 
 Export and verification refuse a declaration whose `profile` differs from `source.runner.profile`.

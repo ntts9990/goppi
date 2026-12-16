@@ -144,8 +144,10 @@ onto an existing unscoped alias, or deleting/tampering with a scope bound by the
 refused before new dispatch. Use a new alias for a different scope. This is a trusted-local
 execution constraint, not independent authorization or a provider billing cap.
 
-The cycle is the step that acquires `ZAI_API_KEY` and can make paid model calls. Profile discovery
-and sealing do not acquire a key or call a model. The runtime base digest stays separate from each
+The cycle is the step that acquires the plan's declared credential and can make paid model calls.
+New model calls require `openai_compatible` and an explicit HTTPS endpoint. Stored results remain
+readable, but a different provider cannot start a new attempt. Profile discovery and sealing do not
+acquire a key or call a model. The runtime base digest stays separate from each
 case's model controls and harness paths; copy the base digest, not a materialized case digest.
 
 ## Trust boundary

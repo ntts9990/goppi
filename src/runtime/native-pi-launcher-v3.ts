@@ -5,11 +5,13 @@ import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { PiModelIdSchema, PiProviderIdSchema } from "../contracts/pi-provider.ts"
 
 const MaterialSchema = z
   .object({
     version: z.literal("1.8.0"),
-    model: z.enum(["glm-5.3-flash", "glm-5.3"]),
+    provider: PiProviderIdSchema,
+    model: PiModelIdSchema,
     thinkingLevel: z.enum(["low", "high", "max"]),
     modelsContent: z.string(),
     settingsContent: z.string(),
@@ -80,7 +82,7 @@ async function launch(): Promise<void> {
       modelsStorePath: join(agentDir, "models-cache.json"),
       allowModelNetwork: false,
     })
-    const model = modelRuntime.getModel("zai", material.model)
+    const model = modelRuntime.getModel(material.provider, material.model)
     if (model === undefined) throw new NativePiLaunchError("NATIVE_PI_MODEL_UNAVAILABLE")
     const runtime = await createAgentSessionRuntime(
       async ({ cwd, sessionManager, sessionStartEvent }) => {

@@ -1,7 +1,4 @@
-import {
-  TASK_WORLD_LIVE_MODEL,
-  taskWorldDeclaredReportedCost,
-} from "../../contracts/task-world-execution-v2.js"
+import { taskWorldDeclaredReportedCost } from "../../contracts/task-world-execution-v2.js"
 import { printableJson, printableText, shellSingleQuote } from "../../project/display-text.js"
 import { TASK_WORLD_PI_EXCHANGE_RAW_MAX_BYTES } from "../../runtime/task-world-pi-gateway-source.js"
 import {
@@ -50,8 +47,11 @@ export function taskWorldLivePolicyReport(
       task_id: policy.task_id,
       attempt_id: policy.attempt_id,
       policy_digest: policy.content_digest,
+      provider: policy.provider,
       model: policy.model,
       endpoint: policy.endpoint,
+      egress_authority: policy.egress_authority,
+      credential_env: policy.gateway_credential_name,
       limits,
       declared_reported_cost: taskWorldDeclaredReportedCost(policy.max_reported_cost_usd),
       host_binding: binding,
@@ -62,7 +62,7 @@ export function taskWorldLivePolicyReport(
     text: [
       `Live policy ${result.publication === "created" ? "recorded" : "already recorded"} for task ${displayTaskWorldTaskId(policy.task_id)}.`,
       `Policy digest: ${policy.content_digest}`,
-      `Attempt: ${policy.attempt_id} (one fresh Pi attempt, model ${policy.model} at ${policy.endpoint})`,
+      `Attempt: ${policy.attempt_id} (one fresh Pi attempt, provider ${policy.provider}, model ${policy.model} at ${policy.endpoint}, credential env ${policy.gateway_credential_name})`,
       `Limits: ${limits.max_gateway_requests} gateway requests of at most ${limits.max_gateway_request_bytes} bytes, each asking for at most ${limits.max_output_tokens} output tokens, and a ${limits.workload_timeout_ms} ms workload; every request and response together stay within this build's fixed exchange budget of ${TASK_WORLD_PI_EXCHANGE_RAW_MAX_BYTES} bytes.`,
       `Workspace: initial ${limits.workspace.initial_bytes} bytes and ${limits.workspace.initial_entries} entries, runtime ${limits.workspace.runtime_bytes} bytes and ${limits.workspace.runtime_entries} entries.`,
       declaredReportedCostText(policy.max_reported_cost_usd),
@@ -200,8 +200,11 @@ export const INPUT_CAUSE_TEXT: Readonly<Record<string, string>> = {
   json_invalid: "the file is not valid JSON",
   unreadable: "the file could not be read",
   schema_invalid: "its fields do not match the schema",
-  model_retired: `its model is retired; name the live model ${TASK_WORLD_LIVE_MODEL}`,
-  model_unsupported: `its model is not a live model; name the live model ${TASK_WORLD_LIVE_MODEL}`,
+  provider_unsupported: "provider must be openai_compatible",
+  endpoint_invalid: "endpoint must be a canonical HTTPS base URL on a public DNS hostname",
+  model_invalid: "model must be a non-empty safe model identifier",
+  credential_env_invalid:
+    "credential_env must be a valid non-reserved uppercase environment variable name",
   allowed_new_path_selected: "an allowed new path is already a selected file",
   allowed_new_path_duplicate: "an allowed new path is listed twice",
 }
@@ -289,9 +292,7 @@ function refusalText(result: Refused, taskId: string, view: TaskWorldLiveViewSte
       case "authorization_input_invalid":
         return `Refused: the authorization file cannot be used${cause}: ${INPUT_CAUSE_TEXT[result.cause ?? ""] ?? AUTHORIZATION_CAUSE_TEXT[result.cause ?? ""] ?? "fix it"}. Use an absolute regular file owned by you with mode 0600 and schema goppi.task_world_execution_authorization_input.v1, the policy's request limit, a declared reported cost no higher than the policy's and an expiry within 24 hours.`
       case "policy_conflict":
-        return `Refused: ${task} already reserved its one attempt under another policy. Create a new task for a different policy.`
-      case "policy_model_retired":
-        return `Refused: the live policy of ${task} was sealed for a retired model, so ${"host_capability" in result ? "it is never prepared again" : "this command seals no grant for it"}; nothing was written. ${view === null ? "Next: preserve_evidence. Its task records could not be read; preserve the project directory for diagnosis." : `Next: ${view.next_action}. ${view.sentence}`}`
+        return `Refused: ${task} already reserved its one attempt or external submission under another policy. Create a new task for a different policy.`
       case "execution_evidence_invalid":
         return `Refused: the stored live records of ${task} could not be verified. Preserve the project directory for diagnosis.`
       case "workspace_roster_refused":
@@ -319,6 +320,8 @@ function refusalText(result: Refused, taskId: string, view: TaskWorldLiveViewSte
         return "Interrupted before the policy was sealed; nothing was recorded. Run goppi task policy again."
       case "policy_missing":
         return `Refused: ${task} has no live policy. Run goppi task policy first.`
+      case "policy_model_retired":
+        return `Refused: the stored live policy of ${task} uses a retired provider. No new attempt or grant starts. ${view === null ? "Preserve the project evidence." : `Next: ${view.next_action}. ${view.sentence}`}`
       case "host_binding_mismatch":
         return "host_capability" in result
           ? `Refused: the live policy of ${task} was prepared under another account, host, Docker daemon or host key. Run goppi task policy again only there; a different policy needs a new task.`

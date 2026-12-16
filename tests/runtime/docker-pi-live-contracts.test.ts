@@ -5,10 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { taskWorldPiControls } from "../../src/application/task-world/execution-request.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
-import {
-  TASK_WORLD_LIVE_POLICY_MODELS,
-  type TaskWorldLivePolicyModel,
-} from "../../src/contracts/task-world-execution-v2.js"
+import type { TaskWorldLivePolicyModel } from "../../src/contracts/task-world-execution-v2.js"
 import { validateTaskWorldPiDockerRequestV5 } from "../../src/runtime/docker-contracts.js"
 import { createLocalDockerExecutor } from "../../src/runtime/docker-executor.js"
 import {
@@ -22,6 +19,12 @@ import {
 import { taskWorldPiLiveProgramDigests } from "../../src/runtime/task-world-pi-gateway-source.js"
 import { taskWorldPiCandidateArgv } from "../../src/runtime/task-world-pi-socket-fixture-v1.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import {
+  EXAMPLE_COMPAT_ENDPOINT,
+  EXAMPLE_MODEL,
+  EXAMPLE_SECOND_CREDENTIAL_ENV,
+  EXAMPLE_SECOND_MODEL,
+} from "../support/provider-selection.js"
 import { taskWorldPiLiveRequest } from "./task-world-pi-live-request-fixture.js"
 import { taskWorldPiRequest } from "./task-world-pi-request-fixture.js"
 
@@ -50,7 +53,7 @@ describe("Docker request v6 (live Pi profile)", () => {
     expect(Object.isFrozen(validated.request.candidate)).toBe(true)
     // The candidate holds no credential placeholder; the gateway names the one it holds.
     expect(validated.request.candidate.environment).toEqual({ HOME: "/tmp/goppi-home" })
-    expect(validated.request.gateway.credential_name).toBe("ZAI_API_KEY")
+    expect(validated.request.gateway.credential_name).toBe("EXAMPLE_PROVIDER_API_KEY")
   })
 
   it("pins the live programs this build generates, which every live journal's request binds", () => {
@@ -59,10 +62,10 @@ describe("Docker request v6 (live Pi profile)", () => {
     // keeps one frozen generator per recorded profile (still open). Change these digests only
     // together with that freeze.
     // The model is named here, so a change of the live model alone does not move them.
-    const request = taskWorldPiLiveRequest({ model: "glm-5.3-flash" })
+    const request = taskWorldPiLiveRequest({ model: "example-model-1" })
     expect({ gateway: request.gateway.source_digest, relay: request.relay.source_digest }).toEqual({
-      gateway: "sha256:f5770794a5b6a08df6e104065b80743ec9e77f6f865a97b9e723e3969170971b",
-      relay: "sha256:05b7d50e77ff47dabb1a16bcdd6a52a49b84591680859ad35ac4d800ecfeb922",
+      gateway: "sha256:efb643470543314938b9d572e19fb1c0ba0f061643384a534308a31bf4a9f954",
+      relay: "sha256:8590c6f7825f4112aecd0c69149aaa11d0cba81f5a1627f239f2ab72285e8916",
     })
   })
 
@@ -86,7 +89,8 @@ describe("Docker request v6 (live Pi profile)", () => {
     ["an operator candidate identity", (r: Mutable) => (r["candidate"]["user"]["uid"] = 501)],
     [
       "a key placeholder in the candidate",
-      (r: Mutable) => (r["candidate"]["environment"]["ZAI_API_KEY"] = "goppi-gateway-held"),
+      (r: Mutable) =>
+        (r["candidate"]["environment"]["EXAMPLE_PROVIDER_API_KEY"] = "goppi-gateway-held"),
     ],
     ["another candidate argv", (r: Mutable) => (r["candidate"]["argv"] = ["-c", "true"])],
     ["a gateway digest of other fields", (r: Mutable) => (r["gateway"]["max_requests"] = 3)],
@@ -105,17 +109,29 @@ describe("Docker request v6 (live Pi profile)", () => {
     ],
     [
       "another endpoint",
-      (r: Mutable) => (r["gateway"]["endpoint"] = "https://api.z.ai/api/paas/v4"),
+      (r: Mutable) => (r["gateway"]["endpoint"] = "https://api.example-provider.test/api/paas/v4"),
     ],
     [
       "another egress authority",
       (r: Mutable) => (r["relay"]["egress_authority"] = "example.com:443"),
     ],
     ["a gateway on another network", (r: Mutable) => (r["gateway"]["network"] = "none")],
-    ["a model no live policy names", (r: Mutable) => (r["model"] = "glm-4.7")],
+    ["a malformed model identifier", (r: Mutable) => (r["model"] = "bad model!")],
     [
-      "a live policy model its argv and programs were not built for",
-      (r: Mutable) => (r["model"] = "glm-5.3"),
+      "a model its argv and programs were not built for",
+      (r: Mutable) => (r["model"] = "example-model-2"),
+    ],
+    [
+      "a plain HTTP endpoint",
+      (r: Mutable) => (r["gateway"]["endpoint"] = "http://api.example-provider.test/v1"),
+    ],
+    [
+      "an endpoint on a loopback host",
+      (r: Mutable) => (r["gateway"]["endpoint"] = "https://127.0.0.1/v1"),
+    ],
+    [
+      "a reserved credential variable name",
+      (r: Mutable) => (r["gateway"]["credential_name"] = "PATH"),
     ],
     ["a fixture field", (r: Mutable) => (r["gateway"]["fixture"] = [])],
     [
@@ -133,14 +149,14 @@ describe("Docker request v6 (live Pi profile)", () => {
     })
   })
 
-  it.each(TASK_WORLD_LIVE_POLICY_MODELS)(
-    "builds a request, Pi's argv and controls for the policy model %s",
+  it.each([EXAMPLE_MODEL, EXAMPLE_SECOND_MODEL])(
+    "builds a request, Pi's argv and controls for the operator-selected model %s",
     (model) => {
-      // The model is written into Pi's shell bootstrap: only a plain model token may ever be listed.
-      expect(model).toMatch(/^[a-z0-9][a-z0-9.-]{0,63}$/u)
+      // The model is written into Pi's shell bootstrap: only a safe model token may ever be listed.
+      expect(model).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}$/u)
       const request = taskWorldPiLiveRequest({ model })
       expect(validateTaskWorldPiDockerRequestV6(request).ok).toBe(true)
-      expect(request.candidate.argv.at(-1)).toContain(`--model zai/${model}:low`)
+      expect(request.candidate.argv.at(-1)).toContain(`--model goppi_gateway/${model}`)
       expect(taskWorldPiLiveRequestGatewaySource(request)).toContain(
         `const model = ${JSON.stringify(model)}`,
       )
@@ -149,35 +165,64 @@ describe("Docker request v6 (live Pi profile)", () => {
         max_output_tokens: 64,
         workload_timeout_ms: 1_000,
       })
-      expect(JSON.parse(controls.models).providers.zai.modelOverrides).toEqual({
-        [model]: { maxTokens: 64 },
-      })
-      expect(() => taskWorldPiCandidateArgv("glm-4.7" as TaskWorldLivePolicyModel)).toThrow(
+      const providers = JSON.parse(controls.models).providers as Record<
+        string,
+        { models: { id: string; maxTokens: number }[] }
+      >
+      // The only provider Pi is given is the container-local gateway; the model is operator-chosen.
+      expect(Object.keys(providers)).toEqual(["goppi_gateway"])
+      expect(providers["goppi_gateway"]?.models).toMatchObject([{ id: model, maxTokens: 64 }])
+      expect(() => taskWorldPiCandidateArgv("bad model!" as TaskWorldLivePolicyModel)).toThrow(
         "TASK_WORLD_PI_CANDIDATE_MODEL_INVALID",
       )
     },
   )
 
-  it("reads a request as its policy's only with that policy's model and programs", () => {
+  it("reads a request as its policy's only with that policy's model, endpoint, credential and programs", () => {
     const request = taskWorldPiLiveRequest()
     const policy = {
       task_id: request.task_id,
       attempt_id: request.attempt_id,
       content_digest: request.policy_digest,
+      endpoint: request.gateway.endpoint,
+      egress_authority: request.relay.egress_authority,
+      gateway_credential_name: request.gateway.credential_name,
       model: request.model,
       gateway_source_digest: request.gateway.source_digest,
       relay_source_digest: request.relay.source_digest,
     }
     expect(taskWorldPiLiveRequestBindsPolicy(request, policy)).toBe(true)
-    const retired = taskWorldPiLiveRequest({ model: "glm-5.3" })
+    const another = taskWorldPiLiveRequest({ model: EXAMPLE_SECOND_MODEL })
     // A request built for another model differs in its model and gateway program.
-    expect(taskWorldPiLiveRequestBindsPolicy(retired, policy)).toBe(false)
-    expect(taskWorldPiLiveRequestBindsPolicy({ ...request, model: "glm-5.3" }, policy)).toBe(false)
-    for (const field of ["gateway_source_digest", "relay_source_digest", "content_digest"] as const)
+    expect(taskWorldPiLiveRequestBindsPolicy(another, policy)).toBe(false)
+    expect(
+      taskWorldPiLiveRequestBindsPolicy({ ...request, model: EXAMPLE_SECOND_MODEL }, policy),
+    ).toBe(false)
+    // A request built for another endpoint or credential env is never this policy's.
+    expect(
+      taskWorldPiLiveRequestBindsPolicy(
+        taskWorldPiLiveRequest({ endpoint: EXAMPLE_COMPAT_ENDPOINT }),
+        policy,
+      ),
+    ).toBe(false)
+    expect(
+      taskWorldPiLiveRequestBindsPolicy(
+        taskWorldPiLiveRequest({ credentialName: EXAMPLE_SECOND_CREDENTIAL_ENV }),
+        policy,
+      ),
+    ).toBe(false)
+    for (const [field, value] of [
+      ["gateway_source_digest", `sha256:${"0".repeat(64)}`],
+      ["relay_source_digest", `sha256:${"0".repeat(64)}`],
+      ["content_digest", `sha256:${"0".repeat(64)}`],
+      ["endpoint", EXAMPLE_COMPAT_ENDPOINT],
+      ["egress_authority", "compat.example-provider.test:8443"],
+      ["gateway_credential_name", EXAMPLE_SECOND_CREDENTIAL_ENV],
+    ] as const)
       expect(
         taskWorldPiLiveRequestBindsPolicy(request, {
           ...policy,
-          [field]: `sha256:${"0".repeat(64)}`,
+          [field]: value,
         }),
         field,
       ).toBe(false)
@@ -189,6 +234,8 @@ describe("Docker request v6 (live Pi profile)", () => {
       taskWorldPiLiveProgramDigests({
         taskId: request.task_id,
         attemptId: request.attempt_id,
+        endpoint: request.gateway.endpoint,
+        credentialEnvName: request.gateway.credential_name,
         model: request.model,
         maxRequests: request.gateway.max_requests,
         maxRequestBytes: request.gateway.max_request_bytes,
@@ -204,6 +251,8 @@ describe("Docker request v6 (live Pi profile)", () => {
       taskWorldPiLiveProgramDigests({
         taskId: request.task_id,
         attemptId: request.attempt_id,
+        endpoint: request.gateway.endpoint,
+        credentialEnvName: request.gateway.credential_name,
         model: request.model,
         maxRequests: 0,
         maxRequestBytes: 1,
@@ -256,7 +305,9 @@ describe("the local executor's v6 entry points", () => {
   }
   const options = {
     confirmBinding: () => true,
-    privateEnvironment: () => ({ ZAI_API_KEY: "goppi-synthetic-key-0000000000000000" }),
+    privateEnvironment: () => ({
+      EXAMPLE_PROVIDER_API_KEY: "goppi-synthetic-key-0000000000000000",
+    }),
   }
 
   it("refuses a v5 request, a tampered v6 request and missing seams before Docker", async () => {

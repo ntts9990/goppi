@@ -10,19 +10,16 @@ import { runCli } from "../../src/cli/run.js"
 
 describe("local CLI output", () => {
   it.each([
-    [["--help"], "e873b697767e3522c1e7864cbc08906c2db0fbaeb4a71d8ec514df80a3c670ed"],
+    [["--help"], "60f877e07163e9a211078688069bdc0e3f14e7ed7696fbd32747156e00a39d3e"],
     [["run", "--help"], "2fd8822191b6b88d4e40682668b4ab1e55160d99b577b5e162a68be1517c36f8"],
-    [["evalset", "--help"], "8e79fee7861f1d45de655bcdae931f93eac90a3084a5b670f9af137e6987f119"],
-    [["baseline", "--help"], "b62f2a3b6349b0cfaec222fc2b732aaae6cf5748fdfad96e070a408261d8126b"],
-  ] as const)(
-    "preserves the complete %j help bytes during ownership migration",
-    async (args, sha256) => {
-      const output = capture()
-      expect(await runCli(args, context(output))).toBe(0)
-      expect(createHash("sha256").update(output.stdout).digest("hex")).toBe(sha256)
-      expect(output.stderr).toBe("")
-    },
-  )
+    [["evalset", "--help"], "46ca5693ef483208d29d8656393f210ca199f506f4a1931695e2787218cb08ea"],
+    [["baseline", "--help"], "c26dc0a21294693a56f5556c94732235bccfd2aad222bb056e57b9d3e2369119"],
+  ] as const)("pins the complete %j help bytes", async (args, sha256) => {
+    const output = capture()
+    expect(await runCli(args, context(output))).toBe(0)
+    expect(createHash("sha256").update(output.stdout).digest("hex")).toBe(sha256)
+    expect(output.stderr).toBe("")
+  })
 
   it("routes run aliases, baseline aliases, and answer assessment IDs in installed help", async () => {
     for (const args of [

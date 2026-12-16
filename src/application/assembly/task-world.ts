@@ -38,6 +38,12 @@ import {
   taskWorldLiveRunReport,
 } from "../task-world/execution-run-live-report.js"
 import {
+  submitTaskWorldExternalPatch,
+  type TaskWorldExternalSubmissionReport,
+  taskWorldExternalSubmissionFailureReport,
+  taskWorldExternalSubmissionReport,
+} from "../task-world/external-submission.js"
+import {
   describeTaskWorldAttemptEvaluationResult,
   describeTaskWorldTaskResult,
   readTaskWorldTaskPrivateResult,
@@ -180,10 +186,39 @@ export async function evaluateTaskWorldAttemptForHosts(
   }
 }
 
-/** The model a live policy names and `task run` starts, as the task commands' help words it. */
-export { TASK_WORLD_LIVE_MODEL } from "../../contracts/task-world-execution-v2.js"
 /** How long a run that lost the claim waits for the winner's attempt, as the run help words it. */
 export { TASK_WORLD_CLAIM_SETTLE_MS } from "../task-world/execution-run-live.js"
+
+export type { TaskWorldExternalSubmissionReport }
+
+/** The CLI's one `task submit` entry: seals an externally prepared local patch without any LLM. */
+export async function submitTaskWorldExternalPatchForHosts(
+  input: Readonly<{
+    project_root: string
+    task_id: string
+    test_id: string
+    workspace_path: string
+    allowed_new_paths: readonly string[]
+    producer_label?: string
+  }>,
+): Promise<TaskWorldExternalSubmissionReport> {
+  if (!TaskWorldTaskIdSchema.safeParse(input.task_id).success)
+    return taskWorldExternalSubmissionReport(
+      { state: "refused", refusal: "task_not_found" },
+      input.task_id,
+      input.project_root,
+    )
+  try {
+    const project = await canonicalProjectRoot(input.project_root)
+    const result = await submitTaskWorldExternalPatch({
+      ...input,
+      project_root: project,
+    })
+    return taskWorldExternalSubmissionReport(result, input.task_id, project)
+  } catch {
+    return taskWorldExternalSubmissionFailureReport(input.task_id)
+  }
+}
 
 /** The largest private policy and authorization files the live task commands read. */
 export const TASK_WORLD_LIVE_INPUT_MAX_BYTES = Object.freeze({
@@ -243,11 +278,7 @@ export async function prepareTaskWorldLivePolicyForHosts(
       },
       { ...options.live, signal: options.signal },
     )
-    const view =
-      result.state === "refused" && result.refusal === "policy_model_retired"
-        ? await viewStep(project, input.task_id, options.live?.hostStore)
-        : null
-    return taskWorldLivePolicyReport(result, input.task_id, view)
+    return taskWorldLivePolicyReport(result, input.task_id, null)
   } catch {
     return taskWorldLiveFailureReport("policy", input.task_id)
   }
@@ -290,11 +321,7 @@ export async function sealTaskWorldLiveGrantForHosts(
       },
       options.live ?? {},
     )
-    const view =
-      result.state === "refused" && result.refusal === "policy_model_retired"
-        ? await viewStep(project, input.task_id, options.live?.hostStore)
-        : null
-    return taskWorldLiveGrantReport(result, input.task_id, view)
+    return taskWorldLiveGrantReport(result, input.task_id, null)
   } catch {
     return taskWorldLiveFailureReport("grant", input.task_id)
   }
@@ -332,7 +359,7 @@ export async function runTaskWorldLiveAttemptForHosts(
     return taskWorldLiveRunFailureReport(input.task_id)
   }
   const view =
-    result.grant_consumption === "consumed" || result.refusal === "policy_model_retired"
+    result.grant_consumption === "consumed"
       ? await viewStep(project, input.task_id, options.live?.hostStore)
       : null
   return taskWorldLiveRunReport(result, view)

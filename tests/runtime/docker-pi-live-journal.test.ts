@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
+import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
 import { sealDockerProcessReceipt } from "../../src/runtime/docker-contracts.js"
 import {
   taskWorldPiLiveProgramDigest,
@@ -913,9 +914,8 @@ describe("v6 journal in the attempt store", () => {
           line("rejected_after_deadline"),
       ),
     ).toEqual({ state: "incomplete", reason: "http_status" })
-    // The build before v2 sealed the same bytes as v1, which reads forwarded turns alone. Its record,
-    // kept byte for byte from that build, still verifies as it was sealed and is refused with v2's
-    // reading: the v1 reading is frozen against records an earlier build wrote, not against itself.
+    // The pre-v2 record remains a byte oracle. It cannot be admitted under this candidate's
+    // different request digest; rebind the synthetic v1 payload to test its frozen reading.
     const sealedBefore = JSON.parse(
       readFileSync(new URL("./docker-pi-live-ledger-v1.fixture.json", import.meta.url), "utf8"),
     ) as Record<string, unknown>
@@ -927,15 +927,28 @@ describe("v6 journal in the attempt store", () => {
     })
     const earlier = await sealedOn()
     await expect(
+      earlier.target.persistTaskWorldPiLiveRecord(ATTEMPT, "ledger", sealedBefore),
+    ).rejects.toThrow("DOCKER_TASK_WORLD_PI_RECORD_INVALID")
+    const reboundPayload: Record<string, unknown> = {
+      ...sealedBefore,
+      request_digest: earlier.reservation.request_digest,
+    }
+    delete reboundPayload["content_digest"]
+    const rebound = {
+      ...reboundPayload,
+      content_digest: calculateLengthPrefixedSha256([
+        "goppi:task-world-pi-live-gateway-ledger:v1",
+        canonicalJson(reboundPayload),
+      ]),
+    }
+    await expect(
       earlier.target.persistTaskWorldPiLiveRecord(ATTEMPT, "ledger", {
-        ...sealedBefore,
+        ...rebound,
         model_completion: current.ledger.model_completion,
       }),
     ).rejects.toThrow("DOCKER_TASK_WORLD_PI_RECORD_INVALID")
-    await earlier.target.persistTaskWorldPiLiveRecord(ATTEMPT, "ledger", sealedBefore)
-    expect((await earlier.target.inspectTaskWorldPiLive(ATTEMPT))?.journal.ledger).toEqual(
-      sealedBefore,
-    )
+    await earlier.target.persistTaskWorldPiLiveRecord(ATTEMPT, "ledger", rebound)
+    expect((await earlier.target.inspectTaskWorldPiLive(ATTEMPT))?.journal.ledger).toEqual(rebound)
   })
 
   it("fails closed when a terminal refusal line is truncated after a complete turn", async () => {

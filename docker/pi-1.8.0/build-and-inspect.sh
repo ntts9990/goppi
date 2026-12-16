@@ -43,17 +43,51 @@ if [ "$node_version" != "v24.20.0" ]; then
   exit 1
 fi
 
+# The image's Pi must load the container-local goppi_gateway OpenAI-compatible provider from a
+# models.json control file and list its model offline, with no network and no provider key: that is
+# the only provider every task attempt uses, whatever external provider the operator declares.
 model_catalog=$(docker run --rm \
   --network none \
   --read-only \
   --user 65532:65532 \
   --cap-drop ALL \
   --security-opt no-new-privileges \
-  --env ZAI_API_KEY=placeholder-offline-catalog-only \
   --tmpfs /tmp/goppi-home:rw,noexec,nosuid,nodev,size=16777216,mode=1777 \
-  --tmpfs /work:rw,noexec,nosuid,nodev,size=16777216,mode=1777 \
-  "$image_tag" --offline --list-models zai)
-
+  --entrypoint node \
+  "$image_tag" -e '
+  const fs = require("node:fs")
+  const { spawnSync } = require("node:child_process")
+  const dir = fs.mkdtempSync("/tmp/goppi-home/catalog-")
+  fs.writeFileSync(
+    `${dir}/models.json`,
+    JSON.stringify({
+      providers: {
+        goppi_gateway: {
+          api: "openai-completions",
+          apiKey: "goppi-gateway-held",
+          baseUrl: "http://127.0.0.1:8080/v1",
+          models: [
+            {
+              id: "goppi-gateway-catalog-check",
+              name: "goppi-gateway-catalog-check",
+              reasoning: false,
+              input: ["text"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 1,
+              maxTokens: 1,
+            },
+          ],
+        },
+      },
+    }),
+  )
+  const result = spawnSync("pi", ["--offline", "--list-models", "goppi_gateway"], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, PI_CODING_AGENT_DIR: dir },
+    stdio: ["ignore", "pipe", "inherit"],
+  })
+  process.stdout.write(result.stdout ?? "")
+  process.exit(result.status ?? 1)
+')
 printf '%s\n' "$model_catalog" | node "$context_dir/verify-model-catalog.mjs" >/dev/null
 
 repo_digest=$(docker image inspect "$image_tag" \

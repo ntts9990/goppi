@@ -96,8 +96,9 @@ node ../dist/cli.mjs report --run try-1 --human
   더합니다.
 - **어떤 생산자의 답안 하나도 검사합니다.** 생산자를 실행하거나 통합하지 않고, final-message 파일
   하나를 검토한 binary 사례 하나와 내 검증기로 채점합니다.
-- **실제 모델로 코딩 과제 하나를 실행합니다.** 자기 Git 저장소와 봉인한 수용 시험, 본인 키로 Z.ai
-  Coding Plan `glm-5.3-flash` 시도 한 번을 Docker에서 실행합니다. 판정은 로컬 미검증 판정입니다.
+- **코딩 과제 하나를 실행하거나 로컬 패치를 제출합니다.** 자기 Git 저장소와 봉인한 수용 시험을
+  준비한 뒤, 모델·endpoint·자격 증명을 명시해 Docker에서 시도 한 번을 실행하거나 이미 만든
+  로컬 패치를 모델 키 없이 제출합니다. 판정은 로컬 미검증 판정입니다.
 - **에이전트가 근거를 읽습니다.** 구조화된 JSON 출력을 내는 CLI와, 기본이 읽기 전용인 로컬 stdio
   MCP 서버를 제공합니다.
 - **다른 도구에 근거를 넘깁니다.** 기준선·paired 실행·답안 exchange를 문서화된 계약으로
@@ -112,7 +113,7 @@ node ../dist/cli.mjs report --run try-1 --human
 | 운영체제 | macOS, Linux | native Windows는 거부, WSL2는 미검증 |
 | Node.js 버전 | 24.x·26.x의 모든 릴리스 | 25·27 등 다른 major: `NODE_VERSION_UNSUPPORTED` |
 | Node.js 빌드 | nodejs.org·nvm·fnm의 자체 완결 바이너리 | macOS Homebrew의 `node`: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| 평가 실행기 | 새 기준선·paired 실행에 Pi `1.8.0`, Claude Code는 opt-in 기준선 전용 미리보기 | 다른 에이전트는 CLI나 MCP로 근거를 읽을 수 있지만 평가 실행기는 아님 |
+| 평가 실행기 | 새 기준선·paired 실행은 명시한 OpenAI 호환 엔드포인트와 Pi `1.8.0`을 사용 | 새 Claude preview와 다른 Pi 공급자 호출은 거부한다. 과거 기록은 읽을 수 있다. 다른 에이전트는 CLI나 MCP로 근거를 읽을 수 있다. |
 | 격리 | native는 시간·출력 한도가 있는 신뢰하는 로컬 프로세스, 선택적 Docker 경로는 더 강한 자원 격리 | native 실행에는 메모리·CPU·PID·파일시스템·네트워크 격리가 없음, Docker도 호스트·운영자·daemon은 신뢰함 |
 
 알려진 제약:
@@ -138,6 +139,17 @@ native와 Docker 실행이 무엇을 신뢰하고 집행하는지 설명합니�
 
 ## AI 에이전트에서 쓰기 (MCP)
 
+기존 에이전트 세션에서 설치된 Goppi CLI를 실행하게 합니다. 에이전트가 평가 명세를 작성하면
+`goppi evalset draft --spec <프로젝트의-비공개-파일>`로 전달합니다. 코딩 과제에서는 과제
+작업공간의 별도 복사본을 수정한 뒤 `goppi task submit`으로 전달합니다. 같은 세션에서 명령
+결과를 읽고 다음 작업을 이어 갑니다. 이 두 명령은 별도 모델 호출, Goppi 공급자 키, 엔드포인트가
+필요하지 않습니다. 초안이나 패치를 승인하지도 않습니다. [첫 평가](docs/FIRST_OWN_EVALUATION.md)와
+[패치 제출](docs/TASK_QUICKSTART.md)을 참고하세요.
+
+설치한 `0.0.4` 후보는 격리된 로컬 설정에서 Claude Code 2.1.341 연결을 확인했습니다. 이 검사는
+모델을 호출하지 않았습니다. 이 후보의 Codex와 Cursor 연결은 확인하지 않았습니다. 아래 Codex
+명령은 등록 형식 예시입니다.
+
 goppi를 실행하는 프로젝트 디렉터리(예: `goppi-try`)에서 클라이언트에 로컬 MCP 서버를 등록합니다.
 
 ```sh
@@ -145,9 +157,10 @@ claude mcp add --scope local goppi -- "$(command -v goppi)" mcp --project "$PWD"
 codex mcp add goppi -- "$(command -v goppi)" mcp --project "$PWD"
 ```
 
-도구는 기본적으로 읽기 전용입니다. 서버를 시작할 때 `--allow-execution`을 줄 때만 평가 도구가
+도구는 기본적으로 읽기 전용입니다. MCP에는 `evalset draft`나 `task submit` 도구가 없습니다.
+서버를 시작할 때 `--allow-execution`을 줄 때만 평가 도구가
 열립니다. 이 설정은 goppi 자신의 도구만 제한하며 클라이언트의 터미널이나 다른 권한은 제한하지
-않습니다. 터미널이 있는 에이전트는 같은 근거를 CLI로 읽을 수 있습니다.
+않습니다. 터미널이 있는 에이전트는 CLI로 작업을 전달하고 같은 근거를 읽을 수 있습니다.
 
 ```sh
 goppi run list --human
@@ -174,8 +187,11 @@ Codex를 쓴다면 `goppi setup codex --human`으로 현재 저장소에 단일 
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.4` (npm `@ntts9990/goppi`) | `0.0.4` (PyPI `eosa`) |
 > | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
+
+`0.0.4` 행은 로컬 후보의 짝을 표시합니다. 두 `0.0.4` 패키지는 아직 게시되지 않았습니다.
 
 `0.0.3`은 앞으로 호환성을 유지하는 최초 사양입니다(유지관리자 결정(2026-12-14)). `0.0.2` 및
 Pi `1.5.0` 기록과 이전 eosa 입력·봉인·해시·사례 ID를 포함한 이전 사양·기록과의 호환성 및

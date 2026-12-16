@@ -136,7 +136,7 @@ describe("one-directory paired trajectory handoff", () => {
     const pinnedManifests: Readonly<Record<string, string>> = {
       "paired/manifest.json": "d437983b3ced8fa3d63dfe35183ef8e6005506b65aa7f58b1081d064476e8074",
       "trajectory/manifest.json":
-        "350e037a4b56b0266e4712f1f73589c91cd228bb40bcbd77a984c1dded8a07c5",
+        "2c04c62d71a2dbc6bcb82594fec90e1967eded58ff32d8083bc679ae7485a4a1",
     }
     for (const [child, names] of [
       ["paired", ["rows.jsonl", "execution.json", "schema.json", "manifest.json"]],

@@ -16,7 +16,7 @@ const piPackages = [
 const expected = new Map([
   ...piPackages.map((name) => [`@earendil-works/${name}`, "1.8.0"]),
   ["undici", "8.12.4"],
-  ["minimatch", "11.0.9"],
+  ["minimatch", "11.0.10"],
   ["cross-spawn", "7.1.2"],
   ["brace-expansion", "5.0.12"],
 ])

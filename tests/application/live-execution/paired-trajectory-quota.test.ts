@@ -231,7 +231,7 @@ function retainedFact(padding: string): PairedTrajectoryArmFact {
       assignment_digest: request.receipt.assignment_digest,
       config_digest: B,
       runner_profile: "pi_1_3_0",
-      runner_model: "glm-5.3-flash",
+      runner_model: "example-model-1",
       runner_base_identity_digest: A,
       verifier_profile_identity_digest: A,
       verifier_runtime_digest: A,

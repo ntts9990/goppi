@@ -2,10 +2,14 @@ import { join } from "node:path"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { taskWorldExecutionInstructionText } from "../../contracts/task-world-execution.js"
-import type { TaskWorldLiveExecutionPolicy } from "../../contracts/task-world-execution-v2.js"
+import {
+  type TaskWorldLiveExecutionPolicy,
+  taskWorldLivePolicyRetired,
+} from "../../contracts/task-world-execution-v2.js"
 import type { TaskWorldTaskIntent } from "../../contracts/task-world-task.js"
 import type { TaskWorldWorkspaceIdentity } from "../../runtime/docker-contracts.js"
 import {
+  buildTaskWorldHistoricalPiDockerRequestV6,
   buildTaskWorldPiDockerRequestV6,
   type TaskWorldPiDockerRequestV6,
   validateTaskWorldPiDockerRequestV6,
@@ -54,46 +58,50 @@ export function taskWorldPiLiveRequestForPolicy(
   }>,
 ): TaskWorldPiDockerRequestV6 {
   const { policy } = input
-  const controls = taskWorldPiControls(policy)
+  const legacy = taskWorldLivePolicyRetired(policy)
+  const controls = taskWorldPiControls(policy, legacy ? "historical" : "current")
   const timing = taskWorldLiveGatewayTiming(policy)
-  return buildTaskWorldPiDockerRequestV6(
-    structuredClone({
-      attemptId: policy.attempt_id,
-      taskId: policy.task_id,
-      policyDigest: policy.content_digest,
-      claimDigest: input.claimDigest,
-      instructionDigest: policy.instruction_digest,
-      model: policy.model,
-      instruction: taskWorldExecutionInstructionText(input.intent, policy.instruction_digest),
-      workspace: {
-        canonicalPath: join(input.workspaceRoot, policy.attempt_id, "workspace"),
-        identity: input.workspaceIdentity,
-        baseFiles: taskWorldPiBaseFiles(input.intent),
-        allowedWritePaths: policy.allowed_write_paths,
-        allowedNewPaths: policy.allowed_new_paths,
-      },
-      controls: {
-        canonicalPath: join(input.workspaceRoot, policy.attempt_id, "controls"),
-        identity: input.controlsIdentity,
-        modelsSha256: controls.models_sha256,
-        settingsSha256: controls.settings_sha256,
-      },
-      candidateImage: policy.pi_image_repo_digest,
-      gatewayImage: policy.gateway_image_repo_digest,
-      gateway: {
-        maxRequests: policy.max_gateway_requests,
-        maxRequestBytes: policy.max_gateway_request_bytes,
-        maxOutputTokens: policy.max_output_tokens,
-        requestTimeoutMs: timing.requestTimeoutMs,
-        deadlineMs: timing.deadlineMs,
-      },
-      limits: {
-        workload_timeout_ms: policy.workload_timeout_ms,
-        docker_cli_timeout_ms: TASK_WORLD_PI_DOCKER_CLI_TIMEOUT_MS,
-        ...LIVE_LIMITS,
-      },
-    }),
-  )
+  const requestInput = structuredClone({
+    attemptId: policy.attempt_id,
+    taskId: policy.task_id,
+    policyDigest: policy.content_digest,
+    claimDigest: input.claimDigest,
+    instructionDigest: policy.instruction_digest,
+    model: policy.model,
+    endpoint: policy.endpoint,
+    credentialName: policy.gateway_credential_name,
+    instruction: taskWorldExecutionInstructionText(input.intent, policy.instruction_digest),
+    workspace: {
+      canonicalPath: join(input.workspaceRoot, policy.attempt_id, "workspace"),
+      identity: input.workspaceIdentity,
+      baseFiles: taskWorldPiBaseFiles(input.intent),
+      allowedWritePaths: policy.allowed_write_paths,
+      allowedNewPaths: policy.allowed_new_paths,
+    },
+    controls: {
+      canonicalPath: join(input.workspaceRoot, policy.attempt_id, "controls"),
+      identity: input.controlsIdentity,
+      modelsSha256: controls.models_sha256,
+      settingsSha256: controls.settings_sha256,
+    },
+    candidateImage: policy.pi_image_repo_digest,
+    gatewayImage: policy.gateway_image_repo_digest,
+    gateway: {
+      maxRequests: policy.max_gateway_requests,
+      maxRequestBytes: policy.max_gateway_request_bytes,
+      maxOutputTokens: policy.max_output_tokens,
+      requestTimeoutMs: timing.requestTimeoutMs,
+      deadlineMs: timing.deadlineMs,
+    },
+    limits: {
+      workload_timeout_ms: policy.workload_timeout_ms,
+      docker_cli_timeout_ms: TASK_WORLD_PI_DOCKER_CLI_TIMEOUT_MS,
+      ...LIVE_LIMITS,
+    },
+  })
+  return legacy
+    ? buildTaskWorldHistoricalPiDockerRequestV6(requestInput)
+    : buildTaskWorldPiDockerRequestV6(requestInput)
 }
 
 /**

@@ -64,8 +64,8 @@ function asStoredLegacyPlan(
     runner: {
       ...currentPayload.runner,
       profile: "pi_0_84_4" as const,
-      model: "glm-5.3-flash" as const,
-      credential_environment_names: ["ZAI_API_KEY"] as const,
+      model: "example-model-1" as const,
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
       pi_resources: { extension_entrypoints: [] },
       profile_identity_digest: profileIdentityDigest,
     },
@@ -89,7 +89,7 @@ function asStoredPi13Plan(
     runner: {
       ...currentPayload.runner,
       profile: "pi_1_3_0" as const,
-      credential_environment_names: ["ZAI_API_KEY"] as const,
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
       pi_resources: { extension_entrypoints: [] },
       profile_identity_digest: profileIdentityDigest,
     },
@@ -147,8 +147,9 @@ describe("native plan", () => {
       ...authoring.runner,
       executable,
       profile: "pi_1_8_0",
-      model: "glm-5.3-flash",
-      credential_environment_names: ["ZAI_API_KEY"],
+      provider: "example-provider",
+      model: "example-model-1",
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
       pi_resources: { extension_entrypoints: [] },
     }
     const selected = native.createLocalNativeCyclePlan(
@@ -177,7 +178,7 @@ describe("native plan", () => {
     const storedLegacy = asStoredLegacyPlan(selected, digest)
     expect(storedLegacy.runner.profile).toBe("pi_0_84_4")
     expect(storedLegacy.content_digest).toBe(
-      "sha256:f8950bfe4174371afe6d759cc2090ff1d263af194a3b5f64b0219d07b54c9d76",
+      "sha256:7b0071b4bdc4e904574475a20932a7f028e8c234e72ddc7a42f8b17f218a5242",
     )
     expect(native.LocalNativeCyclePlanSchema.safeParse(storedLegacy).success).toBe(true)
   })
@@ -228,8 +229,9 @@ it("refuses a sealed legacy Pi plan before runtime or project reads", async () =
         runner: {
           ...authoring.runner,
           profile: "pi_1_8_0",
-          model: "glm-5.3-flash",
-          credential_environment_names: ["ZAI_API_KEY"],
+          provider: "example-provider",
+          model: "example-model-1",
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           pi_resources: { extension_entrypoints: [] },
           profile_identity_digest: digest,
         },
@@ -268,8 +270,9 @@ it("refuses stored Pi 1.3 plans from new preparation before project reads", asyn
         runner: {
           ...authoring.runner,
           profile: "pi_1_8_0",
-          model: "glm-5.3-flash",
-          credential_environment_names: ["ZAI_API_KEY"],
+          provider: "example-provider",
+          model: "example-model-1",
+          credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           pi_resources: { extension_entrypoints: [] },
           profile_identity_digest: digest,
         },

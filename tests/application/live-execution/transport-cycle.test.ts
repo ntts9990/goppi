@@ -110,14 +110,14 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     async () => {
       const project = await piProject()
       const original = "goppi-resolver-snapshot-canary-012345"
-      const resolved: Record<string, string> = { GLM_API_KEY: original }
+      const resolved: Record<string, string> = { EXAMPLE_PROVIDER_API_KEY: original }
       const runner = scriptedRunner({ transportAttempts: [], answerText: () => original })
       scripted.executor = {
         ...runner.executor,
         async execute(request, options) {
           await options?.privateEnvironment?.()
           // biome-ignore lint/complexity/useLiteralKeys: Record keys require indexed access.
-          resolved["GLM_API_KEY"] = "goppi-mutated-after-handoff-012345"
+          resolved["EXAMPLE_PROVIDER_API_KEY"] = "goppi-mutated-after-handoff-012345"
           return runner.executor.execute(request, options)
         },
       }
@@ -179,7 +179,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "config-recovery",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
       })
       expect(runner.runnerAttemptIds.length).toBeGreaterThan(0)
       const key = await loadLocalIntegrityKey(project.root, { create: false })
@@ -312,7 +312,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "transport-wait-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([false, true]),
         onProgress: (event) => {
           events.push(event)
@@ -491,7 +491,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "provider-outage-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: { probe, sleep: async () => undefined, now: () => new Date(0) },
       })
 
@@ -538,7 +538,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "outage-budget-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: {
           probe: async () => true,
           sleep: async () => undefined,
@@ -569,7 +569,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "no-wait-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: { probe },
       })
 
@@ -617,7 +617,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "crashed-run",
-          resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
           transportWait: ports([true]),
         }),
       ).rejects.toThrow("host crashed")
@@ -633,7 +633,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const beforeRefusal = await readTree(join(project.root, ".goppi"))
       const blocked = scriptedRunner({ transportAttempts: [] })
       scripted.executor = blocked.executor
-      const resolveBlockedCredential = vi.fn(async () => ({ GLM_API_KEY: CREDENTIAL }))
+      const resolveBlockedCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
       await expect(
         runLocalDockerCycle({
           projectRoot: project.root,
@@ -654,7 +654,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "crashed-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([]),
       })
 
@@ -690,7 +690,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "lost-observation",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([true]),
       }),
     ).rejects.toThrow("host crashed")
@@ -713,7 +713,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     const before = await readTree(join(project.root, ".goppi"))
     const resumed = scriptedRunner({ transportAttempts: [] })
     scripted.executor = resumed.executor
-    const resolveCredential = vi.fn(async () => ({ GLM_API_KEY: CREDENTIAL }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
 
     const outcome = await runLocalDockerCycle({
       projectRoot: project.root,
@@ -743,7 +743,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "reused-stage-lost",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
       }),
     ).rejects.toThrow("crash after completed stage")
     stageStoreCrash.afterPut = undefined
@@ -763,7 +763,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     const before = await readTree(join(project.root, ".goppi"))
     const resumed = scriptedRunner({ transportAttempts: [] })
     scripted.executor = resumed.executor
-    const resolveCredential = vi.fn(async () => ({ GLM_API_KEY: CREDENTIAL }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
 
     await expect(
       runLocalDockerCycle({
@@ -812,7 +812,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "boundary-streak",
-          resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
           transportWait: ports([true]),
         }),
       ).rejects.toThrow("crash after completed stage publication")
@@ -825,7 +825,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "boundary-streak",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([]),
       })
 
@@ -882,7 +882,7 @@ describe("an unresolved Docker create through a whole local Docker cycle", () =>
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "unresolved-create",
-          resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         })
 
       await expect(run()).rejects.toMatchObject({ code: "EXECUTION_RECOVERY_REQUIRED" })
@@ -948,7 +948,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "stored-missingness-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([true]),
       })
       const key = await loadLocalIntegrityKey(project.root, { create: false })
@@ -1150,7 +1150,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "private-reason-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([true]),
       })
 
@@ -1198,7 +1198,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "answer-attribution-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([true]),
       })
 
@@ -1258,7 +1258,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "answer-size-run",
-        resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
         transportWait: ports([true]),
       })
 
@@ -1341,7 +1341,7 @@ async function piProject(
   await writeFile(docker, `#!/bin/sh\nprintf '%s\\n' '["${PLAN_IMAGE}"]'\n`, "utf8")
   await chmod(docker, 0o700)
   const execute = createLocalDockerCommandPort({
-    resolveCredential: async () => ({ GLM_API_KEY: CREDENTIAL }),
+    resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
     dockerExecutable: docker,
   })
   const command = (name: "init" | "evalset" | "propose" | "cycle", args: string[]) =>
@@ -1432,7 +1432,10 @@ async function piProject(
       profile: "pi_1_8_0",
       image_repo_digest: PLAN_IMAGE,
       network: "bridge",
-      credential_environment_names: ["GLM_API_KEY"],
+      provider: "openai_compatible",
+      endpoint: "https://api.example-provider.test/v1",
+      model: "example-model-1",
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
       // The example harness ships a tool implementation, which Pi loads only as an extension.
       pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
       ...(options.maxConsecutiveTransportFailures === undefined
@@ -1570,8 +1573,8 @@ function assistant(stopReason: "stop" | "error" | "toolUse", costTotal: number, 
     role: "assistant",
     content: text.length === 0 ? [] : [{ type: "text", text }],
     api: "openai-completions",
-    provider: "zai",
-    model: "glm-5.3-flash",
+    provider: "example-provider",
+    model: "example-model-1",
     usage: {
       input: stopReason === "error" ? 0 : 11,
       output: stopReason === "error" ? 0 : 7,

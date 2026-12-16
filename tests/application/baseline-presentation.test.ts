@@ -222,7 +222,7 @@ describe("first baseline human outcomes", () => {
     const inspect = vi
       .spyOn(baselineService, "inspectBaselineDiscovery")
       .mockResolvedValueOnce(inspectedView)
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "MUST_NOT_BE_READ" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "MUST_NOT_BE_READ" }))
     const command = createLocalCommandPort({ resolveCredential })
     const executed = await command(
       request([
@@ -499,9 +499,9 @@ describe("first baseline human outcomes", () => {
       expect(JSON.stringify(outcome)).not.toContain("PRIVATE_ERROR_CANARY")
     }
   })
-  it("tells the person to use the full key when GLM_API_KEY is too short to scan for", async () => {
+  it("tells the person to use the full key when EXAMPLE_PROVIDER_API_KEY is too short to scan for", async () => {
     vi.spyOn(baselineService, "executeBaselineDiscovery").mockRejectedValueOnce(
-      new LocalCredentialError("GLM_CREDENTIAL_TOO_SHORT"),
+      new LocalCredentialError("PROVIDER_CREDENTIAL_TOO_SHORT"),
     )
     const outcome = await port(
       request([
@@ -515,17 +515,20 @@ describe("first baseline human outcomes", () => {
     expect(outcome).toMatchObject({
       status: "refused",
       data: {
-        failure_code: "GLM_CREDENTIAL_TOO_SHORT",
+        failure_code: "PROVIDER_CREDENTIAL_TOO_SHORT",
         remediation: expect.stringMatching(/full key.*16 characters|16 characters.*full key/u),
       },
     })
   })
   it("routes the private Pi resolver lazily and preserves the no-port fallback", async () => {
     const privateCredential = "PRIVATE_BASELINE_CREDENTIAL_CANARY"
-    const resolveCredential = vi.fn(async (projectRoot: string) => {
-      expect(projectRoot).toBe(fixture.root)
-      return { ZAI_API_KEY: privateCredential }
-    })
+    const resolveCredential = vi.fn(
+      async (input: { projectRoot: string; credentialEnvName: string }) => {
+        expect(input.projectRoot).toBe(fixture.root)
+        expect(input.credentialEnvName).toBe("EXAMPLE_PROVIDER_API_KEY")
+        return { [input.credentialEnvName]: privateCredential }
+      },
+    )
     const executeWithResolver = createLocalCommandPort({ resolveCredential })
     const inspect = await executeWithResolver(request(["inspect", "--run", "human-baseline"]))
     expect(inspect.status).toBe("success")
@@ -536,8 +539,8 @@ describe("first baseline human outcomes", () => {
       expect(resolveCredential).not.toHaveBeenCalled()
       expect(input.environment).toEqual({ CI: "1" })
       expect(input.resolvePrivateEnvironment).toBeTypeOf("function")
-      const resolved = await input.resolvePrivateEnvironment?.()
-      expect(resolved).toEqual({ ZAI_API_KEY: privateCredential })
+      const resolved = await input.resolvePrivateEnvironment?.("EXAMPLE_PROVIDER_API_KEY")
+      expect(resolved).toEqual({ EXAMPLE_PROVIDER_API_KEY: privateCredential })
       expect(Object.isFrozen(resolved)).toBe(true)
       return result()
     })
@@ -585,7 +588,7 @@ describe("first baseline human outcomes", () => {
     vi.spyOn(BaselineNextDiscoverySchema, "parse").mockImplementationOnce(() => {
       throw new Error(privateCause)
     })
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "MUST_NOT_BE_READ" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "MUST_NOT_BE_READ" }))
     const outcome = await createLocalCommandPort({ resolveCredential })(
       request([
         "execute",
@@ -633,7 +636,7 @@ describe("first baseline human outcomes", () => {
     vi.spyOn(BaselineNextDiscoverySchema, "parse").mockImplementationOnce(() => {
       throw new Error(privateCause)
     })
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "MUST_NOT_BE_READ" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "MUST_NOT_BE_READ" }))
     const beforeFiles = await readdir(fixture.root)
     const outcome = await createLocalCommandPort({ resolveCredential })(
       request(["inspect", "--run", "first-baseline"]),
@@ -666,11 +669,11 @@ describe("first baseline human outcomes", () => {
     expect(Buffer.byteLength(oversized)).toBe(limit + 1)
     await writeFile(join(fixture.root, authorizationPath), oversized, { mode: 0o600 })
 
-    const resolveCredential = vi.fn(async () => ({ ZAI_API_KEY: "must-not-be-read" }))
+    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" }))
     const dispatch = vi
       .spyOn(baselineService, "executeBaselineDiscovery")
       .mockImplementation(async (input) => {
-        await input.resolvePrivateEnvironment?.()
+        await input.resolvePrivateEnvironment?.("EXAMPLE_PROVIDER_API_KEY")
         return result()
       })
     const outcome = await createLocalCommandPort({ resolveCredential })(

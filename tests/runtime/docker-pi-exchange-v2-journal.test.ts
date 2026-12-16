@@ -83,7 +83,7 @@ describe("dormant profile-v2 Docker exchange journal", () => {
   it("derives an absent response slot from the verified ledger and rejects an unsupported relation", async () => {
     const fixture = await terminalV2Pod("goppi-v2-exchange-seal-")
     const exports = slice2Exports()
-    const requestBytes = Buffer.from('{"model":"glm-5.3-flash"}', "utf8")
+    const requestBytes = Buffer.from('{"model":"example-model-1"}', "utf8")
     const collectorText = collectorManifest([
       {
         request: 1,
@@ -463,7 +463,7 @@ describe("dormant profile-v2 Docker exchange journal", () => {
     const rawBudget = 512 * 1024
     expect(rawBytes).toBe(fixture.requestBytes.byteLength + fixture.responseBytes.byteLength)
     expect(rawBytes).toBeLessThan(rawBudget)
-    expect(rawBudget - rawBytes).toBe(524_231)
+    expect(rawBudget - rawBytes).toBe(524_229)
 
     const reader = await dockerStoreModule.openDockerAttemptReader(fixture.projectRoot)
     await expect(reader.readTaskWorldPiGatewayExchange(fixture.attemptId)).resolves.toEqual({
@@ -508,7 +508,7 @@ describe("dormant profile-v2 Docker exchange journal", () => {
     })
 
     expect(canonicalJson(record)).toBe(
-      '{"attempt_id":"pi-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content_digest":"sha256:59912485bbf1326c1faa186eb5989bd07e6c4f29d44836bf1dbf9959d616c4af","reason":"gateway_not_started","request_digest":"sha256:eff7a802527c66c808bfadab87db4fe39b4157834d4cfced1e07cfaa06192694","schema":"goppi.task_world_pi_gateway_ledger.v1","sha256":null,"size_bytes":null,"status":"absent","summary":null,"text":null}',
+      '{"attempt_id":"pi-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content_digest":"sha256:36677ca8e52c44e414c2d9bca23c095b692d892123e8b71436debf83ae33c148","reason":"gateway_not_started","request_digest":"sha256:369eb20f259d8fd7c2ec9415537c98ce6b15b4e4b5dc0c7b13b1b66e4f88cd42","schema":"goppi.task_world_pi_gateway_ledger.v1","sha256":null,"size_bytes":null,"status":"absent","summary":null,"text":null}',
     )
   })
 
@@ -653,7 +653,7 @@ function slice2Records(
     | "output_unavailable_after_recovery" = "output_unavailable_after_recovery",
 ) {
   const exports = slice2Exports()
-  const requestBytes = Buffer.from('{"model":"glm-5.3-flash"}', "utf8")
+  const requestBytes = Buffer.from('{"model":"example-model-1"}', "utf8")
   const ledgerV1 = dockerStoreModule.sealTaskWorldPiLedgerRecord(fixture.reservation, {
     status: "collected",
     text: ledgerText(fixture, "unknown_after_forward", "response_commit_failed"),
@@ -941,7 +941,7 @@ async function ownerRecoveryFixture(
       source_digest: taskWorldPiGatewaySourceDigest(source),
     },
   }
-  const requestBytes = Buffer.from('{"model":"glm-5.3-flash"}', "utf8")
+  const requestBytes = Buffer.from('{"model":"example-model-1"}', "utf8")
   const responseBytes = Buffer.from('{"type":"message","text":"done"}', "utf8")
   const fake = await createFakeDockerPi(
     root,

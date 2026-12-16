@@ -24,12 +24,17 @@ import { evaluateTaskWorldPiAttempt } from "../../src/application/task-world/att
 import { readTaskWorldExecutionAttemptJournal } from "../../src/application/task-world/execution-attempt.js"
 import { taskWorldLiveBudgetGuidance } from "../../src/application/task-world/execution-attempt-live.js"
 import { runTaskCli } from "../../src/cli/task.js"
-import { TASK_WORLD_LIVE_MODEL } from "../../src/contracts/task-world-execution-v2.js"
+
 import { openDockerAttemptReader } from "../../src/runtime/docker-store.js"
 import { openTaskWorldExecutionStore } from "../../src/runtime/task-world-execution-store.js"
 import { openTaskWorldHostAuthorizationStore } from "../../src/runtime/task-world-host-authorization-store.js"
 import { writeDockerOwnerScopeFixture } from "../runtime/docker-owner-scope-fixture.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import {
+  EXAMPLE_CREDENTIAL_ENV,
+  EXAMPLE_ENDPOINT,
+  EXAMPLE_MODEL,
+} from "../support/provider-selection.js"
 import {
   attemptResources,
   DOCKER,
@@ -50,7 +55,7 @@ import {
 // Opt-in: `goppi task policy`, `task grant` and `task run` through the task CLI on a real daemon, a
 // task calibrated there and the real no-provider host capability check. The live pod runs under
 // the TR3-F1 test profile (fake TLS upstream on this host, test CA, injected relay dial) through the
-// internal `testPrograms` seam, so nothing contacts Z.ai; the held key is synthetic. The account's
+// internal `testPrograms` seam, so nothing contacts any external provider; the held key is synthetic. The account's
 // host state is a temporary home.
 const enabled = process.env["GOPPI_DOCKER_TESTS"] === "1"
 /** Plainly synthetic and low in entropy, yet long enough for the leak scan; never an account's. */
@@ -141,7 +146,10 @@ async function grantedTask(
     gateway_image_repo_digest: await repoDigest(
       process.env["GOPPI_DOCKER_GATEWAY_IMAGE"] ?? TASK_WORLD_NODE_IMAGE,
     ),
-    model: TASK_WORLD_LIVE_MODEL,
+    provider: "openai_compatible",
+    endpoint: EXAMPLE_ENDPOINT,
+    model: EXAMPLE_MODEL,
+    credential_env: EXAMPLE_CREDENTIAL_ENV,
     allowed_new_paths: [],
     max_gateway_requests: 4,
     max_gateway_request_bytes: limits.max_gateway_request_bytes ?? 256 * 1024,
@@ -177,7 +185,7 @@ async function grantedTask(
   if (testPrograms === undefined) throw new Error("TEST_PROFILE_MISSING")
   const live = {
     hostStore,
-    resolveCredential: async () => ({ ZAI_API_KEY: SYNTHETIC_KEY }),
+    resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
     testPrograms,
   }
   const run = [
@@ -259,7 +267,7 @@ describe.skipIf(!enabled)("goppi task run on Docker (test profile, synthetic key
     expect(result.code, result.stderr).toBe(0)
     const read = JSON.parse(result.stdout)
     expect(read.attempt).toMatchObject({
-      provider: "zai_coding_plan",
+      provider: "openai_compatible",
       delta: {
         status: "unattributed_workspace_delta",
         scope: "within_allowed_paths",

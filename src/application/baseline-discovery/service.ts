@@ -4,6 +4,7 @@ import type { ExternalVerifierOutcome } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
 import { loadFrozenLocalExploreCases } from "../../evalset/local-authoring.js"
 import { loadApprovedEvalset } from "../../evalset/storage.js"
 import { plannedDisposition } from "../../measurement/planned-disposition.js"
@@ -37,7 +38,10 @@ import {
   type LocalRolloutBudgetLedger,
 } from "../live-execution/arm-execution.js"
 import { throwIfLocalExecutionCancelled } from "../live-execution/cancellation.js"
-import { resolveLocalGlmCredential } from "../live-execution/credentials.js"
+import {
+  normalizeLocalProviderCredential,
+  resolveLocalProviderCredential,
+} from "../live-execution/credentials.js"
 import {
   type GeneratedHarnessControl,
   type HarnessInventory,
@@ -335,7 +339,7 @@ async function prepareBaselineDiscoveryV2(input: {
       controls = [claudeSystemPrompt.control]
     } else {
       assertExecutablePiRunnerProfile(input.plan.runner.profile)
-      controls = createPiControls(input.plan.runner.profile, input.plan.runner.model, cases)
+      controls = createPiControls(input.plan.runner, cases)
     }
   } catch (cause) {
     if (cause instanceof TypeError)
@@ -508,7 +512,9 @@ export async function executeBaselineDiscovery(input: {
   signal?: AbortSignal
   now?: Date
   createExecutor?: typeof createLocalNativeExecutor
-  resolvePrivateEnvironment?: () => Promise<Readonly<{ ZAI_API_KEY: string }>>
+  resolvePrivateEnvironment?: (
+    credentialEnvName: string,
+  ) => Promise<Readonly<Record<string, string>>>
   resolveClaudeCredential?: (
     runner: ClaudePreviewRunner,
   ) => Promise<Readonly<{ ANTHROPIC_API_KEY: string }>>
@@ -601,6 +607,7 @@ export async function executeBaselineDiscovery(input: {
     )
       throw new BaselineDiscoveryError("BASELINE_DISCOVERY_IDENTITY_CONFLICT")
   }
+  assertCompatibleBaselineRunner(plan.runner)
   let activity: Awaited<ReturnType<typeof acquireBaselineActivity>>
   try {
     activity = await acquireBaselineActivity({
@@ -682,13 +689,19 @@ export async function executeBaselineDiscovery(input: {
     ])
     if (racedConsumption !== undefined || racedResult !== undefined)
       throw new BaselineDiscoveryError("BASELINE_DISCOVERY_ALREADY_CONSUMED")
-    if (isExecutablePiRunnerProfile(plan.runner.profile)) {
+    if (plan.runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile) {
+      const piRunner = plan.runner
+      const credentialEnvName = piRunner.credential_environment_names[0]
       resolvedPrivateEnvironment = await (input.resolvePrivateEnvironment === undefined
-        ? resolveLocalGlmCredential({
+        ? resolveLocalProviderCredential({
             projectRoot: input.projectRoot,
             environment: input.environment ?? {},
+            credentialEnvName,
           })
-        : input.resolvePrivateEnvironment())
+        : normalizeLocalProviderCredential(
+            await input.resolvePrivateEnvironment(credentialEnvName),
+            credentialEnvName,
+          ))
     } else if (plan.runner.profile === "claude_code_2_1_283_preview") {
       if (
         plan.runner.credential_binding.resolver_id !== CLAUDE_PREVIEW_CREDENTIAL_RESOLVER ||
@@ -996,6 +1009,17 @@ export async function executeBaselineDiscovery(input: {
   )
   await store.writeResult(stored)
   return stored
+}
+
+function assertCompatibleBaselineRunner(
+  runner: Readonly<{ profile: string; provider?: string | undefined }>,
+): void {
+  if (
+    runner.profile === "claude_code_2_1_283_preview" ||
+    (runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile &&
+      runner.provider !== OPENAI_COMPATIBLE_PROVIDER)
+  )
+    throw new BaselineDiscoveryError("BASELINE_DISCOVERY_INPUT_INVALID")
 }
 
 async function verifyClaudePreviewVersion(input: {
@@ -1516,7 +1540,10 @@ async function buildProfiles(
         PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot,
+          provider: plan.runner.provider,
           model: plan.runner.model,
+          credentialEnvName: plan.runner.credential_environment_names[0],
+          ...(plan.runner.endpoint === undefined ? {} : { endpoint: plan.runner.endpoint }),
           ...(plan.runner.thinking_level === undefined
             ? {}
             : { thinkingLevel: plan.runner.thinking_level }),
@@ -1558,15 +1585,26 @@ function profileControls(
 }
 
 function createPiControls(
-  profile: "pi_1_8_0",
-  model: "glm-5.3-flash" | "glm-5.3",
+  runner: Readonly<{
+    profile: "pi_1_8_0"
+    provider?: string | undefined
+    model: string
+    endpoint?: string | undefined
+    credential_environment_names: readonly [string]
+  }>,
   cases: readonly { budget: { max_tokens: number } }[],
 ): readonly GeneratedHarnessControl[] {
   const controls = new Map<string, GeneratedHarnessControl>()
   for (const item of cases) {
-    const files = createNativePiControlFiles({ model, maxTokens: item.budget.max_tokens })
+    const files = createNativePiControlFiles({
+      provider: runner.provider,
+      model: runner.model,
+      credentialEnvName: runner.credential_environment_names[0],
+      ...(runner.endpoint === undefined ? {} : { endpoint: runner.endpoint }),
+      maxTokens: item.budget.max_tokens,
+    })
     const id = calculateLengthPrefixedSha256([
-      profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
+      runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
         ? "goppi:native-pi-controls:v2"
         : "goppi:native-pi-controls:v1",
       files.models.content,

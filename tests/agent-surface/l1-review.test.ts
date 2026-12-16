@@ -174,7 +174,7 @@ describe("evaluation refusals read apart on their canonical fields (AX-1 review 
         ["get_execution_state", "edit_input"],
       ],
       [
-        "GLM_CREDENTIAL_MISSING",
+        "PROVIDER_CREDENTIAL_MISSING",
         "COMMAND_FAILED",
         "precondition_unmet",
         "after_change",

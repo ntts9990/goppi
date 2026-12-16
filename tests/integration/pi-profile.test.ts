@@ -13,6 +13,7 @@ import { materializePiProfileForDescriptor } from "../../src/application/live-ex
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { pi180AgentRunner } from "../../src/runner/pi-agent-runner.js"
 import { piTraceContext } from "../adapters/fixtures.js"
+import { COMPAT_SELECTION } from "../support/provider-selection.js"
 
 const enabled = Reflect.get(process.env, "GOPPI_DOCKER_TESTS") === "1"
 const describeDocker = enabled ? describe : describe.skip
@@ -34,7 +35,8 @@ describeDocker("Pi profile Docker bytes", () => {
       await chmod(directory, 0o700)
     }
     const profile = materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-      model: "glm-5.3-flash",
+      ...COMPAT_SELECTION,
+      model: "example-model-1",
       maxTokens: 64,
       systemPromptPaths: [],
       extensionPaths: [],
@@ -74,7 +76,7 @@ describeDocker("Pi profile Docker bytes", () => {
         "--mount",
         `type=bind,src=${join(root, snapshot.bind.source_leaf_relative)},dst=/goppi/harness,readonly`,
         "--env",
-        "ZAI_API_KEY=dummy-offline-key",
+        "EXAMPLE_PROVIDER_API_KEY=dummy-offline-key",
         "--entrypoint",
         profile.executable,
         "goppi-pi:1.8.0",

@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { materializeNativePiProfileForDescriptor } from "../../src/application/live-execution/native-pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { exerciseNativePiTransport } from "../e2e/native-pi-transport.mjs"
+import { PI_SELECTION } from "../support/provider-selection.js"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const launcherPath = join(root, "src/runtime/native-pi-launcher-v3.ts")
@@ -13,8 +14,9 @@ let settings: Readonly<{ content: string; sha256: string }>
 
 beforeAll(async () => {
   const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+    ...PI_SELECTION,
     harnessRoot: root,
-    model: "glm-5.3-flash",
+    model: "example-model-1",
     maxTokens: 64,
     systemPromptPaths: [],
     extensionPaths: [],
