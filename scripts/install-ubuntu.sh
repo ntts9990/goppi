@@ -9,9 +9,9 @@
 #   1. installs the libatomic1 package when it is missing, with `sudo apt-get`. This is the only
 #      step that asks for administrator rights; nodejs.org's Node.js 26 does not start without it.
 #   2. uses the Node.js 24 or 26 on your PATH as it is. Only when there is none does it install
-#      one: the major given with --node, or without it the release's own .nvmrc version (26). It
-#      is nodejs.org's release pinned below, checked against the pinned SHA-256 and nodejs.org's
-#      SHASUMS256.txt, whose signature gpgv checks against the Node.js release keys. It goes under
+#      one: the major given with --node, or without it Node.js 26. It is nodejs.org's release
+#      pinned below, checked against the pinned SHA-256 and nodejs.org's SHASUMS256.txt, whose
+#      signature gpgv checks against the Node.js release keys. It goes under
 #      ~/.local/share/goppi-node, with node, npm and npx linked from ~/.local/bin. No other
 #      Node.js is changed, and no shell file is edited.
 #      Its npm installs global packages into ~/.local, so goppi lands beside node in ~/.local/bin.
@@ -29,14 +29,15 @@ set -euo pipefail
 # The goppi release this installer belongs to; the README links it under the tag v<this version>.
 GOPPI_VERSION=0.0.5
 # nodejs.org releases this installer installs, with the SHA-256 of each Linux archive. The default
-# is the release's .nvmrc version (a quality test keeps them equal).
+# major is the major of the release's .nvmrc. Its pinned release is the .nvmrc version or a newer
+# release of that major, such as one with a security fix (a quality test checks this).
 NODE_DEFAULT_MAJOR=26
 NODE_24_VERSION=24.24.0
-NODE_26_VERSION=26.14.0
+NODE_26_VERSION=26.15.1
 NODE_SHA256_24_X64=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
 NODE_SHA256_24_ARM64=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8
-NODE_SHA256_26_X64=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
-NODE_SHA256_26_ARM64=206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7
+NODE_SHA256_26_X64=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
+NODE_SHA256_26_ARM64=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5
 # The Node.js release keys (github.com/nodejs/release-keys, gpg-only-active-keys/pubring.kbx).
 RELEASE_KEYS_URL=https://raw.githubusercontent.com/nodejs/release-keys/55afc97b126f104b8d265b4501f0b945230a33f0/gpg-only-active-keys/pubring.kbx
 RELEASE_KEYS_SHA256=bb8e51afef919d60bd3731086d61e075a065877a05f0f93cbaf9e8dbe67535ad
@@ -168,7 +169,7 @@ else
   fi
   if [ -z "$node_choice" ]; then
     node_choice=$NODE_DEFAULT_MAJOR
-    say "No working Node.js 24 or 26 was found ($found); installing the release's .nvmrc version (Node.js $NODE_DEFAULT_MAJOR). --node 24 or --node 26 chooses the major."
+    say "No working Node.js 24 or 26 was found ($found); installing Node.js $NODE_DEFAULT_MAJOR. --node 24 or --node 26 chooses the major."
   else
     say "No working Node.js 24 or 26 was found ($found); installing Node.js $node_choice."
   fi

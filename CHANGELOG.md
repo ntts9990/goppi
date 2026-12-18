@@ -14,11 +14,11 @@ The candidate contains changes after `0.0.4`.
 
 ### Added
 
-- An Ubuntu installer is added. The READMEs link to its `v0.0.5` tag URL. It reuses a working Node.js
-  24 or 26. When none works, it installs pinned Node.js 26.14.0 by default; `--node 24` selects
-  the pinned Node.js 24 release. It installs `libatomic1` only when needed. The clean Linux install
-  job installed the candidate package on Ubuntu 24.04 and 26.04 with Node.js 24 and 26. All of
-  these installs passed.
+- An Ubuntu installer is added. The READMEs link to its `v0.0.5` tag URL. It reuses a working
+  Node.js 24 or 26. When none works, it installs pinned Node.js 26.15.1 by default; `--node 24`
+  selects the pinned Node.js 24 release. Node.js 26.15.1 fixes CVE-2026-143945 in `JSON.parse()`. It
+  installs `libatomic1` only when needed. The clean Linux install job installed the candidate
+  package on Ubuntu 24.04 and 26.04 with Node.js 24 and 26. All of these installs passed.
 - Native execution copies libraries found through relative Mach-O or ELF paths.
   The cache key and v2 receipt bind the executable and library digests.
   Historical v1 receipts remain readable.
