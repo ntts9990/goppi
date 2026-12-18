@@ -92,6 +92,15 @@ jobs:
       - name: Full gate
         id: full-gate
         run: pnpm run quality:full
+      # test:e2e:statistics-cross builds the pinned Eosa wheels with uv 0.13.13 and installs them
+      # into a Python 3.12 virtual environment, as the CI acceptance job does.
+      - id: python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - name: Install pinned uv for statistics cross-check
+        id: uv
+        run: python -m pip install --disable-pip-version-check uv==0.13.13
       - name: Acceptance stages after the full gate, one at a time
         id: acceptance
         run: node scripts/release-workflow.mjs acceptance
