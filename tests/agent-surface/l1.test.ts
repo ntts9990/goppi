@@ -584,7 +584,7 @@ describe("L1: every result is one agent result envelope (R1–R9, AX-1 criteria 
   })
 
   it("refuses --json-envelope where no tool mirrors the command and beside --human", async () => {
-    const usage = `${JSON.stringify({ error: { code: "task_usage_invalid" } })}\n`
+    const usage = `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_usage_invalid", remediation: "Run goppi task --help and provide the required task or project options." } })}\n`
     const task = ["--project", project, "--task", SYNTHETIC_TASK]
     for (const argv of [
       ["files", ...task, "--json-envelope"],

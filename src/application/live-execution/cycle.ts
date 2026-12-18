@@ -80,6 +80,7 @@ import {
   localPlanRequiresHoldoutReceipt,
   parseLocalCyclePlan,
 } from "./local-plan.js"
+import { verifyClaudeAccountPreflight } from "./native-claude-account.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
 import { prepareLocalNativeCycle } from "./native-preparation.js"
 import { validateNativeHarnessSnapshot } from "./native-snapshot-validation.js"
@@ -105,6 +106,7 @@ import type { LocalDockerCyclePlan } from "./plan.js"
 import { prepareLocalDockerCycle } from "./preparation.js"
 import { verifyLocalRepeatedEvidence, verifyLocalRepeatedStageEvidence } from "./repeat-replay.js"
 import { recordLocalResumeReplay } from "./resume-replay-store.js"
+import { assertLocalRunUnclaimed, claimLocalRun } from "./run-claim.js"
 import {
   assertPlannedRunInventoryCapacity,
   assertRunnerObservationClosure,
@@ -112,6 +114,7 @@ import {
   MAX_LOCAL_RUNNER_AUDIT_UNITS,
 } from "./run-inventories.js"
 import {
+  type CurrentLocalRunReservation,
   calculateLocalRunReservationCoreDigest,
   createLocalRunReservation,
   type LocalReceiptObservation,
@@ -184,7 +187,7 @@ async function readCycleProjectConfig(projectRoot: string) {
  *   recorded and sealed as `resume_replays`, and the run view names the count.
  */
 export function resumeBudgetLedger(
-  profile: LocalDockerCyclePlan["runner"]["profile"],
+  profile: LocalCyclePlan["runner"]["profile"],
   prior: readonly LocalReceiptObservation[],
   priorWaits: readonly LocalTransportWait[] = [],
 ): LocalRolloutBudgetLedger {
@@ -194,35 +197,51 @@ export function resumeBudgetLedger(
     attemptIds: new Set(runners.map((observation) => observation.receipt.attempt_id)),
     usageKnownAttemptIds: new Set(
       runners
-        .filter((observation) => observation.usage !== undefined)
+        .filter(
+          (observation) =>
+            observation.usage !== undefined || observation.runner_usage !== undefined,
+        )
         .map((observation) => observation.receipt.attempt_id),
     ),
-    piReportedCostUsd: runners.reduce(
-      (sum, observation) => sum + (observation.usage?.pi_reported_cost_usd ?? 0),
-      0,
-    ),
+    piReportedCostUsd: runners.reduce((sum, observation) => {
+      const usage = observation.runner_usage ?? observation.usage
+      const cost =
+        usage === undefined
+          ? 0
+          : "runner_reported_cost_usd" in usage
+            ? usage.runner_reported_cost_usd
+            : usage.pi_reported_cost_usd
+      return sum + (typeof cost === "number" ? cost : 0)
+    }, 0),
     costUnknown:
-      isPiRunnerProfile(profile) &&
+      (isPiRunnerProfile(profile) || profile === "claude_code_2_1_341_native") &&
       runners.some(
-        (observation) => observation.usage === undefined && observation.unknown_cost === undefined,
+        (observation) =>
+          observation.usage === undefined &&
+          observation.runner_usage === undefined &&
+          observation.unknown_cost === undefined &&
+          observation.runner_unknown_cost === undefined,
       ),
     pendingTransportOutage: undefined,
     consecutiveTransportFailures: 0,
     transportFailures: runners.filter(
-      (observation) => observation.unknown_cost?.kind === "transport_error",
+      (observation) =>
+        (observation.unknown_cost ?? observation.runner_unknown_cost)?.kind === "transport_error",
     ).length,
     transportWaitedSeconds: priorWaits.reduce((sum, wait) => sum + wait.waited_seconds, 0),
     recordedAttempts: new Map(
-      runners.map((observation) => [
-        observation.receipt.attempt_id,
-        {
-          receipt: observation.receipt,
-          ...(observation.usage === undefined ? {} : { usage: observation.usage }),
-          ...(observation.unknown_cost === undefined
-            ? {}
-            : { unknownCost: observation.unknown_cost }),
-        },
-      ]),
+      runners.map((observation) => {
+        const usage = observation.runner_usage ?? observation.usage
+        const unknownCost = observation.runner_unknown_cost ?? observation.unknown_cost
+        return [
+          observation.receipt.attempt_id,
+          {
+            receipt: observation.receipt,
+            ...(usage === undefined ? {} : { usage }),
+            ...(unknownCost === undefined ? {} : { unknownCost }),
+          },
+        ] as const
+      }),
     ),
   }
 }
@@ -250,9 +269,9 @@ function restoreReusedStageTransportStreak(
         const runner = runners.get(`${repeatIndex}\u0000${arm}\u0000${caseId}`)
         if (runner === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
         visited += 1
-        if (runner.unknown_cost?.kind === "transport_error") {
+        if ((runner.unknown_cost ?? runner.runner_unknown_cost)?.kind === "transport_error") {
           settleTransportStreak(ledger, "transport_failure")
-        } else if (runner.usage !== undefined) {
+        } else if (runner.usage !== undefined || runner.runner_usage !== undefined) {
           settleTransportStreak(ledger, "usage_observed")
         }
       }
@@ -315,26 +334,17 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
       throw cause
     }
   }
-  const priorReservation = await loadOptionalReservation(input.projectRoot, input.runAlias)
-  let existingKey: Uint8Array | undefined
-  if (priorReservation !== undefined) {
-    assertReservationMatchesPlan(priorReservation, plan)
-    existingKey = await loadLocalIntegrityKey(input.projectRoot, { create: false })
-    if (await localRunResultExists(input.projectRoot, priorReservation.run_id))
-      return replaySealedLocalCycle(input, plan, priorReservation, existingKey)
-    if (priorReservation.schema !== "goppi.local_run_reservation.v3")
-      throw new LocalRunInventoryPresenceError()
-    const marker = await verifyLocalRunInventoryPresence(
-      input.projectRoot,
-      priorReservation,
-      existingKey,
-    )
-    // Before any stage is reused or any attempt rebuilt, which would run the current fixed
-    // programs beside the ones the run began with.
-    assertFixedProgramResumable(recordedFixedProgramVersion(marker, priorReservation))
-  }
+  const opened = await openLocalRun(input, plan)
+  if (opened.sealed !== undefined) return opened.sealed
+  // The refusals up to the claim only read, so they leave the project as they found it. A live
+  // controller of the alias is refused first: it may still be initializing the inventory below.
+  await assertLocalRunUnclaimed(input.projectRoot, input.runAlias)
+  if (opened.prior !== undefined) await assertResumable(input.projectRoot, opened.prior)
   if (isLegacyPiRunnerProfile(plan.runner.profile)) throw new LegacyPiRuntimeUnavailableError()
-  if (plan.runner.profile !== "deterministic_node_conformance") {
+  if (
+    plan.runner.profile !== "deterministic_node_conformance" &&
+    plan.runner.profile !== "claude_code_2_1_341_native"
+  ) {
     assertValidPiProviderSelection({
       provider: plan.runner.provider,
       model: plan.runner.model,
@@ -344,6 +354,8 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
     if (plan.runner.provider !== OPENAI_COMPATIBLE_PROVIDER)
       throw new PiProfileError("INVALID_PROVIDER", "New model calls require openai_compatible")
   }
+  if (plan.runner.profile === "claude_code_2_1_341_native")
+    await verifyClaudeAccountPreflight(plan.runner, input.signal)
   if (plan.schema === "goppi.local_native_cycle_plan.v1")
     await assertNativeAutomationAllowed(input.projectRoot)
   const config = await readCycleProjectConfig(input.projectRoot)
@@ -353,6 +365,30 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
   )
     throw new WorkspaceAuthorityError("WORKSPACE_AUTHORITY_BACKEND_UNSUPPORTED")
   throwIfLocalExecutionCancelled(input.signal)
+  const claim = await claimLocalRun(input.projectRoot, input.runAlias)
+  try {
+    return await runClaimedLocalCycle(input, plan, config)
+  } finally {
+    // Released after a stop with workload cleanup pending too. That attempt's journal still names
+    // its owner, so the next controller starts no new attempt before it: it stops at that attempt
+    // while the owner lives, or already at the stage audit for a Pi runner attempt without an
+    // observation.
+    await claim.release()
+  }
+}
+
+async function runClaimedLocalCycle(
+  input: LocalCycleInput,
+  plan: LocalCyclePlan,
+  config: Awaited<ReturnType<typeof readCycleProjectConfig>>,
+): Promise<LocalRunResult> {
+  // The controller that held the alias before this one may have sealed, failed or died since the
+  // reads above, so the run is read again under the claim.
+  const opened = await openLocalRun(input, plan)
+  if (opened.sealed !== undefined) return opened.sealed
+  if (opened.prior !== undefined) await assertResumable(input.projectRoot, opened.prior)
+  const priorReservation = opened.prior?.reservation
+  const existingKey = opened.prior?.key
   const prepared =
     plan.schema === "goppi.local_native_cycle_plan.v1"
       ? { backend: "native" as const, ...(await prepareLocalNativeCycle({ ...input, plan })) }
@@ -488,6 +524,8 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
     calculateLocalRunReservationCoreDigest(reservationCore)
   )
     throw new Error("LOCAL_RUN_IDENTITY_CONFLICT")
+  // Under the claim, the reservation was read again, so only a writer that takes no claim (an
+  // earlier Goppi) can have published this alias since.
   if (publication === "existing" && priorReservation === undefined) {
     if (await localRunResultExists(input.projectRoot, reservation.run_id))
       return replaySealedLocalCycle(input, plan, reservation, key)
@@ -622,7 +660,9 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
                 audit: resumeAudit,
                 // Stage execution time never consumes the next lookup's scan allowance.
                 deadline: performance.now() + 30_000,
-                blockUnaccountedSpend: isPiRunnerProfile(plan.runner.profile),
+                blockUnaccountedSpend:
+                  isPiRunnerProfile(plan.runner.profile) ||
+                  plan.runner.profile === "claude_code_2_1_341_native",
               })
               const artifact = await localStore.artifactStore.get(runId, stage, stageInputDigest)
               if (artifact !== undefined && prepared.backend === "docker")
@@ -664,7 +704,11 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
           ? {}
           : { recordSettledAnswer: input.onSettledAnswer }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
-        ...(isExecutablePiRunnerProfile(plan.runner.profile) ? { privateEnvironment } : {}),
+        ...(isExecutablePiRunnerProfile(plan.runner.profile)
+          ? { privateEnvironment }
+          : plan.runner.profile === "claude_code_2_1_341_native"
+            ? { privateEnvironment: async () => ({}) }
+            : {}),
         ...(localPlanRequiresHoldoutReceipt(plan)
           ? { admitHeldOutRelease: admitHeldOutRelease(stageRequest) }
           : {}),
@@ -772,6 +816,9 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
             snapshots: prepared.snapshots,
             execute: nativeExecutor,
             piProfilesByArm: prepared.piProfilesByArm,
+            ...(prepared.claudePromptByArm === undefined
+              ? {}
+              : { claudePromptByArm: prepared.claudePromptByArm }),
           }
           break
         case "docker": {
@@ -873,7 +920,10 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
     backend: prepared.backend,
     reservation,
     cycle,
-    profile: isPiRunnerProfile(plan.runner.profile) ? plan.runner.profile : "synthetic_conformance",
+    profile:
+      plan.runner.profile === "deterministic_node_conformance"
+        ? "synthetic_conformance"
+        : plan.runner.profile,
     observations,
     ...(transportWaits.length === 0 ? {} : { transport_waits: transportWaits }),
     ...(resumeReplays.length === 0 ? {} : { resume_replays: resumeReplays }),
@@ -973,6 +1023,41 @@ function pairedTrajectoryUnit(
 
 function assertNever(value: never): never {
   throw new TypeError(`Unexpected cycle backend: ${JSON.stringify(value)}`)
+}
+
+/** The alias's sealed run, replayed, or its unfinished current reservation with the key. */
+async function openLocalRun(
+  input: LocalCycleInput,
+  plan: LocalCyclePlan,
+): Promise<
+  | Readonly<{ sealed: LocalRunResult; prior?: undefined }>
+  | Readonly<{
+      sealed?: undefined
+      prior?: Readonly<{ reservation: CurrentLocalRunReservation; key: Uint8Array }>
+    }>
+> {
+  const reservation = await loadOptionalReservation(input.projectRoot, input.runAlias)
+  if (reservation === undefined) return {}
+  assertReservationMatchesPlan(reservation, plan)
+  const key = await loadLocalIntegrityKey(input.projectRoot, { create: false })
+  if (await localRunResultExists(input.projectRoot, reservation.run_id))
+    return { sealed: await replaySealedLocalCycle(input, plan, reservation, key) }
+  if (reservation.schema !== "goppi.local_run_reservation.v3")
+    throw new LocalRunInventoryPresenceError()
+  return { prior: { reservation, key } }
+}
+
+/**
+ * An unfinished run resumes only while its inventory is present and it began with this goppi's
+ * fixed programs, checked before any stage is reused or any attempt rebuilt, which would run the
+ * current fixed programs beside the ones the run began with.
+ */
+async function assertResumable(
+  root: string,
+  prior: Readonly<{ reservation: CurrentLocalRunReservation; key: Uint8Array }>,
+): Promise<void> {
+  const marker = await verifyLocalRunInventoryPresence(root, prior.reservation, prior.key)
+  assertFixedProgramResumable(recordedFixedProgramVersion(marker, prior.reservation))
 }
 
 async function loadOptionalReservation(

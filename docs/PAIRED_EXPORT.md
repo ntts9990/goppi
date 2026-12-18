@@ -11,9 +11,10 @@ goppi run export-paired --run own-change-1 --output /absolute/path/own-change-1-
 The destination must be a **new absolute directory outside the source project**, under an existing
 parent. Share that one directory: it contains `paired/` for outcomes and `trajectory/` for execution
 record coverage. Goppi chooses the supported layout automatically; no capture flag is needed. The
-default is the first public v1 format, for `deterministic_node_conformance`, `pi_0_84_4`,
-`pi_1_3_0`, and `pi_1_8_0`; their exact runtime identities remain in `execution.json`. Unknown
-runner profiles are refused. The [v2 format](#v2-exchange-format) is written only when you select it
+default is the first public v1 format. Goppi 0.0.5 also accepts
+`claude_code_2_1_341_native` beside the existing deterministic and Pi profiles. Each runtime
+identity remains in `execution.json`. Unknown runner profiles are refused. The
+[v2 format](#v2-exchange-format) is written only when you select it
 with `--exchange-format v2` and a private `--assignment-salt-output`. `--exchange-format v1` selects
 v1 explicitly and writes the same bytes as the default, so a consumer can keep v1 if the default
 changes later; it takes no salt output. A paired `--format` option is not supported. A successful
@@ -62,7 +63,8 @@ must contain exactly `paired/` and `trajectory/`; verification refuses a missing
 Publication is not a two-directory transaction: interruption can leave a complete paired child and
 an incomplete companion. Preserve that prefix and retry with a different destination. Export does
 not overwrite it, repair evidence or resume execution. The original four paired files remain
-byte-compatible for identical stored source.
+bound to its `schema.json` bytes for each export. The 0.0.5 Claude profile changes the produced
+v1 and v2 schema bytes. Earlier Pi-only hashes must not be used to identify a new Claude export.
 
 ## Execution records without another setup step
 
@@ -236,13 +238,11 @@ merge and revert authority remain false.
 
 ## v2 exchange format
 
-Select v2 for a consumer that reads it. Goppi defaults to v1. `0.0.3` is the first specification
-for which forward compatibility is maintained (maintainer decision (2026-12-14)); compatibility
-with and migration from earlier specifications and records (including `0.0.2` and Pi `1.5.0`
-records) are outside the compatibility guarantee. For the `0.0.3` companion pair, verify both
-export formats and verifier-report acceptance against the eosa commit that pins the candidate
-Goppi tarball (`pi_1_8_0` / `native_pi_1_8_lifecycle.v1`). The Goppi paired exchange format
-identifiers retain their existing meanings.
+Select v2 for a consumer that reads it. Goppi defaults to v1. The `0.0.3` package defined the
+earlier Pi-only schema bytes. Maintainer decision (2026-12-17) permits new 0.0.5 schema bytes.
+Goppi 0.0.5 adds the Claude profile to both schema documents. Its v2 verifier
+accepts only the current schema bytes. It refuses the earlier fixed v2 fixture. Eosa must verify
+the new schema bytes and Claude runner declaration against the exact 0.0.5 package.
 
 ```sh
 goppi run export-paired --run own-change-1 --output /absolute/path/own-change-1-exchange \
@@ -398,8 +398,10 @@ can still be guessed, and the result carries `"limitations": ["split_salt_guessa
 is an unsalted digest of an evaluated stage's case IDs, which its rows already list; no roster digest
 exists for a not-run stage.
 
-The source repository keeps a synthetic v2 golden in `fixtures/conformance/paired-exchange-v2/` and
-its refusal vectors in `fixtures/conformance/paired-exchange-v2-rejections/`.
+The source repository keeps the earlier synthetic v2 fixture in
+`fixtures/conformance/paired-exchange-v2/`. Its refusal vectors remain in
+`fixtures/conformance/paired-exchange-v2-rejections/`. The current producer and verifier tests
+generate a new synthetic exchange. The current verifier refuses the earlier fixture.
 
 v2 is selected by its contract version rather than by a purpose name, so a consumer names the
 exact contract it reads. Both writers remain for the transition only: a later release can make v2
@@ -446,3 +448,33 @@ filesystem call. This command has no limit-override or source-splitting option.
 
 No refusal or successful export starts fresh runner attempts, consumes a grant, changes the harness
 or writes into the source project's evidence store.
+
+## Optional paired statistics
+
+Use a verified v2 exchange for the optional common paired method.
+Select one evaluated stage and its split. Supply the versioned policy file.
+The command reads evidence. It does not run an agent or change the stored run.
+
+```sh
+goppi run statistics-paired --exchange /absolute/path/exchange \
+  --stage held_out --split confirm --policy /absolute/path/common-policy.json --json
+```
+
+The command also accepts an explicit common input file.
+This path does not authenticate the supplied cases.
+
+```sh
+goppi run statistics-paired --input /absolute/path/common-input.json \
+  --policy /absolute/path/common-policy.json --json
+```
+
+The JSON `data` is a `goppi_eosa.paired_binary_common_report.v1` report.
+It identifies the source, policy bytes, selected stage, and method.
+Its `result` carries planned and complete counts, transitions, effect,
+interval, and sign-flip test when measurement is available.
+Observed binary `0` stays observed. A missing result or endpoint failure makes
+the primary result `not_measured`. The old Goppi gate retains its own
+endpoint scoring and Tango rule.
+Read the [common method and limits](STATISTICS_COMMON_POLICY_V1.md) before
+interpreting the optional result. Human review remains required.
+This statistic does not authorize merge or execution.

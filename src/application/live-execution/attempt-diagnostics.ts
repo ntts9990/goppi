@@ -243,7 +243,8 @@ export function projectRunAttemptDiagnostics(
   for (const observation of result.observations) {
     if (
       observation.operation === "candidate_output" ||
-      observation.receipt.schema !== "goppi.native_process_receipt.v1"
+      (observation.receipt.schema !== "goppi.native_process_receipt.v1" &&
+        observation.receipt.schema !== "goppi.native_process_receipt.v2")
     )
       throw new TypeError("native attempt diagnostics require native process receipts")
     recordObservation(byOperation[observation.operation], observation, observation.receipt)
@@ -327,6 +328,7 @@ function recordObservation(
   }
   if (
     observation.unknown_cost?.kind === "transport_error" ||
+    observation.runner_unknown_cost?.kind === "transport_error" ||
     observation.provider_outage !== undefined
   )
     operation.transportMarkerCount += 1

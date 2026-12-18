@@ -15,6 +15,7 @@ import { join } from "node:path"
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
+import { CliErrorV2Schema } from "../../src/application/command-presentation.js"
 import {
   checkTaskWorldExecutionClaimV2,
   claimTaskWorldExecutionGrantV2,
@@ -791,12 +792,14 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
       live,
     )
     expect(again.code).toBe(3)
-    expect(JSON.parse(again.stderr)).toEqual({
+    expect(CliErrorV2Schema.parse(JSON.parse(again.stderr))).toEqual({
+      schema: "goppi.cli_error.v2",
       error: {
         code: "grant_out_exists",
         task_id: project.taskId,
         cause: "file_exists",
         next_action: "choose_new_grant_path",
+        remediation: "Choose a new grant output path. Goppi does not replace an existing file.",
       },
     })
   })
@@ -972,7 +975,7 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
       expect(await cli(argv, live)).toEqual({
         code: 3,
         stdout: "",
-        stderr: `${JSON.stringify({ error: { code: "task_usage_invalid" } })}\n`,
+        stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_usage_invalid", remediation: "Run goppi task --help and provide the required task or project options." } })}\n`,
       })
 
     const usage = await cli(["--help"], live)

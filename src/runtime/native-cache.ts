@@ -21,7 +21,11 @@ import {
   syncDirectory,
   verifyPrivateDirectory,
 } from "../project/private-filesystem.js"
-import { type NativeExecutableMaterial, NativeMaterialError } from "./native-material.js"
+import {
+  calculateNativeExecutableClosureDigest,
+  type NativeExecutableMaterial,
+  NativeMaterialError,
+} from "./native-material.js"
 
 /**
  * The name a snapshot runs under, which multi-call executables read to pick their function: one
@@ -41,7 +45,7 @@ const executableNameSchema = z
       !name.includes("/") &&
       !name.includes("\0"),
   )
-const manifestSchema = z
+const manifestV2Schema = z
   .object({
     schema: z.literal("goppi.native_executable_snapshot.v2"),
     digest: DigestSchema,
@@ -53,7 +57,29 @@ const manifestSchema = z
       .max(256 * 1024 * 1024),
   })
   .strict()
-  .readonly()
+const librarySchema = z
+  .object({
+    path: z.string().regex(/^(?:bin|lib)\/[A-Za-z0-9._/+@-]+$/),
+    digest: DigestSchema,
+    size_bytes: z
+      .number()
+      .int()
+      .positive()
+      .max(256 * 1024 * 1024),
+  })
+  .strict()
+  .refine((value) =>
+    value.path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+  )
+const manifestSchema = z.union([
+  manifestV2Schema,
+  manifestV2Schema
+    .extend({
+      schema: z.literal("goppi.native_executable_snapshot.v3"),
+      libraries: z.array(librarySchema).max(256),
+    })
+    .strict(),
+])
 const reservationSchema = z
   .object({
     schema: z.literal("goppi.native_executable_publication.v2"),
@@ -74,13 +100,35 @@ export async function cacheNativeExecutable(
   const parsedName = executableNameSchema.safeParse(input.name)
   if (!parsedName.success) throw new NativeMaterialError("INVALID_REQUEST")
   const name = parsedName.data
-  if (hash(input.material.bytes) !== digest)
+  const libraries = input.material.libraries ?? []
+  if (libraries.reduce((size, library) => size + library.bytes.byteLength, 0) > 512 * 1024 * 1024)
+    throw new NativeMaterialError("INVALID_REQUEST")
+  if (
+    libraries.some(
+      (library, index) =>
+        !librarySchema.safeParse({
+          path: library.path,
+          digest: library.digest,
+          size_bytes: library.bytes.byteLength,
+        }).success ||
+        (index > 0 && library.path <= (libraries[index - 1]?.path ?? "")) ||
+        library.path === `bin/${name}`,
+    )
+  )
+    throw new NativeMaterialError("INVALID_REQUEST")
+  if (
+    calculateNativeExecutableClosureDigest(hash(input.material.bytes), libraries) !== digest ||
+    (input.material.contentDigest !== undefined && input.material.contentDigest !== digest) ||
+    libraries.some((library) => hash(library.bytes) !== library.digest)
+  )
     throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
   const root = await canonicalProjectRoot(projectRoot)
   // One entry per (digest, name) under a fixed-length key. The snapshot is the only entry of its
   // own directory, so no name can meet the entry's manifest, publication or staging files.
   const key = calculateLengthPrefixedSha256([
-    "goppi:native-executable-snapshot-path:v1",
+    libraries.length === 0
+      ? "goppi:native-executable-snapshot-path:v1"
+      : "goppi:native-executable-snapshot-path:v2",
     digest,
     name,
   ])
@@ -94,15 +142,34 @@ export async function cacheNativeExecutable(
     if (
       manifest.digest !== digest ||
       manifest.name !== name ||
-      manifest.size_bytes !== input.material.bytes.byteLength
+      manifest.size_bytes !== input.material.bytes.byteLength ||
+      (manifest.schema === "goppi.native_executable_snapshot.v3"
+        ? JSON.stringify(manifest.libraries) !==
+          JSON.stringify(
+            libraries.map((library) => ({
+              path: library.path,
+              digest: library.digest,
+              size_bytes: library.bytes.byteLength,
+            })),
+          )
+        : libraries.length !== 0)
     )
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
     await validateCachedBytes({
       directory: snapshotDirectory,
       executable,
-      digest,
+      digest: hash(input.material.bytes),
       size: manifest.size_bytes,
     })
+    for (const library of libraries) {
+      const target = join(directory, library.path)
+      await validateCachedBytes({
+        directory: dirname(target),
+        executable: target,
+        digest: library.digest,
+        size: library.bytes.byteLength,
+      })
+    }
     return executable
   }
   if ((await optionalJson(root, manifestPath)) !== null) return validate()
@@ -122,11 +189,28 @@ export async function cacheNativeExecutable(
   })
   if (reserved === "created") {
     await publishBinary(directory, executable, input.material.bytes)
+    for (const library of libraries) {
+      const target = join(directory, library.path)
+      await ensurePrivateProjectDirectory(root, `${relative}/${dirname(library.path)}`)
+      await publishBinary(directory, target, library.bytes)
+    }
     await writeImmutableProjectJson(root, manifestPath, {
-      schema: "goppi.native_executable_snapshot.v2",
+      schema:
+        libraries.length === 0
+          ? "goppi.native_executable_snapshot.v2"
+          : "goppi.native_executable_snapshot.v3",
       digest,
       name,
       size_bytes: input.material.bytes.byteLength,
+      ...(libraries.length === 0
+        ? {}
+        : {
+            libraries: libraries.map((library) => ({
+              path: library.path,
+              digest: library.digest,
+              size_bytes: library.bytes.byteLength,
+            })),
+          }),
     })
     return validate()
   }
@@ -256,7 +340,7 @@ async function validateCachedBytes(
 }
 async function optionalJson(root: string, path: string): Promise<unknown | null> {
   try {
-    const text = await readProjectFile(root, path, { maxBytes: 8192 })
+    const text = await readProjectFile(root, path, { maxBytes: 64 * 1024 })
     const value: unknown = JSON.parse(text)
     if (text !== `${canonicalJson(value)}\n`)
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")

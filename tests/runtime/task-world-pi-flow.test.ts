@@ -10,9 +10,11 @@ import type { TaskWorldPiExecutionOptions } from "../../src/runtime/docker-contr
 import { createLocalDockerExecutor } from "../../src/runtime/docker-executor.js"
 import { hasDockerAttemptState, openDockerAttemptReader } from "../../src/runtime/docker-store.js"
 import {
+  CANDIDATE_IMAGE,
   cleanupPiFlowFixtures,
   confirm,
   expectNoDockerResidue,
+  GATEWAY_IMAGE,
   podEntry,
   podFixture,
   registerPiFlowWorker,
@@ -306,6 +308,41 @@ describeFlow("v5 Pi pod flow against a fake Docker CLI (no daemon)", () => {
     },
     30_000,
   )
+
+  it("names a refused candidate create's class in its unavailable answer, never the daemon's text", async () => {
+    const pod = await podFixture({
+      collector: "ok",
+      removeImageBeforeCreate: CANDIDATE_IMAGE,
+    })
+
+    const result = await pod.executor().executeTaskWorldPi(pod.request, confirm)
+
+    // #365: the daemon said "No such image: goppi-pi@sha256:…"; the answer keeps only its class.
+    expect(result).toEqual({
+      kind: "unavailable",
+      code: "DOCKER_UNAVAILABLE",
+      retryable: false,
+      detail: "CANDIDATE_CREATE_IMAGE_MISSING",
+    })
+    expect(JSON.stringify(result)).not.toContain("sha256")
+    const snapshot = await (await openDockerAttemptReader(pod.projectRoot)).inspect(pod.attemptId)
+    expect(snapshot?.receipt?.termination_reason).toBe("interrupted_before_start")
+  }, 30_000)
+
+  it("keeps the refusal code as the detail while a refused gateway create's conclusion is pending", async () => {
+    // The ledger collector runs from the gateway image too, so the conclusion cannot finish yet.
+    const pod = await podFixture({ collector: "ok", removeImageBeforeCreate: GATEWAY_IMAGE })
+
+    await expect(pod.executor().executeTaskWorldPi(pod.request, confirm)).resolves.toEqual({
+      kind: "unavailable",
+      code: "CONCLUSION_PENDING",
+      retryable: true,
+      detail: "DOCKER_UNAVAILABLE",
+    })
+    expect(
+      (await pod.fake.calls()).some((call) => call.argv.includes("dev.goppi.role=candidate")),
+    ).toBe(false)
+  }, 30_000)
 
   it("recovers after a nonmatching precreate check that could not create a candidate", async () => {
     const pod = await podFixture({ collector: "ok" })

@@ -11,6 +11,8 @@
  * - `infrastructure`: Docker, the Node runtime, the platform, a runner or storage is unavailable.
  * - `integrity`: stored evidence, its key or a bounded record could not be read or verified;
  *   nothing is repaired or retried, and the evidence is preserved.
+ * - `in_progress`: another evaluation holds the same run alias; waiting for it and reading its
+ *   result helps, while a new alias would run and charge the evaluation again.
  */
 export type LocalFailureFamily =
   | "budget"
@@ -18,6 +20,7 @@ export type LocalFailureFamily =
   | "cancelled"
   | "infrastructure"
   | "integrity"
+  | "in_progress"
 
 const FAMILY_CODES: Readonly<Record<LocalFailureFamily, readonly string[]>> = {
   budget: [
@@ -73,6 +76,7 @@ const FAMILY_CODES: Readonly<Record<LocalFailureFamily, readonly string[]>> = {
     "PAIRED_TRAJECTORY_ADMISSION_MISMATCH",
     "PAIRED_TRAJECTORY_CAPTURE_CONFLICT",
   ],
+  in_progress: ["LOCAL_EVALUATION_ALREADY_RUNNING"],
 }
 
 const FAMILY_OF = new Map<string, LocalFailureFamily>(

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { readdir, readFile, realpath } from "node:fs/promises"
 import { promisify } from "node:util"
 
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import {
   captureDockerDaemonSession,
@@ -241,16 +241,22 @@ testDocker(
           `default context check not applicable: /var/run/docker.sock is ${defaultSocket ?? "absent"}, the bound socket is ${opened.connection.socketPath}`,
         )
 
-      // A remote context refuses before any Engine contact; the active context is untouched.
+      // Select the remote context explicitly, so the runner's DOCKER_HOST cannot override it.
+      // The remote endpoint must be refused before any Engine contact.
       await docker(["context", "create", remoteContext, "--docker", "host=tcp://127.0.0.1:1"])
-      const remote = await openDockerEngineConnection({
-        session: resumeDockerDaemonSession(executable, {
-          context_name: remoteContext,
-          engine_id: session.binding.engine_id,
-        }),
-        ...limits,
-      })
-      expect(remote).toEqual({ kind: "refused", code: "DOCKER_ENGINE_ENDPOINT_UNSUPPORTED" })
+      vi.stubEnv("DOCKER_CONTEXT", remoteContext)
+      try {
+        const remote = await openDockerEngineConnection({
+          session: resumeDockerDaemonSession(executable, {
+            context_name: remoteContext,
+            engine_id: session.binding.engine_id,
+          }),
+          ...limits,
+        })
+        expect(remote).toEqual({ kind: "refused", code: "DOCKER_ENGINE_ENDPOINT_UNSUPPORTED" })
+      } finally {
+        vi.unstubAllEnvs()
+      }
       // Asked the way Goppi asks, not through this process's environment: a runner that sets
       // DOCKER_HOST makes a plain `docker context show` print `default` whatever is current.
       const after = await captureDockerDaemonSession({ executable, ...limits })

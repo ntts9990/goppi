@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { CliErrorV2Schema } from "../../src/application/command-presentation.js"
 import {
   classifyTaskWorldLiveAttempt,
   TASK_WORLD_LIVE_ATTEMPT_ABSENT,
@@ -20,6 +21,7 @@ import type {
 } from "../../src/application/task-world/execution-run-live.js"
 import {
   taskWorldLiveRecoveryReport,
+  taskWorldLiveRunFailureReport,
   taskWorldLiveRunPrerequisiteAction,
   taskWorldLiveRunReport,
   taskWorldLiveRunStatus,
@@ -365,6 +367,21 @@ describe("an untrusted host authorization state", () => {
     ),
   ]
 
+  it("keeps live refusal context inside the strict guided error contract", () => {
+    for (const report of reports("host_state_unsafe", ".local")) {
+      expect(report.status).toBe(3)
+      const parsed = CliErrorV2Schema.parse(JSON.parse(report.json))
+      expect(parsed.schema).toBe("goppi.cli_error.v2")
+      expect(parsed.error).toMatchObject({
+        code: "authorization_state_unknown",
+        cause: "host_state_unsafe",
+        location: ".local",
+        next_action: expect.any(String),
+        remediation: expect.any(String),
+      })
+    }
+  })
+
   it("names the refused directory and the chmod for a group-writable one", () => {
     // Ubuntu's umask 002 leaves a ~/.local that another program created like this; the store
     // accepts no group write there, even for the account's own user private group.
@@ -389,6 +406,19 @@ describe("an untrusted host authorization state", () => {
       expect(report.text).toContain("Inspect it; Goppi never repairs or replaces it.")
       expect(report.text).not.toContain("chmod")
     }
+  })
+})
+
+it("keeps an unexpected live run failure closed in the versioned stderr contract", () => {
+  const report = taskWorldLiveRunFailureReport(`task-${"e".repeat(32)}`)
+  expect(report.status).toBe(3)
+  expect(report.stream).toBe("stderr")
+  expect(CliErrorV2Schema.parse(JSON.parse(report.json)).error).toMatchObject({
+    code: "task_run_failed",
+    grant_consumption: "unknown",
+    grant_consumed: null,
+    next_action: "preserve_evidence",
+    remediation: "Preserve the project directory for diagnosis. Do not replace stored records.",
   })
 })
 

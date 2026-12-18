@@ -11,14 +11,25 @@ import { runCli } from "../../src/cli/run.js"
 describe("local CLI output", () => {
   it.each([
     [["--help"], "60f877e07163e9a211078688069bdc0e3f14e7ed7696fbd32747156e00a39d3e"],
-    [["run", "--help"], "2fd8822191b6b88d4e40682668b4ab1e55160d99b577b5e162a68be1517c36f8"],
+    [["run", "--help"], "27f1daf6fd18f74ddd97cd4a2e4af45cd3ee0ff598dc07eab707f503a9b653f3"],
     [["evalset", "--help"], "46ca5693ef483208d29d8656393f210ca199f506f4a1931695e2787218cb08ea"],
-    [["baseline", "--help"], "c26dc0a21294693a56f5556c94732235bccfd2aad222bb056e57b9d3e2369119"],
+    [["baseline", "--help"], "933a6fbfef60b022e851b3b36268ef24612954ba827f2fb2a1f8677f059054e1"],
   ] as const)("pins the complete %j help bytes", async (args, sha256) => {
     const output = capture()
     expect(await runCli(args, context(output))).toBe(0)
     expect(createHash("sha256").update(output.stdout).digest("hex")).toBe(sha256)
     expect(output.stderr).toBe("")
+  })
+
+  it("shows the baseline grant, cost, and Claude account boundaries", async () => {
+    const output = capture()
+    expect(await runCli(["baseline", "--help"], context(output))).toBe(0)
+    expect(output.stdout).toContain("goppi baseline execute --run <safe-alias> --authorization")
+    expect(output.stdout).toContain("goppi config plan profile --agent claude-account")
+    expect(output.stdout).toContain("existing Claude Code login")
+    expect(output.stdout).toContain("requires a bound grant and a reported-cost budget")
+    expect(output.stdout).toContain("Reported cost is not a provider billing cap")
+    expect(output.stdout).toContain("new preview calls are refused")
   })
 
   it("routes run aliases, baseline aliases, and answer assessment IDs in installed help", async () => {
@@ -36,6 +47,7 @@ describe("local CLI output", () => {
       expect(output.stdout).toContain(
         "Two answer assessment IDs: goppi evalset compare-assessments",
       )
+      if (args[0] === "run") expect(output.stdout).toContain("goppi run statistics-paired")
     }
   })
 

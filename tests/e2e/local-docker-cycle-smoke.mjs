@@ -107,6 +107,17 @@ async function runScenario(bin, scenario) {
     concurrentStatuses = concurrent.map((result) => result.status).sort()
     const completed = concurrent.find((result) => result.status === 0)
     assert.notEqual(completed, undefined, "one same-alias controller must complete")
+    // The alias's execution claim lets one controller run it. The other is refused before it
+    // prepares or runs anything, or replays the sealed run if it began after the first finished.
+    for (const result of concurrent)
+      if (result.status !== 0) {
+        assert.equal(result.status, 3, `${result.stdout}\n${result.stderr}`)
+        assert.equal(result.json.data.failure_code, "LOCAL_EVALUATION_ALREADY_RUNNING")
+      }
+    assert.deepEqual(await claimRecords(root, alias), [
+      "00000000-claimed.json",
+      "00000000-released.json",
+    ])
     cycleInvocation = completed
   } else {
     cycleInvocation = invoke(bin, root, environment, [
@@ -123,6 +134,7 @@ async function runScenario(bin, scenario) {
   assert.equal(cycle.data.action, "cycle")
   assert.equal(cycle.data.command_completed, true)
   assert.equal(cycle.data.profile, "synthetic_conformance")
+  await reportMissingUnits(root, cycle.data, scenario)
   assert.equal(cycle.data.observed_change, expectedChange)
   assert.equal(cycle.data.accounting.cost.status, "not_measured")
   // A receipt without a start time (Docker never reported the container started) leaves the
@@ -543,6 +555,7 @@ async function runHoldoutReceiptScenario(bin) {
     ]),
   )
   assert.equal(first.data.schema, "goppi.local_run_view.v5")
+  await reportMissingUnits(root, first.data, "holdout-first")
   assert.equal(first.data.observed_change, "better")
   const firstExposure = first.data.holdout_exposure
   assert.equal(firstExposure.status, "recorded")
@@ -832,6 +845,11 @@ async function runSignalScenario(bin, scenario) {
       assert.match(stdout, /refused/u)
     }
     assert.equal(ownedContainerIds(docker, ownerInstance).length, 0)
+    // The cancelled controller released the alias's claim on its way out.
+    assert.deepEqual(await claimRecords(root, alias), [
+      "00000000-claimed.json",
+      "00000000-released.json",
+    ])
 
     const recovered = successful(
       invoke(bin, root, environment, [
@@ -858,6 +876,13 @@ async function runSignalScenario(bin, scenario) {
     )
     assert.deepEqual(replayed.data, recovered.data)
     assert.equal(await observationCount(root, recovered.data.run_id), observations)
+    // Recovery took the next generation of the claim; replaying the sealed run took none.
+    assert.deepEqual(await claimRecords(root, alias), [
+      "00000000-claimed.json",
+      "00000000-released.json",
+      "00000001-claimed.json",
+      "00000001-released.json",
+    ])
     return {
       scenario,
       signal,
@@ -1006,6 +1031,13 @@ async function interruptAndRecover(bin, root, environment, planDigest) {
     )
     assert.deepEqual(replayed.data, recovered.data)
     assert.equal(await observationCount(root, recovered.data.run_id), count)
+    // The killed controller never released its generation; recovery found its process gone and
+    // took the alias over with the next one, and the replay took none.
+    assert.deepEqual(await claimRecords(root, alias), [
+      "00000000-claimed.json",
+      "00000001-claimed.json",
+      "00000001-released.json",
+    ])
     return {
       classification: recovered.data.classification,
       missing: recovered.data.accounting.missing,
@@ -1120,6 +1152,142 @@ function execFileSyncResult(bin, args, options) {
     }
     throw cause
   }
+}
+
+/**
+ * When a run is incomplete or left units missing, prints why, so a remote failure names its cause
+ * instead of only `incomplete`: each stage's missing-unit and endpoint-failure counts by reason,
+ * each verifier outcome left unknown or indeterminate with its reason and detail, each attempt
+ * that did not complete with exit 0, with its termination reason, exit code, container, observed
+ * start, finish and duration and unknown-cost kind, and the run's earliest observed start.
+ * The incomplete scenario prints it on every run, which keeps this reading of the sealed result
+ * exercised. It prints no stream, answer, prompt or private input, and a diagnosis that fails says
+ * so without failing the scenario.
+ */
+async function reportMissingUnits(root, view, label) {
+  if (view.observed_change !== "incomplete" && view.accounting.missing === 0) return
+  let diagnosis
+  try {
+    diagnosis = await missingUnitCauses(root, view.run_id)
+  } catch (cause) {
+    diagnosis = { diagnosis_unavailable: String(cause?.message ?? cause) }
+  }
+  console.log(
+    JSON.stringify({
+      phase: "missing_units",
+      label,
+      observed_change: view.observed_change,
+      classification: view.classification,
+      accounting: view.accounting,
+      limitations: view.limitations,
+      ...diagnosis,
+    }),
+  )
+}
+
+async function missingUnitCauses(root, runId) {
+  const result = JSON.parse(
+    await readFile(join(root, ".goppi/runs", runId.slice(7), "local-result.json"), "utf8"),
+  )
+  const evidence = new Set()
+  const stages = result.cycle.stage_artifacts.map((artifact) => {
+    const receipt = artifact.measurement_receipt
+    for (const digest of [
+      receipt?.baseline_evidence_digest,
+      receipt?.candidate_evidence_digest,
+      ...(receipt?.repeats ?? []).flatMap((repeat) => [
+        repeat.baseline?.evidence_digest,
+        repeat.candidate?.evidence_digest,
+      ]),
+    ])
+      if (typeof digest === "string") evidence.add(digest)
+    return {
+      stage: artifact.stage,
+      status: artifact.status,
+      ...(artifact.stop_receipt === undefined ? {} : { stop_reason: artifact.stop_receipt.reason }),
+      ...(receipt?.accounting === undefined
+        ? {}
+        : {
+            missing_units: receipt.accounting.missing_units,
+            endpoint_failures: receipt.accounting.endpoint_failures?.by_reason,
+          }),
+    }
+  })
+  const unresolvedOutcomes = []
+  for (const digest of evidence) {
+    const bundle = JSON.parse(
+      await readFile(join(root, ".goppi/evidence/verifier", `${digest.slice(7)}.json`), "utf8"),
+    )
+    for (const item of bundle.outcomes)
+      if (item.outcome.kind === "unknown" || item.outcome.kind === "indeterminate")
+        unresolvedOutcomes.push({
+          stage: item.split,
+          variant: item.variant_id,
+          case_id: item.case_id,
+          kind: item.outcome.kind,
+          reason: item.outcome.reason,
+          ...(item.outcome.detail === undefined ? {} : { detail: item.outcome.detail }),
+        })
+  }
+  const unsettledAttempts = result.observations
+    .filter(
+      (observation) =>
+        observation.receipt.termination_reason !== "completed" ||
+        observation.receipt.exit_code !== 0 ||
+        observation.unknown_cost !== undefined ||
+        observation.provider_outage !== undefined,
+    )
+    .map((observation) => ({
+      operation: observation.operation,
+      stage: observation.stage,
+      variant: observation.variant,
+      case_id: observation.case_id,
+      ...(observation.repeat_index === undefined ? {} : { repeat_index: observation.repeat_index }),
+      termination_reason: observation.receipt.termination_reason,
+      exit_code: observation.receipt.exit_code,
+      ...(observation.receipt.oom_killed === undefined
+        ? {}
+        : { oom_killed: observation.receipt.oom_killed }),
+      // Docker receipts only: the daemon log names a container by this prefix, and null says no
+      // container was found. A native receipt has no container and leaves the key out.
+      ...(observation.receipt.container_id === undefined
+        ? {}
+        : {
+            container:
+              observation.receipt.container_id === null
+                ? null
+                : observation.receipt.container_id.slice(0, 12),
+          }),
+      observed_started_at: observation.receipt.observed_started_at,
+      observed_finished_at: observation.receipt.observed_finished_at,
+      duration_ms: observation.receipt.duration_ms,
+      ...(observation.unknown_cost === undefined
+        ? {}
+        : { unknown_cost: observation.unknown_cost.kind }),
+      ...(observation.provider_outage === undefined ? {} : { provider_outage: true }),
+    }))
+  // The stored observations follow their attempt IDs, which are digests, not the run's order. The
+  // run's earliest observed start shows whether an attempt that never started ended before any did.
+  const starts = result.observations.flatMap(({ receipt }) =>
+    receipt.observed_started_at === null ? [] : [receipt.observed_started_at],
+  )
+  return {
+    stages,
+    unresolved_outcomes: unresolvedOutcomes,
+    unsettled_attempts: unsettledAttempts,
+    first_observed_started_at:
+      starts.length === 0
+        ? null
+        : starts.reduce((first, start) => (Date.parse(start) < Date.parse(first) ? start : first)),
+    attempts: result.observations.length,
+    resume_replays: result.resume_replays?.length ?? 0,
+    transport_waits: result.transport_waits?.length ?? 0,
+  }
+}
+
+/** The alias's execution claim records, in generation order. */
+async function claimRecords(root, alias) {
+  return (await readdir(join(root, ".goppi/run-claims", alias))).sort()
 }
 
 function invokeAsync(bin, cwd, env, args) {

@@ -1,7 +1,7 @@
 /**
- * The Docker daemon a session pins: the CLI context name it forces and the Engine ID `/info`
- * reports. These bounds are the one grammar for both identifiers, whether read from the CLI,
- * stored in a reservation or bound into a host authorization.
+ * The Docker daemon a session pins: its captured CLI context name and the Engine ID `/info`
+ * reports. DOCKER_HOST can select an endpoint when DOCKER_CONTEXT is absent. The Engine ID
+ * remains the daemon identity. These bounds apply in CLI reads, reservations, and host grants.
  */
 export const DOCKER_CONTEXT_NAME_MAX_LENGTH = 512
 export const DOCKER_ENGINE_ID_MAX_LENGTH = 1024

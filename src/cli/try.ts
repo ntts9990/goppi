@@ -1,3 +1,4 @@
+import { guidedCliError } from "../application/command-presentation.js"
 /**
  * `goppi try`: the shipped synthetic example, end to end, in one command.
  *
@@ -97,7 +98,7 @@ export async function runTry(
     if (!(cause instanceof ApplicationError)) throw cause
     // A usage error is reported the way `runCli` reports every other command's: its code on
     // standard error, nothing on standard output, exit 3.
-    context.stderr(`${JSON.stringify({ error: { code: cause.code } })}\n`)
+    context.stderr(`${guidedCliError({ error: { code: cause.code } })}\n`)
     return 3
   }
 

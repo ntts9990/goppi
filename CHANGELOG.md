@@ -7,6 +7,69 @@ All notable changes to this project are recorded here. The format follows
 Entries describe what was verified. Capabilities that were not measured are written as
 limitations rather than omitted.
 
+## [0.0.5] - 2026-12-18
+
+This is the target release date. This entry does not confirm publication.
+The candidate contains changes after `0.0.4`.
+
+### Added
+
+- An Ubuntu installer is added. The READMEs link to its `v0.0.5` tag URL. It reuses a working Node.js
+  24 or 26. When none works, it installs pinned Node.js 26.14.0 by default; `--node 24` selects
+  the pinned Node.js 24 release. It installs `libatomic1` only when needed. The clean Linux install
+  job installed the candidate package on Ubuntu 24.04 and 26.04 with Node.js 24 and 26. All of
+  these installs passed.
+- Native execution copies libraries found through relative Mach-O or ELF paths.
+  The cache key and v2 receipt bind the executable and library digests.
+  Historical v1 receipts remain readable.
+  Before this port, the reviewed source completed `goppi try` with Homebrew Node 26.15.0.
+  That run had 36 paired results and no missing attempts.
+  The integrated source has completed targeted tests only.
+
+### Changed
+
+- Guided CLI errors and live `task policy`, `task grant`, and pre-dispatch `task run` refusals
+  on standard error now use `goppi.cli_error.v2`.
+  Default `world show-check` refusals use it too.
+  These errors carry fixed remediation and allowlisted context fields.
+  `world show-check --json-envelope` still writes `goppi.agent_result.v1` to standard output.
+  Dispatched task results, successful command JSON, and paired evidence keep their existing formats.
+- A v5 or v6 Pi pod now records a closed reason when `docker create` returns no container ID.
+  The reason includes `DAEMON_UNREACHABLE` and `DAEMON_CHANGED` where applicable.
+  Goppi does not store the daemon message. A pending v5 conclusion keeps its refusal code.
+- The opt-in native Claude runner adds `claude_code_2_1_341_native` to paired exchange v1 and v2
+  schema documents. The produced v1 `schema.json` SHA-256 is now
+  `72dd71c70e6677c774643952bdc52f8a26cb34bd36531c5bf1abfd6a76d27ab8`. The produced v2
+  SHA-256 is now `4deb9e768f2e31e198955597a78a10dada2da9acbbe712a5c498af198ebc553e`.
+  The v1 bytes change because the default export includes the Claude profile in its runner enum.
+  The v2 verifier accepts only the current v2 schema bytes. It refuses the earlier fixed fixture.
+- Eosa must verify both 0.0.5 schema documents and the Claude runner declaration against the
+  exact integrated package. Eosa acceptance of these new bytes is not yet verified.
+- **유지관리자 결정(2026-12-17):** Earlier published schema bytes and historical record reading
+  are not a forward-compatibility requirement for this change. Existing evidence files remain
+  intact, and a new export must pass its own producer-to-verifier checks.
+
+### Fixed
+
+- Docker CLI children receive the host's selected daemon variables. A workload cannot replace
+  them. A captured daemon session still checks the engine identity before and after each call.
+- A second `goppi cycle` now refuses an alias held by a live controller before it prepares or
+  starts an attempt. The run claim records its PID namespace on Linux. An unknown or unreadable
+  owner stays unconfirmed; an exited owner can be taken over. Sealed replay takes no claim.
+  A pending workload cleanup releases the run claim but still blocks a new attempt through its
+  attempt journal. The CLI and MCP report the existing in-progress family without a new call.
+- An unsettled Docker create now returns `EVALUATION_RECOVERY_REQUIRED` through MCP.
+  After other commands finish, the same plan and alias can recover it without another start.
+  `goppi try` gives the same wait and retry instruction.
+
+### Verification
+
+- Current v2 producer exports passed paired and trajectory verification with synthetic local
+  runners. The earlier fixed fixture and refusal vectors remain as historical data. Native Claude
+  v2 exports passed verification and sealed-result replay with a fake local runner. These checks
+  do not establish real provider billing or answer quality.
+
+
 ## [0.0.4] - 2026-12-16
 
 This is the target release date. This entry does not confirm publication.

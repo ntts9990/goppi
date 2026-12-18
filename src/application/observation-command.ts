@@ -2,6 +2,7 @@ import { mkdir, realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { DigestSchema } from "../contracts/common.js"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
+import { CommonPairedInputError } from "../measurement/common-paired.js"
 import { readProjectDataIdentity } from "../project/project-identity-store.js"
 import { AnyBaselineDiscoveryResultSchema } from "./baseline-discovery/contracts.js"
 import { BaselineDiscoveryError } from "./baseline-discovery/errors.js"
@@ -9,6 +10,7 @@ import { BaselineCaseExchangeError } from "./baseline-discovery/export.js"
 import { exportBaselineDiscoveryV2 } from "./baseline-discovery/export-v2.js"
 import { inspectBaselineDiscovery } from "./baseline-discovery/service.js"
 import type { ApplicationCommandRequest } from "./command-contracts.js"
+import { executeCommonPairedCommand } from "./common-paired-command.js"
 import { ApplicationError } from "./errors.js"
 import {
   executeObservationStoreCommand,
@@ -51,6 +53,7 @@ export function isObservationCommand(args: readonly string[]): boolean {
     "export-baseline",
     "export-paired",
     "verify-paired",
+    "statistics-paired",
   ].includes(args[0] ?? "")
 }
 
@@ -115,6 +118,7 @@ export async function executeObservationCommand(
     if (inputRoot === undefined || !isAbsolute(inputRoot)) throw usage()
     return verifyPairedRunExchange({ inputRoot })
   }
+  if (action === "statistics-paired") return executeCommonPairedCommand(args)
   const archiveAction = action === "archive" || action === "archive-identity"
   const flags = archiveAction ? ["--run", "--output"] : ["--archive-root", "--archive"]
   const options = parseRequiredOptions(args, flags, "run")
@@ -178,7 +182,8 @@ export function observationFailureCode(cause: unknown): string | undefined {
     cause instanceof ObservationStoreError ||
     cause instanceof ObservationStoreArchiveError ||
     cause instanceof PairedRunExportError ||
-    cause instanceof PairedRunVerifyError
+    cause instanceof PairedRunVerifyError ||
+    cause instanceof CommonPairedInputError
   )
     return cause.code
   return undefined

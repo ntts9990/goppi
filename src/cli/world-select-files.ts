@@ -1,5 +1,5 @@
 import { z } from "zod"
-
+import { guidedCliError } from "../application/command-presentation.js"
 import {
   createTaskWorldCandidateScope,
   TaskWorldCandidateScopeError,
@@ -70,7 +70,7 @@ export function runWorldSelectFilesCli(argv: readonly string[], context: WorldCl
       context.stderr(
         human
           ? `Could not select candidate files: ${code}. Run goppi world select-files --help.\n`
-          : `${JSON.stringify({ error: { code } })}\n`,
+          : `${guidedCliError({ error: { code } })}\n`,
       )
       return 3
     }
@@ -110,7 +110,7 @@ function usageError(context: WorldCliContext, human: boolean): 3 {
   context.stderr(
     human
       ? "Invalid candidate file inputs. Run goppi world select-files --help.\n"
-      : `${JSON.stringify({ error: { code: "world_file_selection_usage_invalid" } })}\n`,
+      : `${guidedCliError({ error: { code: "world_file_selection_usage_invalid" } })}\n`,
   )
   return 3
 }

@@ -9,10 +9,10 @@ leak check finds, and how the Docker route times, stops and concludes its contai
 ## Evaluated runners
 
 Runner support is narrower than agent access. New native baseline and paired model calls use Pi
-`1.8.0` with an explicitly selected OpenAI-compatible HTTPS endpoint. Pi `0.84.4` and `1.3.0`
-records remain readable. These versions cannot start or resume work. Historical Claude preview
-records also remain readable. A new Claude baseline execution is refused before credential
-resolution or grant consumption.
+`1.8.0` with an explicit OpenAI-compatible HTTPS endpoint, or the opt-in Claude Code `2.1.341`
+account profile. Pi `0.84.4` and `1.3.0` records remain readable. These versions cannot start or
+resume work. Historical Claude preview records also remain readable. New calls through that
+preview are refused before credential resolution or grant consumption.
 
 An existing Claude Code session can run the installed Goppi CLI and read its result in that session.
 The CLI accepts an evaluation spec or external patch created there without a Goppi model call.
@@ -23,10 +23,11 @@ selected OpenAI-compatible endpoint. See the [support and trust matrix](SUPPORT_
 ## Native and Docker trust
 
 Native execution is a trusted local process on macOS and Linux. It enforces time and output limits,
-but does not provide memory, CPU, PID, filesystem, or network isolation. In native runs and in the
-live baseline, cycle and paired runs, the evaluated model's process gets the provider key in its
-environment and can use the network (a bridge network on the Docker route), so it can read the
-key and send it anywhere. Goppi's leak check reads only the output it stores: a run whose stored
+but does not provide memory, CPU, PID, filesystem, or network isolation. A native Claude run gives
+the CLI access to the selected existing account directory and host network. Goppi does not read
+or copy account tokens. Pi runs give the evaluated process a provider key in its environment and
+network access (a bridge network on the Docker route). That process can read the key and send it
+anywhere. Goppi's Pi key leak check reads only the output it stores: a run whose stored
 output holds the key stops with `CREDENTIAL_LEAK_DETECTED` before that output is kept. It finds
 the key as written, in any letter case, as hex (including conventional offset-column dumps),
 UTF-16, or base64 starting anywhere in the encoded text, inside up to two layers of JSON or percent

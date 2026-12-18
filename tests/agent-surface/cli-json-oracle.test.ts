@@ -89,10 +89,9 @@ async function captured(
 }
 
 /**
- * The CLI's default `--json` output of every command an MCP tool mirrors, recorded before AX-1
- * gave those commands `--json-envelope` (success criterion 3: `--json` keeps these bytes).
+ * Default successful JSON remains byte-stable. Bare errors use the explicit v2 error contract.
  */
-describe("CLI default JSON stays the pre-envelope oracle (AX-1 success criterion 3)", () => {
+describe("CLI default JSON and versioned error oracle", () => {
   it("prints the recorded bytes for the task, run and world reads", async () => {
     const lines: string[] = []
     const task = ["--project", project, "--task", SYNTHETIC_TASK]

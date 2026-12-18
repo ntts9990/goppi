@@ -60,6 +60,9 @@ describe("explicit machine envelope", () => {
     ).toBe(3)
     expect(execute).not.toHaveBeenCalled()
     expect(stdout).not.toHaveBeenCalled()
-    expect(stderr).toHaveBeenCalledWith('{"error":{"code":"CLI_USAGE_INVALID"}}\n')
+    expect(JSON.parse(stderr.mock.calls[0]?.[0] as string)).toMatchObject({
+      schema: "goppi.cli_error.v2",
+      error: { code: "CLI_USAGE_INVALID", remediation: expect.stringContaining("goppi doctor") },
+    })
   })
 })

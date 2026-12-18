@@ -139,7 +139,7 @@ function evaluation(fields: Partial<TaskWorldAttemptEvaluationResult>) {
 }
 
 /** The CLI's JSON error for a task whose records cannot be read. */
-const UNREADABLE = `${JSON.stringify({ error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence" } })}\n`
+const UNREADABLE = `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence", remediation: "Preserve the project directory for diagnosis. Do not replace stored records." } })}\n`
 
 /** Runs `check` with the task named under a link to the project directory, then removes the link. */
 async function throughProjectLink(check: (task: readonly string[]) => Promise<void>) {
@@ -297,7 +297,7 @@ describe("task result hosts print one application result (S10, S20)", () => {
     expect(await cli(["result", ...base])).toEqual({
       code: 3,
       stdout: "",
-      stderr: `${JSON.stringify({ error: { code: "task_not_found", task_id: SYNTHETIC_TASK } })}\n`,
+      stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_not_found", task_id: SYNTHETIC_TASK, remediation: "Run goppi task list --project <evidence-directory> to find a stored task ID." } })}\n`,
     })
     expect(await cli(["result", ...base, "--human"])).toEqual({
       code: 3,
@@ -308,7 +308,7 @@ describe("task result hosts print one application result (S10, S20)", () => {
     expect(await cli(["result", ...base, "--private"])).toEqual({
       code: 3,
       stdout: "",
-      stderr: `${JSON.stringify({ error: { code: "task_not_found", task_id: SYNTHETIC_TASK } })}\n`,
+      stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_not_found", task_id: SYNTHETIC_TASK, remediation: "Run goppi task list --project <evidence-directory> to find a stored task ID." } })}\n`,
     })
     // The tool error is the agent result whose summary is the lookup text.
     const missingResult = await mcpCall({ task_id: SYNTHETIC_TASK })
@@ -336,7 +336,7 @@ describe("task result hosts print one application result (S10, S20)", () => {
     expect(unreadableJson).toEqual({
       code: 3,
       stdout: "",
-      stderr: `${JSON.stringify({ error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence" } })}\n`,
+      stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence", remediation: "Preserve the project directory for diagnosis. Do not replace stored records." } })}\n`,
     })
     const unreadableHuman = await cli(["result", ...base, "--human"])
     expect(unreadableHuman).toEqual({
@@ -350,7 +350,7 @@ describe("task result hosts print one application result (S10, S20)", () => {
     expect(unreadablePrivate).toEqual({
       code: 3,
       stdout: "",
-      stderr: `${JSON.stringify({ error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence" } })}\n`,
+      stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence", remediation: "Preserve the project directory for diagnosis. Do not replace stored records." } })}\n`,
     })
     const unreadableResult = await mcpCall({ task_id: SYNTHETIC_TASK, check_workspace: true })
     expect(unreadableResult.isError).toBe(true)
@@ -516,7 +516,15 @@ describe("task result hosts print one application result (S10, S20)", () => {
         expect(json.stdout).toBe("")
         expect(json.stderr.slice(0, -1)).not.toMatch(UNPRINTABLE)
         // The escape is JSON's own: the parsed ID is the one given.
-        expect(JSON.parse(json.stderr)).toEqual({ error: { code: "task_not_found", task_id: id } })
+        expect(JSON.parse(json.stderr)).toEqual({
+          schema: "goppi.cli_error.v2",
+          error: {
+            code: "task_not_found",
+            task_id: id,
+            remediation:
+              "Run goppi task list --project <evidence-directory> to find a stored task ID.",
+          },
+        })
         const human = await cli([...argv, "--human"])
         expect(human.code).toBe(3)
         expect(human.stderr).toBe(`${describeTaskWorldTaskLookupFailure(id, "not_found")}\n`)
@@ -525,7 +533,13 @@ describe("task result hosts print one application result (S10, S20)", () => {
       }
       const privateResult = await cli(["result", "--project", project, "--task", id, "--private"])
       expect(JSON.parse(privateResult.stderr)).toEqual({
-        error: { code: "task_not_found", task_id: id },
+        schema: "goppi.cli_error.v2",
+        error: {
+          code: "task_not_found",
+          task_id: id,
+          remediation:
+            "Run goppi task list --project <evidence-directory> to find a stored task ID.",
+        },
       })
     }
     // A malformed ID names no stored task: nothing is read, checked or evaluated for it.
@@ -713,7 +727,7 @@ describe("task evaluate prints the application's result and exits by its status 
       expect(await cli(argv)).toEqual({
         code: 3,
         stdout: "",
-        stderr: `${JSON.stringify({ error: { code: "task_usage_invalid" } })}\n`,
+        stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_usage_invalid", remediation: "Run goppi task --help and provide the required task or project options." } })}\n`,
       })
     expect(await cli(["result", ...base, "--private", "--human"])).toEqual({
       code: 3,
@@ -724,7 +738,7 @@ describe("task evaluate prints the application's result and exits by its status 
     expect(await cli(["evaluate", ...base, "--workspace-root", "/evaluator-only"])).toEqual({
       code: 3,
       stdout: "",
-      stderr: `${JSON.stringify({ error: { code: "task_not_found", task_id: SYNTHETIC_TASK } })}\n`,
+      stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_not_found", task_id: SYNTHETIC_TASK, remediation: "Run goppi task list --project <evidence-directory> to find a stored task ID." } })}\n`,
     })
     expect(evaluate).not.toHaveBeenCalled()
     expect(read).not.toHaveBeenCalled()
@@ -844,13 +858,7 @@ describe("task evaluate prints the application's result and exits by its status 
       ).toEqual({
         code: 3,
         stdout: "",
-        stderr: `${JSON.stringify({
-          error: {
-            code: "task_read_failed",
-            task_id: SYNTHETIC_TASK,
-            next_action: "preserve_evidence",
-          },
-        })}\n`,
+        stderr: UNREADABLE,
       })
     }
     expect(readPrivate).not.toHaveBeenCalled()

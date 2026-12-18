@@ -1,0 +1,111 @@
+{
+  "schema": "goppi_eosa.common_invalid_cases.v1",
+  "cases": [
+    {
+      "id": "duplicate_case_id",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/input/cases/1/case_id",
+          "value": "case-01"
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "scalar_observation",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/input/cases/0/baseline/value",
+          "value": 0.5
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "negative_bootstrap_index",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/policy/bootstrap_indices/0/0",
+          "value": -1
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "wrong_bootstrap_row_length",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/policy/bootstrap_indices/0/0"
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "missing_sign_vectors_at_13",
+      "base": "common-13-v1.json",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/policy/sign_vectors"
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "sign_vectors_at_12",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/policy/sign_vectors",
+          "value": [[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]]
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "work_limit_exceeded",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/policy/max_work",
+          "value": 1
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "zero_planned_cases",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/input/cases",
+          "value": []
+        }
+      ],
+      "expected_category": "invalid_input"
+    },
+    {
+      "id": "unrepresentable_alpha",
+      "base": "common-12-v1.json",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/policy/alpha",
+          "value": 5e-324
+        }
+      ],
+      "expected_category": "invalid_input"
+    }
+  ]
+}

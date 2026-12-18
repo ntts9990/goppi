@@ -7,6 +7,7 @@ import {
   taskWorldLiveWorkloadTimeoutReached,
 } from "../../contracts/task-world-live-attempt.js"
 import { printableJson, printableText } from "../../project/display-text.js"
+import { guidedCliError } from "../cli-error.js"
 import {
   type TaskWorldLiveGrantConsumption,
   taskWorldLiveBudgetGuidance,
@@ -28,7 +29,7 @@ import { displayTaskWorldTaskId } from "./task-service.js"
 /**
  * One `goppi task run` result as every host prints it: the exit status, the stream, the JSON and
  * the text --human prints. A dispatched attempt is reported on standard output whatever its
- * outcome, since its journal is durable evidence; a refusal before any dispatch is an `{ error }`
+ * outcome, since its journal is durable evidence; a refusal before any dispatch is a `goppi.cli_error.v2`
  * on standard error. Both name whether the grant is consumed, the provider contact and one next
  * action: the task view's own for any consumed grant or retired model's policy, so run, show,
  * result and MCP agree.
@@ -220,9 +221,9 @@ export function taskWorldLiveRunReport(
     return {
       status,
       stream: "stderr",
-      json: printableJson({
+      json: guidedCliError({
         error: {
-          code: refusal,
+          code: refusal ?? "task_run_failed",
           task_id: result.task_id,
           attempt_id: result.attempt_id,
           ...detail(result),
@@ -492,7 +493,7 @@ export function taskWorldLiveRunFailureReport(taskId: string): TaskWorldLiveRunR
   return {
     status: 3,
     stream: "stderr",
-    json: printableJson({
+    json: guidedCliError({
       error: {
         code: "task_run_failed",
         task_id: taskId,

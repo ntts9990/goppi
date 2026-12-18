@@ -28,6 +28,8 @@ import {
 import { NativeProcessReceiptSchema } from "../../runtime/native-contracts.js"
 import { CYCLE_STAGES } from "../cycle/contracts.js"
 import {
+  ClaudeObservedUsageSchema,
+  ClaudeUnknownAttemptCostSchema,
   ObservedUsageSchema,
   ProviderOutageSchema,
   UnknownAttemptCostSchema,
@@ -171,7 +173,9 @@ function validateLocalReceiptObservation(
     operation: string
     receipt: Readonly<{ schema: string }>
     usage?: unknown
+    runner_usage?: unknown
     unknown_cost?: unknown
+    runner_unknown_cost?: unknown
     provider_outage?: unknown
     raw_stdout?: unknown
   }>,
@@ -189,7 +193,9 @@ function validateLocalReceiptObservation(
     observation.operation === "candidate_output" &&
     (observation.receipt.schema !== "goppi.docker_process_receipt.v1" ||
       observation.usage !== undefined ||
+      observation.runner_usage !== undefined ||
       observation.unknown_cost !== undefined ||
+      observation.runner_unknown_cost !== undefined ||
       observation.provider_outage !== undefined)
   ) {
     context.addIssue({
@@ -208,6 +214,7 @@ export const LocalReceiptObservationV1Schema = z
     operation: z.enum(["runner", "candidate_output", "verifier"]),
     receipt: z.union([DockerReceiptSchema, NativeProcessReceiptSchema]),
     usage: ObservedUsageSchema.optional(),
+    runner_usage: ClaudeObservedUsageSchema.optional(),
     /**
      * A cost that is unknown but bounded below, written instead of `usage`. It exists so a
      * resumed run can tell a transport failure, which the run continued past, from an
@@ -216,6 +223,7 @@ export const LocalReceiptObservationV1Schema = z
      * defaulted: observations sealed before it existed omit the key.
      */
     unknown_cost: UnknownAttemptCostSchema.optional(),
+    runner_unknown_cost: ClaudeUnknownAttemptCostSchema.optional(),
     /**
      * Why a billed attempt ended early. Written beside `usage`, never instead of it, because
      * the cost here is measured. Optional and never defaulted: observations sealed before it
@@ -251,7 +259,13 @@ const RunPayloadV1Schema = z
     backend: z.literal("native").optional(),
     reservation: HistoricalLocalRunReservationSchema,
     cycle: ManualCycleResultV1Schema,
-    profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0", "synthetic_conformance"]),
+    profile: z.enum([
+      "pi_0_84_4",
+      "pi_1_3_0",
+      "pi_1_8_0",
+      "claude_code_2_1_341_native",
+      "synthetic_conformance",
+    ]),
     observations: z.array(LocalReceiptObservationV1Schema).readonly(),
     /**
      * Optional and never defaulted, written only when the run waited at least once: results
@@ -369,7 +383,8 @@ function validateRunResult(
     result.backend !== result.reservation.backend ||
     result.observations.some(
       (item) =>
-        (item.receipt.schema === "goppi.native_process_receipt.v1") !==
+        (item.receipt.schema === "goppi.native_process_receipt.v1" ||
+          item.receipt.schema === "goppi.native_process_receipt.v2") !==
         (result.backend === "native"),
     )
   )
@@ -398,11 +413,30 @@ function validateRunResult(
   if (
     result.profile === "synthetic_conformance" &&
     (result.observations.some(
-      (observation) => observation.usage !== undefined || observation.unknown_cost !== undefined,
+      (observation) =>
+        observation.usage !== undefined ||
+        observation.runner_usage !== undefined ||
+        observation.unknown_cost !== undefined ||
+        observation.runner_unknown_cost !== undefined,
     ) ||
       result.transport_waits !== undefined)
   )
     context.addIssue({ code: "custom", message: "conformance cannot claim model usage" })
+  if (
+    result.profile === "claude_code_2_1_341_native" &&
+    result.observations.some(
+      (observation) => observation.usage !== undefined || observation.unknown_cost !== undefined,
+    )
+  )
+    context.addIssue({ code: "custom", message: "Claude run cannot claim Pi usage" })
+  if (
+    ["pi_0_84_4", "pi_1_3_0", "pi_1_8_0"].includes(result.profile) &&
+    result.observations.some(
+      (observation) =>
+        observation.runner_usage !== undefined || observation.runner_unknown_cost !== undefined,
+    )
+  )
+    context.addIssue({ code: "custom", message: "Pi run cannot claim Claude usage" })
   validateTransportWaits(result, context)
   validateResumeReplays(result, context)
 }
@@ -458,6 +492,7 @@ function validateTransportWaits(
         (observation) =>
           observation.operation === "runner" &&
           (observation.unknown_cost?.kind === "transport_error" ||
+            observation.runner_unknown_cost?.kind === "transport_error" ||
             observation.provider_outage !== undefined),
       )
       .map((observation) => observation.receipt.attempt_id),

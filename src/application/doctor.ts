@@ -21,8 +21,13 @@ import {
   locationDependentNodeRemediation,
   readFailureAdvice,
 } from "../runtime/native-linkage.js"
+import { inspectNativeExecutable, NativeMaterialError } from "../runtime/native-material.js"
 import { isSupportedNativePlatform } from "../runtime/native-platform.js"
-import { isSupportedNodeVersion, SUPPORTED_NODE_RELEASES_TEXT } from "../runtime/node-version.js"
+import {
+  isSupportedNodeVersion,
+  SUPPORTED_NODE_RELEASES_TEXT,
+  SUPPORTED_NODE_TEXT,
+} from "../runtime/node-version.js"
 
 export const DOCTOR_EXIT = { ready: 0, incomplete: 2, unsafe: 3 } as const
 
@@ -394,21 +399,31 @@ function nodeCheck(version: string): DoctorCheck {
 /**
  * Native runner, verifier and profile processes run a private copy of the Node.js that runs goppi,
  * which a Node.js loading libnode next to itself (Homebrew's node) cannot be. Only Mach-O
- * executables on macOS are inspected; Linux/ELF and unreadable binaries are reported as advisory
- * unchecked rather than passing an inspection that did not happen.
+ * executables on macOS and ELF executables on Linux are checked before native execution.
  */
 async function nodeLinkageCheck(
   platform: NodeJS.Platform,
   executable: string,
 ): Promise<DoctorCheck> {
   if (platform !== "darwin") {
+    try {
+      await inspectNativeExecutable(executable)
+      return { category: "system", code: "NODE_EXECUTABLE_LINKAGE_VERIFIED", status: "pass" }
+    } catch (cause) {
+      if (cause instanceof NativeMaterialError && cause.code === "EXECUTABLE_LOCATION_DEPENDENT")
+        return {
+          category: "system",
+          code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",
+          status: "fail",
+          fix_guide: `Goppi cannot pin a library used by this Node.js (${executable}). Use a supported ${SUPPORTED_NODE_TEXT} binary with available libraries.`,
+        }
+    }
     return {
       category: "system",
       code: "NODE_EXECUTABLE_LINKAGE_UNCHECKED",
       status: "advisory",
       detail: "not_mach_o",
-      fix_guide:
-        "Node.js dynamic-library linkage was not checked because only Mach-O executables on macOS are inspected.",
+      fix_guide: "Node.js dynamic-library linkage could not be checked on this host.",
     }
   }
   const inspection = await inspectFileNativeLinkage(executable)
@@ -416,6 +431,12 @@ async function nodeLinkageCheck(
     return { category: "system", code: "NODE_EXECUTABLE_SELF_CONTAINED", status: "pass" }
   }
   if (inspection.kind === "location_dependent") {
+    try {
+      await inspectNativeExecutable(executable)
+      return { category: "system", code: "NODE_EXECUTABLE_LIBRARY_CLOSURE_PINNED", status: "pass" }
+    } catch {
+      /* Keep the existing refusal when the closure cannot be pinned. */
+    }
     return {
       category: "system",
       code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",

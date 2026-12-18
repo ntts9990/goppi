@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { guidedCliError } from "../application/command-presentation.js"
 import { TaskWorldDraftError } from "../application/task-world/draft.js"
 import { TaskWorldMaterializeError } from "../application/task-world/materialize.js"
 import {
@@ -99,7 +100,7 @@ export function runWorldPredictCli(argv: readonly string[], context: WorldCliCon
       context.stderr(
         human
           ? `Could not record the prediction: ${code}. Run goppi world predict --help to check the inputs.\n`
-          : `${JSON.stringify({ error: { code } })}\n`,
+          : `${guidedCliError({ error: { code } })}\n`,
       )
       return 3
     }
@@ -137,7 +138,7 @@ function usageError(context: WorldCliContext, human: boolean): 3 {
   context.stderr(
     human
       ? "Invalid prediction inputs. Run `goppi world predict --help`.\n"
-      : `${JSON.stringify({ error: { code: "world_prediction_usage_invalid" } })}\n`,
+      : `${guidedCliError({ error: { code: "world_prediction_usage_invalid" } })}\n`,
   )
   return 3
 }

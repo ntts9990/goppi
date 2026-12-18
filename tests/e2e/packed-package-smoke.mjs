@@ -92,7 +92,25 @@ try {
   })
   assert.equal(invalid.status, 3)
   assert.equal(invalid.stdout, "")
-  assert.deepEqual(JSON.parse(invalid.stderr), { error: { code: "CLI_USAGE_INVALID" } })
+  assert.deepEqual(JSON.parse(invalid.stderr), {
+    schema: "goppi.cli_error.v2",
+    error: {
+      code: "CLI_USAGE_INVALID",
+      remediation: "Check the required options: goppi doctor --json|--human|--json-envelope",
+    },
+  })
+  const errorSchema = JSON.parse(
+    await readFile(
+      join(
+        consumerDirectory,
+        "node_modules/@ntts9990/goppi/resources/cli-error/cli_error.v2.schema.json",
+      ),
+      "utf8",
+    ),
+  )
+  assert.equal(errorSchema.properties.schema.const, "goppi.cli_error.v2")
+  assert.equal(errorSchema.additionalProperties, false)
+  assert.equal(errorSchema.properties.error.additionalProperties, false)
   await assertPackedMcpReads(bin, consumerDirectory, installedPackage.version)
   assert.ok(
     !(await readdir(consumerDirectory)).includes(".goppi"),

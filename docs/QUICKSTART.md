@@ -14,7 +14,11 @@ Goppi는 실제 실패를 찾거나 하네스 변경 전후를 같은 조건에�
 | 이미 있는 하네스 변경을 검증 | [native paired 평가](LOCAL_NATIVE_EVALUATION.md) | 기준선·후보의 같은 조건 비교와 결측 |
 | 다른 AI 에이전트나 분석기에 결과 전달 | `goppi run export-baseline` | 승인 범위가 결속된 consumer-neutral 기준선 export |
 
-Pi 1.8.0은 명시한 OpenAI 호환 엔드포인트로 새 paired cycle과 기준선을 실행합니다. `0.0.3`이 호환성을 유지하는 최초 사양입니다. 이전 사양·기록과의 호환성 및 마이그레이션은 보장하지 않습니다. Claude preview의 과거 기록은 읽을 수 있지만 새 모델 호출은 거부합니다.
+Pi 1.8.0은 명시한 OpenAI 호환 엔드포인트로 새 paired cycle과 기준선을 실행합니다.
+선택한 Claude Code 2.1.341도 native 기준선과 paired 실행에 사용할 수 있습니다.
+Claude 경로에는 기존 `claude.ai` 로그인이 필요합니다.
+구 Claude preview의 과거 기록은 읽을 수 있습니다. 구 preview의 새 호출은 거부합니다.
+`0.0.3`이 호환성을 유지하는 최초 사양입니다. 이전 사양·기록과의 호환성 및 마이그레이션은 보장하지 않습니다.
 CLI와 MCP를 사용하는 다른 AI 클라이언트는 저장 근거를 읽을 수 있지만, 그 사실만으로 해당
 클라이언트가 평가 runner로 검증된 것은 아닙니다.
 
@@ -61,7 +65,7 @@ node dist/cli.mjs try --human
 그 패키지에 포함된 문서를 따르세요.
 
 - macOS 또는 Linux, Node.js **24.x 또는 26.x**, npm. 설치본은 Node **26.14.0**, **24.20.0**과 지원 하한 **24.0.0**에서 확인했습니다. WSL2는 아직 검증하지 않은 호환 경로이며 native Windows는 지원하지 않습니다.
-- Node.js는 nodejs.org 공식 바이너리나 nvm·fnm이 설치한 것처럼 libnode를 실행 파일 안에 담은 것이어야 합니다. macOS Homebrew의 `node`는 libnode를 자기 옆에서 불러오므로 native 실행이 `NODE_EXECUTABLE_LOCATION_DEPENDENT`로 거부합니다. `goppi doctor --human`으로 확인할 수 있습니다.
+- 0.0.5는 macOS Homebrew Node 26.15.0 지원을 추가합니다. Goppi는 상대 경로 엔진 라이브러리를 비공개 스냅샷에 복사합니다. `goppi doctor --human`으로 라이브러리 고정 가능 여부를 확인하세요. 0.0.4 기록에는 이 변경이 없습니다. 다른 Homebrew 빌드는 검사하지 않았습니다.
 - 패키지 의존성 설치를 위한 인터넷 연결·디스크 여유.
 - 예제에는 별도 Pi 설치나 모델 API 키가 필요하지 않습니다.
 

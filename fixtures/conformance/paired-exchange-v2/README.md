@@ -1,8 +1,10 @@
 # Paired exchange v2 conformance golden
 
-> **Provisional local fixture.** Regenerate and re-pin the schema, golden bytes, hashes, and
-> refusal vectors together after the build-identity contract is integrated and the installed
-> package path has been verified. This fixture is not an installed-package verification result.
+This fixture records the earlier Pi-only v2 schema. The 0.0.5 verifier refuses it.
+Use a current producer export for 0.0.5 verification.
+
+> **Historical local fixture.** The files retain the earlier schema and its recorded hashes.
+> This fixture is not an installed-package verification result.
 
 A synthetic public protocol fixture for the paired exchange v2 described in
 [Paired export](../../../docs/PAIRED_EXPORT.md#v2-exchange-format). It is not provider evidence, a
@@ -28,12 +30,11 @@ checkable.
 (`4700ec2d5679e5454bf7eaa5eb59429cc0ff452e736f4828bbc91695c64df7d4`); this synthetic digest is
 not the digest of this source checkout.
 
-To verify it, copy `paired/` and `trajectory/` into a new `0700` directory with files set to
-`0600`, then run `goppi run verify-paired --input <that directory> --json`. The result has
-`data.format: "v2"`, `data.cycle_status: "stopped"`, `data.row_count: 48` and
-`data.trajectory.format: "v2"`. Passing only the copied `paired/` checks the bare closure. Keep
-`assignment-salt.json` out of the exchange; verification never reads it.
+To confirm the 0.0.5 refusal, copy `paired/` and `trajectory/` into a new `0700` directory.
+Set the file modes to `0600`. Run `goppi run verify-paired --input <that directory> --json`.
+The command returns `PAIRED_VERIFY_EXCHANGE_INVALID`. Keep `assignment-salt.json` outside the
+exchange. Verification does not read it.
 
 The JSON files are excluded from Biome formatting because their exact bytes are conformance
-vectors. `tests/application/paired-exchange-v2.test.ts` verifies the golden and the refusal cases in
+vectors. `tests/application/paired-exchange-v2.test.ts` checks this fixture and the vectors in
 [`../paired-exchange-v2-rejections/`](../paired-exchange-v2-rejections/).

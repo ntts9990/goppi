@@ -89,6 +89,9 @@ export type LocalNativeStageContext = LocalStageCommon &
     piProfilesByArm?: Readonly<
       Record<"baseline" | "candidate", ReadonlyMap<string, AnyNativePiProfileMaterialization>>
     >
+    claudePromptByArm?: Readonly<
+      Record<"baseline" | "candidate", Readonly<{ path: string; digest: string; bytes: number }>>
+    >
   }>
 export type LocalStageContext = LocalDockerStageContext | LocalNativeStageContext
 export function executeLocalDockerStage(
@@ -349,7 +352,11 @@ function createPairedInput(
               operation: fact.operation,
               receipt: fact.receipt,
               ...(fact.usage === undefined ? {} : { usage: fact.usage }),
+              ...(fact.runnerUsage === undefined ? {} : { runner_usage: fact.runnerUsage }),
               ...(fact.unknownCost === undefined ? {} : { unknown_cost: fact.unknownCost }),
+              ...(fact.runnerUnknownCost === undefined
+                ? {}
+                : { runner_unknown_cost: fact.runnerUnknownCost }),
               ...(fact.providerOutage === undefined
                 ? {}
                 : {
@@ -373,6 +380,9 @@ function createPairedInput(
         ...(context.piProfilesByArm === undefined
           ? {}
           : { piProfilesByArm: context.piProfilesByArm }),
+        ...(context.claudePromptByArm === undefined
+          ? {}
+          : { claudePromptByArm: context.claudePromptByArm }),
       }
     : {
         ...common,

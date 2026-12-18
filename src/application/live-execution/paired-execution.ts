@@ -141,6 +141,9 @@ export type PairedExecutionInput = PairedExecutionCommon &
           Record<PairedArm, ReadonlyMap<string, AnyNativePiProfileMaterialization>>
         >
         claudeProfile?: ClaudePreviewProfileMaterial
+        claudePromptByArm?: Readonly<
+          Record<PairedArm, Readonly<{ path: string; digest: string; bytes: number }>>
+        >
       }>
   )
 
@@ -244,6 +247,9 @@ export async function executeLocalPairedEvaluation(
               ? {}
               : { piProfilesByCaseId: input.piProfilesByArm[arm] }),
             ...(input.claudeProfile === undefined ? {} : { claudeProfile: input.claudeProfile }),
+            ...(input.claudePromptByArm === undefined
+              ? {}
+              : { claudePromptControl: input.claudePromptByArm[arm] }),
           })
         : await executeLocalArm<PairedArm, 0 | 1>({
             ...neutralCommon,

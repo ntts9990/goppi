@@ -109,8 +109,11 @@ describe("task world exposure of a large base tree", () => {
 
     expect(exit).toBe(3)
     expect(JSON.parse(stderr.join(""))).toEqual({
+      schema: "goppi.cli_error.v2",
       error: {
         code: "resource_limit",
+        remediation:
+          "Inspect the source repository and selected paths; run goppi world --help before retrying.",
         limit: {
           name: "task_world_tree_bytes",
           value: 64 * 1024 * 1024 + 1,
@@ -131,8 +134,11 @@ describe("task world exposure of a large base tree", () => {
 
     expect(exit).toBe(3)
     expect(JSON.parse(stderr.join(""))).toEqual({
+      schema: "goppi.cli_error.v2",
       error: {
         code: "resource_limit",
+        remediation:
+          "Inspect the source repository and selected paths; run goppi world --help before retrying.",
         limit: {
           name: "task_world_blob_bytes",
           value: 8 * 1024 * 1024 + 1,

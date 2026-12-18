@@ -2,6 +2,7 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import {
   type TaskWorldExecutionPolicy,
   type TaskWorldExecutionRefusal,
+  TaskWorldExecutorCodeSchema,
   type TaskWorldPiAttemptResult,
   type TaskWorldPiProviderKind,
   taskWorldExecutionGrantWindowRefusal,
@@ -82,6 +83,7 @@ export async function runTaskWorldPiAttempt(
     refusals: readonly TaskWorldExecutionRefusal[],
     execution: TaskWorldPiAttemptResult["execution"],
     code: TaskWorldPiDockerErrorCode | null,
+    detail?: string,
   ) =>
     attemptResult({
       operation: "run",
@@ -90,6 +92,7 @@ export async function runTaskWorldPiAttempt(
       refusals,
       execution,
       code,
+      ...(detail === undefined ? {} : { detail }),
       state: await readTaskWorldExecutionAttempt(request.project_root, request.task_id),
     })
   const readiness = await inspectTaskWorldExecutionReadinessWith(
@@ -154,7 +157,9 @@ export async function runTaskWorldPiAttempt(
     // The fixture profile's gateway holds no credential, so it is handed none to withhold.
     gatewayEnvironment: {},
   })
-  return finish([], executed.kind, executed.kind === "unavailable" ? executed.code : null)
+  return executed.kind === "unavailable"
+    ? finish([], executed.kind, executed.code, executed.detail)
+    : finish([], executed.kind, null)
 }
 
 /**
@@ -354,10 +359,16 @@ function attemptResult(
     refusals: readonly TaskWorldExecutionRefusal[]
     execution: TaskWorldPiAttemptResult["execution"]
     code: TaskWorldPiDockerErrorCode | null
+    detail?: string
     state: TaskWorldExecutionAttemptState
   }>,
 ): TaskWorldPiAttemptResult {
   const { state } = input
+  // Only a detail in the executor code grammar, as a live run reports it.
+  const detail =
+    input.detail !== undefined && TaskWorldExecutorCodeSchema.safeParse(input.detail).success
+      ? { executor_detail: input.detail }
+      : {}
   return verifyTaskWorldPiAttemptResult({
     schema: "goppi.task_world_pi_attempt_result.v1",
     operation: input.operation,
@@ -368,6 +379,7 @@ function attemptResult(
     refusals: input.refusals,
     execution: input.execution,
     executor_code: input.code,
+    ...detail,
     outcome: state.outcome,
     exit_code: state.exit_code,
     binding_check: state.binding_check,

@@ -12,6 +12,7 @@ tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이
 
 첫 공개 릴리스 `0.0.2`는 2026-12-10에 npm에 게시했습니다. 로컬 `0.0.4` 후보 변경은
 [CHANGELOG](../CHANGELOG.md)의 `[0.0.4]`에 기록합니다.
+`0.0.5` 변경은 `[0.0.5]`에 기록합니다.
 
 ## 한눈에
 
@@ -181,8 +182,14 @@ export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_CO
 ```
 
 최종 관문 실행은 `--eosa-ref`로 eosa 커밋을 적고, 관문의 `eosa` 검사는 그 커밋이 이 tarball의 SHA-256을
-고정하지 않으면 실패합니다. [eosa 고정값](release/RELEASE_GATE.ko.md#eosa-고정값)을 보세요. 관문은
-[`ntts9990/eosa`](https://github.com/ntts9990/eosa)의 해당 소스 커밋에서 eosa를 설치합니다.
+고정하지 않으면 실패합니다. [eosa 고정값](release/RELEASE_GATE.ko.md#eosa-고정값)을 보세요.
+관문은 [`ntts9990/eosa`](https://github.com/ntts9990/eosa)의 해당 소스 커밋에서 eosa를 설치합니다.
+
+0.0.5부터 Eosa는 `release`에 후보 버전·개발 커밋·tarball SHA-256을 기록합니다.
+최상위 fixture 해시는 옛 값을 유지해도 됩니다.
+Goppi 관문 전에 Eosa 출시 핀을 갱신하고 커밋합니다.
+관문 결과를 병합한 뒤 보존한 tarball로 Eosa 후보 검사를 실행합니다.
+관문의 `result.json`에는 후보 커밋과 tarball SHA-256이 기록됩니다.
 PyPI에는 이미 eosa와 eosa-core `0.0.2`가 공개되어 있습니다.
 
 #### 0.0.3 동반 검증

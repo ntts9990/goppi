@@ -487,7 +487,8 @@ test("the documents agree with the package today, and a drift is reported", asyn
   }
   assert.deepEqual(documentFindings({ ...texts, majors: SUPPORTED_NODE_MAJORS }), [])
   assert.equal(quickstartLines(texts.readme).length, 2)
-  assert.equal(changelogListsHomebrewLimitation(texts.changelog, texts.pkg.version), true)
+  assert.equal(changelogListsHomebrewLimitation(texts.changelog, texts.pkg.version), false)
+  assert.equal(changelogListsHomebrewLimitation(texts.changelog, "0.0.4"), true)
   const drifted = documentFindings({
     ...texts,
     pkg: { ...texts.pkg, version: "9.9.9" },
@@ -1296,22 +1297,63 @@ test("the eosa pin uses the canonical repository for default and explicit commit
 
 test("eosa's pin must name the gate's tarball", () => {
   const pin = { ...EOSA_PIN, commit: "f".repeat(40) }
+  const candidate = { version: "0.0.4", commit: "a".repeat(40) }
   const pins = (sha) => JSON.stringify({ goppi_tarball_sha256: sha })
-  assert.equal(eosaPinProblem(pins("d".repeat(64)), "d".repeat(64), pin), undefined)
+  assert.equal(eosaPinProblem(pins("d".repeat(64)), "d".repeat(64), pin, candidate), undefined)
   assert.equal(
     eosaPinProblem(
       JSON.stringify({ schema: "example.fixture-pins.v1", goppi_tarball_sha256: "d".repeat(64) }),
       "d".repeat(64),
       pin,
+      { ...candidate, version: "0.0.3" },
     ),
     undefined,
   )
   assert.match(
-    eosaPinProblem(pins("e".repeat(64)), "d".repeat(64), pin),
+    eosaPinProblem(pins("e".repeat(64)), "d".repeat(64), pin, candidate),
     /^eosa commit f{40} pins goppi tarball e{64} in .*, but the gate packed d{64}; pass the eosa commit that pins this tarball with --eosa-ref$/,
   )
   for (const text of ["{}", "not json", pins("E".repeat(64)), pins(null)])
-    assert.match(eosaPinProblem(text, "d".repeat(64), pin), /has no goppi_tarball_sha256$/, text)
+    assert.match(
+      eosaPinProblem(text, "d".repeat(64), pin, candidate),
+      /pins object|has no goppi_tarball_sha256$/,
+      text,
+    )
+})
+
+test("eosa release pins bind candidate bytes, version and source without fixture fallback", () => {
+  const pin = { ...EOSA_PIN, commit: "f".repeat(40) }
+  const candidate = { version: "0.0.5", commit: "a".repeat(40) }
+  const release = {
+    goppi_version: candidate.version,
+    tarball_sha256: "d".repeat(64),
+    source_commit: candidate.commit,
+  }
+  const pins = (value) => JSON.stringify({ goppi_tarball_sha256: "e".repeat(64), ...value })
+  assert.equal(eosaPinProblem(pins({ release }), "d".repeat(64), pin, candidate), undefined)
+  const oldHashMatches = (value) =>
+    JSON.stringify({ goppi_tarball_sha256: "d".repeat(64), ...value })
+  const cases = [
+    [{}, /has no release pin/],
+    [{ release: null }, /invalid release pin/],
+    [{ release: {} }, /pins goppi version/],
+    [{ release: { ...release, goppi_version: "0.0.4" } }, /pins goppi version/],
+    [{ release: { ...release, tarball_sha256: null } }, /invalid release\.tarball_sha256/],
+    [{ release: { ...release, tarball_sha256: "e".repeat(64) } }, /gate packed/],
+    [{ release: { ...release, source_commit: null } }, /invalid release\.source_commit/],
+    [{ release: { ...release, source_commit: "b".repeat(40) } }, /source commit/],
+  ]
+  for (const [value, expected] of cases)
+    assert.match(eosaPinProblem(oldHashMatches(value), "d".repeat(64), pin, candidate), expected)
+  assert.match(
+    eosaPinProblem(
+      oldHashMatches({ release: { ...release, goppi_version: "0.0.5" } }),
+      "d".repeat(64),
+      pin,
+      { ...candidate, version: "0.0.4" },
+    ),
+    /pins goppi version/,
+  )
 })
 
 /**
@@ -1321,11 +1363,21 @@ test("eosa's pin must name the gate's tarball", () => {
 async function fakeEosa(root, shas) {
   const repo = join(root, "eosa")
   const pins = join(repo, EOSA_TARBALL_PINS)
+  const sourceCommit = execFileSync("git", ["-C", join(root, "package"), "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim()
+  const { version } = JSON.parse(await readFile(join(root, "package", "package.json"), "utf8"))
   await mkdir(dirname(pins), { recursive: true })
   execFileSync("git", ["-C", repo, "init", "--quiet"])
   const commits = []
   for (const sha of shas) {
-    await writeFile(pins, `${JSON.stringify({ goppi_tarball_sha256: sha })}\n`)
+    await writeFile(
+      pins,
+      `${JSON.stringify({
+        goppi_tarball_sha256: "e".repeat(64),
+        release: { goppi_version: version, source_commit: sourceCommit, tarball_sha256: sha },
+      })}\n`,
+    )
     commit(repo)
     commits.push(
       execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
@@ -1342,11 +1394,16 @@ async function fakeEosa(root, shas) {
 test("the eosa check fails unless the given eosa commit pins the gate's tarball, and records it", async () => {
   await withRoot(async (root) => {
     const dir = await smallPackage(root)
+    const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"))
+    manifest.version = "0.0.5"
+    await writeFile(join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
+    commit(dir)
     const reference = join(root, "reference")
     await mkdir(reference)
     const pack = packWithScript(dir, reference)
     assert.equal(pack.status, 0, pack.stderr)
     const { sha256 } = JSON.parse(pack.stdout)
+    assert.notEqual(sha256, "e".repeat(64))
     const eosa = await fakeEosa(root, ["e".repeat(64), sha256])
     // The result records the Node.js version each supported major would use: the running one, and
     // one given with --node, here an executable that only reports the other major's version.

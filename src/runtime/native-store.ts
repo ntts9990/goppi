@@ -33,6 +33,7 @@ const metadataSchema = z
     attempt_id: NativeAttemptIdSchema,
     request_digest: DigestSchema,
     executable_digest: DigestSchema,
+    library_closure_digest: DigestSchema.optional(),
     executable_source: NativeExecutableSourceSchema,
     profile_identity_digest: DigestSchema,
     snapshot_digest: DigestSchema,
@@ -221,6 +222,9 @@ async function openNativeAttemptStore(
       (receipt.attempt_id !== attemptId ||
         receipt.request_digest !== reservation.metadata.request_digest ||
         receipt.executable_digest !== reservation.metadata.executable_digest ||
+        (receipt.schema === "goppi.native_process_receipt.v2"
+          ? receipt.library_closure_digest !== reservation.metadata.library_closure_digest
+          : reservation.metadata.library_closure_digest !== undefined) ||
         receipt.executable_source !== reservation.metadata.executable_source ||
         receipt.profile_identity_digest !== reservation.metadata.profile_identity_digest ||
         receipt.snapshot_digest !== reservation.metadata.snapshot_digest)

@@ -360,6 +360,8 @@ function nativeRunnerIdentity<A extends string, P extends number>(
       if (input.claudeProfile === undefined)
         throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
       return input.claudeProfile.launch_profile_identity_digest
+    case "claude_code_2_1_341_native":
+      return input.runner.profile_identity_digest
     default:
       return assertNever(input.runner)
   }

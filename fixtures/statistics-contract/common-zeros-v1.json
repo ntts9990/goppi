@@ -1,0 +1,161 @@
+{
+  "schema": "goppi_eosa.common_paired_fixture.v1",
+  "input": {
+    "schema": "goppi_eosa.paired_binary_common_input.v1",
+    "stage": "held_in",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "additional_repeat_slots_excluded": 0,
+    "cases": [
+      {
+        "case_id": "case-01",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 0
+        }
+      },
+      {
+        "case_id": "case-02",
+        "baseline": {
+          "status": "observed",
+          "value": 1
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      }
+    ]
+  },
+  "policy": {
+    "schema": "goppi_eosa.paired_binary_common_policy.v1",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "alpha": 0.05,
+    "case_order": "utf8_bytewise_ascending",
+    "independent_units": true,
+    "sign_flip_invariance": true,
+    "fixed_sample": true,
+    "bootstrap_replicates": 64,
+    "bootstrap_indices": [
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [1, 1],
+      [0, 1],
+      [1, 1],
+      [1, 0],
+      [0, 0],
+      [1, 1],
+      [0, 1],
+      [1, 1],
+      [1, 1],
+      [0, 0],
+      [0, 0],
+      [1, 1],
+      [1, 1],
+      [0, 1],
+      [0, 1],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+      [1, 0],
+      [0, 1],
+      [1, 0],
+      [1, 0],
+      [0, 1],
+      [0, 1],
+      [1, 1],
+      [1, 1],
+      [0, 1],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [0, 1],
+      [1, 0],
+      [1, 1],
+      [0, 0],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [0, 0],
+      [0, 0],
+      [1, 1],
+      [1, 1],
+      [1, 0],
+      [0, 1],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+      [1, 1]
+    ],
+    "max_work": 1000000,
+    "pre_outcome_uniform_sampling": true
+  },
+  "index_origin": "Python 3 random.Random(20261218).randrange(2); matrix is normative",
+  "expected": {
+    "schema": "goppi_eosa.paired_binary_common_result.v1",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "state": "measured",
+    "stage": "held_in",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "counts": {
+      "planned_cases": 2,
+      "complete_cases": 2,
+      "missing_cases": 0,
+      "planned_slots": 4,
+      "observed_zero_slots": 2,
+      "observed_one_slots": 2,
+      "endpoint_failure_slots": 0,
+      "missing_slots": 0,
+      "additional_repeat_slots_excluded": 0
+    },
+    "transitions": {
+      "fail_fail": 1,
+      "fail_pass": 0,
+      "pass_fail": 0,
+      "pass_pass": 1
+    },
+    "unavailable_by_reason": [],
+    "effect": 0,
+    "interval": {
+      "method": "percentile_linear_v1",
+      "level": 0.95,
+      "low": 0,
+      "high": 0,
+      "replicates": 64
+    },
+    "test": {
+      "method": "sign_flip_abs_sum_v1",
+      "alternative": "two_sided",
+      "mode": "exact",
+      "extreme": 4,
+      "total": 4,
+      "p_value": 1,
+      "test_decision": "retain_null"
+    },
+    "human_review": "required",
+    "merge_authorized": false,
+    "execution_authorized": false,
+    "reason": null,
+    "direction": "zero"
+  }
+}

@@ -48,6 +48,8 @@ import {
   inventoryHarness,
 } from "../live-execution/harness-snapshot.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
+import { verifyClaudeAccountPreflight } from "../live-execution/native-claude-account.js"
+import { claudeAccountProfileMaterial } from "../live-execution/native-claude-account-contracts.js"
 import {
   CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
   CLAUDE_PREVIEW_CREDENTIAL_RESOLVER,
@@ -155,7 +157,8 @@ export async function prepareBaselineDiscovery(input: {
       (evalCase) =>
         exploreCaseIds.includes(evalCase.case_id) &&
         (evalCase.verifier.outcome !== "binary" ||
-          (authoring.runner.profile === "claude_code_2_1_283_preview" &&
+          ((authoring.runner.profile === "claude_code_2_1_283_preview" ||
+            authoring.runner.profile === "claude_code_2_1_341_native") &&
             evalCase.budget.max_cost_usd <= 0)),
     )
   )
@@ -334,7 +337,10 @@ async function prepareBaselineDiscoveryV2(input: {
   let claudeSystemPrompt: ReturnType<typeof createClaudePreviewSystemPromptControl> | undefined
   let controls: readonly GeneratedHarnessControl[]
   try {
-    if (input.plan.runner.profile === "claude_code_2_1_283_preview") {
+    if (
+      input.plan.runner.profile === "claude_code_2_1_283_preview" ||
+      input.plan.runner.profile === "claude_code_2_1_341_native"
+    ) {
       claudeSystemPrompt = createClaudePreviewSystemPromptControl(input.inventory)
       controls = [claudeSystemPrompt.control]
     } else {
@@ -422,6 +428,8 @@ async function prepareBaselineDiscoveryV2(input: {
           ...(input.input.signal === undefined ? {} : { signal: input.input.signal }),
         })
       : undefined
+  if (input.plan.runner.profile === "claude_code_2_1_341_native")
+    await verifyClaudeAccountPreflight(input.plan.runner, input.input.signal)
   const profilesRecord = Object.fromEntries(profiles)
   const runnerMaterial =
     input.plan.runner.profile === "claude_code_2_1_283_preview"
@@ -433,7 +441,15 @@ async function prepareBaselineDiscoveryV2(input: {
             versionPreflight: requiredClaudeVersionPreflight(claudeVersionPreflight),
           }),
         }
-      : { profile: input.plan.runner.profile, profiles: profilesRecord }
+      : input.plan.runner.profile === "claude_code_2_1_341_native"
+        ? {
+            profile: input.plan.runner.profile,
+            material: claudeAccountProfileMaterial(
+              input.plan.runner,
+              requiredClaudeSystemPrompt(claudeSystemPrompt).descriptor,
+            ),
+          }
+        : { profile: input.plan.runner.profile, profiles: profilesRecord }
   const inputBindingDigest = calculateLengthPrefixedSha256([
     "goppi:baseline-discovery-input-binding:v2",
     runId,
@@ -573,6 +589,8 @@ export async function executeBaselineDiscovery(input: {
       PI_1_8_0_PROFILE_DESCRIPTOR,
       plan.runner.profile_identity_digest,
     )
+  if (plan.runner.profile === "claude_code_2_1_341_native")
+    await verifyClaudeAccountPreflight(plan.runner, input.signal)
   const approved = await loadApprovedEvalset(
     `${input.projectRoot}/goppi.project.json`,
     preparation.approved.draft_digest,
@@ -605,6 +623,17 @@ export async function executeBaselineDiscovery(input: {
         preparation.runner_material.material.version_preflight.request.harness_snapshot,
       ) !== canonicalJson(harness.reference)
     )
+      throw new BaselineDiscoveryError("BASELINE_DISCOVERY_IDENTITY_CONFLICT")
+  }
+  if (
+    preparation.schema === "goppi.baseline_discovery_preparation.v2" &&
+    preparation.runner_material.profile === "claude_code_2_1_341_native"
+  ) {
+    const control = preparation.runner_material.material.system_prompt_control
+    const stored = validatedHarness.manifest.generated_controls.find(
+      (entry) => entry.path === control.path,
+    )
+    if (stored === undefined || stored.digest !== control.digest || stored.bytes !== control.bytes)
       throw new BaselineDiscoveryError("BASELINE_DISCOVERY_IDENTITY_CONFLICT")
   }
   assertCompatibleBaselineRunner(plan.runner)
@@ -709,6 +738,8 @@ export async function executeBaselineDiscovery(input: {
       )
         throw new BaselineDiscoveryError("BASELINE_DISCOVERY_CREDENTIAL_INVALID")
       resolvedPrivateEnvironment = await input.resolveClaudeCredential(plan.runner)
+    } else if (plan.runner.profile === "claude_code_2_1_341_native") {
+      resolvedPrivateEnvironment = {}
     }
     consumption = sealBaselineGrantConsumption(
       {
@@ -821,6 +852,10 @@ export async function executeBaselineDiscovery(input: {
     ...(preparation.schema === "goppi.baseline_discovery_preparation.v2" &&
     preparation.runner_material.profile === "claude_code_2_1_283_preview"
       ? { claudeProfile: preparation.runner_material.material }
+      : {}),
+    ...(preparation.schema === "goppi.baseline_discovery_preparation.v2" &&
+    preparation.runner_material.profile === "claude_code_2_1_341_native"
+      ? { claudePromptControl: preparation.runner_material.material.system_prompt_control }
       : {}),
     ...(privateEnvironment === undefined ? {} : { privateEnvironment }),
     recordObservation: (fact) => {
@@ -1000,7 +1035,9 @@ export async function executeBaselineDiscovery(input: {
           support_scope:
             plan.runner.profile === "claude_code_2_1_283_preview"
               ? "preview_protocol"
-              : "existing_pi",
+              : plan.runner.profile === "claude_code_2_1_341_native"
+                ? "native_claude"
+                : "existing_pi",
           runner_reported_cost_usd: ledger.piReportedCostUsd,
           provider_authentication_verified: false,
           provider_billing_verified: false,
@@ -1691,6 +1728,17 @@ function assertStoredBindings(
         canonicalJson(plan.runner.executable) ||
       preparation.runner_material.material.provider_policy_digest !==
         plan.runner.provider_policy.content_digest)
+  )
+    throw new BaselineDiscoveryError("BASELINE_DISCOVERY_IDENTITY_CONFLICT")
+  if (
+    plan.runner.profile === "claude_code_2_1_341_native" &&
+    (preparation.schema !== "goppi.baseline_discovery_preparation.v2" ||
+      preparation.runner_material.profile !== "claude_code_2_1_341_native" ||
+      preparation.runner_material.material.runner_profile_identity_digest !==
+        plan.runner.profile_identity_digest ||
+      canonicalJson(preparation.runner_material.material.executable) !==
+        canonicalJson(plan.runner.executable) ||
+      preparation.runner_material.material.model !== plan.runner.model)
   )
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_IDENTITY_CONFLICT")
   if (

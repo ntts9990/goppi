@@ -8,9 +8,11 @@ it does not prove that a real agent, model, or harness improved.
 ## Requirements
 
 - macOS or Linux; WSL2 is an unverified compatibility path, and native Windows is unsupported
-- Node.js `24` or `26` to run the installed CLI, as a self-contained binary: the nodejs.org binaries,
-  or those nvm and fnm install. Homebrew's `node` on macOS loads libnode from beside itself, so
-  native execution refuses it (`NODE_EXECUTABLE_LOCATION_DEPENDENT`); `goppi doctor --human` checks it
+- Node.js `24` or `26` to run the installed CLI. `0.0.5` adds support for Homebrew
+  Node 26.15.0 on macOS. Goppi copies its relative engine library into a private
+  executable snapshot. Run `goppi doctor --human` to check whether Goppi can pin that library.
+  The `0.0.4` record does not include this change.
+  Other Homebrew builds have not been checked.
 - For a source build: Node.js `26`, or `24.11.0` or newer on Node 24 (`.nvmrc` pins `26.14.0`), and pnpm `9.15.9`
 - An internet connection to install the package; Git for a source build
 
@@ -140,9 +142,10 @@ Do not reuse the synthetic cases, approval, or observed result. Start with [your
 evaluation](FIRST_OWN_EVALUATION.md) and make each boundary explicit:
 
 The no-model-call `try` example uses a deterministic paired-cycle plan; it cannot become a baseline
-discovery plan. A real baseline needs a reviewed evalset and verifier, an OpenAI-compatible Pi plan,
-provider credentials for execution, and a separate input-bound
-execution grant. Drafting and `baseline prepare` make no evaluated-model call. The verifier check
+discovery plan. A real baseline needs a reviewed evalset, verifier, supported runner plan, and a
+separate input-bound execution grant. Pi needs an explicit OpenAI-compatible endpoint and credential.
+The opt-in native Claude runner uses the user's existing login. See [Claude native execution](BASELINE_DISCOVERY.md#claude-native-execution).
+Drafting and `baseline prepare` make no evaluated-model call. The verifier check
 runs your verifier code, which may have its own external effects. `baseline execute` can incur model
 charges; review the grant and provider billing separately.
 

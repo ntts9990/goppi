@@ -7,6 +7,7 @@ import {
   locationDependentNodeRemediation,
   readFailureAdvice,
 } from "../../runtime/native-linkage.js"
+import { inspectNativeExecutable } from "../../runtime/native-material.js"
 import { SUPPORTED_NODE_TEXT } from "../../runtime/node-version.js"
 
 /**
@@ -35,9 +36,29 @@ export async function nativeNodeRefusal(
 ): Promise<Readonly<{ failure_code: string; remediation: string }> | undefined> {
   const inspection = await inspectFileNativeLinkage(executable)
   if (inspection.kind === "location_dependent") {
-    return {
-      failure_code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",
-      remediation: locationDependentNodeRemediation(executable, inspection.library),
+    try {
+      await inspectNativeExecutable(executable)
+      return undefined
+    } catch {
+      return {
+        failure_code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",
+        remediation: locationDependentNodeRemediation(executable, inspection.library),
+      }
+    }
+  }
+  if (inspection.kind === "unchecked" && inspection.reason === "not_mach_o") {
+    try {
+      await inspectNativeExecutable(executable)
+    } catch (cause) {
+      if (
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "EXECUTABLE_LOCATION_DEPENDENT"
+      )
+        return {
+          failure_code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",
+          remediation: `Goppi cannot pin a library used by this Node.js (${executable}). Use a supported ${SUPPORTED_NODE_TEXT} binary with available libraries.`,
+        }
     }
   }
   if (inspection.kind === "unchecked" && inspection.reason === "read_failed") {

@@ -8,6 +8,10 @@ import {
   NativeHarnessSnapshotBindV2Schema,
 } from "../../runtime/native-contracts.js"
 import {
+  ClaudeAccountProfileMaterialSchema,
+  ClaudeAccountRunnerSchema,
+} from "../live-execution/native-claude-account-contracts.js"
+import {
   ClaudePreviewProfileMaterialSchema,
   ClaudePreviewRunnerSchema,
 } from "../live-execution/native-claude-preview.js"
@@ -64,7 +68,12 @@ export const BaselineDiscoveryPlanAuthoringV2Schema = z
     approved_draft: z.string().min(1),
     backend: z.literal("native"),
     runner: z
-      .union([LegacyNativePiRunnerSchema, NativePiRunnerSchema, ClaudePreviewRunnerSchema])
+      .union([
+        LegacyNativePiRunnerSchema,
+        NativePiRunnerSchema,
+        ClaudePreviewRunnerSchema,
+        ClaudeAccountRunnerSchema,
+      ])
       .readonly(),
     verifier: NativeVerifierSchema,
     resources: NativeResourcesSchema,
@@ -281,6 +290,13 @@ const preparationPayloadV2Schema = z
         })
         .strict()
         .readonly(),
+      z
+        .object({
+          profile: z.literal("claude_code_2_1_341_native"),
+          material: ClaudeAccountProfileMaterialSchema,
+        })
+        .strict()
+        .readonly(),
     ]),
     confirmation_case_access: z.literal(false),
     paired_effect_available: z.literal(false),
@@ -414,8 +430,14 @@ const resultPayloadV2Schema = z
     plan_digest: DigestSchema,
     preparation_digest: DigestSchema,
     grant_consumption_digest: DigestSchema,
-    runner_profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0", "claude_code_2_1_283_preview"]),
-    support_scope: z.enum(["existing_pi", "preview_protocol"]),
+    runner_profile: z.enum([
+      "pi_0_84_4",
+      "pi_1_3_0",
+      "pi_1_8_0",
+      "claude_code_2_1_283_preview",
+      "claude_code_2_1_341_native",
+    ]),
+    support_scope: z.enum(["existing_pi", "preview_protocol", "native_claude"]),
     status: z.enum(["complete", "partial"]),
     terminal_reason: z.enum(["completed", "budget", "partial"]),
     planned_cases: z.number().int().positive(),

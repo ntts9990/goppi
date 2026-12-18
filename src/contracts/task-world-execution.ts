@@ -449,6 +449,8 @@ const AttemptResultObject = z
       "unavailable",
     ]),
     executor_code: TaskWorldExecutorCodeSchema.nullable(),
+    /** Why the executor was unavailable, where its code alone does not say: a closed code (#365). */
+    executor_detail: TaskWorldExecutorCodeSchema.optional(),
     outcome: TaskWorldAttemptOutcomeSchema.nullable(),
     exit_code: z.number().int().nullable(),
     binding_check: TaskWorldAttemptBindingCheckSchema.nullable(),

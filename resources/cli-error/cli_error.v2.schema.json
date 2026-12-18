@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "readOnly": true,
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "goppi.cli_error.v2"
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remediation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "next_action": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "test_id": {
+          "type": ["string", "null"]
+        },
+        "attempt_id": {
+          "type": ["string", "null"]
+        },
+        "attempt_path": {
+          "type": "string"
+        },
+        "underlying_code": {
+          "type": "string"
+        },
+        "partial_workspace_path": {
+          "type": "string"
+        },
+        "partial_output_directory": {
+          "type": "string"
+        },
+        "option": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "cause": {
+          "type": "string"
+        },
+        "docker_code": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "reported_repo_digests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "host_capability": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": ["supported", "unsupported", "interrupted", "not_checked"]
+            },
+            "duration_ms": {
+              "type": ["number", "null"]
+            },
+            "cleanup": {
+              "type": "string",
+              "enum": ["not_needed", "removed", "unconfirmed"]
+            },
+            "resources": {
+              "type": "object",
+              "properties": {
+                "volume": {
+                  "type": "string"
+                },
+                "holder": {
+                  "type": "string"
+                }
+              },
+              "required": ["volume", "holder"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["state", "duration_ms", "cleanup"],
+          "additionalProperties": false
+        },
+        "grant_consumption": {
+          "type": "string",
+          "enum": ["consumed", "not_consumed", "unknown"]
+        },
+        "grant_consumed": {
+          "type": ["boolean", "null"]
+        },
+        "provider_contact": {
+          "anyOf": [
+            {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "not_contacted"
+                }
+              },
+              "required": ["state"],
+              "additionalProperties": false
+            },
+            {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "not_contacted"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "ledger_absent_gateway_never_listened"
+                }
+              },
+              "required": ["state", "reason"],
+              "additionalProperties": false
+            },
+            {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "contact_unknown_after_forward"
+                },
+                "request": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:-]{0,64}$"
+                }
+              },
+              "required": ["state", "request", "reason"],
+              "additionalProperties": false
+            },
+            {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "http_response_received"
+                },
+                "request": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "status": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 599
+                }
+              },
+              "required": ["state", "request", "status"],
+              "additionalProperties": false
+            },
+            {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "unknown"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": ["ledger_unavailable", "execution_evidence_invalid"]
+                }
+              },
+              "required": ["state", "reason"],
+              "additionalProperties": false
+            },
+            {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "pending"
+                }
+              },
+              "required": ["state"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "limit": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "limit": {
+              "type": "number"
+            }
+          },
+          "required": ["name", "value", "limit"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["code", "remediation"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["schema", "error"],
+  "additionalProperties": false
+}

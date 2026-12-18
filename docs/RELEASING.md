@@ -14,6 +14,7 @@ repository visibility or security settings.
 
 The first public release, `0.0.2`, was published to npm on 2026-12-10. The local `0.0.4` candidate
 changes are tracked under `[0.0.4]` in the [changelog](../CHANGELOG.md).
+The `0.0.5` changes are tracked under `[0.0.5]`.
 
 ## At a glance
 
@@ -199,6 +200,10 @@ export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_CO
 
 The final gate runs name the eosa commit with `--eosa-ref`, and the gate's `eosa` check fails
 unless that commit pins this tarball's SHA-256; see [the eosa pin](release/RELEASE_GATE.md#eosa-pin).
+For 0.0.5, Eosa writes the candidate version, development commit and tarball SHA-256 in `release`.
+The top-level fixture hash can remain the old value. Prepare and commit the Eosa release pin before
+running the Goppi gate. Keep the candidate tarball for Eosa's candidate check after the gate results
+are merged. The gate's `result.json` records the candidate commit and packed tarball SHA-256.
 The gate installs eosa from the pinned source commit in [`ntts9990/eosa`](https://github.com/ntts9990/eosa).
 PyPI already serves eosa and eosa-core `0.0.2`.
 

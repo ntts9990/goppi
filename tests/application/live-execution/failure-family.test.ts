@@ -15,6 +15,7 @@ describe("local failure families", () => {
     ["LOCAL_RUN_INVENTORY_PRESENCE_INVALID", "integrity"],
     ["LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED", "integrity"],
     ["LOCAL_OBSERVATION_ENTRY_LIMIT", "integrity"],
+    ["LOCAL_EVALUATION_ALREADY_RUNNING", "in_progress"],
   ] as const)("puts %s in the %s family", (code, family) => {
     expect(localFailureFamily(code)).toBe(family)
   })
@@ -37,6 +38,10 @@ describe("local failure families", () => {
       "PROVIDER_CREDENTIAL_MISSING",
       "PROJECT_CONFIG_MISSING",
       "LOCAL_COMMAND_FAILED",
+      // A person decides these: whether another host's goppi has ended, or the claim is reset.
+      "LOCAL_RUN_CLAIM_UNCONFIRMED",
+      "LOCAL_RUN_CLAIM_INVALID",
+      "LOCAL_RUN_CLAIM_EXHAUSTED",
     ])
       expect(localFailureFamily(code)).toBeNull()
   })

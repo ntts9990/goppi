@@ -45,6 +45,9 @@ try {
   )
   installConsumerDependencies(consumer)
   const bin = join(consumer, "node_modules/.bin/goppi")
+  const installedVersion = JSON.parse(
+    await readFile(join(consumer, "node_modules/@ntts9990/goppi/package.json"), "utf8"),
+  ).version
 
   const source = join(temporary, "source")
   await mkdir(join(source, "src"), { recursive: true })
@@ -262,13 +265,23 @@ try {
   )
   assert.equal(refusedPrivateResult.status, 3)
   assert.equal(refusedPrivateResult.stdout, "")
-  assert.deepEqual(JSON.parse(refusedPrivateResult.stderr), {
-    error: {
-      code: "task_read_failed",
-      task_id: taskView.task_id,
-      next_action: "preserve_evidence",
-    },
-  })
+  const refusedPrivateError = {
+    code: "task_read_failed",
+    task_id: taskView.task_id,
+    next_action: "preserve_evidence",
+  }
+  if (installedVersion === "0.0.5") {
+    assert.deepEqual(JSON.parse(refusedPrivateResult.stderr), {
+      schema: "goppi.cli_error.v2",
+      error: {
+        ...refusedPrivateError,
+        remediation: "Preserve the project directory for diagnosis. Do not replace stored records.",
+      },
+    })
+  } else {
+    assert.ok(["0.0.3", "0.0.4"].includes(installedVersion))
+    assert.deepEqual(JSON.parse(refusedPrivateResult.stderr), { error: refusedPrivateError })
+  }
   assert.doesNotMatch(refusedPrivateResult.stderr, new RegExp(linkedProject, "u"))
   for (const allowExecution of [false, true]) {
     const refusedMcp = spawnSync(

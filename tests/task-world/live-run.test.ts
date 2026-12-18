@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { CliErrorV2Schema } from "../../src/application/command-presentation.js"
 import {
   readTaskWorldExecutionAttempt,
   readTaskWorldExecutionAttemptWithAcceptance,
@@ -220,7 +221,8 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     const probe = fakeProbe()
     const missing = await cli(ready.run(), { hostStore: ready.store, probe })
     expect(missing).toMatchObject({ code: 3, stdout: "" })
-    expect(JSON.parse(missing.stderr)).toEqual({
+    expect(CliErrorV2Schema.parse(JSON.parse(missing.stderr))).toEqual({
+      schema: "goppi.cli_error.v2",
       error: {
         code: "credential_missing",
         task_id: fixture.taskId,
@@ -229,6 +231,8 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
         grant_consumed: false,
         provider_contact: { state: "not_contacted" },
         next_action: "configure_credential",
+        remediation:
+          "Set the policy's declared credential environment variable or protected .env file before retrying. Do not pass a key as an option.",
       },
     })
     expect(probe).not.toHaveBeenCalled()
@@ -416,7 +420,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       expect(await cli(argv, { hostStore: ready.store })).toEqual({
         code: 3,
         stdout: "",
-        stderr: `${JSON.stringify({ error: { code: "task_usage_invalid" } })}\n`,
+        stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_usage_invalid", remediation: "Run goppi task --help and provide the required task or project options." } })}\n`,
       })
   })
 

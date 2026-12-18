@@ -72,7 +72,10 @@ export async function recordLocalObservation(
   const runId = reservation.run_id
   const observation = LocalReceiptObservationSchema.parse(input)
   const backend =
-    observation.receipt.schema === "goppi.native_process_receipt.v1" ? "native" : "docker"
+    observation.receipt.schema === "goppi.native_process_receipt.v1" ||
+    observation.receipt.schema === "goppi.native_process_receipt.v2"
+      ? "native"
+      : "docker"
   if (reservation.backend !== backend) throw new Error("LOCAL_OBSERVATION_BACKEND_MISMATCH")
   const path = observationPath(runId, observation.receipt.attempt_id, backend)
   const existing = await loadOptional(root, path, runId, key)
@@ -83,13 +86,29 @@ export async function recordLocalObservation(
     "observations",
     async (parent) => {
       if (existing !== undefined) {
-        const { usage: oldUsage, unknown_cost: oldUnknownCost, ...oldFacts } = existing
-        const { usage: newUsage, unknown_cost: newUnknownCost, ...newFacts } = observation
+        const {
+          usage: oldUsage,
+          runner_usage: oldRunnerUsage,
+          unknown_cost: oldUnknownCost,
+          runner_unknown_cost: oldRunnerUnknownCost,
+          ...oldFacts
+        } = existing
+        const {
+          usage: newUsage,
+          runner_usage: newRunnerUsage,
+          unknown_cost: newUnknownCost,
+          runner_unknown_cost: newRunnerUnknownCost,
+          ...newFacts
+        } = observation
         if (
           canonicalJson(oldFacts) !== canonicalJson(newFacts) ||
           (newUsage !== undefined && canonicalJson(oldUsage ?? null) !== canonicalJson(newUsage)) ||
+          (newRunnerUsage !== undefined &&
+            canonicalJson(oldRunnerUsage ?? null) !== canonicalJson(newRunnerUsage)) ||
           (newUnknownCost !== undefined &&
-            canonicalJson(oldUnknownCost ?? null) !== canonicalJson(newUnknownCost))
+            canonicalJson(oldUnknownCost ?? null) !== canonicalJson(newUnknownCost)) ||
+          (newRunnerUnknownCost !== undefined &&
+            canonicalJson(oldRunnerUnknownCost ?? null) !== canonicalJson(newRunnerUnknownCost))
         ) {
           throw new Error("LOCAL_OBSERVATION_CONFLICT")
         }
@@ -171,8 +190,10 @@ export async function loadLocalObservations(
     if (
       observation === undefined ||
       observation.receipt.attempt_id !== attempt ||
-      (observation.receipt.schema === "goppi.native_process_receipt.v1" ? "native" : "docker") !==
-        backend
+      (observation.receipt.schema === "goppi.native_process_receipt.v1" ||
+      observation.receipt.schema === "goppi.native_process_receipt.v2"
+        ? "native"
+        : "docker") !== backend
     )
       throw new Error("LOCAL_OBSERVATION_IDENTITY_MISMATCH")
     observations.push(observation)
@@ -234,8 +255,10 @@ export async function readLocalObservation(
   if (observation === undefined) throw new Error("LOCAL_OBSERVATION_IDENTITY_MISMATCH")
   if (
     observation.receipt.attempt_id !== attemptId ||
-    (observation.receipt.schema === "goppi.native_process_receipt.v1" ? "native" : "docker") !==
-      reservation.backend
+    (observation.receipt.schema === "goppi.native_process_receipt.v1" ||
+    observation.receipt.schema === "goppi.native_process_receipt.v2"
+      ? "native"
+      : "docker") !== reservation.backend
   )
     throw new Error("LOCAL_OBSERVATION_IDENTITY_MISMATCH")
   return observation

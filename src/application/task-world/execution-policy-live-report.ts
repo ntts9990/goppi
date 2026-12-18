@@ -1,6 +1,7 @@
 import { taskWorldDeclaredReportedCost } from "../../contracts/task-world-execution-v2.js"
-import { printableJson, printableText, shellSingleQuote } from "../../project/display-text.js"
+import { printableText, shellSingleQuote } from "../../project/display-text.js"
 import { TASK_WORLD_PI_EXCHANGE_RAW_MAX_BYTES } from "../../runtime/task-world-pi-gateway-source.js"
+import { guidedCliError } from "../cli-error.js"
 import {
   type TaskWorldLiveGrantResult,
   type TaskWorldLiveHostCapability,
@@ -12,7 +13,7 @@ import { displayTaskWorldTaskId } from "./task-service.js"
 
 /**
  * One live policy or grant result as every host prints it: the exit status, the JSON (a result
- * object, or `{ error }` for a refusal) and the text --human prints. Both carry the same facts and
+ * object, or `goppi.cli_error.v2` for a refusal) and the text --human prints. Both carry the same facts and
  * the one next action of `taskWorldLiveNextAction`.
  */
 export type TaskWorldLiveReport = Readonly<{ status: 0 | 3; json: string; text: string }>
@@ -146,7 +147,7 @@ export function taskWorldLiveFailureReport(
   const code = action === "policy" ? "task_policy_failed" : "task_grant_failed"
   return {
     status: 3,
-    json: printableJson({ error: { code, task_id: taskId, next_action: "preserve_evidence" } }),
+    json: guidedCliError({ error: { code, task_id: taskId, next_action: "preserve_evidence" } }),
     text: `Could not ${action === "policy" ? "prepare the live policy" : "seal the grant"} for task ${displayTaskWorldTaskId(taskId)}: ${code}. Preserve the project evidence.`,
   }
 }
@@ -159,7 +160,7 @@ function refusalReport(
   const { state: _state, refusal, ...detail } = result
   return {
     status: 3,
-    json: printableJson({
+    json: guidedCliError({
       error: {
         code: refusal,
         task_id: taskId,

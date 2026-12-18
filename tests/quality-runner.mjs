@@ -1144,7 +1144,7 @@ async function startInterruptedFixture({
   }
 }
 
-test("gate lists are ordered and acceptance includes native preview, Pi, A/A, and answers", () => {
+test("gate lists are ordered and acceptance includes native preview, Pi, A/A, answers, and paired statistics", () => {
   assert.deepEqual(
     getGate("quick").map((stage) => stage.label),
     ["format:check", "typecheck", "architecture:check", "quality:test"],
@@ -1183,6 +1183,8 @@ test("gate lists are ordered and acceptance includes native preview, Pi, A/A, an
       "test:e2e:aa-install",
       "test:e2e:answers",
       "test:e2e:pi-host",
+      "test:e2e:statistics-paired",
+      "test:e2e:statistics-cross",
     ],
   )
 })

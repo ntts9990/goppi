@@ -3,6 +3,12 @@ import { z } from "zod"
 import { DigestSchema } from "../../contracts/common.js"
 import { inspectNativeExecutable } from "../../runtime/native-material.js"
 import {
+  CLAUDE_ACCOUNT_CLI_VERSION,
+  ClaudeAccountRunnerSchema,
+  createClaudeAccountRunner,
+  resolveClaudeAccountDirectory,
+} from "./native-claude-account.js"
+import {
   CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
   ClaudePreviewRunnerSchema,
   createClaudePreviewProviderPolicy,
@@ -48,6 +54,20 @@ export const NativeClaudeProfileInfoSchema = z
         real_provider_execution_verified: z.literal(false),
       })
       .strict(),
+    credential_loaded: z.literal(false),
+    model_contacted: z.literal(false),
+    next_command: z.literal("goppi baseline prepare --spec <baseline-v2-spec> --run <alias>"),
+  })
+  .strict()
+
+export const NativeClaudeAccountProfileInfoSchema = z
+  .object({
+    schema: z.literal("goppi.local_command_output.v1"),
+    action: z.literal("native_claude_account_plan_profile"),
+    backend: z.literal("native"),
+    agent: z.literal("claude-account"),
+    runner: ClaudeAccountRunnerSchema,
+    expected_version_output: z.literal(`${CLAUDE_ACCOUNT_CLI_VERSION} (Claude Code)\n`),
     credential_loaded: z.literal(false),
     model_contacted: z.literal(false),
     next_command: z.literal("goppi baseline prepare --spec <baseline-v2-spec> --run <alias>"),
@@ -168,6 +188,32 @@ export async function readNativeClaudeProfileInfo(input: {
     next_command: "goppi baseline prepare --spec <baseline-v2-spec> --run <alias>",
   })
 }
+export async function readNativeClaudeAccountProfileInfo(input: {
+  executable: string
+  configDirectory: string
+  model: string
+}): Promise<z.infer<typeof NativeClaudeAccountProfileInfoSchema>> {
+  if (!isAbsolute(input.executable)) throw new TypeError("CLAUDE_EXECUTABLE_PATH_INVALID")
+  const [inspected, configDirectory] = await Promise.all([
+    inspectNativeExecutable(input.executable),
+    resolveClaudeAccountDirectory(input.configDirectory),
+  ])
+  return NativeClaudeAccountProfileInfoSchema.parse({
+    schema: "goppi.local_command_output.v1",
+    action: "native_claude_account_plan_profile",
+    backend: "native",
+    agent: "claude-account",
+    runner: createClaudeAccountRunner({
+      executable: { path: inspected.realPath, content_digest: inspected.contentDigest },
+      model: input.model,
+      configDirectory,
+    }),
+    expected_version_output: `${CLAUDE_ACCOUNT_CLI_VERSION} (Claude Code)\n`,
+    credential_loaded: false,
+    model_contacted: false,
+    next_command: "goppi baseline prepare --spec <baseline-v2-spec> --run <alias>",
+  })
+}
 export function renderNativeProfileInfo(data: z.infer<typeof NativeProfileInfoSchema>): string {
   return [
     "goppi config plan profile: success (read-only)",
@@ -193,6 +239,20 @@ export function renderNativeClaudeProfileInfo(
     `Pinned model: ${runner.model}; support: ${data.support_limits.support_scope}`,
     `Provider endpoint: ${runner.provider_policy.selected_base_url}`,
     "Credentials loaded: false; model contacted: false; provider auth/billing unverified.",
+    `Next: ${data.next_command}`,
+    "",
+  ].join("\n")
+}
+export function renderNativeClaudeAccountProfileInfo(
+  data: z.infer<typeof NativeClaudeAccountProfileInfoSchema>,
+): string {
+  return [
+    "goppi config plan profile --agent claude-account: success (read-only)",
+    `Claude executable: ${data.runner.executable.path}`,
+    `Claude executable digest: ${data.runner.executable.content_digest}`,
+    `Expected prepare-time version: ${JSON.stringify(data.expected_version_output.trimEnd())}`,
+    `Model: ${data.runner.model}; account directory: ${data.runner.config_directory}`,
+    "Credentials loaded: false; model contacted: false. Login status is checked before execution.",
     `Next: ${data.next_command}`,
     "",
   ].join("\n")

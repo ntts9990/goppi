@@ -10,6 +10,7 @@ import {
   ProviderCredentialEnvNameSchema,
 } from "../../contracts/pi-provider.js"
 import { isNativeEnvironmentName } from "../../runtime/native-contracts.js"
+import { ClaudeAccountRunnerSchema } from "./native-claude-account-contracts.js"
 import { PI_THINKING_LEVELS } from "./pi-profile.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
@@ -147,10 +148,12 @@ export const NativeRunnerSchema = z.union([
   NativeDeterministicRunnerSchema,
   LegacyNativePiRunnerSchema,
   NativePiRunnerSchema,
+  ClaudeAccountRunnerSchema,
 ])
 export const NativeAuthoringRunnerSchema = z.union([
   NativeDeterministicRunnerSchema,
   NativeAuthoringPiRunnerSchema,
+  ClaudeAccountRunnerSchema,
 ])
 export const NativeVerifierSchema = z
   .object({

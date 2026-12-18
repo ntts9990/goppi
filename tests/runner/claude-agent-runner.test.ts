@@ -11,6 +11,7 @@ import {
   claudeCodeAgentRunner,
   createClaudeAgentCaptureController,
   createClaudeAgentExecutionPlan,
+  createClaudeNativeExecutionPlan,
   parseClaudeAgentExecution,
 } from "../../src/runner/claude-agent-runner.js"
 import { piTraceContext } from "../adapters/fixtures.js"
@@ -24,6 +25,48 @@ const CLAUDE_TRACE_CONTEXT = {
 } as const
 
 describe("Claude Code agent runner", () => {
+  it("pins the account runner model, budget and denied permission prompts", () => {
+    const plan = createClaudeNativeExecutionPlan({
+      executable: "/opt/homebrew/bin/claude",
+      expectedVersion: "2.1.341",
+      instruction: "private task",
+      systemPromptFile: "/private/snapshot/system-prompt.md",
+      model: "claude-sonnet-4-20250514",
+      sessionId: SESSION_ID,
+      outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA,
+      maxSteps: 2,
+      maxBudgetUsd: 0.25,
+    })
+    expect(plan.profile).toBe("claude_code_2_1_341_native")
+    expect(plan.argv).toContain("claude-sonnet-4-20250514")
+    expect(plan.argv).toContain("0.25")
+    expect(plan.argv).toEqual(
+      expect.arrayContaining([
+        "--tools",
+        "",
+        "--disallowedTools",
+        "mcp__*",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+      ]),
+    )
+    expect(plan.argv).not.toContain("--dangerously-skip-permissions")
+    expect(() =>
+      createClaudeNativeExecutionPlan({
+        ...plan,
+        expectedVersion: "2.1.342",
+        instruction: "private task",
+        systemPromptFile: "/private/snapshot/system-prompt.md",
+        model: "claude-sonnet-4-20250514",
+        sessionId: SESSION_ID,
+        outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA,
+        maxSteps: 2,
+        maxBudgetUsd: 0.25,
+      }),
+    ).toThrow()
+  })
   it("builds a pinned, shell-free, no-tools invocation", () => {
     const plan = createClaudeAgentExecutionPlan({
       executable: "/opt/homebrew/bin/claude",

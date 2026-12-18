@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
-
 import { z } from "zod"
+import { guidedCliError } from "../application/command-presentation.js"
 import {
   createTaskWorldAcceptanceCandidate,
   listTaskWorldAcceptance,
@@ -273,7 +273,7 @@ function testActionError(
   context.stderr(
     human
       ? `Could not ${action} test for task ${printableText(taskId)}: ${code}. Inspect the private project evidence.\n`
-      : `${JSON.stringify({ error: { code, task_id: taskId, test_id: testId ?? null, next_action: "inspect_test_evidence" } })}\n`,
+      : `${guidedCliError({ error: { code, task_id: taskId, test_id: testId ?? null, next_action: "inspect_test_evidence" } })}\n`,
   )
   return 3
 }
@@ -341,7 +341,7 @@ function usageError(context: WorldCliContext, human: boolean): 3 {
   context.stderr(
     human
       ? "Invalid task test arguments. Run goppi task test --help.\n"
-      : `${JSON.stringify({ error: { code: "task_test_usage_invalid" } })}\n`,
+      : `${guidedCliError({ error: { code: "task_test_usage_invalid" } })}\n`,
   )
   return 3
 }

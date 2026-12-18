@@ -8,9 +8,11 @@ import {
   type ApplicationCommandResult,
 } from "../application/command-contracts.js"
 import {
+  cliErrorText,
   HumanLocalRunViewSchema,
   renderApplicationCommand,
 } from "../application/command-presentation.js"
+import { commandUsage } from "../application/command-usage.js"
 import { ApplicationError } from "../application/errors.js"
 import {
   type ApplicationCommandService,
@@ -90,7 +92,12 @@ export async function runCli(
       cause instanceof SyntaxError
     ) {
       const code = cause instanceof ApplicationError ? cause.code : "CLI_USAGE_INVALID"
-      context.stderr(`${JSON.stringify({ error: { code } })}\n`)
+      const command = argv[0]
+      const known = ApplicationCommandNameSchema.safeParse(command)
+      const remediation = known.success
+        ? `Check the required options: ${commandUsage(known.data).split("\n")[0]}`
+        : "Run goppi --help and select a supported command."
+      context.stderr(`${cliErrorText({ error: { code } }, remediation)}\n`)
       return 3
     }
     throw cause

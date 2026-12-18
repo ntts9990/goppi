@@ -504,7 +504,7 @@ describePosix("external local patch submission (`goppi task submit`)", { timeout
       expect(await cli(argv)).toEqual({
         code: 3,
         stdout: "",
-        stderr: `${JSON.stringify({ error: { code: "task_usage_invalid" } })}\n`,
+        stderr: `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_usage_invalid", remediation: "Run goppi task --help and provide the required task or project options." } })}\n`,
       })
     }
   })

@@ -267,11 +267,19 @@ const receiptPayloadObject = z
     duration_ms: z.number().nonnegative().nullable(),
   })
   .strict()
-export const NativeProcessReceiptPayloadSchema = receiptPayloadObject.readonly()
-export const NativeProcessReceiptSchema = receiptPayloadObject
-  .extend({ content_digest: DigestSchema })
-  .strict()
-  .readonly()
+const receiptPayloadV2Object = receiptPayloadObject.extend({
+  schema: z.literal("goppi.native_process_receipt.v2"),
+  library_closure_digest: DigestSchema,
+})
+export const NativeProcessReceiptPayloadSchema = z.union([
+  receiptPayloadObject.readonly(),
+  receiptPayloadV2Object.readonly(),
+])
+export const NativeProcessReceiptSchema = z
+  .union([
+    receiptPayloadObject.extend({ content_digest: DigestSchema }).strict(),
+    receiptPayloadV2Object.extend({ content_digest: DigestSchema }).strict(),
+  ])
   .superRefine((value, context) => {
     const { content_digest, ...payload } = value
     if (content_digest !== receiptDigest(payload))
@@ -351,9 +359,7 @@ export function validateAnyNativeProcessRequest(
     requestDigest: calculateAnyNativeRequestDigest(parsed.data),
   }
 }
-export function sealNativeProcessReceipt(
-  input: z.input<typeof NativeProcessReceiptPayloadSchema>,
-): NativeProcessReceipt {
+export function sealNativeProcessReceipt(input: unknown): NativeProcessReceipt {
   const payload = NativeProcessReceiptPayloadSchema.parse(input)
   return NativeProcessReceiptSchema.parse({ ...payload, content_digest: receiptDigest(payload) })
 }
@@ -361,7 +367,12 @@ export function verifyNativeProcessReceipt(input: unknown): NativeProcessReceipt
   return NativeProcessReceiptSchema.parse(input)
 }
 function receiptDigest(payload: z.infer<typeof NativeProcessReceiptPayloadSchema>): string {
-  return calculateLengthPrefixedSha256(["goppi:native-process-receipt:v1", canonicalJson(payload)])
+  return calculateLengthPrefixedSha256([
+    payload.schema === "goppi.native_process_receipt.v1"
+      ? "goppi:native-process-receipt:v1"
+      : "goppi:native-process-receipt:v2",
+    canonicalJson(payload),
+  ])
 }
 
 function validatePrivateEnvironmentNames(

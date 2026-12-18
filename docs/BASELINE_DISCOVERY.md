@@ -12,8 +12,10 @@
 ## 실행 전에 준비할 것
 
 `goppi try`의 합성 예제는 결정적 paired-cycle plan이다. 이를 `baseline prepare`의 spec으로
-사용할 수 없다. 새 기준선 탐색은 명시한 OpenAI 호환 엔드포인트의 Pi plan을 사용한다.
-실행 시 provider credential과 별도의 input-bound grant가 필요하다. Draft와
+사용할 수 없다. 새 Pi 기준선 탐색은 명시한 OpenAI 호환 엔드포인트를 사용한다.
+Claude 기준선은 [별도 native 경로](#claude-native-execution)를 사용한다.
+Pi 실행에는 공급자 자격 증명과 별도의 input-bound grant가 필요하다.
+Claude 실행에는 기존 로그인과 별도의 input-bound grant가 필요하다. Draft와
 `baseline prepare`는 평가 모델을 호출하지 않지만 `baseline execute`에는 모델 비용이 들 수 있다.
 
 1. 별도 프로젝트에서 `goppi init --target harness`를 완료하고 실제 하네스 파일을 둔다.
@@ -21,7 +23,7 @@
 3. 후보 변경과 독립적으로 판정하는 verifier를 준비한다. 올바른 답, 의도적 오답, malformed 입력을
    직접 넣어 프로토콜과 판정 방향을 확인한다. baseline prepare는 이 의미 검사를 대신하지 않는다.
 4. runner와 verifier 실행 파일 digest, 사례별 시간·토큰·비용 예산, 보존 profile을 검토한다.
-5. 모델 키와 authoring/grant 파일을 Git 밖의 비공개 경로에 둔다.
+5. Pi 모델 키와 authoring/grant 파일을 Git 밖의 비공개 경로에 둔다. Claude는 기존 로그인을 사용한다.
 
 [첫 실제 평가](FIRST_OWN_EVALUATION.md)는 evalset 작성부터 이 기준선 경로까지 연결한다.
 
@@ -61,7 +63,8 @@ goppi config baseline-plan draft \
 evalset을 resolve하지 않고 하네스를 검사하지 않으며, 실행 권한 생성·credential 판독·프로세스나
 모델 호출도 하지 않는다. `baseline prepare`는 검토된 evalset을 resolve하고 explore 선택,
 harness, 실행 파일, resource와 budget을 결속하지만 credential을 읽거나 모델을 호출하지 않는다.
-실행에는 별도의 input-bound grant가 필요하다.
+실행에는 별도의 input-bound grant가 필요하다. Claude 계정 경로의 prepare는 설치된 CLI의 버전과
+로그인 상태를 확인한다. 이 확인은 모델을 호출하지 않는다. Goppi는 계정 토큰을 읽지 않는다.
 
 확장 진입점이나 다른 Pi runner 설정이 필요하면 기존 `goppi config plan profile --json`의
 identity와 [native runner 작성 안내](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan)를
@@ -70,7 +73,8 @@ verifier, 승인 평가셋, resources, budget, retention은 별도로 작성하�
 Spec과 grant 파일은 비공개 권한(예: `chmod 600 <파일>`)으로 저장한다.
 새 프로젝트에는 canonical graph/cache와 data identity를 결속하는 현재 authoring 경로를 사용한다.
 단순 Pi 명령도 아래의 versioned wire contract를 출력한다. 기존 Pi 기록은 기존 읽기 계약으로
-유지된다. 새 Claude preview 모델 호출은 거부된다. Explicit Pi extension은 같은 현재 경로를 사용한다.
+유지된다. 구 Claude preview의 새 모델 호출은 거부된다. 새 Claude 계정 경로는 아래 절을 따른다.
+Explicit Pi extension은 같은 현재 경로를 사용한다.
 
 ```json
 {
@@ -209,7 +213,32 @@ receipt로 보여 준다. 답 본문을
 `claude_code_2_1_283_preview`로 저장한 완료 기록은 기존 읽기·export 계약으로 확인할 수 있다.
 새 `baseline execute`는 이 profile의 모델 호출을 자격 증명 판독과 grant 소비 전에 거부한다.
 기존 에이전트 세션에서 작성한 결과는 별도의 CLI 입력 경로로 제출한다.
-새 Goppi 모델 호출에는 OpenAI 호환 Pi plan을 사용한다.
+새 Goppi 모델 호출에는 OpenAI 호환 Pi plan 또는 별도 Claude 계정 profile을 사용한다.
+
+## Claude native execution
+
+Claude Code `2.1.341`을 설치하고 사용자 계정으로 로그인한다. Goppi는 로그인하거나 계정을
+전환하지 않는다. 설치한 실행 파일과 기존 설정 디렉터리의 절대 경로를 확인한다.
+
+```sh
+goppi config plan profile --agent claude-account --executable /absolute/path/to/claude --config-dir /absolute/path/to/existing/claude-config --model <selected-model-id> --json
+```
+
+이 명령은 실행 파일의 내용 digest와 설정 디렉터리 경로만 읽는다. 명령은 모델을 호출하지
+않는다. 반환된 `runner` 객체를 `goppi.baseline_discovery_plan_authoring.v2` spec에 넣는다.
+승인 평가셋, native 검증기, 자원 한도, 비용 한도와 보존 설정을 검토한다. `baseline prepare`는
+선택한 CLI의 버전과 `claude.ai` 로그인 상태를 확인한다. `baseline execute`는 grant 소비 전에
+같은 확인을 다시 한다. CLI만 계정 설정을 연다. Goppi는 토큰을 읽거나 복사하지 않는다.
+
+paired 실행에는 같은 `runner` 객체를 `goppi.local_native_cycle_plan_authoring.v1` spec에
+넣는다. 승인 평가셋과 제안, 검증기, 반복 수와 예산을 봉인한다. `goppi cycle --plan`을
+명시적으로 실행한다. paired 실행도 모델 시작 전에 버전과 로그인 상태를 확인한다.
+
+두 경로는 `system_prompt`와 `memory`만 받는다. 환경 도구와 Docker는 지원하지 않는다.
+Claude CLI의 도구와 MCP를 차단한다. 승인 대기 요청은 자동 승인하지 않는다. 모델 ID,
+시도 수와 CLI 보고 비용을 계획 및 결과에 결속한다. CLI 보고 비용은 공급자 청구 확인이
+아니다. macOS의 격리된 가짜 공급자 시험은 통과했다. 실제 공급자 인증, 청구와 답 품질은
+검증하지 않았다. 기존 Claude Code 세션에서 Goppi CLI나 MCP를 쓰는 경로는 별개다.
 
 ## 저장과 보존
 

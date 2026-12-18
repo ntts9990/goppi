@@ -16,6 +16,33 @@
 
 </div>
 
+## 에이전트에게 설치 맡기기
+
+Ubuntu 24.04나 26.04에서는 Claude Code나 Codex 같은 코딩 에이전트에게 설치를 맡길 수 있습니다.
+다음 요청을 붙여 넣으세요.
+
+```text
+이 Ubuntu에 릴리스에 고정된 설치 스크립트로 goppi를 설치해 줘.
+https://raw.githubusercontent.com/ntts9990/goppi/v0.0.5/scripts/install-ubuntu.sh
+내려받아 내용을 읽은 뒤 sudo 없이 내 계정으로 bash로 실행해. 이 스크립트는 apt로 libatomic1을 설치할
+때만 sudo를 써. sudo를 직접 실행하거나 비밀번호를 입력하지 마. 그 단계에서 멈추면 스크립트가 출력한
+명령을 내게 보여 주고, 내가 실행했다고 말할 때까지 기다린 뒤 설치 스크립트를 다시 실행해. 끝나면
+스크립트가 `export PATH=...` 줄을 출력했다면 그 줄을 먼저 실행하고, 새 디렉터리에서 `goppi try --human`을
+실행해 첫 두 줄을 보여 줘. 어느 단계든 실패하면 멈추고 오류 출력을 그대로 보여 줘.
+```
+
+직접 실행하려면:
+
+```sh
+wget -nv -O install-ubuntu.sh https://raw.githubusercontent.com/ntts9990/goppi/v0.0.5/scripts/install-ubuntu.sh && bash install-ubuntu.sh
+```
+
+설치 스크립트는 libatomic1이 없으면 설치하고(이 단계에서만 sudo 비밀번호를 묻습니다), 동작하는
+Node.js 24나 26이 있으면 그대로 쓰고, 없으면 nodejs.org의 Node.js를 릴리스의 `.nvmrc` 버전으로 홈
+디렉터리에 설치합니다(`--node 24`나 `--node 26`으로 주 버전을 고릅니다). 그다음 이 릴리스의 goppi를
+설치하고 `goppi try`를 실행합니다. 다시 실행해도 안전합니다. `bash install-ubuntu.sh --help`가 단계를 모두
+보여 줍니다.
+
 ## 왜 goppi인가
 
 에이전트는 자기 변경이 더 낫다고 말할 수 있습니다. goppi는 그 주장을 변경을 채택하기 전에, 직접
@@ -112,23 +139,29 @@ node ../dist/cli.mjs report --run try-1 --human
 | --- | --- | --- |
 | 운영체제 | macOS, Linux | native Windows는 거부, WSL2는 미검증 |
 | Node.js 버전 | 24.x·26.x의 모든 릴리스 | 25·27 등 다른 major: `NODE_VERSION_UNSUPPORTED` |
-| Node.js 빌드 | nodejs.org·nvm·fnm의 자체 완결 바이너리 | macOS Homebrew의 `node`: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| 평가 실행기 | 새 기준선·paired 실행은 명시한 OpenAI 호환 엔드포인트와 Pi `1.8.0`을 사용 | 새 Claude preview와 다른 Pi 공급자 호출은 거부한다. 과거 기록은 읽을 수 있다. 다른 에이전트는 CLI나 MCP로 근거를 읽을 수 있다. |
+| Node.js 빌드 | nodejs.org·nvm·fnm과 검사한 macOS Homebrew Node 26.15.0 | 고정할 수 없는 상대 경로 라이브러리: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
+| 평가 실행기 | Pi `1.8.0`은 새 기준선·paired 실행에 OpenAI 호환 엔드포인트를 사용한다. `0.0.5`는 Claude Code `2.1.341` native 실행을 추가한다. Claude는 기존 로그인을 사용한다. | 구 Claude preview의 새 호출은 거부한다. Claude Docker 실행과 환경 도구는 지원하지 않는다. 과거 기록은 읽을 수 있다. CLI·MCP 연결만으로 평가 실행기가 되지는 않는다. |
 | 격리 | native는 시간·출력 한도가 있는 신뢰하는 로컬 프로세스, 선택적 Docker 경로는 더 강한 자원 격리 | native 실행에는 메모리·CPU·PID·파일시스템·네트워크 격리가 없음, Docker도 호스트·운영자·daemon은 신뢰함 |
 
 알려진 제약:
 
-- Homebrew의 `node`는 libnode를 자기 옆에서 불러오므로 goppi는 native 실행에서 이를 거부하고,
-  `goppi try`는 아무것도 쓰기 전에 멈춥니다. nodejs.org·nvm·fnm에서 Node.js를 설치하면 `goppi doctor --human`이
-  `PASS NODE_EXECUTABLE_SELF_CONTAINED`를 보고합니다.
+- `0.0.5`부터 Goppi는 Homebrew Node의 libnode를 비공개 실행 파일 스냅샷에 복사합니다.
+  Goppi는 라이브러리 다이제스트를 요청과 영수증에 결속합니다.
+  라이브러리를 고정할 수 없으면 `NODE_EXECUTABLE_LOCATION_DEPENDENT`로 거부합니다.
+  `goppi doctor --human`으로 결과를 확인하세요.
+  `0.0.4` 기록에는 이 변경이 없습니다.
+  다른 Homebrew 빌드는 검사하지 않았습니다.
 
-  ```text
-  goppi try: refused (NODE_EXECUTABLE_LOCATION_DEPENDENT)
-  ```
+- `0.0.5`의 Claude 실행은 설치된 CLI·모델·설정 디렉터리를 명시해야 합니다.
+  Goppi는 실행 전 버전과 로그인 상태를 확인합니다.
+  Goppi는 계정 토큰을 읽거나 복사하지 않습니다.
+  macOS의 격리된 가짜 공급자 시험은 Claude 소스에서 통과했습니다.
+  실제 공급자 인증·청구·답 품질은 확인하지 않았습니다.
 
-- native 실행과 실제 모델의 baseline·cycle·paired 실행(native든 Docker든)에서는 평가받는 모델의
-  프로세스가 provider 키를 받고 네트워크를 쓸 수 있으며, goppi는 자신이 저장하는 출력에서만 그
-  키를 찾습니다. 코딩 과제 시도에서는 Pi가 네트워크 없이 실행되고 게이트웨이만 키를 가집니다.
+- native Pi와 실제 Pi baseline·cycle·paired 실행에서는 평가받는 프로세스가 공급자 키와
+  네트워크를 사용할 수 있습니다. Goppi는 저장하는 출력에서만 그 키를 검사합니다. native Claude
+  프로세스는 네트워크와 선택한 계정 디렉터리를 사용할 수 있습니다. 코딩 과제 시도에서는
+  Pi가 네트워크 없이 실행되고 게이트웨이만 키를 가집니다.
 - 단일 사례 검증기는 일반 파일시스템과 네트워크에 접근할 수 있는 신뢰하는 로컬 코드이며,
   reviewer ID는 인증되지 않은 선언입니다.
 - 합성 fixture는 워크플로 동작을 확인할 뿐 모델 품질, 도입 효과, 통계 보정을 증명하지 않습니다.
@@ -187,11 +220,10 @@ Codex를 쓴다면 `goppi setup codex --human`으로 현재 저장소에 단일 
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.5` (npm `@ntts9990/goppi`) | `0.0.5` (PyPI `eosa`) |
 > | `0.0.4` (npm `@ntts9990/goppi`) | `0.0.4` (PyPI `eosa`) |
 > | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
-
-`0.0.4` 행은 로컬 후보의 짝을 표시합니다. 두 `0.0.4` 패키지는 아직 게시되지 않았습니다.
 
 `0.0.3`은 앞으로 호환성을 유지하는 최초 사양입니다(유지관리자 결정(2026-12-14)). `0.0.2` 및
 Pi `1.5.0` 기록과 이전 eosa 입력·봉인·해시·사례 ID를 포함한 이전 사양·기록과의 호환성 및

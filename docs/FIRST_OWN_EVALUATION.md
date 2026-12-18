@@ -25,8 +25,9 @@ Goppi does not observe that external activity; see the [native boundary](LOCAL_N
 
 Pi 1.8.0 is selected for new baseline and paired execution. `0.0.3` is the first forward-compatibility
 baseline; compatibility with and migration from earlier specifications and records are outside the
-guarantee. Historical Claude preview records remain readable, but new Claude model calls are
-refused. CLI, MCP, and neutral export let other AI clients
+guarantee. Historical Claude preview records remain readable, but new calls through that preview
+are refused. An opt-in native Claude account runner supports baseline and paired execution.
+CLI, MCP, and neutral export let other AI clients
 read stored evidence, but do not make those clients evaluated runners.
 
 ## 1. Create a separate project
@@ -294,8 +295,10 @@ For explicit extensions or other Pi runner settings, use the existing
 [native runner authoring](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan). That manual
 route retains its paired-plan next command; construct and review the baseline spec explicitly.
 
-The older Claude profile remains a read-only historical input. A new Claude baseline execution
-is refused before credential resolution. Use an OpenAI-compatible Pi plan for a new model call.
+The older Claude preview profile remains a read-only historical input. For a new native Claude
+baseline, use the separate [Claude account profile](BASELINE_DISCOVERY.md#claude-native-execution).
+This profile uses the installed CLI and the user's existing login. Goppi does not request a new
+model key. Prepare checks the CLI version and login without making a model request.
 
 ```sh
 chmod 600 .goppi/authoring/baseline-plan.json

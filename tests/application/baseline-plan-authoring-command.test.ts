@@ -358,7 +358,10 @@ describe("baseline plan authoring command", () => {
       "goppi config baseline-plan draft --plan-id <safe-alias> --approved-draft <alias-or-digest>",
     )
     expect(commandUsage("config")).toContain(
-      "The Claude profile command is read-only. New Claude baseline model calls are refused.",
+      "goppi config plan profile --agent claude-account --executable <absolute-path>",
+    )
+    expect(commandUsage("config")).toContain(
+      "Historical Claude preview model calls remain refused.",
     )
   })
 })

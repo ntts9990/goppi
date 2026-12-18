@@ -45,6 +45,8 @@ const DYLIB_COMMANDS = new Set([
 ])
 // More architectures than any universal binary carries; a larger count is not a fat header.
 const MAX_FAT_ARCHITECTURES = 64
+// Official Linux Node uses a dynamic string table of about 2 MiB.
+const MAX_ELF_DYNAMIC_STRINGS_BYTES = 4 * 1024 * 1024
 // dyld expands these from the directory of the file being loaded, so the library a copy of the
 // executable loads is looked up next to the copy instead of next to the original.
 const LOCATION_TOKENS = ["@executable_path", "@loader_path"] as const
@@ -139,6 +141,169 @@ export function bytesSource(bytes: Uint8Array): ByteSource {
   return {
     size: bytes.byteLength,
     read: async (offset, length) => bytes.subarray(offset, offset + length),
+  }
+}
+
+/** Load commands of one thin Mach-O image. Unsupported or malformed images are refused by callers. */
+export async function readMachOLoadCommands(
+  source: ByteSource,
+): Promise<Readonly<{ libraries: readonly string[]; runPaths: readonly string[] }> | undefined> {
+  if (source.size < 32) return undefined
+  const first = view(await source.read(0, 8))
+  if (first.byteLength < 8) return undefined
+  const fatMagic = first.getUint32(0, false)
+  if (fatMagic === FAT_MAGIC || fatMagic === FAT_MAGIC_64) {
+    const wide = fatMagic === FAT_MAGIC_64
+    const count = first.getUint32(4, false)
+    const stride = wide ? 32 : 20
+    if (count === 0 || count > MAX_FAT_ARCHITECTURES || 8 + count * stride > source.size)
+      return undefined
+    const table = view(await source.read(8, count * stride))
+    if (table.byteLength !== count * stride) return undefined
+    const targetCpu =
+      process.arch === "arm64" ? 0x0100000c : process.arch === "x64" ? 0x01000007 : -1
+    for (let index = 0; index < count; index += 1) {
+      const at = index * stride
+      if (table.getUint32(at, false) !== targetCpu) continue
+      const offset = wide
+        ? safeNumber(table.getBigUint64(at + 8, false))
+        : table.getUint32(at + 8, false)
+      const size = wide
+        ? safeNumber(table.getBigUint64(at + 16, false))
+        : table.getUint32(at + 12, false)
+      if (offset === undefined || size === undefined || offset + size > source.size)
+        return undefined
+      return readMachOLoadCommands({ size, read: (at, length) => source.read(offset + at, length) })
+    }
+    return undefined
+  }
+  const header = view(await source.read(0, 32))
+  if (header.byteLength < 32) return undefined
+  const order = byteOrder(header.getUint32(0, true))
+  if (order === undefined) return undefined
+  const headerSize = order.wide ? 32 : 28
+  const count = header.getUint32(16, order.little)
+  const size = header.getUint32(20, order.little)
+  if (count > 4096 || size > 16 * 1024 * 1024 || headerSize + size > source.size) return undefined
+  const commands = view(await source.read(headerSize, size))
+  if (commands.byteLength !== size) return undefined
+  const libraries: string[] = []
+  const runPaths: string[] = []
+  let offset = 0
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 8 > size) return undefined
+    const command = commands.getUint32(offset, order.little)
+    const commandSize = commands.getUint32(offset + 4, order.little)
+    if (commandSize < 8 || offset + commandSize > size) return undefined
+    if (DYLIB_COMMANDS.has(command) || command === LC_RPATH) {
+      const name = commandString(commands, offset, commandSize, order.little)
+      if (name === undefined) return undefined
+      ;(command === LC_RPATH ? runPaths : libraries).push(name)
+    }
+    offset += commandSize
+  }
+  if (offset !== size) return undefined
+  return { libraries, runPaths }
+}
+
+/** Reads ELF PT_DYNAMIC names and search paths without executing a host utility. */
+export async function readELFLoadCommands(source: ByteSource): Promise<
+  | Readonly<{
+      libraries: readonly string[]
+      runPaths: readonly string[]
+      inheritRunPaths: boolean
+    }>
+  | undefined
+> {
+  if (source.size < 64) return undefined
+  const headerBytes = await source.read(0, 64)
+  if (
+    headerBytes.byteLength < 64 ||
+    Buffer.from(headerBytes.subarray(0, 4)).toString("hex") !== "7f454c46"
+  )
+    return undefined
+  const wide = headerBytes[4] === 2
+  const little = headerBytes[5] === 1
+  if ((!wide && headerBytes[4] !== 1) || (!little && headerBytes[5] !== 2)) return undefined
+  const header = view(headerBytes)
+  const number = (data: DataView, offset: number, width: 4 | 8): number | undefined =>
+    width === 4 ? data.getUint32(offset, little) : safeNumber(data.getBigUint64(offset, little))
+  const tableOffset = number(header, wide ? 32 : 28, wide ? 8 : 4)
+  const entrySize = header.getUint16(wide ? 54 : 42, little)
+  const count = header.getUint16(wide ? 56 : 44, little)
+  if (
+    tableOffset === undefined ||
+    count > 256 ||
+    entrySize < (wide ? 56 : 32) ||
+    tableOffset + entrySize * count > source.size
+  )
+    return undefined
+  const table = view(await source.read(tableOffset, entrySize * count))
+  if (table.byteLength !== entrySize * count) return undefined
+  const loads: Array<{ offset: number; address: number; size: number }> = []
+  let dynamic: { offset: number; size: number } | undefined
+  for (let index = 0; index < count; index += 1) {
+    const start = index * entrySize
+    const type = table.getUint32(start, little)
+    const offset = number(table, start + (wide ? 8 : 4), wide ? 8 : 4)
+    const address = number(table, start + (wide ? 16 : 8), wide ? 8 : 4)
+    const size = number(table, start + (wide ? 32 : 16), wide ? 8 : 4)
+    if (offset === undefined || address === undefined || size === undefined) return undefined
+    if (type === 1) loads.push({ offset, address, size })
+    if (type === 2) dynamic = { offset, size }
+  }
+  if (dynamic === undefined) return { libraries: [], runPaths: [], inheritRunPaths: false }
+  if (dynamic.size > 1024 * 1024 || dynamic.offset + dynamic.size > source.size) return undefined
+  const entries = view(await source.read(dynamic.offset, dynamic.size))
+  if (entries.byteLength !== dynamic.size) return undefined
+  const needed: number[] = []
+  let runPath: number | undefined
+  let rPath: number | undefined
+  let stringAddress: number | undefined
+  let stringSize: number | undefined
+  const stride = wide ? 16 : 8
+  for (let offset = 0; offset + stride <= entries.byteLength; offset += stride) {
+    const tag = number(entries, offset, wide ? 8 : 4)
+    const value = number(entries, offset + (wide ? 8 : 4), wide ? 8 : 4)
+    if (tag === undefined || value === undefined) return undefined
+    if (tag === 0) break
+    if (tag === 1) needed.push(value)
+    if (tag === 5) stringAddress = value
+    if (tag === 10) stringSize = value
+    if (tag === 15) rPath = value
+    if (tag === 29) runPath = value
+  }
+  if (
+    stringAddress === undefined ||
+    stringSize === undefined ||
+    stringSize > MAX_ELF_DYNAMIC_STRINGS_BYTES
+  )
+    return undefined
+  const segment = loads.find(
+    (item) =>
+      stringAddress >= item.address && stringAddress + stringSize <= item.address + item.size,
+  )
+  if (segment === undefined) return undefined
+  const stringsOffset = segment.offset + stringAddress - segment.address
+  if (stringsOffset + stringSize > source.size) return undefined
+  const strings = await source.read(stringsOffset, stringSize)
+  if (strings.byteLength !== stringSize) return undefined
+  const stringAt = (offset: number): string | undefined => {
+    if (offset >= strings.byteLength) return undefined
+    const end = strings.indexOf(0, offset)
+    return end < 0 ? undefined : (exactUtf8(strings.subarray(offset, end)) ?? undefined)
+  }
+  const libraries = needed.map(stringAt)
+  const paths = stringAt(runPath ?? rPath ?? 0)
+  if (
+    libraries.some((item) => item === undefined) ||
+    ((runPath !== undefined || rPath !== undefined) && paths === undefined)
+  )
+    return undefined
+  return {
+    libraries: libraries as string[],
+    runPaths: runPath === undefined && rPath === undefined ? [] : (paths ?? "").split(":"),
+    inheritRunPaths: runPath === undefined && rPath !== undefined,
   }
 }
 

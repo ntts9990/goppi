@@ -9,6 +9,7 @@ import {
   InternalApplicationCommandRequestSchema,
   sealApplicationCommandResult,
 } from "../command-contracts.js"
+import { commandUsage } from "../command-usage.js"
 import { checkConfigMigration } from "../config.js"
 import { diagnoseProject } from "../doctor.js"
 import { ApplicationError } from "../errors.js"
@@ -82,15 +83,39 @@ async function executeApplicationCommandWith(
   try {
     return await executeTrustedCommand(request, executeLiveCommand, executeLocalCommand)
   } catch (cause) {
+    const inputGuidance =
+      request.command === "doctor" || request.command === "report"
+        ? {
+            remediation: `Check the required options: ${commandUsage(request.command).split("\n")[0]}`,
+          }
+        : {}
+    const failureGuidance =
+      request.command === "doctor"
+        ? {
+            remediation:
+              "Preserve the project files. Check .goppi/config.json and run goppi doctor --human.",
+          }
+        : request.command === "report"
+          ? {
+              remediation:
+                "Preserve the project evidence. Run goppi run list --human to inspect saved aliases.",
+            }
+          : {}
     if (
       cause instanceof ProjectDataIdentityError ||
       cause instanceof WorkspaceAuthorityError ||
       cause instanceof ProjectAdoptionError
     )
-      return result(request, "refused", "COMMAND_FAILED", 3, { identity_code: cause.code })
+      return result(request, "refused", "COMMAND_FAILED", 3, {
+        identity_code: cause.code,
+        ...failureGuidance,
+      })
     const observationCode = observationFailureCode(cause)
     if (observationCode !== undefined) {
-      return result(request, "refused", "COMMAND_FAILED", 3, { storage_code: observationCode })
+      return result(request, "refused", "COMMAND_FAILED", 3, {
+        storage_code: observationCode,
+        ...failureGuidance,
+      })
     }
     if (cause instanceof ApplicationError) {
       if (cause.code === "NODE_VERSION_UNSUPPORTED")
@@ -100,14 +125,19 @@ async function executeApplicationCommandWith(
         })
       return result(request, "refused", "COMMAND_INPUT_INVALID", 3, {
         application_code: cause.code,
+        ...inputGuidance,
       })
     }
     if (cause instanceof ProjectError) {
       return result(request, "refused", "COMMAND_FAILED", 3, {
         project_code: cause.code,
+        ...failureGuidance,
       })
     }
-    return result(request, "refused", "COMMAND_FAILED", 3, { failure: "redacted" })
+    return result(request, "refused", "COMMAND_FAILED", 3, {
+      failure: "redacted",
+      ...failureGuidance,
+    })
   }
 }
 
@@ -288,7 +318,12 @@ function liveResult(
     outcome.status,
     outcome.code,
     outcome.exit_code,
-    LIVE_EXECUTION_UNAVAILABLE_DATA,
+    request.command === "report"
+      ? {
+          ...LIVE_EXECUTION_UNAVAILABLE_DATA,
+          remediation: `Check the required options: ${commandUsage("report").split("\n")[0]}`,
+        }
+      : LIVE_EXECUTION_UNAVAILABLE_DATA,
   )
 }
 

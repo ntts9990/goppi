@@ -89,6 +89,8 @@ export type FakeDockerPiConfig = {
    * tests) fail to start, as Docker reports a start error.
    */
   acceptanceStartFailures?: number
+  /** A failed acceptance start can leave Docker's State.Error empty. */
+  acceptanceStartErrorOmitted?: boolean
   /** The first N `acc-` judge containers fail to start, as Docker reports a start error. */
   acceptanceJudgeStartFailures?: number
   /** The first N `cal-` calibration containers fail to start, as Docker reports a start error. */
@@ -881,7 +883,7 @@ if (argv[0] === "start") {
     (calibration && (state.calibrationStarts = (state.calibrationStarts ?? 0) + 1) <= (config.calibrationStartFailures ?? 0))
   ) {
     readFileSync(0)
-    c.startError = true
+    c.startError = !(acceptance && config.acceptanceStartErrorOmitted)
     c.exitCode = 128
     done("", 1, "Error response from daemon: failed to start\\n")
   }

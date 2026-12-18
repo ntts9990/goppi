@@ -1,0 +1,18 @@
+{
+  "schema": "goppi_eosa.common_mc_threshold_cases.v1",
+  "base": "common-13-v1.json",
+  "cases": [
+    {
+      "id": "monte_carlo_equal",
+      "alpha": 0.4153846153846154,
+      "expected_p": 0.4153846153846154,
+      "expected_decision": "reject_null"
+    },
+    {
+      "id": "monte_carlo_one_ulp_below",
+      "alpha": 0.41538461538461535,
+      "expected_p": 0.4153846153846154,
+      "expected_decision": "retain_null"
+    }
+  ]
+}

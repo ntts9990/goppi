@@ -11,7 +11,10 @@ import {
   exportBaselineSnapshot,
   inventoryHarness,
 } from "../../src/application/live-execution/harness-snapshot.js"
-import { runTaskWorldAcceptanceTest } from "../../src/application/task-world/acceptance-run.js"
+import {
+  runTaskWorldAcceptanceTest,
+  taskWorldAcceptanceRunUnobserved,
+} from "../../src/application/task-world/acceptance-run.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
 import { ProjectError } from "../../src/project/errors.js"
@@ -137,6 +140,131 @@ afterEach(async () => {
 })
 
 describeFake("v1-v4 attached start against a fake Docker CLI (no daemon)", () => {
+  it.each([
+    {
+      label: "the start wait ends before Docker starts",
+      config: { startDelayMs: 10_000 },
+      limits: { workload: 1_000, cli: 3_000 },
+    },
+    {
+      label: "Docker reports a start error",
+      config: { acceptanceStartFailures: 1 },
+      limits: ROOMY,
+    },
+    {
+      label: "the attach fails without a Docker start error",
+      config: { acceptanceStartFailures: 1, acceptanceStartErrorOmitted: true },
+      limits: ROOMY,
+    },
+  ] as const)(
+    "records proved absence after $label",
+    async ({ config, limits }) => {
+      const run = await attachedStart("v4-attempt", config, limits)
+      const first = await run.execute()
+      expect(first).toMatchObject({
+        kind: "observed",
+        receipt: { termination_reason: "start_failed", observed_started_at: null },
+        cleanup: "removed",
+      })
+      if (first.kind !== "observed") throw new Error("OBSERVATION_MISSING")
+      const journal = await run.journal()
+      expect(journal?.runObserved).toMatchObject({
+        state: "closed_without_start",
+        basis: "start_failed_and_absent",
+      })
+      expect(journal?.receipt).toMatchObject({ termination_reason: "start_failed" })
+      if (journal === null) throw new Error("JOURNAL_MISSING")
+      expect(await taskWorldAcceptanceRunUnobserved(journal, async () => null)).toBe(true)
+      const calls = await run.fake.calls()
+      expect(await run.execute()).toMatchObject({
+        kind: "recorded",
+        receipt: first.receipt,
+        cleanup: "removed",
+      })
+      const completedJournal = await run.journal()
+      if (completedJournal === null) throw new Error("JOURNAL_MISSING")
+      expect(await taskWorldAcceptanceRunUnobserved(completedJournal, async () => null)).toBe(true)
+      expect(
+        (await run.fake.calls()).filter((call) => ["create", "start"].includes(call.argv[0] ?? "")),
+      ).toEqual(calls.filter((call) => ["create", "start"].includes(call.argv[0] ?? "")))
+    },
+    30_000,
+  )
+
+  it.each([
+    {
+      label: "a late start",
+      config: { startDelayMs: 10_000, lateStartOn: "remove", removeFailures: 1 },
+      limits: { workload: 1_000, cli: 3_000 },
+      state: "started",
+    },
+    {
+      label: "an ended watcher",
+      config: { eventsFailAt: "attach", startDelayMs: 10_000 },
+      limits: { workload: 1_000, cli: 3_000 },
+      state: "unknown",
+    },
+    {
+      label: "an ended watcher and failed inspection",
+      config: { eventsFailAt: "attach", startDelayMs: 10_000, failInspectsAfterStart: true },
+      limits: { workload: 1_000, cli: 3_000 },
+      state: "unknown",
+    },
+    {
+      label: "a container that remains after start was withheld",
+      config: { eventsOmitCreate: true },
+      limits: { workload: 1_000, cli: 3_000 },
+      state: "unknown",
+    },
+  ] as const)(
+    "does not mark $label as closed without start",
+    async ({ config, limits, state }) => {
+      const run = await attachedStart("v4-attempt", config, limits)
+      const result = await run.execute()
+      expect(result).toMatchObject({ kind: "observed" })
+      const journal = await run.journal()
+      expect(journal?.runObserved?.state).toBe(state)
+      if (journal === null) throw new Error("JOURNAL_MISSING")
+      expect(await taskWorldAcceptanceRunUnobserved(journal, async () => null)).toBe(false)
+    },
+    30_000,
+  )
+
+  it("does not record a start or receipt while removal remains unconfirmed", async () => {
+    const run = await attachedStart(
+      "v4-attempt",
+      { startDelayMs: 10_000, failRemove: ["workload"] },
+      { workload: 1_000, cli: 3_000 },
+    )
+    expect(await run.execute()).toMatchObject({
+      kind: "unavailable",
+      detail: "WORKLOAD_END_UNCONFIRMED",
+    })
+    const journal = await run.journal()
+    expect(journal?.runObserved).toBeNull()
+    expect(journal?.receipt).toBeNull()
+  }, 30_000)
+
+  it("keeps a failed inspection unknown after a proved removal", async () => {
+    const run = await attachedStart(
+      "v4-attempt",
+      { startDelayMs: 10_000, failInspectsAfterStart: true },
+      { workload: 1_000, cli: 3_000 },
+    )
+    expect(await run.execute()).toMatchObject({
+      kind: "observed",
+      receipt: { termination_reason: "start_failed", observed_started_at: null },
+      cleanup: "pending",
+    })
+    const journal = await run.journal()
+    expect(journal?.runObserved).toMatchObject({
+      state: "unknown",
+      basis: "start_status_unresolved",
+    })
+    if (journal === null) throw new Error("JOURNAL_MISSING")
+    expect(await taskWorldAcceptanceRunUnobserved(journal, async () => null)).toBe(false)
+  }, 30_000)
+
   it("keeps empty or incomplete retained prestart state unknown", () => {
     const unstarted: DockerContainerState = {
       id: "c".repeat(64),

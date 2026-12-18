@@ -552,6 +552,17 @@ instruction과 131071 UTF-8 byte를 넘는 instruction을 실행 전에 거부�
 이 제한은 작업 내용을 다른 입력으로 바꾸지 않기 위한 것이다. 종료 코드가 0이어도 최종
 `stopReason:error`는 인프라 실패로 기록하며 성공이나 비용 0으로 바꾸지 않는다.
 
+v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름으로도 소유한 컨테이너가 없으면,
+실행기는 `DOCKER_UNAVAILABLE`이나 `RESOURCE_OWNERSHIP_MISMATCH`에 거부 분류를 detail로 붙인다:
+`<역할>_CREATE_<분류>`. 역할은 `GATEWAY`, `RELAY`, `CANDIDATE`이고, 분류는 daemon 응답에서 고른
+닫힌 값(`BIND_SOURCE_MISSING`, `IMAGE_MISSING`, `NAME_CONFLICT`, `NETWORK_MISSING`,
+`VOLUME_MISSING`, `DAEMON_UNREACHABLE`, `PERMISSION_DENIED`, `RESOURCES_EXHAUSTED`,
+`REQUEST_INVALID`)이나 CLI가 끝난 방식(`TIMEOUT`, `ABORTED`, `OUTPUT_LIMIT`, `CLI_UNAVAILABLE`, `DAEMON_CHANGED`,
+`OUTPUT_INVALID`)이다. 어느 것에도 맞지 않는 거부는 `REFUSED`다. daemon 메시지 원문은 경로, 이미지
+참조, 컨테이너 이름을 담을 수 있어 남기지 않는다. 이 detail은 시도 결과의 `executor_detail`로
+나온다. 시작 전 거부라 receipt는 그대로 `interrupted_before_start`다. v5 pod가 결론을 아직 마치지
+못해 재시도 가능한 답을 낼 때는 전처럼 거부 코드를 detail로 남긴다.
+
 ## 재실행과 복구
 
 - 같은 `--run demo-1`과 같은 실행 입력은 저장된 결과를 재사용한다. 새 실제 실행은 `--run demo-2`처럼
@@ -559,6 +570,11 @@ instruction과 131071 UTF-8 byte를 넘는 instruction을 실행 전에 거부�
 - draft·proposal·plan alias는 편의상 최신 봉인 artifact를 가리킬 수 있다. **run alias는 고정**되어 있다.
   같은 run 이름으로 모델·정책·하네스·이미지가 달라진 실행을 요청하면 충돌한다.
 - `report`, `measure`, `gate`는 인증된 저장 결과만 읽는다. Docker나 모델 키가 없어도 결과를 조회한다.
+- 한 run alias는 한 goppi 프로세스만 실행한다. 이 호스트의 다른 goppi 프로세스가 같은 alias를 아직
+  실행 중이면 cycle은 준비·예약·시도를 시작하기 전에 `LOCAL_EVALUATION_ALREADY_RUNNING`으로 거부한다.
+  그 프로세스가 끝난 뒤 같은 명령을 다시 실행한다. 새 alias로 시작하면 평가를 다시 돌리고 다시 비용을
+  쓴다. 다른 호스트에 기록된 claim과 강제 종료 뒤의 이어받기는
+  [운영 안내서](OPERATIONS_RUNBOOK.md#one-goppi-process-per-alias)에 있다.
 - 중단된 실행은 같은 명령으로 복구한다. 이미 시작된 모호한 시도를 자동으로 다시 돌리지 않는다.
   단, 미완료 Pi 실행에서 runner 시도 상태는 남았는데 대응하는 인증 관측이 없으면 과거 사용량을
   복원할 수 없어 같은 alias의 새 유료 시도 전에 거부한다. 빈 시도 디렉터리만 남은 경우는
