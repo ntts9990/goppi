@@ -362,7 +362,10 @@ async function publishHandoff(
 
 export async function verifyPairedRunExchange(
   input: Readonly<{ inputRoot: string; maxBytes?: number; maxReadMs?: number; maxRows?: number }>,
-  injected: Readonly<{ afterRead?: (name: string) => void | Promise<void> }> = {},
+  injected: Readonly<{
+    afterRead?: (name: string) => void | Promise<void>
+    onVerified?: (read: Awaited<ReturnType<typeof readPairedRunExchange>>) => void | Promise<void>
+  }> = {},
 ) {
   try {
     const deadline = performance.now() + boundedLimit(input.maxReadMs, MAX_READ_MS)
@@ -425,6 +428,7 @@ export async function verifyPairedRunExchange(
       privateDefaultsMatch &&= read.privateDefaultsMatch
       await read.assertUnchanged()
     }
+    await injected.onVerified?.(paired)
     await paired.assertUnchanged()
     await topology.assertUnchanged()
     remainingMs(deadline)

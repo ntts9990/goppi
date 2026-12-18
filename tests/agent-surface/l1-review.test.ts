@@ -164,6 +164,15 @@ describe("evaluation refusals read apart on their canonical fields (AX-1 review 
         "unavailable",
         ["preserve_evidence", "get_execution_state"],
       ],
+      // An unsettled Docker create (#356): its state, then the same alias after a wait.
+      [
+        "EXECUTION_RECOVERY_REQUIRED",
+        "EVALUATION_RECOVERY_REQUIRED",
+        "unavailable",
+        "after_wait",
+        "blocked",
+        ["get_execution_state", "evaluate"],
+      ],
       // A run other fixed programs began: its charges first, then a new alias for the same plan.
       [
         "LOCAL_RUN_FIXED_PROGRAM_CHANGED",
@@ -175,6 +184,22 @@ describe("evaluation refusals read apart on their canonical fields (AX-1 review 
       ],
       [
         "PROVIDER_CREDENTIAL_MISSING",
+        "COMMAND_FAILED",
+        "precondition_unmet",
+        "after_change",
+        "blocked",
+        ["get_execution_state", "run_doctor"],
+      ],
+      [
+        "LOCAL_EVALUATION_ALREADY_RUNNING",
+        "MCP_EVALUATION_IN_PROGRESS",
+        "conflict",
+        "after_wait",
+        "refused",
+        ["get_execution_state"],
+      ],
+      [
+        "LOCAL_RUN_CLAIM_UNCONFIRMED",
         "COMMAND_FAILED",
         "precondition_unmet",
         "after_change",

@@ -28,6 +28,20 @@ export const ObservedUsageSchema = z
     }
   })
 
+export const ClaudeObservedUsageSchema = z
+  .object({
+    input_tokens: z.number().int().nonnegative(),
+    output_tokens: z.number().int().nonnegative(),
+    total_tokens: z.number().int().nonnegative(),
+    runner_reported_cost_usd: z.number().finite().nonnegative(),
+    cost_source: z.literal("claude_cli_reported"),
+    provider_authentication_verified: z.literal(false),
+    provider_billing_verified: z.literal(false),
+    cache_tokens: CacheTokensSchema.optional(),
+  })
+  .strict()
+  .readonly()
+
 export const UnknownAttemptCostSchema = z
   .object({
     kind: z.literal("transport_error"),
@@ -40,6 +54,26 @@ export const UnknownAttemptCostSchema = z
         output_tokens: z.literal(0),
         total_tokens: z.literal(0),
         pi_reported_cost_usd: z.literal(0),
+      })
+      .strict()
+      .readonly(),
+  })
+  .strict()
+  .readonly()
+
+export const ClaudeUnknownAttemptCostSchema = z
+  .object({
+    kind: z.literal("transport_error"),
+    error_message: z.string().trim().min(1).max(200),
+    completed_assistant_messages: z.literal(0),
+    lower_bound: z
+      .object({
+        input_tokens: z.literal(0),
+        output_tokens: z.literal(0),
+        total_tokens: z.literal(0),
+        runner_reported_cost_usd: z.literal(0),
+        cost_source: z.literal("claude_cli_unreported_transport_lower_bound"),
+        provider_billing_verified: z.literal(false),
       })
       .strict()
       .readonly(),
@@ -70,10 +104,21 @@ export const ProviderOutageSchema = z
 
 /** Observed usage and unknown cost are mutually exclusive; an outage requires observed usage. */
 export function validateAttemptAccountingExclusivity(
-  observation: Readonly<{ usage?: unknown; unknown_cost?: unknown; provider_outage?: unknown }>,
+  observation: Readonly<{
+    usage?: unknown
+    runner_usage?: unknown
+    unknown_cost?: unknown
+    runner_unknown_cost?: unknown
+    provider_outage?: unknown
+  }>,
   context: z.RefinementCtx,
 ): void {
-  if (observation.usage !== undefined && observation.unknown_cost !== undefined) {
+  const usageCount =
+    Number(observation.usage !== undefined) + Number(observation.runner_usage !== undefined)
+  const unknownCount =
+    Number(observation.unknown_cost !== undefined) +
+    Number(observation.runner_unknown_cost !== undefined)
+  if (usageCount > 1 || unknownCount > 1 || (usageCount > 0 && unknownCount > 0)) {
     context.addIssue({
       code: "custom",
       message: "an attempt cannot report both observed usage and an unknown cost",
@@ -82,7 +127,7 @@ export function validateAttemptAccountingExclusivity(
   }
   // The outage exists to explain a billed attempt that ended early. Without observed usage it
   // would describe a request that never landed, which is a transport failure with its own record.
-  if (observation.provider_outage !== undefined && observation.usage === undefined) {
+  if (observation.provider_outage !== undefined && usageCount === 0) {
     context.addIssue({
       code: "custom",
       message: "a provider outage must accompany the observed usage it interrupted",

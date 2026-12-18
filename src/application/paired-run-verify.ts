@@ -5,6 +5,7 @@ import {
 } from "../project/stable-directory-reader.js"
 import {
   isSupportedPairedExchangeSchemaBytes,
+  isSupportedPairedExchangeSchemaBytesV2,
   PAIRED_ALL_FILES,
   PAIRED_EXECUTION_SCHEMA,
   PAIRED_EXECUTION_SCHEMA_V2,
@@ -20,7 +21,6 @@ import {
   PairedRunExchangeManifestSchema,
   PairedRunExchangeRowSchema,
   PairedRunExchangeRowV2Schema,
-  pairedExchangeSchemaBytesV2,
   validatePairedExchangeClosure,
   validatePairedExchangeClosureV2,
 } from "./paired-run-exchange.js"
@@ -74,7 +74,7 @@ export async function readPairedRunExchange(
       (executionSchema === PAIRED_EXECUTION_SCHEMA
         ? !isSupportedPairedExchangeSchemaBytes(bytes["schema.json"])
         : executionSchema !== PAIRED_EXECUTION_SCHEMA_V2 ||
-          !bytes["schema.json"].equals(pairedExchangeSchemaBytesV2()))
+          !isSupportedPairedExchangeSchemaBytesV2(bytes["schema.json"]))
     )
       throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
     const closureBytes = bytes as PairedExchangeBytes

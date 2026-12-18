@@ -38,6 +38,7 @@ import {
   type TaskWorldPiUnavailableResult,
   taskWorldBaseInventoryDigest,
 } from "./docker-contracts.js"
+import { classifyDockerCreateRefusal, type DockerCreateRefusal } from "./docker-create-refusal.js"
 import {
   createDockerEngineContainer,
   openDockerEngineConnection,
@@ -344,14 +345,16 @@ async function executeReserved(
       egress_network_id: networkIds[1],
     })
     // Relay: credential-free, internal network with its alias, then its dedicated egress network.
-    const relay = await createOwnedContainer(
+    const relayCreated = await createOwnedContainer(
       run,
       "relay",
       reservation.names.relay,
       reservation.gateway_image.image_id,
       taskWorldPiLiveRelayCreateArgv(reservation, program.relay),
     )
-    if (relay === null) return refuse("DOCKER_UNAVAILABLE", "RELAY_CREATE_UNAVAILABLE")
+    if (!("id" in relayCreated))
+      return refuse("DOCKER_UNAVAILABLE", `RELAY_CREATE_${relayCreated.refusal}`)
+    const relay = relayCreated.id
     const connected = await docker(run, [
       "network",
       "connect",
@@ -526,15 +529,15 @@ async function executeReserved(
       reservation.candidate_image.image_id,
       taskWorldPiLiveCandidateCreateArgv(reservation),
     )
-    if (createdCandidate === null)
-      return refuse("DOCKER_UNAVAILABLE", "CANDIDATE_CREATE_UNAVAILABLE")
+    if (!("id" in createdCandidate))
+      return refuse("DOCKER_UNAVAILABLE", `CANDIDATE_CREATE_${createdCandidate.refusal}`)
     await record("candidate", {
       schema: "goppi.docker_container_created.v1",
-      container_id: createdCandidate,
+      container_id: createdCandidate.id,
       container_name: reservation.names.candidate,
       image_id: reservation.candidate_image.image_id,
     })
-    candidateId = createdCandidate
+    candidateId = createdCandidate.id
     const mountCheck = checkTaskWorldPiLiveCandidateInspection(
       reservation,
       await inspectFull(run, candidateId),
@@ -1382,24 +1385,28 @@ function ownedState(
   )
 }
 
-/** Creates by fixed name; a failed CLI call is reconciled by inspecting that name. */
+/**
+ * Creates by fixed name; a failed CLI call is reconciled by inspecting that name. Without a
+ * container, it answers the create's refusal class (#365).
+ */
 async function createOwnedContainer(
   run: Run,
   role: TaskWorldPiLiveRole,
   name: string,
   imageId: string,
   argv: readonly string[],
-): Promise<string | null> {
+): Promise<Readonly<{ id: string }> | Readonly<{ refusal: DockerCreateRefusal }>> {
   const created = await docker(run, argv)
   const id =
     created.kind === "completed" && created.exitCode === 0
       ? (created.stdout.exactText()?.trim() ?? "")
       : ""
-  if (/^[a-f0-9]{64}$/u.test(id)) return id
+  if (/^[a-f0-9]{64}$/u.test(id)) return { id }
+  const refusal = classifyDockerCreateRefusal(created)
   const found = await inspectContainer(run.executable, name, run.timeoutMs)
   return found.kind === "available" && ownedState(run.reservation, role, found.state, name, imageId)
-    ? found.state.id
-    : null
+    ? { id: found.state.id }
+    : { refusal }
 }
 
 async function removeOwnedContainer(
@@ -1438,14 +1445,15 @@ async function runCollector(
     image,
   )
   if (leftover === "pending") return null
-  const id = await createOwnedContainer(
+  const created = await createOwnedContainer(
     run,
     "collector",
     run.reservation.names.collector,
     image,
     taskWorldPiLiveCollectorCreateArgv(run.reservation, source),
   )
-  if (id === null) return null
+  if (!("id" in created)) return null
+  const { id } = created
   try {
     return taskWorldPiCollectorRun(
       await runDockerCli({

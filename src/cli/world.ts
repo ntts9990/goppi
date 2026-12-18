@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { guidedCliError } from "../application/command-presentation.js"
 import { inspectTaskWorldDelta, TaskWorldDeltaError } from "../application/task-world/delta.js"
 import { createTaskWorldDraft, TaskWorldDraftError } from "../application/task-world/draft.js"
 import {
@@ -180,7 +181,7 @@ export function runWorldCli(input: readonly string[], context: WorldCliContext):
             : cause.code
       const limit = code === "resource_limit" ? findResourceLimitExceeded(cause) : undefined
       context.stderr(
-        `${JSON.stringify({
+        `${guidedCliError({
           error: {
             code,
             ...(cause instanceof z.ZodError &&
@@ -204,6 +205,6 @@ export function runWorldCli(input: readonly string[], context: WorldCliContext):
 }
 
 function usageError(context: WorldCliContext): 3 {
-  context.stderr(`${JSON.stringify({ error: { code: "world_usage_invalid" } })}\n`)
+  context.stderr(`${guidedCliError({ error: { code: "world_usage_invalid" } })}\n`)
   return 3
 }

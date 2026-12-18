@@ -29,7 +29,9 @@ import type {
 import {
   CLAUDE_CODE_OUTPUT_SCHEMA,
   claudeCodeAgentRunner,
+  claudeCodeNativeAgentRunner,
   createClaudeAgentExecutionPlan,
+  createClaudeNativeExecutionPlan,
 } from "../../runner/claude-agent-runner.js"
 import { pi180AgentRunner } from "../../runner/pi-agent-runner.js"
 import type { CapturedOutput, CapturedStream } from "../../runtime/captured-stream.js"
@@ -104,6 +106,7 @@ import {
   type LocalProcessReceipt,
 } from "./execution-port.js"
 import { candidateCodeStarted, fixedProgramOutputBytes } from "./fixed-programs.js"
+import { claudeAccountEnvironment } from "./native-claude-account.js"
 import { claudePreviewPublicEnvironment } from "./native-claude-preview.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
 import { aggregateCaseTraces, createLocalObservationTrace } from "./observation.js"
@@ -1415,6 +1418,40 @@ function agentRuntime<A extends string, P extends number>(
       },
     }
   }
+  if (input.runner.profile === "claude_code_2_1_341_native") {
+    if (input.backend !== "native") throw new LocalDockerStageError("EXECUTION_CONFLICT")
+    const control = "claudePromptControl" in input ? input.claudePromptControl : undefined
+    if (control === undefined) throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
+    const sessionId = deterministicSessionId(attemptId)
+    const execution = createClaudeNativeExecutionPlan({
+      executable: input.runner.executable.path,
+      expectedVersion: input.runner.cli_version,
+      instruction: privateCase.instruction,
+      systemPromptFile: join(
+        input.projectRoot,
+        input.harness.reference.source_leaf_relative,
+        ...control.path.split("/"),
+      ),
+      model: input.runner.model,
+      sessionId,
+      outputSchema: CLAUDE_CODE_OUTPUT_SCHEMA,
+      maxSteps: evalCase.budget.max_steps,
+      maxBudgetUsd: evalCase.budget.max_cost_usd,
+    })
+    return {
+      adapter: claudeCodeNativeAgentRunner,
+      executable: input.runner.executable,
+      argv: execution.argv,
+      privateEnvironmentNames: [],
+      environment: claudeAccountEnvironment(input.runner.config_directory),
+      parseContext: {
+        ...traceContext,
+        claude_session_id: sessionId,
+        claude_model: input.runner.model,
+        claude_support_scope: "native_claude",
+      },
+    }
+  }
   const profile = input.piProfilesByCaseId?.get(privateCase.case_id)
   if (profile === undefined) throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
   assertExecutablePiRunnerProfile(input.runner.profile)
@@ -1947,7 +1984,10 @@ function settleRecordedRunnerAccounting<A extends string, P extends number>(
   if (recorded.unknownCost !== undefined)
     settleTransportStreak(input.budgetLedger, "transport_failure")
   else if (recorded.usage !== undefined) settleTransportStreak(input.budgetLedger, "usage_observed")
-  else if (isPiRunnerProfile(input.runner.profile))
+  else if (
+    isPiRunnerProfile(input.runner.profile) ||
+    input.runner.profile === "claude_code_2_1_341_native"
+  )
     markUnknownCost(input, recorded.receipt.attempt_id)
 }
 
@@ -1974,7 +2014,7 @@ function runnerReportedUsage(
     output_tokens: observed.outputTokens,
     total_tokens: observed.totalTokens,
   }
-  return profile === "claude_code_2_1_283_preview"
+  return profile === "claude_code_2_1_283_preview" || profile === "claude_code_2_1_341_native"
     ? {
         ...tokens,
         runner_reported_cost_usd: observed.reportedCostUsd,
@@ -2295,7 +2335,8 @@ async function record<A extends string, P extends number>(
         : { runnerUsage: usage }),
     ...(unknownCost === undefined
       ? {}
-      : input.runner.profile === "claude_code_2_1_283_preview"
+      : input.runner.profile === "claude_code_2_1_283_preview" ||
+          input.runner.profile === "claude_code_2_1_341_native"
         ? { runnerUnknownCost: claudeUnknownCost(unknownCost) }
         : { unknownCost }),
     ...(providerOutage === undefined ? {} : { providerOutage }),
@@ -2305,7 +2346,8 @@ async function record<A extends string, P extends number>(
       if (
         (request.schema !== "goppi.native_process_request.v1" &&
           request.schema !== "goppi.native_process_request.v2") ||
-        receipt.schema !== "goppi.native_process_receipt.v1"
+        (receipt.schema !== "goppi.native_process_receipt.v1" &&
+          receipt.schema !== "goppi.native_process_receipt.v2")
       )
         throw new LocalDockerStageError("EXECUTION_CONFLICT")
       if (input.evaluation === "final") {

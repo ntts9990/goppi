@@ -17,7 +17,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
-import { sealNativeProcessReceipt } from "../../src/runtime/native-contracts.js"
+import {
+  sealNativeProcessReceipt,
+  verifyNativeProcessReceipt,
+} from "../../src/runtime/native-contracts.js"
+import { unknownReceipt } from "../../src/runtime/native-receipt.js"
 import {
   createNativeAttemptStore,
   hasNativeAttemptState,
@@ -35,6 +39,38 @@ const metadata = {
   snapshot_digest: digest,
 }
 describe("authenticated native attempt store", () => {
+  it("reads and verifies a library-bound receipt beside historical v1 records", async () => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-native-closure-record-"))
+    try {
+      const store = await createNativeAttemptStore(root)
+      const historicalMetadata = { ...metadata, attempt_id: "historical" }
+      await store.reserve(historicalMetadata)
+      const historicalSnapshot = await store.inspect("historical")
+      if (historicalSnapshot === null) throw new Error("historical reservation missing")
+      const historicalReceipt = unknownReceipt(historicalSnapshot)
+      expect(historicalReceipt.schema).toBe("goppi.native_process_receipt.v1")
+      await store.persistReceipt("historical", historicalReceipt)
+      const newMetadata = { ...metadata, attempt_id: "library", library_closure_digest: digest }
+      await store.reserve(newMetadata)
+      const snapshot = await store.inspect("library")
+      if (snapshot === null) throw new Error("reservation missing")
+      const receipt = unknownReceipt(snapshot)
+      expect(receipt.schema).toBe("goppi.native_process_receipt.v2")
+      expect(() =>
+        verifyNativeProcessReceipt({
+          ...receipt,
+          library_closure_digest: `sha256:${"b".repeat(64)}`,
+        }),
+      ).toThrow()
+      await store.persistReceipt("library", receipt)
+      const reader = await openNativeAttemptReader(root)
+      expect((await reader.inspect("historical"))?.receipt).toEqual(historicalReceipt)
+      expect(() => verifyNativeProcessReceipt(historicalReceipt)).not.toThrow()
+      expect((await reader.inspect("library"))?.receipt).toEqual(receipt)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it("detects retained attempt entries without creating absent or empty state", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-native-retained-state-"))
     try {

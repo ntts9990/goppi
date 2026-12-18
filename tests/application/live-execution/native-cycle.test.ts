@@ -1,7 +1,17 @@
-import { createHmac } from "node:crypto"
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { createHash, createHmac } from "node:crypto"
+import {
+  chmod,
+  cp,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, isAbsolute, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { loadRunSummarySource } from "../../../scripts/run-summary-table/load.js"
 import { buildRunSummaryTable, renderMarkdown } from "../../../scripts/run-summary-table/table.js"
@@ -23,6 +33,7 @@ import {
   deriveLocalRunInventoryPresencePaths,
   readLocalRunInventoryPresenceMarker,
 } from "../../../src/application/live-execution/inventory-presence.js"
+import { createClaudeAccountRunner } from "../../../src/application/live-execution/native-claude-account.js"
 import {
   LocalNativeCyclePlanAuthoringSchema,
   loadLocalNativeCyclePlan,
@@ -36,12 +47,19 @@ import {
 import { LocalProposalImportSpecSchema } from "../../../src/application/live-execution/proposal-import.js"
 import { resolveLocalReference } from "../../../src/application/live-execution/references.js"
 import * as replayStore from "../../../src/application/live-execution/resume-replay-store.js"
+import * as runClaim from "../../../src/application/live-execution/run-claim.js"
+import {
+  assertLocalRunUnclaimed,
+  claimLocalRun,
+} from "../../../src/application/live-execution/run-claim.js"
+import * as runStore from "../../../src/application/live-execution/run-store.js"
 import {
   CurrentLocalRunReservationSchema,
   loadLocalRunReservation,
   loadLocalRunResult,
   verifyLocalExecutionScopeResult,
 } from "../../../src/application/live-execution/run-store.js"
+import { executeApplicationCommand } from "../../../src/application/orchestration/command-service.js"
 import { executeReadQuery } from "../../../src/application/run-query.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import {
@@ -54,6 +72,9 @@ import * as projectArtifacts from "../../../src/project/artifacts.js"
 import { enrollProjectDataIdentity } from "../../../src/project/project-identity-store.js"
 import * as authorityStore from "../../../src/project/workspace-authority-store.js"
 import { activateWorkspaceAuthority } from "../../../src/project/workspace-authority-store.js"
+import { PROCESS_HOST } from "../../../src/runtime/docker-store.js"
+import { createClaudeLoopbackProvider } from "../fixtures/claude-loopback-provider.js"
+import { claimRecords, exitedPid, writeClaimRecord } from "./run-claim-fixtures.js"
 
 const inventoryCapacity = vi.hoisted(() => vi.fn())
 const inventoryLoad = vi.hoisted(() => vi.fn())
@@ -86,6 +107,20 @@ afterEach(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true })
   roots.clear()
 })
+async function captureClaudeExchange(name: "normal-v1" | "normal" | "cost-stop", source: string) {
+  const root = process.env["GOPPI_CLAUDE_EXCHANGE_EVIDENCE_DIR"]
+  if (root === undefined) return
+  if (!isAbsolute(root)) throw new Error("GOPPI_CLAUDE_EXCHANGE_EVIDENCE_DIR must be absolute")
+  const target = join(root, name)
+  if (
+    await stat(target).then(
+      () => true,
+      () => false,
+    )
+  )
+    throw new Error(`Claude exchange evidence already exists: ${target}`)
+  await cp(source, target, { recursive: true, force: false })
+}
 function request(
   root: string,
   command: ApplicationCommandRequest["command"],
@@ -100,7 +135,15 @@ function request(
     system: { cwd: root, env: {}, node_version: process.versions.node, platform: process.platform },
   }
 }
-async function fixture(repeats = 1, holdout = false, candidateReplacement?: string) {
+async function fixture(
+  repeats = 1,
+  holdout = false,
+  candidateReplacement?: string,
+  claudeAccount = false,
+  realLoopback = false,
+  claudeCaseCost = 0.5,
+  claudeRolloutCost = 10,
+) {
   const root = await mkdtemp(join(tmpdir(), "native-cycle-"))
   roots.add(root)
   const resolveCredential = vi.fn(async () => {
@@ -118,6 +161,13 @@ async function fixture(repeats = 1, holdout = false, candidateReplacement?: stri
     scenario: "better",
     approval: { reviewer_id: "native-test", decided_at: "2026-10-08T00:00:00.000Z" },
   })
+  if (claudeAccount) {
+    await rm(join(root, "harness/tools"), { recursive: true })
+    await writeFile(
+      join(root, "harness/system-prompt.md"),
+      "Arithmetic task.\n// GOPPI:EVOLVE:arithmetic-operation:START\nUse subtraction.\n// GOPPI:EVOLVE:arithmetic-operation:END\n",
+    )
+  }
   const evalsetPath = join(root, base, "evalset-authoring.json")
   const evalset = LocalEvalsetAuthoringSpecSchema.parse(
     JSON.parse(await readFile(evalsetPath, "utf8")),
@@ -131,7 +181,9 @@ async function fixture(repeats = 1, holdout = false, candidateReplacement?: stri
       assignSplit(item.case_id, SplitPolicySchema.parse(evalset.split_policy)) === "confirm",
   )
   if (explore === undefined || confirm === undefined) throw new Error("fixture needs both splits")
-  const cases = [explore, confirm]
+  const cases = [explore, confirm].map((item) =>
+    claudeAccount ? { ...item, budget: { ...item.budget, max_cost_usd: claudeCaseCost } } : item,
+  )
   await writeFile(evalsetPath, JSON.stringify({ ...evalset, cases }))
   const approvalPath = join(root, base, "evalset-approval.json")
   const approval = LocalEvalsetApprovalSpecSchema.parse(
@@ -149,20 +201,63 @@ async function fixture(repeats = 1, holdout = false, candidateReplacement?: stri
     proposalPath,
     JSON.stringify({
       ...proposal,
+      ...(claudeAccount
+        ? {
+            target: {
+              component: "system_prompt",
+              path: "harness/system-prompt.md",
+              evolve_block: {
+                id: "arithmetic-operation",
+                start_marker: "// GOPPI:EVOLVE:arithmetic-operation:START",
+                end_marker: "// GOPPI:EVOLVE:arithmetic-operation:END",
+              },
+              replacement: "Use addition.",
+            },
+          }
+        : {}),
       ...(candidateReplacement === undefined
         ? {}
         : { target: { ...proposal.target, replacement: candidateReplacement } }),
-      rollout_budget: { ...proposal.rollout_budget, max_runs: 6 * repeats },
+      rollout_budget: {
+        ...proposal.rollout_budget,
+        max_runs: 6 * repeats,
+        ...(claudeAccount ? { max_cost_usd: claudeRolloutCost } : {}),
+      },
     }),
   )
   const planPath = join(root, base, "native-plan-authoring.json")
   const authoring = LocalNativeCyclePlanAuthoringSchema.parse(
     JSON.parse(await readFile(planPath, "utf8")),
   )
+  let accountRunner: ReturnType<typeof createClaudeAccountRunner> | undefined
+  let loopbackProvider: Awaited<ReturnType<typeof createClaudeLoopbackProvider>> | undefined
+  if (claudeAccount) {
+    if (realLoopback) {
+      loopbackProvider = await createClaudeLoopbackProvider(root)
+      roots.add(loopbackProvider.configDirectory)
+    }
+    const executablePath = join(root, "claude-paired-fixture")
+    const executableBody = realLoopback ? undefined : fakeClaudeAccountCycleExecutable()
+    if (executableBody !== undefined) {
+      await writeFile(executablePath, executableBody, { mode: 0o700 })
+      await chmod(executablePath, 0o700)
+    }
+    accountRunner = createClaudeAccountRunner({
+      executable: loopbackProvider?.executable ?? {
+        path: executablePath,
+        content_digest: `sha256:${createHash("sha256")
+          .update(executableBody ?? "")
+          .digest("hex")}`,
+      },
+      model: "claude-sonnet-4-20250514",
+      configDirectory: loopbackProvider?.configDirectory ?? (await realpath(root)),
+    })
+  }
   await writeFile(
     planPath,
     JSON.stringify({
       ...authoring,
+      ...(accountRunner === undefined ? {} : { runner: accountRunner }),
       measurement_policy: {
         ...authoring.measurement_policy,
         fixed_horizon: {
@@ -236,11 +331,212 @@ async function fixture(repeats = 1, holdout = false, candidateReplacement?: stri
       { approvedDraftDigest: spec.approved_draft, proposalDigest: spec.proposal },
     )
     await storeLocalNativeCyclePlan(root, plan)
-    return { root, plan, resolveCredential, execute }
+    return { root, plan, resolveCredential, execute, loopbackProvider }
   }
-  return { root, plan: original, resolveCredential, execute }
+  return { root, plan: original, resolveCredential, execute, loopbackProvider }
 }
 describe("native cycle", () => {
+  it("cancels a started Claude account process and preserves its run alias", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await writeFile(join(project.root, "claude-hang-mode"), "")
+    const controller = new AbortController()
+    const pending = runLocalNativeCycle({
+      projectRoot: project.root,
+      plan: project.plan,
+      runAlias: "claude-cancel",
+      resolveCredential: project.resolveCredential,
+      signal: controller.signal,
+    })
+    let started = false
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      started = await stat(join(project.root, "claude-model-started")).then(
+        () => true,
+        () => false,
+      )
+      if (started) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    controller.abort()
+    expect(started).toBe(true)
+    await expect(pending).rejects.toMatchObject({ code: "LOCAL_EXECUTION_CANCELLED" })
+    const reservation = await loadLocalRunReservation(project.root, "claude-cancel")
+    expect(reservation.alias).toBe("claude-cancel")
+    expect(project.resolveCredential).not.toHaveBeenCalled()
+  }, 20_000)
+  it("stops the Claude account cycle when CLI-reported case cost exceeds its budget", async () => {
+    const project = await fixture(1, false, undefined, true, false, 0.5, 0.001)
+    const result = await project.execute(
+      request(project.root, "cycle", [
+        "--plan",
+        project.plan.plan_id,
+        "--run",
+        "claude-budget-stop",
+      ]),
+    )
+    expect(result.status).toBe("success")
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, "claude-budget-stop", key)
+    expect(stored.cycle.status).toBe("stopped")
+    const attempts = stored.observations.filter((item) => item.operation === "runner")
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]?.runner_usage?.runner_reported_cost_usd).toBeGreaterThan(0.001)
+    expect(project.resolveCredential).not.toHaveBeenCalled()
+    const canonicalRoot = await realpath(project.root)
+    const output = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-budget-v2`)
+    const salt = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-budget-salt`)
+    roots.add(output)
+    roots.add(salt)
+    const exported = await executeApplicationCommand({
+      ...request(project.root, "run", [
+        "export-paired",
+        "--run",
+        "claude-budget-stop",
+        "--output",
+        output,
+        "--exchange-format",
+        "v2",
+        "--assignment-salt-output",
+        salt,
+      ]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(exported).toMatchObject({ status: "success", data: { format: "v2" } })
+    const verified = await executeApplicationCommand({
+      ...request(project.root, "run", ["verify-paired", "--input", output]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(verified).toMatchObject({
+      status: "success",
+      data: { format: "v2", cycle_status: "stopped" },
+    })
+    const reread = await executeApplicationCommand({
+      ...request(project.root, "run", ["verify-paired", "--input", output]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(reread).toEqual(verified)
+    await captureClaudeExchange("cost-stop", output)
+  })
+  it.skipIf(process.platform !== "darwin" && process.env["GOPPI_CLAUDE_LOOPBACK_ISOLATED"] !== "1")(
+    "runs the installed Claude CLI through the paired cycle against a sandboxed loopback provider",
+    async () => {
+      const project = await fixture(1, false, undefined, true, true)
+      const provider = project.loopbackProvider
+      if (provider === undefined) throw new Error("loopback provider missing")
+      try {
+        const result = await project.execute(
+          request(project.root, "cycle", [
+            "--plan",
+            project.plan.plan_id,
+            "--run",
+            "claude-real-paired",
+          ]),
+        )
+        expect(result.status).toBe("success")
+        const key = await loadLocalIntegrityKey(project.root, { create: false })
+        const stored = await loadLocalRunResult(project.root, "claude-real-paired", key)
+        expect(stored.profile).toBe("claude_code_2_1_341_native")
+        expect(
+          stored.observations.filter((item) => item.operation === "runner").length,
+        ).toBeGreaterThan(1)
+        expect(
+          stored.observations.filter(
+            (item) => item.operation === "runner" && item.runner_usage !== undefined,
+          ).length,
+        ).toBeGreaterThan(1)
+        expect(provider.requests.length).toBeGreaterThan(1)
+        expect(project.resolveCredential).not.toHaveBeenCalled()
+      } finally {
+        await provider.close()
+      }
+    },
+  )
+  it("runs both Claude account arms through the cycle command and seals v4 evidence", async () => {
+    const project = await fixture(1, false, undefined, true)
+    const result = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", "claude-paired"]),
+    )
+    expect(result.status).toBe("success")
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, "claude-paired", key)
+    expect(stored?.profile).toBe("claude_code_2_1_341_native")
+    expect(
+      stored.observations.filter(
+        (item) => item.operation === "runner" && item.runner_usage !== undefined,
+      ).length,
+    ).toBeGreaterThan(1)
+    const prompts = await readFile(join(project.root, "claude-prompt-observations.txt"), "utf8")
+    expect(prompts).toContain("Use subtraction.")
+    expect(prompts).toContain("Use addition.")
+    expect(project.resolveCredential).not.toHaveBeenCalled()
+    const view = await executeApplicationCommand({
+      ...request(project.root, "run", ["show", "--run", "claude-paired"]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(view.status).toBe("success")
+    expect(JSON.stringify(view.data)).toContain("runner_reported_estimate_usd")
+    expect(JSON.stringify(view.data)).not.toContain("pi_reported_estimate_usd")
+    const canonicalRoot = await realpath(project.root)
+    const output = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-paired-exchange`)
+    roots.add(output)
+    const exported = await executeApplicationCommand({
+      ...request(project.root, "run", [
+        "export-paired",
+        "--run",
+        "claude-paired",
+        "--output",
+        output,
+      ]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    if (exported.status !== "success") throw new Error(JSON.stringify(exported))
+    const verified = await executeApplicationCommand({
+      ...request(project.root, "run", ["verify-paired", "--input", output]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(verified.status).toBe("success")
+    await captureClaudeExchange("normal-v1", output)
+    const v2Output = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-paired-v2`)
+    const v2Salt = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-paired-salt`)
+    roots.add(v2Output)
+    roots.add(v2Salt)
+    const exportedV2 = await executeApplicationCommand({
+      ...request(project.root, "run", [
+        "export-paired",
+        "--run",
+        "claude-paired",
+        "--output",
+        v2Output,
+        "--exchange-format",
+        "v2",
+        "--assignment-salt-output",
+        v2Salt,
+      ]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(exportedV2).toMatchObject({ status: "success", data: { format: "v2" } })
+    const verifiedV2 = await executeApplicationCommand({
+      ...request(project.root, "run", ["verify-paired", "--input", v2Output]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(verifiedV2).toMatchObject({ status: "success", data: { format: "v2" } })
+    const v2Reread = await executeApplicationCommand({
+      ...request(project.root, "run", ["verify-paired", "--input", v2Output]),
+      host: { kind: "cli", trusted: true, has_ui: false },
+    })
+    expect(v2Reread).toEqual(verifiedV2)
+    await captureClaudeExchange("normal", v2Output)
+    const promptsBeforeReplay = await readFile(
+      join(project.root, "claude-prompt-observations.txt"),
+      "utf8",
+    )
+    const replay = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", "claude-paired"]),
+    )
+    expect(replay.status).toBe("success")
+    expect(await readFile(join(project.root, "claude-prompt-observations.txt"), "utf8")).toBe(
+      promptsBeforeReplay,
+    )
+  })
   it("rejects an oversized reachable inventory before reservation or process dispatch", async () => {
     const project = await fixture()
     inventoryCapacity.mockImplementationOnce(() => {
@@ -1165,7 +1461,246 @@ describe("native cycle", () => {
       result.observations.length,
     )
   }, 120000)
+
+  it("refuses a second controller of a reserved alias before it prepares or runs a unit", async () => {
+    // Given: the first controller has just reserved the alias and has not run a unit yet.
+    const project = await fixture()
+    const alias = "native-second-controller"
+    const reserveLocalRun = runStore.reserveLocalRun
+    let reserved!: () => void
+    let resume!: () => void
+    const firstReserved = new Promise<void>((resolve) => {
+      reserved = resolve
+    })
+    const firstResumes = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const reservation = vi
+      .spyOn(runStore, "reserveLocalRun")
+      .mockImplementationOnce(async (...args) => {
+        const outcome = await reserveLocalRun(...args)
+        reserved()
+        await firstResumes
+        return outcome
+      })
+    const first = runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: alias })
+    await firstReserved
+    const prepare = vi.spyOn(nativePreparation, "prepareLocalNativeCycle")
+    const secondExecutor = {
+      execute: vi.fn(async () => {
+        throw new Error("the second controller ran a unit")
+      }),
+      recover: vi.fn(async () => {
+        throw new Error("the second controller recovered a unit")
+      }),
+    }
+    // When: the same command starts again on the same alias.
+    const second = runLocalNativeCycle({
+      ...project,
+      projectRoot: project.root,
+      runAlias: alias,
+      nativeExecutor: secondExecutor,
+    })
+    // Then: it is refused as busy before preparing, reserving or running anything.
+    await expect(second).rejects.toMatchObject({ code: "LOCAL_EVALUATION_ALREADY_RUNNING" })
+    expect(prepare).not.toHaveBeenCalled()
+    expect(reservation).toHaveBeenCalledOnce()
+    expect(secondExecutor.execute).not.toHaveBeenCalled()
+    expect(secondExecutor.recover).not.toHaveBeenCalled()
+    prepare.mockRestore()
+    resume()
+    const result = await first
+    reservation.mockRestore()
+    // The first controller finishes as it would alone: every stage, no unit lost.
+    expect(result.cycle.stage_artifacts.map((artifact) => artifact.stage)).toEqual([
+      "same_batch",
+      "held_in",
+      "held_out",
+    ])
+    expect(result.resume_replays).toBeUndefined()
+    const view = await executeReadQuery(project.root, { action: "get_run", run_alias: alias })
+    expect(view.data).toMatchObject({
+      storage_state: "complete",
+      view: { observed_change: "better", accounting: { missing: 0 } },
+    })
+    expect(await claimRecords(project.root, alias)).toEqual([
+      "00000000-claimed.json",
+      "00000000-released.json",
+    ])
+  }, 120000)
+
+  it("resumes an alias whose controller was killed after the run failed once", async () => {
+    // Given: the first controller failed and released the alias; a second one was killed.
+    const project = await fixture()
+    const alias = "native-killed-controller"
+    await expect(
+      runLocalNativeCycle({
+        ...project,
+        projectRoot: project.root,
+        runAlias: alias,
+        onSettledAnswer: () => {
+          throw new Error("stop after first native observation")
+        },
+      }),
+    ).rejects.toThrow("stop after first native observation")
+    await writeClaimRecord(project.root, alias, 1, { pid: exitedPid(), hostname: PROCESS_HOST })
+    const begun = await loadLocalRunReservation(project.root, alias)
+    // When
+    const result = await runLocalNativeCycle({
+      ...project,
+      projectRoot: project.root,
+      runAlias: alias,
+    })
+    // Then: the next generation took the alias over and sealed the run the first one began.
+    expect(result.reservation).toEqual(begun)
+    expect(await claimRecords(project.root, alias)).toEqual([
+      "00000000-claimed.json",
+      "00000000-released.json",
+      "00000001-claimed.json",
+      "00000002-claimed.json",
+      "00000002-released.json",
+    ])
+  }, 120000)
+
+  it("replays a sealed run without its claim, and refuses another host's claim before reserving", async () => {
+    const project = await fixture()
+    const result = await runLocalNativeCycle({
+      ...project,
+      projectRoot: project.root,
+      runAlias: "native-sealed",
+    })
+    const held = await claimLocalRun(project.root, "native-sealed")
+    await expect(
+      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: "native-sealed" }),
+    ).resolves.toEqual(result)
+    await held.release()
+
+    await writeClaimRecord(project.root, "native-elsewhere", 0, {
+      pid: exitedPid(),
+      hostname: `${PROCESS_HOST}-elsewhere`,
+    })
+    const prepare = vi.spyOn(nativePreparation, "prepareLocalNativeCycle")
+    await expect(
+      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: "native-elsewhere" }),
+    ).rejects.toMatchObject({ code: "LOCAL_RUN_CLAIM_UNCONFIRMED" })
+    expect(prepare).not.toHaveBeenCalled()
+    prepare.mockRestore()
+    expect(await readdir(join(project.root, ".goppi/runs/by-alias"))).toEqual([
+      "native-sealed.json",
+    ])
+  }, 120000)
+
+  it("releases the alias after a cancellation, also with its workload cleanup pending", async () => {
+    const project = await fixture()
+    const cancelled = new AbortController()
+    await expect(
+      runLocalNativeCycle({
+        ...project,
+        projectRoot: project.root,
+        runAlias: "native-cancelled",
+        signal: cancelled.signal,
+        onProgress(event) {
+          if (event.phase === "stage_started") cancelled.abort()
+        },
+      }),
+    ).rejects.toMatchObject({ code: "LOCAL_EXECUTION_CANCELLED" })
+    expect(await claimRecords(project.root, "native-cancelled")).toEqual([
+      "00000000-claimed.json",
+      "00000000-released.json",
+    ])
+
+    // A workload whose cleanup is pending stays guarded by its attempt journal, which names its live
+    // owner, so the alias is released and the next controller stops at that attempt.
+    const abandoned = new AbortController()
+    await expect(
+      runLocalNativeCycle({
+        ...project,
+        projectRoot: project.root,
+        runAlias: "native-cleanup-pending",
+        signal: abandoned.signal,
+        nativeExecutor: {
+          execute: async () => {
+            abandoned.abort()
+            return { kind: "unavailable", code: "STORAGE_FAILED", retryable: false }
+          },
+          recover: async () => ({ kind: "unavailable", code: "STORAGE_FAILED", retryable: false }),
+        },
+      }),
+    ).rejects.toMatchObject({ code: "LOCAL_CANCELLATION_CLEANUP_PENDING" })
+    expect(await claimRecords(project.root, "native-cleanup-pending")).toEqual([
+      "00000000-claimed.json",
+      "00000000-released.json",
+    ])
+    await expect(
+      assertLocalRunUnclaimed(project.root, "native-cleanup-pending"),
+    ).resolves.toBeUndefined()
+  }, 120000)
+
+  it("reads the run again under the claim and resumes what the controller before it reserved", async () => {
+    // Given: no reservation when this controller checks the alias, and one when it holds the claim.
+    const project = await fixture()
+    const alias = "native-reserved-meanwhile"
+    const takeClaim = runClaim.claimLocalRun
+    const claim = vi.spyOn(runClaim, "claimLocalRun").mockImplementationOnce(async (...args) => {
+      // The controller before this one reserves the alias, fails and releases it in between.
+      await runLocalNativeCycle({
+        ...project,
+        projectRoot: project.root,
+        runAlias: alias,
+        onSettledAnswer: () => {
+          throw new Error("stop after first native observation")
+        },
+      }).then(
+        () => {
+          throw new Error("the earlier controller finished")
+        },
+        (cause: unknown) => {
+          if (!(cause instanceof Error) || cause.message !== "stop after first native observation")
+            throw cause
+        },
+      )
+      return takeClaim(...args)
+    })
+    // When
+    const result = await runLocalNativeCycle({
+      ...project,
+      projectRoot: project.root,
+      runAlias: alias,
+    })
+    claim.mockRestore()
+    // Then: it sealed that run instead of refusing the alias as reserved by another invocation.
+    expect(result.reservation).toEqual(await loadLocalRunReservation(project.root, alias))
+    expect(await claimRecords(project.root, alias)).toEqual([
+      "00000000-claimed.json",
+      "00000000-released.json",
+      "00000001-claimed.json",
+      "00000001-released.json",
+    ])
+  }, 120000)
 })
+
+function fakeClaudeAccountCycleExecutable(): string {
+  return `#!${process.execPath}
+const fs=require("node:fs");const args=process.argv.slice(2);
+if(args.includes("--bare")&&args.includes("--version")){process.stdout.write("2.1.341 (Claude Code)\\n");process.exit(0)}
+if(args[0]==="auth"&&args[1]==="status"){process.stdout.write(JSON.stringify({loggedIn:true,authMethod:"claude.ai",configDirectory:process.env.CLAUDE_CONFIG_DIR})+"\\n");process.exit(0)}
+if(!process.env.CLAUDE_CONFIG_DIR||process.env.ANTHROPIC_API_KEY)process.exit(9);
+const session=args[args.indexOf("--session-id")+1];const prompt=fs.readFileSync(args[args.indexOf("--system-prompt-file")+1],"utf8");
+fs.appendFileSync(process.env.CLAUDE_CONFIG_DIR+"/claude-prompt-observations.txt",prompt+"\\n");
+if(fs.existsSync(process.env.CLAUDE_CONFIG_DIR+"/claude-hang-mode")){
+  fs.writeFileSync(process.env.CLAUDE_CONFIG_DIR+"/claude-model-started","");
+  setInterval(()=>{},1000);
+}else{
+const output={answer:"yes"};const id="toolu_claude_native";
+const events=[
+{type:"system",subtype:"init",session_id:session,tools:["StructuredOutput"]},
+{type:"assistant",message:{model:"claude-sonnet-4-20250514",content:[{type:"tool_use",id,name:"StructuredOutput",input:output}]}},
+{type:"user",message:{content:[{type:"tool_result",tool_use_id:id,content:"formatter accepted"}]}},
+{type:"result",subtype:"success",is_error:false,num_turns:2,session_id:session,total_cost_usd:0.0125,usage:{input_tokens:11,output_tokens:7,cache_read_input_tokens:2,cache_creation_input_tokens:3},structured_output:output}
+];process.stdout.write(events.map((event)=>JSON.stringify(event)).join("\\n")+"\\n");
+}
+`
+}
 
 async function treeBytes(root: string): Promise<ReadonlyMap<string, string>> {
   const files: string[] = []

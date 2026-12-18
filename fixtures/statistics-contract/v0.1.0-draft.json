@@ -1,0 +1,58 @@
+{
+  "schema": "goppi_eosa.statistics_reference.v0.1.0-draft",
+  "source": {
+    "runtime": "R 4.5.2 in official r-base:4.5.2 container",
+    "container_digest": "sha256:c84d2d97cb9c4d895b219d83a5fd480302a6ad0d2fd449f3cda7978583909a02",
+    "package": "PropCIs 0.3-0",
+    "command": "Rscript scripts/statistics-r-reference.R"
+  },
+  "paired_binary": [
+    {
+      "id": "balanced",
+      "counts": { "fail_fail": 18, "fail_pass": 12, "pass_fail": 2, "pass_pass": 18 },
+      "n": 50,
+      "delta": 0.2,
+      "level": 0.95,
+      "tango_low": 0.061112356185913083,
+      "tango_high": 0.3447087287902833,
+      "directional_exact_p": 0.006469726562500002,
+      "directional_mid_p": 0.0036926269531249987
+    },
+    {
+      "id": "concordant",
+      "counts": { "fail_fail": 25, "fail_pass": 0, "pass_fail": 0, "pass_pass": 25 },
+      "n": 50,
+      "delta": 0,
+      "level": 0.95,
+      "tango_low": -0.07134759426116943,
+      "tango_high": 0.07134765386581421,
+      "directional_exact_p": 1,
+      "directional_mid_p": 1
+    },
+    {
+      "id": "regression",
+      "counts": { "fail_fail": 2, "fail_pass": 0, "pass_fail": 16, "pass_pass": 2 },
+      "n": 20,
+      "delta": -0.8,
+      "level": 0.95,
+      "tango_low": -0.9193423271179199,
+      "tango_high": -0.5099747240543365,
+      "directional_exact_p": 1,
+      "directional_mid_p": 0.9999923706054688
+    },
+    {
+      "id": "twelve",
+      "counts": { "fail_fail": 4, "fail_pass": 3, "pass_fail": 1, "pass_pass": 4 },
+      "n": 12,
+      "delta": 0.16666666666666666,
+      "level": 0.9,
+      "tango_low": -0.12466732660929365,
+      "tango_high": 0.4359289606412252,
+      "directional_exact_p": 0.31250000000000006,
+      "directional_mid_p": 0.18750000000000008
+    }
+  ],
+  "holm": { "raw": [0.01, 0.03, 0.03, 1], "adjusted": [0.04, 0.09, 0.09, 1] },
+  "rare_zero": { "events": 0, "trials": 20, "one_sided_level": 0.95, "upper": 0.13910834066826516 },
+  "rare_four": { "events": 4, "trials": 20, "one_sided_level": 0.95, "upper": 0.40102811733197463 }
+}

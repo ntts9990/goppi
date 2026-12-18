@@ -405,6 +405,28 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     expect(probeCreates(calls)).toBe(1)
   }, 120_000)
 
+  it("reports a refused candidate create's class as the executor detail (#365)", async () => {
+    const ready = await snapshotPolicy({ collector: "ok" })
+    const grant = grantFor(ready.policy)
+    // The version probe creates from the same image, so its record is made first and reused.
+    expect(await inspectTaskWorldExecutionReadiness(ready.request(grant))).toMatchObject({
+      status: "ready",
+    })
+    await ready.fake.configure({
+      ledger: ledgerFor(ready.policy),
+      removeImageBeforeCreate: PI_IMAGE,
+    })
+
+    const result = await runTaskWorldPiAttempt(ready.request(grant))
+
+    expect(result).toMatchObject({
+      execution: "unavailable",
+      executor_code: "DOCKER_UNAVAILABLE",
+      executor_detail: "CANDIDATE_CREATE_IMAGE_MISSING",
+    })
+    expect(JSON.stringify(result)).not.toContain(PI_IMAGE)
+  }, 120_000)
+
   it("rechecks the policy, claim, grant window, stdin and task readiness before the candidate", async () => {
     const ready = await snapshotPolicy()
     const grant = grantFor(ready.policy, {

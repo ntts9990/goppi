@@ -468,6 +468,15 @@ export const AGENT_ERRORS = {
     status: "blocked",
     actions: ["run_doctor", "get_execution_state"],
   },
+  // A Docker create whose outcome stayed unknown (#356): the run has no terminal result and Docker
+  // may have started its container. A final evaluation runs only natively, so this run is never
+  // one: after a wait, the same plan and alias recover it without creating or starting again.
+  EVALUATION_RECOVERY_REQUIRED: {
+    category: "unavailable",
+    retryable: "after_wait",
+    status: "blocked",
+    actions: ["get_execution_state", "evaluate"],
+  },
   // The alias names a run that goppi's current fixed programs cannot resume: its charges are
   // read first, then the plan is evaluated under a new alias, as the operator is told.
   EVALUATION_RUN_PROGRAM_CHANGED: {
@@ -617,6 +626,7 @@ const OPERATION_ERRORS = {
     "EVALUATION_CANCELLED",
     "EVALUATION_EVIDENCE_UNVERIFIABLE",
     "EVALUATION_INFRASTRUCTURE_UNAVAILABLE",
+    "EVALUATION_RECOVERY_REQUIRED",
     "EVALUATION_RUN_PROGRAM_CHANGED",
     "EVALUATION_TIME_LIMIT",
     "ISOLATED_EXECUTION_UNAVAILABLE",

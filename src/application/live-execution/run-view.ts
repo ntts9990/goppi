@@ -203,17 +203,24 @@ async function renderLocalRunView(
   const { classification, missing, partial } = projectLocalRunClassification(result)
   // Preserve every reported cost, including verifier usage when present. A verifier with no
   // usage is not a missing bill unless some verifier in this run reported usage.
-  const usages = result.observations.flatMap(({ usage }) => (usage === undefined ? [] : [usage]))
+  const usages = result.observations.flatMap(({ usage, runner_usage }) => {
+    const reported = runner_usage ?? usage
+    return reported === undefined ? [] : [reported]
+  })
+  const claudeAccount = result.profile === "claude_code_2_1_341_native"
+  const costSourceLabel = claudeAccount ? "Claude CLI-reported" : "Pi-reported"
   const coverage = summarizeCostCoverage(
     result.observations.map((observation) => ({
       operation: observation.operation,
-      hasUsage: observation.usage !== undefined,
+      hasUsage: observation.usage !== undefined || observation.runner_usage !== undefined,
       terminationReason: observation.receipt.termination_reason,
       exitCode: observation.receipt.exit_code,
     })),
   )
   const unknownCostCount = result.observations.filter(
-    (observation) => observation.operation === "runner" && observation.unknown_cost !== undefined,
+    (observation) =>
+      observation.operation === "runner" &&
+      (observation.unknown_cost !== undefined || observation.runner_unknown_cost !== undefined),
   ).length
   const exposeCoverage = (usages.length > 0 && coverage.lowerBound) || unknownCostCount > 0
   const costCoverage = {
@@ -227,7 +234,14 @@ async function renderLocalRunView(
   const durations = result.observations.flatMap(({ receipt }) =>
     receipt.duration_ms === null ? [] : [receipt.duration_ms],
   )
-  const observedCost = usages.reduce((sum, usage) => sum + usage.pi_reported_cost_usd, 0)
+  const observedCost = usages.reduce(
+    (sum, usage) =>
+      sum +
+      ("runner_reported_cost_usd" in usage
+        ? usage.runner_reported_cost_usd
+        : usage.pi_reported_cost_usd),
+    0,
+  )
   const observedDuration = durations.reduce((sum, value) => sum + value, 0)
   const cost =
     usages.length === 0 || !Number.isFinite(observedCost)
@@ -237,7 +251,9 @@ async function renderLocalRunView(
         }
       : {
           status: "measured" as const,
-          pi_reported_estimate_usd: observedCost,
+          ...(claudeAccount
+            ? { runner_reported_estimate_usd: observedCost }
+            : { pi_reported_estimate_usd: observedCost }),
           ...(exposeCoverage ? { lower_bound: true as const, usage_coverage: costCoverage } : {}),
         }
   const durationMeasurable =
@@ -276,7 +292,7 @@ async function renderLocalRunView(
       : [resumeReplayLimitation(result.resume_replays.length)]),
     ...(exposeCoverage
       ? [
-          "Pi-reported cost coverage is incomplete or partial; any reported estimate is a lower bound. Consult runner, verifier, and partial-usage counts.",
+          `${costSourceLabel} cost coverage is incomplete or partial; any reported estimate is a lower bound. Consult runner, verifier, and partial-usage counts.`,
         ]
       : []),
     ...(isPiRunnerProfile(result.profile)
@@ -284,8 +300,13 @@ async function renderLocalRunView(
           "Pi-reported usage includes only completed assistant messages. An estimate without a lower-bound flag does not prove complete billing.",
         ]
       : []),
+    ...(claudeAccount
+      ? [
+          "Claude CLI-reported cost is a client estimate. Provider billing and answer quality are unverified.",
+        ]
+      : []),
     ...(!Number.isFinite(observedCost)
-      ? ["Pi-reported cost aggregate is not finite and cannot be measured."]
+      ? [`${costSourceLabel} cost aggregate is not finite and cannot be measured.`]
       : []),
     ...(durations.length === result.observations.length &&
     result.observations.length > 0 &&
@@ -505,6 +526,7 @@ function appendLocalAccounting(
     cost: Readonly<{
       status: string
       pi_reported_estimate_usd?: number
+      runner_reported_estimate_usd?: number
       lower_bound?: boolean
       usage_coverage?: Readonly<{
         runner_attempts: number
@@ -523,11 +545,11 @@ function appendLocalAccounting(
   const coverage = accounting.cost.usage_coverage
   const costLabel =
     accounting.cost.status === "measured"
-      ? `${accounting.cost.lower_bound === true ? "at least " : ""}$${accounting.cost.pi_reported_estimate_usd}`
+      ? `${accounting.cost.lower_bound === true ? "at least " : ""}$${accounting.cost.runner_reported_estimate_usd ?? accounting.cost.pi_reported_estimate_usd}`
       : "not measured"
   const coverageLabel =
     coverage === undefined
       ? ""
       : ` (runner usage ${coverage.runner_attempts_with_usage}/${coverage.runner_attempts} observed; ${coverage.runner_attempts_with_unknown_cost} unknown cost; verifier usage ${coverage.verifier_attempts_with_usage}/${coverage.verifier_attempts} observed; ${coverage.partial_usage_attempts} partial usage)`
-  return `${markdown}\n## Local execution accounting\n\n- Local execution evidence classification: **${classification}**\n- Paired: ${accounting.paired}; missing: ${accounting.missing}\n- Pi-reported cost estimate: ${costLabel}${coverageLabel}\n- ${native ? "Native" : "Docker"}-observed duration: ${accounting.duration.status === "measured" ? `${accounting.duration.milliseconds} ms` : "not measured"}\n- Effects recorded: ${accounting.effects.length}\n${limitations.map((limitation) => `- Limitation: ${limitation}`).join("\n")}\n`
+  return `${markdown}\n## Local execution accounting\n\n- Local execution evidence classification: **${classification}**\n- Paired: ${accounting.paired}; missing: ${accounting.missing}\n- ${accounting.cost.runner_reported_estimate_usd === undefined ? "Pi-reported" : "Claude CLI-reported"} cost estimate: ${costLabel}${coverageLabel}\n- ${native ? "Native" : "Docker"}-observed duration: ${accounting.duration.status === "measured" ? `${accounting.duration.milliseconds} ms` : "not measured"}\n- Effects recorded: ${accounting.effects.length}\n${limitations.map((limitation) => `- Limitation: ${limitation}`).join("\n")}\n`
 }

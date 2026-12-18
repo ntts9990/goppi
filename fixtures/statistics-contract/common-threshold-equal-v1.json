@@ -1,0 +1,205 @@
+{
+  "schema": "goppi_eosa.common_paired_fixture.v1",
+  "policy": {
+    "schema": "goppi_eosa.paired_binary_common_policy.v1",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "alpha": 0.03125,
+    "case_order": "utf8_bytewise_ascending",
+    "independent_units": true,
+    "sign_flip_invariance": true,
+    "fixed_sample": true,
+    "bootstrap_replicates": 64,
+    "bootstrap_indices": [
+      [0, 4, 2, 3, 0, 2],
+      [3, 1, 5, 0, 2, 0],
+      [0, 2, 3, 3, 4, 4],
+      [2, 4, 1, 5, 5, 0],
+      [3, 3, 0, 2, 1, 1],
+      [1, 2, 4, 5, 5, 0],
+      [4, 1, 0, 0, 3, 5],
+      [5, 1, 4, 4, 0, 5],
+      [2, 3, 0, 3, 0, 5],
+      [5, 5, 4, 4, 5, 2],
+      [4, 5, 3, 5, 4, 0],
+      [3, 3, 3, 3, 4, 4],
+      [0, 3, 1, 3, 5, 2],
+      [4, 2, 5, 4, 2, 5],
+      [3, 2, 3, 1, 4, 0],
+      [1, 3, 2, 5, 5, 0],
+      [0, 4, 3, 1, 0, 4],
+      [0, 0, 4, 1, 0, 0],
+      [4, 4, 5, 4, 3, 3],
+      [2, 5, 3, 1, 4, 1],
+      [4, 2, 2, 5, 2, 0],
+      [3, 3, 3, 3, 2, 2],
+      [4, 2, 5, 5, 4, 1],
+      [3, 1, 2, 0, 4, 0],
+      [4, 2, 1, 0, 5, 2],
+      [0, 5, 0, 0, 3, 2],
+      [4, 5, 5, 0, 4, 3],
+      [2, 2, 5, 5, 4, 1],
+      [0, 2, 3, 5, 0, 3],
+      [3, 3, 1, 4, 5, 3],
+      [2, 2, 2, 1, 3, 2],
+      [0, 4, 0, 4, 1, 1],
+      [0, 3, 4, 0, 4, 4],
+      [2, 1, 5, 3, 4, 1],
+      [1, 0, 3, 3, 4, 4],
+      [5, 4, 0, 0, 4, 0],
+      [1, 2, 2, 4, 1, 3],
+      [1, 3, 2, 2, 1, 5],
+      [3, 5, 1, 3, 2, 3],
+      [0, 3, 3, 2, 3, 2],
+      [1, 1, 5, 5, 2, 0],
+      [1, 0, 2, 5, 2, 2],
+      [5, 5, 0, 3, 3, 4],
+      [5, 1, 4, 2, 4, 4],
+      [5, 2, 0, 5, 1, 4],
+      [1, 2, 4, 4, 4, 3],
+      [0, 2, 1, 2, 4, 5],
+      [4, 3, 1, 3, 1, 2],
+      [3, 1, 0, 1, 0, 0],
+      [5, 1, 1, 5, 4, 3],
+      [4, 3, 4, 0, 2, 5],
+      [5, 1, 4, 2, 1, 4],
+      [3, 4, 3, 1, 1, 5],
+      [3, 1, 4, 1, 2, 4],
+      [5, 3, 5, 3, 1, 2],
+      [3, 1, 4, 4, 1, 3],
+      [0, 2, 2, 5, 5, 1],
+      [5, 0, 2, 5, 3, 3],
+      [0, 4, 1, 4, 5, 1],
+      [0, 4, 4, 0, 3, 2],
+      [4, 4, 5, 3, 2, 4],
+      [4, 2, 3, 0, 4, 3],
+      [5, 0, 3, 5, 2, 5],
+      [5, 0, 5, 3, 0, 0]
+    ],
+    "max_work": 1000000,
+    "pre_outcome_uniform_sampling": true
+  },
+  "index_origin": "Python 3 random.Random(20261217).randrange(6); matrix is normative",
+  "expected": {
+    "schema": "goppi_eosa.paired_binary_common_result.v1",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "state": "measured",
+    "stage": "held_in",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "counts": {
+      "planned_cases": 6,
+      "complete_cases": 6,
+      "missing_cases": 0,
+      "planned_slots": 12,
+      "observed_zero_slots": 6,
+      "observed_one_slots": 6,
+      "endpoint_failure_slots": 0,
+      "missing_slots": 0,
+      "additional_repeat_slots_excluded": 0
+    },
+    "transitions": {
+      "fail_fail": 0,
+      "fail_pass": 6,
+      "pass_fail": 0,
+      "pass_pass": 0
+    },
+    "unavailable_by_reason": [],
+    "effect": 1,
+    "interval": {
+      "method": "percentile_linear_v1",
+      "level": 0.96875,
+      "low": 1,
+      "high": 1,
+      "replicates": 64
+    },
+    "test": {
+      "method": "sign_flip_abs_sum_v1",
+      "alternative": "two_sided",
+      "mode": "exact",
+      "extreme": 2,
+      "total": 64,
+      "p_value": 0.03125,
+      "test_decision": "reject_null"
+    },
+    "human_review": "required",
+    "merge_authorized": false,
+    "execution_authorized": false,
+    "reason": null,
+    "direction": "positive"
+  },
+  "input": {
+    "schema": "goppi_eosa.paired_binary_common_input.v1",
+    "stage": "held_in",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "additional_repeat_slots_excluded": 0,
+    "cases": [
+      {
+        "case_id": "case-01",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      },
+      {
+        "case_id": "case-02",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      },
+      {
+        "case_id": "case-03",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      },
+      {
+        "case_id": "case-04",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      },
+      {
+        "case_id": "case-05",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      },
+      {
+        "case_id": "case-06",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        }
+      }
+    ]
+  }
+}

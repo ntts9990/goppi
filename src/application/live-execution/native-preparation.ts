@@ -18,6 +18,7 @@ import {
   type HarnessInventory,
   inventoryHarness,
 } from "./harness-snapshot.js"
+import { createClaudePreviewSystemPromptControl } from "./native-claude-preview.js"
 import type { NativePiBaseIdentity, NativePiRuntimePaths } from "./native-pi-identity.js"
 import { saveNativePiLogicalProfileMetadata } from "./native-pi-logical-metadata.js"
 import {
@@ -113,6 +114,8 @@ export async function validateLocalNativePlanResources(
   const inventory = await inventoryHarness(projectRoot, "harness", {
     ...(options.readBudget === undefined ? {} : { readBudget: options.readBudget }),
   })
+  if (plan.runner.profile === "claude_code_2_1_341_native")
+    createClaudePreviewSystemPromptControl(inventory)
   nativeResourcePaths(plan, inventory)
   return inventory
 }
@@ -167,30 +170,41 @@ export async function prepareLocalNativeCycle(
     join(runRoot, "candidate"),
     verifiedBase,
   )
+  const accountRunner = plan.runner.profile === "claude_code_2_1_341_native"
+  const baselineControl = accountRunner
+    ? createClaudePreviewSystemPromptControl(inventory)
+    : undefined
+  let candidateControl: ReturnType<typeof createClaudePreviewSystemPromptControl> | undefined
   const baseline = await exportNativeBaselineSnapshot(
     runRoot,
     inventory,
-    profileControls(baselineProfiles),
+    baselineControl === undefined ? profileControls(baselineProfiles) : [baselineControl.control],
   )
   const candidate = await materializeNativeCandidateSnapshot(
     runRoot,
     baseline,
     proposal,
-    profileControls(candidateProfiles),
+    accountRunner
+      ? (files) => {
+          candidateControl = createClaudePreviewSystemPromptControl({ files })
+          return [candidateControl.control]
+        }
+      : profileControls(candidateProfiles),
   )
-  for (const [variant, snapshot, profiles] of [
-    ["baseline", baseline, baselineProfiles],
-    ["candidate", candidate, candidateProfiles],
-  ] as const) {
-    await saveNativePiLogicalProfileMetadata({
-      projectRoot: input.projectRoot,
-      planDigest: plan.content_digest,
-      harnessRoot: join(runRoot, variant),
-      snapshot,
-      profiles,
-      cases: approved.evalset.cases,
-    })
-  }
+  if (!accountRunner)
+    for (const [variant, snapshot, profiles] of [
+      ["baseline", baseline, baselineProfiles],
+      ["candidate", candidate, candidateProfiles],
+    ] as const) {
+      await saveNativePiLogicalProfileMetadata({
+        projectRoot: input.projectRoot,
+        planDigest: plan.content_digest,
+        harnessRoot: join(runRoot, variant),
+        snapshot,
+        profiles,
+        cases: approved.evalset.cases,
+      })
+    }
   const executionIdentityDigest = calculateLengthPrefixedSha256([
     authority === undefined ? "goppi:local-native-execution:v1" : "goppi:local-native-execution:v2",
     plan.content_digest,
@@ -212,6 +226,14 @@ export async function prepareLocalNativeCycle(
     snapshots: { baseline, candidate },
     piProfilesByCaseId: baselineProfiles,
     piProfilesByArm: { baseline: baselineProfiles, candidate: candidateProfiles },
+    ...(baselineControl === undefined || candidateControl === undefined
+      ? {}
+      : {
+          claudePromptByArm: {
+            baseline: baselineControl.descriptor,
+            candidate: candidateControl.descriptor,
+          },
+        }),
     workspaceNamespace,
     executionIdentityDigest,
     ...(authority === undefined

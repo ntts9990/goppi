@@ -16,6 +16,34 @@
 
 </div>
 
+## Install with an agent
+
+On Ubuntu 24.04 or 26.04, you can hand the install to a coding agent such as Claude Code or Codex.
+Paste this request:
+
+```text
+Install goppi on this Ubuntu machine with the release-pinned installer
+https://raw.githubusercontent.com/ntts9990/goppi/v0.0.5/scripts/install-ubuntu.sh
+Download it, read it, then run it with bash, as me and not with sudo. It uses sudo only to install
+libatomic1 with apt. Do not run sudo yourself or enter a password: if it stops at that step, show
+me the command it prints and wait until I tell you I ran it, then run the installer again. When it
+finishes, run `goppi try --human` in a new directory, after the `export PATH=...` line it prints if
+it printed one, and show me the first two lines. If any step fails, stop and show me the exact
+error output.
+```
+
+Or run it yourself:
+
+```sh
+wget -nv -O install-ubuntu.sh https://raw.githubusercontent.com/ntts9990/goppi/v0.0.5/scripts/install-ubuntu.sh && bash install-ubuntu.sh
+```
+
+The installer installs libatomic1 if it is missing (asking for your sudo password for that step
+only), keeps a working Node.js 24 or 26, or else installs nodejs.org's Node.js of the release's
+`.nvmrc` version into your home (`--node 24` or `--node 26` chooses the major), then installs this
+release of goppi and runs `goppi try`. Running it again is safe. `bash install-ubuntu.sh --help`
+lists every step.
+
 ## Why goppi
 
 An agent can say its change made things better. goppi checks that claim on cases you reviewed, with
@@ -113,24 +141,29 @@ node ../dist/cli.mjs report --run try-1 --human
 | --- | --- | --- |
 | Operating system | macOS, Linux | Native Windows is refused; WSL2 is unverified |
 | Node.js version | Any 24.x or 26.x release | Other majors, such as 25 and 27: `NODE_VERSION_UNSUPPORTED` |
-| Node.js build | Self-contained binaries from nodejs.org, nvm or fnm | Homebrew's `node` on macOS: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| Evaluated runner | Pi `1.8.0` with an explicit OpenAI-compatible endpoint for new baseline and paired runs | New Claude preview and other Pi provider calls are refused. Historical records remain readable. Other agents can read evidence through CLI or MCP. |
+| Node.js build | nodejs.org, nvm, fnm, and tested Homebrew Node 26.15.0 on macOS | A relative library that Goppi cannot pin: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
+| Evaluated runner | Pi `1.8.0` uses an explicit OpenAI-compatible endpoint. `0.0.5` adds opt-in Claude Code `2.1.341` for native baseline and paired runs. | New calls through the old Claude preview are refused. Claude Docker runs and Claude environment tools are unsupported. Historical records remain readable. CLI or MCP access alone does not make a client an evaluated runner. |
 | Isolation | Native: a trusted local process with time and output limits; optional Docker route for stronger resource isolation | Native runs have no memory, CPU, PID, filesystem or network isolation; Docker still trusts the host, operator and daemon |
 
 Known limits:
 
-- Homebrew's `node` loads libnode from beside itself, so goppi refuses it for native execution, and
-  `goppi try` stops before writing anything. Install Node.js from nodejs.org, nvm or fnm;
-  `goppi doctor --human` then reports `PASS NODE_EXECUTABLE_SELF_CONTAINED`.
+- Starting with `0.0.5`, Goppi copies Homebrew Node's relative libnode into a private executable snapshot.
+  Goppi binds the library digest to the request and receipt.
+  A library that cannot be pinned still causes `NODE_EXECUTABLE_LOCATION_DEPENDENT`.
+  Check the result with `goppi doctor --human`.
+  The `0.0.4` record does not include this change.
+  Other Homebrew builds have not been checked.
 
-  ```text
-  goppi try: refused (NODE_EXECUTABLE_LOCATION_DEPENDENT)
-  ```
+- The `0.0.5` Claude runner uses an installed CLI, model, existing login, and configuration directory.
+  Goppi checks the CLI version and login before execution. It does not read or copy account tokens.
+  The macOS product path passed with a sandboxed loopback provider. Real provider authentication,
+  billing, and answer quality remain unverified. See [Claude native execution](docs/BASELINE_DISCOVERY.md#claude-native-execution).
 
-- In native runs and in live baseline, cycle and paired runs (native or Docker), the evaluated
-  model's process gets your provider key and can use the network; goppi checks only the output it
-  stores for that key. In a coding-task attempt, Pi runs without a network and only the gateway
-  holds the key.
+- In native Pi runs and in live Pi baseline, cycle and paired runs (native or Docker), the evaluated
+  process gets your provider key and can use the network. Goppi scans only the output it stores
+  for that key. The native Claude process can use the network and its selected account directory.
+  Goppi does not read account tokens. In a coding-task attempt, Pi runs without a network and
+  only the gateway holds the key.
 - A one-case verifier is trusted local code with ordinary filesystem and network access, and the
   reviewer ID is declared, not authenticated.
 - Synthetic fixtures check workflow mechanics, not model quality, adoption or statistical
@@ -192,11 +225,10 @@ repository for one-case answer assessment. See [MCP setup and trust boundaries](
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.5` (npm `@ntts9990/goppi`) | `0.0.5` (PyPI `eosa`) |
 > | `0.0.4` (npm `@ntts9990/goppi`) | `0.0.4` (PyPI `eosa`) |
 > | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
-
-The `0.0.4` row describes a local candidate pairing. Neither `0.0.4` package is published.
 
 `0.0.3` is the first specification for which forward compatibility is maintained (maintainer
 decision (2026-12-14)). Compatibility with and migration from earlier specifications and records

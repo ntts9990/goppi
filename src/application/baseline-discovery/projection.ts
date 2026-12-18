@@ -92,8 +92,14 @@ export const BaselineRunnerContextSchema = z
       "pi_1_3_0",
       "pi_1_8_0",
       "claude_code_2_1_283_preview",
+      "claude_code_2_1_341_native",
     ]),
-    support_scope: z.enum(["deterministic_conformance", "existing_pi", "preview_protocol"]),
+    support_scope: z.enum([
+      "deterministic_conformance",
+      "existing_pi",
+      "preview_protocol",
+      "native_claude",
+    ]),
     provider_authentication_verified: z.literal(false),
     provider_billing_verified: z.literal(false),
   })
@@ -381,7 +387,8 @@ export function baselineRunnerContext(source: AuthenticatedBaselineControlSource
       (profile === "pi_1_3_0" && source.result.support_scope !== "existing_pi") ||
       (profile === "pi_1_8_0" && source.result.support_scope !== "existing_pi") ||
       (profile === "claude_code_2_1_283_preview" &&
-        source.result.support_scope !== "preview_protocol")
+        source.result.support_scope !== "preview_protocol") ||
+      (profile === "claude_code_2_1_341_native" && source.result.support_scope !== "native_claude")
     )
       throw invalid()
     return BaselineRunnerContextSchema.parse({
@@ -418,7 +425,8 @@ export function validateBaselineExchangeReceiptV2(
       runnerProfile === "pi_1_8_0") &&
       ((usage !== undefined && "runner_reported_cost_usd" in usage) ||
         (unknown !== undefined && "runner_reported_cost_usd" in unknown.lower_bound))) ||
-    (runnerProfile === "claude_code_2_1_283_preview" &&
+    ((runnerProfile === "claude_code_2_1_283_preview" ||
+      runnerProfile === "claude_code_2_1_341_native") &&
       ((usage !== undefined && !("runner_reported_cost_usd" in usage)) ||
         (unknown !== undefined && !("runner_reported_cost_usd" in unknown.lower_bound))))
   )

@@ -33,7 +33,9 @@
     "scripts/generate-credential-leak-scan-source.ts",
     "scripts/run-local-aa-pair.ts",
     "scripts/export-verifier-negative-table.ts",
-    "scripts/export-run-summary-table.ts"
+    "scripts/export-run-summary-table.ts",
+    "scripts/export-synthetic-paper-p0.ts",
+    "scripts/synthetic-paper-p0/**/*.ts"
   ],
   "exclude": ["tests/fixtures/paired-cycle-baseline/capture-paired-baseline.ts"]
 }

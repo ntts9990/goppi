@@ -988,7 +988,6 @@ async function executeReservedInSession(
           ? ({ state: "started", basis: "container_state_started" } as const)
           : terminal.reason === "start_failed" &&
               state !== null &&
-              state.startError &&
               !containerStarted(state) &&
               (terminal.disposition === "removed_now" || terminal.disposition === "already_missing")
             ? ({ state: "closed_without_start", basis: "start_failed_and_absent" } as const)

@@ -17,7 +17,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it, vi } from "vitest"
-
+import { nativeNodeRefusal } from "../../src/application/assembly/try.js"
 import { checkConfigMigration } from "../../src/application/config.js"
 import { runCli } from "../../src/cli/run.js"
 import { safeHostEnvironment } from "../../src/commands/environment.js"
@@ -275,7 +275,7 @@ describe("init and doctor CLI", () => {
     }
   })
 
-  it("reports advisory unchecked instead of pass on Linux and for ELF or unreadable executables", async () => {
+  it("verifies Linux linkage and reports unchecked ELF or unreadable executables", async () => {
     const root = await readyProject()
     const elfNode = join(root, "bin", "linux-node")
     await writeFile(
@@ -299,10 +299,8 @@ describe("init and doctor CLI", () => {
       expect(linuxReport.status).toBe("ready")
       expect(linuxReport.checks).toContainEqual({
         category: "system",
-        code: "NODE_EXECUTABLE_LINKAGE_UNCHECKED",
-        status: "advisory",
-        detail: "not_mach_o",
-        fix_guide: expect.stringContaining("Mach-O"),
+        code: "NODE_EXECUTABLE_LINKAGE_VERIFIED",
+        status: "pass",
       })
       expect(
         linuxReport.checks.some(
@@ -358,6 +356,37 @@ describe("init and doctor CLI", () => {
     } finally {
       if (original !== undefined) Object.defineProperty(process, "execPath", original)
       await chmod(unreadableNode, 0o600).catch(() => {})
+    }
+  })
+
+  it("reports the same Linux linkage refusal as try", async () => {
+    const root = await readyProject()
+    const node = join(root, "bin", "invalid-linux-node")
+    const bytes = Buffer.alloc(64)
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]).copy(bytes)
+    bytes.writeBigUInt64LE(4096n, 32)
+    bytes.writeUInt16LE(56, 54)
+    bytes.writeUInt16LE(1, 56)
+    await writeFile(node, bytes, { mode: 0o755 })
+    const original = Object.getOwnPropertyDescriptor(process, "execPath")
+    try {
+      Object.defineProperty(process, "execPath", { value: node, configurable: true })
+      const output = outputCapture()
+      await runCli(
+        ["doctor", "--json"],
+        context(root, output, { PATH: join(root, "bin") }, "linux"),
+      )
+      expect(JSON.parse(output.stdout).checks).toContainEqual({
+        category: "system",
+        code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",
+        status: "fail",
+        fix_guide: expect.stringContaining("cannot pin a library"),
+      })
+      await expect(nativeNodeRefusal(node)).resolves.toMatchObject({
+        failure_code: "NODE_EXECUTABLE_LOCATION_DEPENDENT",
+      })
+    } finally {
+      if (original !== undefined) Object.defineProperty(process, "execPath", original)
     }
   })
 

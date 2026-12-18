@@ -160,7 +160,8 @@ export function assertLocalReceiptMatchesRequest(
       const validated = validateAnyNativeProcessRequest(request)
       if (
         !validated.ok ||
-        receipt.schema !== "goppi.native_process_receipt.v1" ||
+        (receipt.schema !== "goppi.native_process_receipt.v1" &&
+          receipt.schema !== "goppi.native_process_receipt.v2") ||
         receipt.request_digest !== validated.requestDigest ||
         receipt.attempt_id !== request.attempt_id ||
         receipt.executable_digest !== request.executable.content_digest ||

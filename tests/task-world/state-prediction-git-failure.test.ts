@@ -94,7 +94,14 @@ describe("world prediction Git failure boundary", () => {
       { cwd: root, stdout: () => undefined, stderr: (text) => stderr.push(text) },
     )
     expect(exit).toBe(3)
-    expect(JSON.parse(stderr.join(""))).toEqual({ error: { code: "resource_limit" } })
+    expect(JSON.parse(stderr.join(""))).toEqual({
+      schema: "goppi.cli_error.v2",
+      error: {
+        code: "resource_limit",
+        remediation:
+          "Inspect the source repository and selected paths; run goppi world --help before retrying.",
+      },
+    })
     expect(git(["status", "--porcelain=v1"])).toBe("")
   })
 })

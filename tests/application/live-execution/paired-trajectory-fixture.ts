@@ -22,6 +22,7 @@ import {
   sealNativeProcessReceipt,
   validateAnyNativeProcessRequest,
 } from "../../../src/runtime/native-contracts.js"
+import { inspectNativeExecutable } from "../../../src/runtime/native-material.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
 import { generatedFormSalt, keepSplitSalt } from "../split-salt-canary.js"
 import { piToolLifecycleStream } from "./paired-trajectory-tool-events.js"
@@ -125,9 +126,7 @@ export async function preparePairedTrajectoryCycleFixture(
     }),
   )
   const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
-  const executableDigest = `sha256:${createHash("sha256")
-    .update(await readFile(process.execPath))
-    .digest("hex")}`
+  const executableDigest = (await inspectNativeExecutable(process.execPath)).contentDigest
   const piRunner = {
     profile: "pi_1_8_0",
     executable: { path: process.execPath, content_digest: executableDigest },

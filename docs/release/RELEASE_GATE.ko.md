@@ -103,7 +103,7 @@ eosa 검사를 더합니다.
 | `docs` | 문서가 패키지와 맞는다 | `package.json`, 두 README, `CHANGELOG.md`, 지원 Node.js 주 버전을 읽음 | 두 README의 호환 표가 이 버전을 고정한 eosa 버전과 짝짓고, Node.js 배지와 요구 사항 문장이 지원 주 버전(24와 26)을 보여 주며(다른 주 버전을 말하는 나머지 문장은 검사하지 않음), `engines.node`가 정확히 `^24.0.0 \|\| ^26.0.0`이고, CHANGELOG에 이 버전 항목이 있다. |
 | `public-tree` | 공개 트리에 내부·비밀 자료가 없다 | `node scripts/public-snapshot.mjs build --commit <commit> --manifest <manifest> --out <temp>`. 매니페스트는 스키마가 `goppi.public_snapshot_manifest.v1`인, 커밋된 `release/<dir>/manifest.json` 하나 | 그런 매니페스트가 정확히 하나 있고(둘 이상이면 실패), 빌드가 0으로 끝나며 발견 항목이 0개다. 마커 검사는 모든 공개 경로와 본문에서 매니페스트가 나열한 마커만 찾는다: 매니페스트가 이름을 든 내부 단계 코드(문자와 숫자로 된 모든 짧은 코드는 아님), 내부 에이전트·역할명과 그 이름을 딴 결정 출처, 조정 식별자(`task_`, `ctx_`, `msg_`, `item_`, `dispatch_`, `term_` 뒤 16진수 12자리), 사설망 이름, 로컬 홈 경로, 호스트명, 비공개 저장소 이름, 철회한 제품명, 전자우편 주소, 개발 이력 링크, 매니페스트가 이름을 든 비밀값 형식(Anthropic, OpenAI 형식, GitHub, npm, AWS 액세스 키 ID, Slack, Google API, Hugging Face, GitLab, Stripe live 키, JSON Web Token, 개인 키 블록. 모든 비밀값 형식은 아님). 허용 목록은 검토한 합성 값만 정확히 허용한다. 같은 빌드가 제외 경로 참조, 패키지 스크립트, 워크플로 권한도 검사한다. |
 | `install-node-24`, `install-node-26` | 패킹한 패키지가 지원 Node.js 주 버전마다 설치되고 Quickstart가 돈다 | `node scripts/pack-release.mjs` 한 번([tarball](#tarball) 참고), 그 뒤 주 버전마다 새 임시 홈과 프로젝트에서 `npm init --yes`, `npm install --ignore-scripts --no-audit --no-fund <tarball>`, `goppi --version`, `goppi --help`, `goppi try --human`, `goppi report --run try-1 --human` | 모든 명령이 0으로 끝나고, `--version`이 `@ntts9990/goppi <version>`을, `--help`가 `try`를 포함한 명령 목록을, `try --human`이 README의 Quickstart 결과 두 줄을 정확히 출력한다. 결과에 tarball SHA-256, 만든 명령, npm 버전과 각 Node.js 버전을 기록한다. |
-| `eosa` | 고정 커밋의 eosa가 이 tarball을 고정하고, goppi 내보내기를 읽고 그에 대한 goppi 자신의 검증기 보고를 받아들인다 | 고정 eosa 커밋을 Git으로 가져와 `fixtures/conformance/goppi-execution-v2/pins.json`(이 고정값 파일만 대조. [eosa 고정값](#eosa-고정값) 참고)의 `goppi_tarball_sha256`을 읽는다. 이 값이 tarball의 SHA-256과 다르거나 없으면 검사 실패다. 그다음 고정 커밋의 `eosa-core`와 `eosa`를 새 Python 3.12+ 가상환경에 pip로 설치하고 `pip freeze`에서 둘 다 고정 저장소·커밋으로 설치됐는지 확인한 뒤, Quickstart 실행을 `goppi run export-paired`로 v1과 v2 형식으로 내보내 각각 `eosa audit-trajectory --exchange <export> --goppi-executable <설치된 goppi> --json` | `pip freeze`에 `eosa-core`와 `eosa`가 고정 커밋으로 기록되고, `eosa --version`이 고정 버전을 출력하며, 각 감사가 0으로 끝나며 `goppi_trajectory_review.v3`(v1) 또는 `.v4`(v2), `state: analyzed`, `verifier_report_state: report_accepted`, `content_closure: verifier_reported_valid`, `verifier_source: operator_configured_executable`, paired 행 1개 이상을 돌려준다. 이는 eosa가 설치된 goppi의 `run verify-paired`를 실행해 그 보고와 선택한 필드를 받아들였다는 뜻이며, eosa가 검증기의 정체를 확인하지는 않는다. 결과에 고정값과 `pip freeze`를 기록한다. 의존성은 해시로 고정하지 않는다. |
+| `eosa` | 고정 커밋의 eosa가 이 tarball을 고정하고, goppi 내보내기를 읽고 그에 대한 goppi 자신의 검증기 보고를 받아들인다 | 고정 eosa 커밋을 Git으로 가져온다. `fixtures/conformance/goppi-execution-v2/pins.json`을 읽는다. `release`의 버전·개발 커밋·tarball SHA-256을 후보와 대조한다. `release`가 없는 기존 0.0.3·0.0.4 핀은 최상위 `goppi_tarball_sha256`을 대조한다. 그다음 고정 커밋의 `eosa-core`와 `eosa`를 새 Python 3.12+ 가상환경에 pip로 설치하고 `pip freeze`에서 둘 다 고정 저장소·커밋으로 설치됐는지 확인한 뒤, Quickstart 실행을 `goppi run export-paired`로 v1과 v2 형식으로 내보내 각각 `eosa audit-trajectory --exchange <export> --goppi-executable <설치된 goppi> --json` | `pip freeze`에 `eosa-core`와 `eosa`가 고정 커밋으로 기록되고, `eosa --version`이 고정 버전을 출력하며, 각 감사가 0으로 끝나며 `goppi_trajectory_review.v3`(v1) 또는 `.v4`(v2), `state: analyzed`, `verifier_report_state: report_accepted`, `content_closure: verifier_reported_valid`, `verifier_source: operator_configured_executable`, paired 행 1개 이상을 돌려준다. 이는 eosa가 설치된 goppi의 `run verify-paired`를 실행해 그 보고와 선택한 필드를 받아들였다는 뜻이며, eosa가 검증기의 정체를 확인하지는 않는다. 결과에 고정값과 `pip freeze`를 기록한다. 의존성은 해시로 고정하지 않는다. |
 | `homebrew-node` | Homebrew Node.js 동작이 CHANGELOG와 맞는다 | Homebrew `node`가 설치된 macOS에서, 그 `node`로 설치된 CLI의 `try --json`을 빈 디렉터리에서 실행 | 그 버전 CHANGELOG의 알려진 한계가 이를 나열하는 동안(0.0.2와 0.0.3 포함)에는 `try`가 종료 코드 3과 `NODE_EXECUTABLE_LOCATION_DEPENDENT`로 거절하고 아무것도 쓰지 않아야 한다. 한계를 없앤 버전이 나열을 멈추면 `try`가 그 `node`로 종료 코드 0으로 끝나야 하며, 비정상 종료나 다른 실패는 검사 실패다. 어느 쪽이든 어긋나면 실패다. Homebrew `node`가 없거나 macOS가 아니면 NOT CHECKED이므로, 통과 판정에는 Homebrew `node`가 설치된 Mac이 필요하다. |
 | `docker` | 실제 Docker 관문 | `docker ps` 뒤 `sh docker/pi-1.8.0/build-and-inspect.sh`, `pnpm run test:docker`, `pnpm run test:e2e:docker`, `pnpm run test:e2e:task-run:docker`. 마지막 두 단계는 `GOPPI_ACCEPTANCE_TARBALL`로 관문의 tarball을 설치한다 | 모든 명령이 0으로 끝난다. 건너뛰었거나, 데몬에 닿지 못하거나, `dev.goppi.*` 레이블 또는 goppi 이미지의 컨테이너가 이미 돌고 있으면 NOT CHECKED. |
 | `quality` | 이 커밋에서 전체 품질 검사가 통과했다 | `--quality=ci`: `gh api`로 이 커밋의 GitHub Actions 실행을 읽음. `--quality=local`: `pnpm run quality:full` | `ci`: 이 정확한 커밋의 `CI` 워크플로 실행을 수동·자동 가리지 않고 모두, 최신 시도의 잡과 함께 목록의 모든 페이지를 읽는다. 목록을 끝까지 읽지 못하면 NOT CHECKED다. 하나라도 진행 중이면 NOT CHECKED이고, 어느 실행이든 실패·시간 초과·시작 실패한 잡이 있으면 다른 실행 결과와 상관없이 FAIL이다. 그 밖에는 끝난 실행 하나가 full 또는 acceptance 프로필을 돌렸을 때 통과한다: 제품 테스트 샤드가 실제로 돌아 성공했고, 병합된 제품 테스트 잡(`Product tests / Linux`, 공개 저장소에서는 `Full / Linux`)과 `Quality / Linux`가 성공했다. quick 실행은 전체 검사의 근거가 아니고, 취소된 실행도 근거가 아니다. pull request 실행은 이 커밋 자체가 아니라 기준 브랜치와 합친 결과를 검사하므로, 그 실패는 세지만 full 근거로는 쓰지 않는다. 실행을 다시 돌려 성공한 경우 이전 시도에서 실패·시간 초과(`timed_out`)·취소(`cancelled`, GitHub는 시간 한도에 걸린 잡도 `cancelled`로 기록함)된 잡은 경고로 남는다. 상태는 최신 시도가 정하지만, 경고 덕분에 흔들리거나 시간 초과된 잡이 가려지지 않는다. full 실행이 없거나 API를 읽지 못하면 NOT CHECKED. `local`: 명령이 0으로 끝난다. |
@@ -116,10 +116,16 @@ eosa 버전 `0.0.4`를 기대하되, 기본 커밋은 기록된 `0.0.2` 기준 �
 `b4557d79b9ab92331a17b34253f763ba0e0ffad7`에 둡니다. `docs` 검사가 두 README의 eosa 버전을
 `EOSA_PIN.version`에 묶습니다.
 
-eosa도 자신이 시험한 goppi tarball을 `fixtures/conformance/goppi-execution-v2/pins.json`의
-`goppi_tarball_sha256`에 고정합니다. `eosa` 검사는 이 값이 관문이 만든 tarball과 다르면 실패합니다
-(유지관리자 결정(2026-12-10)). 그래서 tarball을 바꾸는 goppi 변경에는 새 tarball을 고정한 eosa 커밋이
-필요합니다. `EOSA_PIN.commit`을 고치지 말고 확정한 eosa `0.0.4` 커밋을 `--eosa-ref <commit>`으로
+eosa는 `fixtures/conformance/goppi-execution-v2/pins.json`의 `release`에 출시 핀을 기록합니다.
+관문은 `release.goppi_version`을 후보 패키지 버전과 대조합니다.
+관문은 `release.source_commit`을 후보 개발 커밋과 대조합니다.
+관문은 `release.tarball_sha256`을 관문이 만든 tarball의 바이트 해시와 대조합니다.
+최상위 `goppi_tarball_sha256`은 fixture 출처입니다. 출시 해시와 달라도 됩니다.
+`release`가 잘못됐거나 값이 다르면 실패합니다. 이때 fixture 해시로 대체하지 않습니다.
+기존 0.0.3·0.0.4 핀에 `release`가 없으면 최상위 해시를 대조합니다.
+0.0.5부터 `release`가 없으면 실패합니다(유지관리자 결정(2026-12-17)).
+
+`EOSA_PIN.commit`을 고치지 말고 확정한 eosa `0.0.4` 커밋을 `--eosa-ref <commit>`으로
 넘기세요. 그러면 두 소스가 서로를 먼저 고정할 필요가 없으며, `0.0.4` 후보에서 `--eosa-ref`를 생략하면
 `0.0.2` 기준 커밋 대조에서 fail-closed로 거부됩니다. 결과에 그 커밋과 `--eosa-ref`를 명시했는지
 (`options.eosa_ref_explicit`)가 함께 남고, `merge`는 다른 eosa 커밋으로 검사했거나 `--eosa-ref`를
@@ -128,15 +134,25 @@ eosa도 자신이 시험한 goppi tarball을 `fixtures/conformance/goppi-executi
 명령에 드러나게 합니다(유지관리자 결정(2026-12-10)). `0.0.2` 기준 커밋은 `0.0.2` tarball
 `4be9ced74fa640273e2d0a1a7f5bb6b4aa80af3cceee61ae54a66c6ba25ff499`를 고정합니다.
 
-관문은 `fixtures/conformance/goppi-execution-v2/pins.json`의 `goppi-execution-v2` 고정값만 대조합니다(여기서
-`goppi_tarball_sha256`은 접두사 없는 64자리 16진수 SHA-256입니다). eosa의
-`tests/fixtures/goppi-trajectory-pi15/pins.json`은 읽지 않습니다. 그 파일은 기록된 trajectory 픽스처용으로
-다른 tarball을 `sha256:` 형식으로 고정합니다.
+관문은 `fixtures/conformance/goppi-execution-v2/pins.json`만 읽습니다.
+해시는 접두사 없는 소문자 64자리 16진수 SHA-256입니다.
+eosa의 `tests/fixtures/goppi-trajectory-pi15/pins.json`은 읽지 않습니다.
+그 파일은 기록된 trajectory fixture의 다른 tarball을 고정합니다.
 
-공개 스냅샷의 tree digest는 대조하지 않습니다. eosa 커밋의 `pins.json`에는 tree digest 필드가 없고,
-`SOURCE.md`가 산문으로만 적습니다. `producer.tree`는 후보가 아닌 예전 goppi 커밋의 Git tree입니다. 또
-스냅샷은 패키지 밖의 파일이 바뀔 때마다 달라지므로, 그런 고정값은 tarball이 같은 이후 후보를 모두
-실패시킵니다. eosa가 시험한 바이트는 tarball SHA-256이 말합니다.
+공개 스냅샷의 tree digest는 대조하지 않습니다.
+후보 개발 커밋과 tarball SHA-256이 출시 소스와 바이트를 묶습니다.
+공개 스냅샷 커밋은 별도 값입니다.
+
+0.0.5 후보는 다음 순서로 판정합니다.
+
+1. 개발 커밋에서 후보 tarball을 만듭니다. tarball은 체크아웃 밖에 보존합니다.
+2. Eosa 버전을 Goppi 버전과 맞춥니다. tarball·버전·개발 커밋으로 출시 핀을 갱신합니다. Eosa 변경을 커밋합니다.
+3. Goppi 관문에 Eosa 전체 커밋을 `--eosa-ref`로 전달합니다. 호스트마다 같은 값을 씁니다.
+4. 관문 결과를 병합합니다. `result.json`의 `commit`과 `package.sha256`을 후보 커밋 및 보존한 tarball과 대조합니다.
+5. 보존한 tarball에 Eosa 후보 검사를 실행합니다. 종료 코드 0과 `status: match`를 확인합니다.
+
+`--only eosa` 결과는 `partial`입니다. 전체 출시 통과를 뜻하지 않습니다.
+이 변경에서는 0.0.5 후보와 Eosa 출시 핀을 아직 만들거나 판정하지 않았습니다.
 
 ### tarball
 

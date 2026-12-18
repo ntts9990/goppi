@@ -1,0 +1,41 @@
+{
+  "schema": "goppi_eosa.common_unasserted_cases.v1",
+  "base": "common-12-v1.json",
+  "cases": [
+    {
+      "id": "independent_units_false",
+      "patch": [{ "op": "replace", "path": "/policy/independent_units", "value": false }],
+      "expected_state": "not_measured",
+      "expected_reason": "independent_units_unasserted"
+    },
+    {
+      "id": "sign_flip_invariance_false",
+      "patch": [{ "op": "replace", "path": "/policy/sign_flip_invariance", "value": false }],
+      "expected_state": "not_measured",
+      "expected_reason": "sign_flip_invariance_unasserted"
+    },
+    {
+      "id": "fixed_sample_false",
+      "patch": [{ "op": "replace", "path": "/policy/fixed_sample", "value": false }],
+      "expected_state": "not_measured",
+      "expected_reason": "fixed_sample_unasserted"
+    },
+    {
+      "id": "pre_outcome_uniform_sampling_false",
+      "patch": [
+        { "op": "replace", "path": "/policy/pre_outcome_uniform_sampling", "value": false }
+      ],
+      "expected_state": "not_measured",
+      "expected_reason": "pre_outcome_uniform_sampling_unasserted"
+    },
+    {
+      "id": "two_assumptions_false_priority",
+      "patch": [
+        { "op": "replace", "path": "/policy/independent_units", "value": false },
+        { "op": "replace", "path": "/policy/pre_outcome_uniform_sampling", "value": false }
+      ],
+      "expected_state": "not_measured",
+      "expected_reason": "independent_units_unasserted"
+    }
+  ]
+}

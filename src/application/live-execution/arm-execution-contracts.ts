@@ -355,8 +355,8 @@ export type LocalRolloutBudgetLedger = {
 
 export type RecordedRunnerAttempt = Readonly<{
   receipt: LocalProcessReceipt
-  usage?: Extract<RunnerReportedUsage, { pi_reported_cost_usd: number }>
-  unknownCost?: UnknownAttemptCost
+  usage?: RunnerReportedUsage
+  unknownCost?: UnknownAttemptCost | RunnerUnknownAttemptCost
 }>
 
 export type FinalArmBudgetLedger = Omit<LocalRolloutBudgetLedger, "recordedAttempts"> &
@@ -461,6 +461,7 @@ export type DevelopmentArmExecutionInput<
         ) => Promise<void> | void
         piProfilesByCaseId?: ReadonlyMap<string, AnyNativePiProfileMaterialization>
         claudeProfile?: ClaudePreviewProfileMaterial
+        claudePromptControl?: Readonly<{ path: string; digest: string; bytes: number }>
       }>
   )
 

@@ -84,7 +84,7 @@ const SYMLINK_HOPS = 40
 const opened = new WeakSet<DockerEngineConnection>()
 
 /**
- * Resolve, validate and identify the session context's Engine before any key exists in a request:
+ * Resolve, validate and identify the session's selected Engine before any key exists in a request:
  * a `unix://` endpoint, a trusted socket path, the pinned API version and the bound engine ID.
  * A remote or unsupported context is refused here, before the caller records any intent.
  */

@@ -50,6 +50,7 @@ import {
 } from "../../../src/runtime/docker-contracts.js"
 import { createDockerAttemptStore, dockerContainerName } from "../../../src/runtime/docker-store.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
+import { claimRecords } from "./run-claim-fixtures.js"
 
 /**
  * The cycle builds its own Docker executor. Swapping the factory is the one seam that lets a
@@ -710,7 +711,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         `${missingAttemptId}.json`,
       ),
     )
-    const before = await readTree(join(project.root, ".goppi"))
+    const before = await readRecordsWithoutClaims(project.root)
     const resumed = scriptedRunner({ transportAttempts: [] })
     scripted.executor = resumed.executor
     const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
@@ -726,7 +727,8 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         cause instanceof Error && "code" in cause ? String(cause.code) : "unknown_error",
     )
     expect(outcome).toBe("LOCAL_RUN_INVENTORY_PRESENCE_INVALID")
-    expect(await readTree(join(project.root, ".goppi"))).toEqual(before)
+    expect(await readRecordsWithoutClaims(project.root)).toEqual(before)
+    expect(await claimRecords(project.root, "lost-observation")).toEqual(REFUSED_AFTER_CLAIM)
     expect(resolveCredential).not.toHaveBeenCalled()
     expect(resumed.runnerAttemptIds).toEqual([])
   })
@@ -760,7 +762,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         `${attemptId}.json`,
       ),
     )
-    const before = await readTree(join(project.root, ".goppi"))
+    const before = await readRecordsWithoutClaims(project.root)
     const resumed = scriptedRunner({ transportAttempts: [] })
     scripted.executor = resumed.executor
     const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
@@ -773,7 +775,8 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         resolveCredential,
       }),
     ).rejects.toMatchObject({ code: "LOCAL_RUN_INVENTORY_PRESENCE_INVALID" })
-    expect(await readTree(join(project.root, ".goppi"))).toEqual(before)
+    expect(await readRecordsWithoutClaims(project.root)).toEqual(before)
+    expect(await claimRecords(project.root, "reused-stage-lost")).toEqual(REFUSED_AFTER_CLAIM)
     expect(resolveCredential).not.toHaveBeenCalled()
     expect(resumed.runnerAttemptIds).toEqual([])
   })
@@ -1314,6 +1317,26 @@ async function persistDockerAttemptJournal(
   await expect(store.inspect(attemptId)).resolves.toMatchObject({
     receipt: { attempt_id: attemptId },
   })
+}
+
+/**
+ * The first controller crashed after taking and releasing the alias's claim; the refused resume took
+ * the next generation and released it. These two refusals come after the claim, because the
+ * runner-attempt audit needs the prepared stages, so the claim history is the one change they make.
+ */
+const REFUSED_AFTER_CLAIM = [
+  "00000000-claimed.json",
+  "00000000-released.json",
+  "00000001-claimed.json",
+  "00000001-released.json",
+]
+
+/** Every stored record of the project except its run aliases' execution claims. */
+async function readRecordsWithoutClaims(root: string): Promise<Map<string, string>> {
+  const claims = join(root, ".goppi", "run-claims")
+  return new Map(
+    [...(await readTree(join(root, ".goppi")))].filter(([path]) => !path.startsWith(claims)),
+  )
 }
 
 async function readTree(root: string): Promise<Map<string, string>> {

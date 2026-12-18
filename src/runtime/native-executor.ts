@@ -17,7 +17,6 @@ import {
   validateAnyNativeProcessRequest,
 } from "./native-contracts.js"
 import { runNativeProcess } from "./native-kernel.js"
-import { bytesSource, locationDependentLibrary } from "./native-linkage.js"
 import {
   NativeMaterialError,
   prepareNativeOwnedDirectories,
@@ -72,14 +71,6 @@ export function createLocalNativeExecutor(
         const existing = await storage.inspect(request.attempt_id)
         if (existing !== null) return existingResult(existing, requestDigest)
         const material = await readNativeExecutable(request)
-        // A copy runs elsewhere than its original, so it cannot load libraries found next to the
-        // original (Homebrew's node loads libnode through @loader_path/../lib): refuse it here,
-        // before anything is copied, reserved or spawned.
-        if (
-          material.executionSource === "private_content_snapshot" &&
-          (await locationDependentLibrary(bytesSource(material.bytes))) !== undefined
-        )
-          throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
         // An executable runs under its requested name, by which multi-call executables pick their
         // function (BusyBox reads argv[0], Ubuntu's Rust coreutils the kernel's AT_EXECFN): in
         // place when its whole link chain is protected, so the kernel follows the links itself,
@@ -100,6 +91,9 @@ export function createLocalNativeExecutor(
           attempt_id: request.attempt_id,
           request_digest: requestDigest,
           executable_digest: request.executable.content_digest,
+          ...(material.libraryClosureDigest === undefined
+            ? {}
+            : { library_closure_digest: material.libraryClosureDigest }),
           executable_source: material.executionSource,
           profile_identity_digest: request.profile_identity_digest,
           snapshot_digest: request.harness_snapshot.source_digest,
@@ -150,6 +144,9 @@ export function createLocalNativeExecutor(
           requestDigest,
           observed,
           executableSource: material.executionSource,
+          ...(material.libraryClosureDigest === undefined
+            ? {}
+            : { libraryClosureDigest: material.libraryClosureDigest }),
         })
         const persisted = await storage.persistReceipt(request.attempt_id, receipt)
         const cleanup = observed.cleanup

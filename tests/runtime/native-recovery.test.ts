@@ -93,7 +93,8 @@ describe("native restart recovery", () => {
         stderr_bytes: 1024,
       },
     }
-    const code = `import {readFile} from 'node:fs/promises';import {createHash} from 'node:crypto';const {createLocalNativeExecutor}=await import(${JSON.stringify(module)});const request=${JSON.stringify(request)};request.executable.content_digest='sha256:'+createHash('sha256').update(await readFile(request.executable.path)).digest('hex');const executor=createLocalNativeExecutor({projectRoot:${JSON.stringify(root)},snapshotValidator:async()=>({sourcePath:${JSON.stringify(root)}})});await executor.execute(request);`
+    const materialModule = new URL("../../src/runtime/native-material.ts", import.meta.url).href
+    const code = `const {createLocalNativeExecutor}=await import(${JSON.stringify(module)});const {inspectNativeExecutable}=await import(${JSON.stringify(materialModule)});const request=${JSON.stringify(request)};request.executable.content_digest=(await inspectNativeExecutable(request.executable.path)).contentDigest;const executor=createLocalNativeExecutor({projectRoot:${JSON.stringify(root)},snapshotValidator:async()=>({sourcePath:${JSON.stringify(root)}})});await executor.execute(request);`
     const controller = spawn(
       process.execPath,
       ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", code],

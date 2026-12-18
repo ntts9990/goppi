@@ -96,13 +96,14 @@ export function observeDockerDaemonEngineId(
 }
 
 /**
- * The endpoint of the session's own context, as Docker CLI context metadata records it. The read
- * names the context, so neither the active context nor `DOCKER_CONTEXT` can retarget it; the
- * returned text is unvalidated.
+ * The endpoint selected for this session. DOCKER_HOST wins when no DOCKER_CONTEXT is set.
+ * Otherwise, the read names the pinned context. The returned text is unvalidated.
  */
 export async function readDockerContextEndpoint(
   input: Readonly<{ session: DockerDaemonSession; timeoutMs: number; signal?: AbortSignal }>,
 ): Promise<string | "aborted" | null> {
+  const selectedHost = selectedDockerHost()
+  if (selectedHost !== null) return selectedHost
   const result = await runDockerCliRaw({
     executable: input.session.executable,
     argv: [
@@ -429,17 +430,36 @@ function boundedIdentifier(value: unknown, maxLength: number): string | null {
   return isDockerDaemonIdentifier(trimmed, maxLength) ? trimmed : null
 }
 
-function createDockerChildEnvironment(
+const DOCKER_DAEMON_SELECTION_NAMES = [
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_TLS_VERIFY",
+  "DOCKER_CERT_PATH",
+] as const
+
+function selectedDockerHost(environment: NodeJS.ProcessEnv = process.env): string | null {
+  const host = environment["DOCKER_HOST"]
+  return host && !environment["DOCKER_CONTEXT"] ? host : null
+}
+
+export function createDockerChildEnvironment(
   workload: Readonly<Record<string, string>> | undefined,
   forcedContext?: string,
+  host: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {}
-  for (const name of ["DOCKER_CONFIG", "DOCKER_CONTEXT", "HOME", "PATH", "TMPDIR"] as const) {
-    const value = process.env[name]
+  for (const name of ["DOCKER_CONFIG", "HOME", "PATH", "TMPDIR"] as const) {
+    const value = host[name]
     if (value !== undefined) environment[name] = value
   }
   if (workload !== undefined) Object.assign(environment, workload)
-  if (forcedContext !== undefined) environment["DOCKER_CONTEXT"] = forcedContext
+  for (const name of DOCKER_DAEMON_SELECTION_NAMES) {
+    const value = host[name]
+    if (value === undefined) delete environment[name]
+    else environment[name] = value
+  }
+  if (forcedContext !== undefined && selectedDockerHost(host) === null)
+    environment["DOCKER_CONTEXT"] = forcedContext
   return environment
 }
 

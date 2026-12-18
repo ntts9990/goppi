@@ -207,6 +207,14 @@ producer)을 쓰는 실행은 marker가 기록한 판이 현재 판과 같을 �
 `LOCAL_RUN_FIXED_PROGRAM_CHANGED`로 아무것도 실행하지 않고 거부한다. 판 기록이 없는 v1 marker는
 native Pi 실행만 고정 프로그램이 없다고 보고, 나머지는 판 1로 본다.
 
+한 run alias는 한 번에 한 controller만 실행한다. cycle은 준비·예약·시도 전에 alias의 실행 claim
+(`.goppi/run-claims/<alias>/`)을 잡는다. 그 claim을 쥔 프로세스가 이 호스트에 있으면
+`LOCAL_EVALUATION_ALREADY_RUNNING`으로, 다른 호스트나 (Linux에서) 다른 PID namespace에 기록됐거나
+이 프로세스의 ID로 기록됐지만 이 프로세스가 잡은 것이 아니어서 생존을 확인할 수 없으면
+`LOCAL_RUN_CLAIM_UNCONFIRMED`로 거부한다. 그
+프로세스가 사라진 claim만 다음 controller가 이어받는다.
+claim은 동시성 제어 기록이며 근거나 실행 권한이 아니다. 봉인된 결과의 재생은 claim 없이 읽는다.
+
 presence marker는 reservation에 결속된 세 private directory의 존재와, v2 marker에서는 그 실행이
 시작한 고정 프로그램의 판을 인증한다. record roster의
 완전성, record provenance·truth, 실행 liveness·cleanup, billing settlement를 증명하지 않는다.

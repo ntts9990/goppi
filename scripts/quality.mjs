@@ -126,6 +126,18 @@ const acceptanceOnlyStages = [
   "test:e2e:answers",
   "test:e2e:pi-host",
 ].map(pnpmScript)
+acceptanceOnlyStages.push({
+  label: "test:e2e:statistics-paired",
+  command: "node",
+  args: ["tests/e2e/statistics-paired-installed.mjs"],
+  timeoutMs: 10 * 60_000,
+})
+acceptanceOnlyStages.push({
+  label: "test:e2e:statistics-cross",
+  command: "node",
+  args: ["tests/e2e/statistics-cross-installed.mjs"],
+  timeoutMs: 10 * 60_000,
+})
 const gateStages = {
   quick: quickStages,
   full: fullStages,

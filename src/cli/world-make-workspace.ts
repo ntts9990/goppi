@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { guidedCliError } from "../application/command-presentation.js"
 import { TaskWorldCandidateScopeError } from "../application/task-world/candidate-scope.js"
 import {
   materializeTaskWorldCandidateWorkspace,
@@ -92,7 +93,7 @@ export function runWorldMakeWorkspaceCli(argv: readonly string[], context: World
       context.stderr(
         human
           ? `Could not make the selected workspace: ${code}.${partial === undefined ? "" : ` Partial output: ${printableJsonString(partial)}.`} Run goppi world make-workspace --help.\n`
-          : `${JSON.stringify({ error: { code, ...(partial === undefined ? {} : { partial_workspace_path: partial }), next_action: nextAction } })}\n`,
+          : `${guidedCliError({ error: { code, ...(partial === undefined ? {} : { partial_workspace_path: partial }), next_action: nextAction } })}\n`,
       )
       return 3
     }
@@ -132,7 +133,7 @@ function usageError(context: WorldCliContext, human: boolean): 3 {
   context.stderr(
     human
       ? "Invalid workspace inputs. Run goppi world make-workspace --help.\n"
-      : `${JSON.stringify({ error: { code: "world_workspace_usage_invalid" } })}\n`,
+      : `${guidedCliError({ error: { code: "world_workspace_usage_invalid" } })}\n`,
   )
   return 3
 }

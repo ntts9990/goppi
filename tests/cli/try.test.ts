@@ -289,7 +289,13 @@ describe("goppi try: arguments", () => {
 
     expect(exitCode).toBe(3)
     expect(output.stdout).toBe("")
-    expect(JSON.parse(output.stderr)).toEqual({ error: { code: "CLI_USAGE_INVALID" } })
+    expect(JSON.parse(output.stderr)).toEqual({
+      schema: "goppi.cli_error.v2",
+      error: {
+        code: "CLI_USAGE_INVALID",
+        remediation: "Run goppi try --help and check the required options.",
+      },
+    })
     expect(await readdir(cwd)).toEqual([])
   })
 

@@ -31,19 +31,19 @@ const MINUTE = 60_000
 
 /**
  * eosa is published on PyPI. The gate installs the source commit from ntts9990/eosa so it can
- * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.4`),
+ * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.5`),
  * while `commit` remains the last released `0.0.2` baseline so neither source has to pin the other
- * first; pass the confirmed eosa `0.0.4` commit explicitly with `--eosa-ref` on every run.
+ * first; pass the confirmed eosa `0.0.5` commit explicitly with `--eosa-ref` on every run.
  */
 export const EOSA_PIN = Object.freeze({
-  version: "0.0.4",
+  version: "0.0.5",
   repository: "https://github.com/ntts9990/eosa",
   commit: "b4557d79b9ab92331a17b34253f763ba0e0ffad7",
 })
 
 /**
- * The file at the eosa commit whose `goppi_tarball_sha256` (bare 64-hex SHA-256) names the goppi
- * tarball it tests. The gate compares only this `goppi-execution-v2` pins file, not eosa's
+ * The file at the eosa commit whose `release` names the candidate tarball and source commit.
+ * Older supported pins use `goppi_tarball_sha256`. The gate reads only this pins file, not eosa's
  * `tests/fixtures/goppi-trajectory-pi15/pins.json`, which pins a different tarball in `sha256:` form.
  */
 export const EOSA_TARBALL_PINS = "fixtures/conformance/goppi-execution-v2/pins.json"
@@ -979,11 +979,35 @@ async function checkInstall(gate, context, major, options) {
 }
 
 /**
- * Why the eosa commit's pins do not name the gate's tarball, or undefined when they do. `pinsText`
- * is EOSA_TARBALL_PINS at `pin.commit`.
+ * Why the eosa commit's pins do not name the candidate, or undefined when they do. `pinsText`
+ * is EOSA_TARBALL_PINS at `pin.commit`. Only pre-0.0.5 pins may use the fixture hash.
  */
-export function eosaPinProblem(pinsText, sha256, pin) {
-  const pinned = parseJson(pinsText)?.goppi_tarball_sha256
+export function eosaPinProblem(pinsText, sha256, pin, candidate) {
+  const pins = parseJson(pinsText)
+  if (pins === null || typeof pins !== "object" || Array.isArray(pins))
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} is not a pins object`
+  if (Object.hasOwn(pins, "release")) {
+    const release = pins.release
+    if (release === null || typeof release !== "object" || Array.isArray(release))
+      return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has an invalid release pin`
+    if (release.goppi_version !== candidate.version)
+      return `eosa commit ${pin.commit} pins goppi version ${String(release.goppi_version)} in ${EOSA_TARBALL_PINS}, but the candidate is ${candidate.version}`
+    if (
+      typeof release.tarball_sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(release.tarball_sha256)
+    )
+      return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has an invalid release.tarball_sha256`
+    if (typeof release.source_commit !== "string" || !/^[0-9a-f]{40}$/.test(release.source_commit))
+      return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has an invalid release.source_commit`
+    if (release.source_commit !== candidate.commit)
+      return `eosa commit ${pin.commit} pins goppi source commit ${release.source_commit} in ${EOSA_TARBALL_PINS}, but the candidate is ${candidate.commit}`
+    if (release.tarball_sha256 !== sha256)
+      return `eosa commit ${pin.commit} pins goppi tarball ${release.tarball_sha256} in ${EOSA_TARBALL_PINS}, but the gate packed ${sha256}; pass the eosa commit that pins this tarball with --eosa-ref`
+    return undefined
+  }
+  if (candidate.version !== "0.0.3" && candidate.version !== "0.0.4")
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has no release pin for goppi ${candidate.version}`
+  const pinned = pins.goppi_tarball_sha256
   if (typeof pinned !== "string" || !/^[0-9a-f]{64}$/.test(pinned))
     return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has no goppi_tarball_sha256`
   if (pinned !== sha256)
@@ -1059,7 +1083,10 @@ async function checkEosa(gate, context, options) {
   ])
   if (pins.code !== 0)
     return { status: "failed", reason: describe(`git show ${EOSA_TARBALL_PINS}`, pins) }
-  const problem = eosaPinProblem(pins.stdout, pack.sha256, pin)
+  const problem = eosaPinProblem(pins.stdout, pack.sha256, pin, {
+    version: context.texts.pkg.version,
+    commit: context.commit,
+  })
   if (problem !== undefined) return { status: "failed", reason: problem }
   const install = context.installs.at(-1)
   if (install === undefined)

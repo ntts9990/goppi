@@ -87,7 +87,16 @@ const FRESH_START_CODES = new Set([
   "WITNESS_REUSED",
 ])
 
-const BUSY_CODES = new Set(["EXECUTION_BUSY", "LOCAL_AA_BUSY", "SLOT_ALREADY_CLAIMED"])
+const BUSY_CODES = new Set([
+  "EXECUTION_BUSY",
+  "LOCAL_AA_BUSY",
+  "LOCAL_EVALUATION_ALREADY_RUNNING",
+  "SLOT_ALREADY_CLAIMED",
+])
+
+/** An unsettled Docker create (#356): goppi try's cycle replays its alias, which recovers it. */
+const RECOVERY_REMEDIATION =
+  "Wait for any goppi command still using this directory to finish, then run the same goppi try again; it resumes the same run alias, whose recovery starts nothing new."
 
 const PATH_REMEDIATION =
   "goppi try refuses symbolic links and non-private or non-directory paths where it writes. Pass --dir <path> naming a plain new or empty directory; do not work around the path checks."
@@ -185,7 +194,9 @@ export function stepRefusal(invocation: CommandInvocation, next?: string): Refus
         ? BUSY_REMEDIATION
         : code === "PUBLICATION_SCAN_BUDGET_EXHAUSTED"
           ? PUBLICATION_WAIT_REMEDIATION
-          : STEP_REMEDIATION)
+          : code === "EXECUTION_RECOVERY_REQUIRED"
+            ? RECOVERY_REMEDIATION
+            : STEP_REMEDIATION)
   return {
     failure_code: code,
     remediation: typeof remediation === "string" ? `${remediation} ${then}` : then,

@@ -144,10 +144,11 @@ onto an existing unscoped alias, or deleting/tampering with a scope bound by the
 refused before new dispatch. Use a new alias for a different scope. This is a trusted-local
 execution constraint, not independent authorization or a provider billing cap.
 
-The cycle is the step that acquires the plan's declared credential and can make paid model calls.
-New model calls require `openai_compatible` and an explicit HTTPS endpoint. Stored results remain
-readable, but a different provider cannot start a new attempt. Profile discovery and sealing do not
-acquire a key or call a model. The runtime base digest stays separate from each
+The cycle is the step that can make model calls. A Pi cycle acquires the plan's declared credential.
+New Pi calls require `openai_compatible` and an explicit HTTPS endpoint. An opt-in native Claude
+cycle uses the installed CLI and the user's existing `claude.ai` login. It does not request a new
+model key. Historical preview calls remain refused. Profile discovery and sealing do not call a
+model. The runtime base digest stays separate from each
 case's model controls and harness paths; copy the base digest, not a materialized case digest.
 
 ## Trust boundary
@@ -203,8 +204,11 @@ into public reports or durable receipt records. Private state lives below `.gopp
 Back up the complete project state and its original integrity key together. Do not partially delete
 journals or generate a replacement key to force replay.
 
-Use the same `cycle --plan ... --run ...` command to inspect and resume an interrupted run. Completed
-attempts replay authenticated receipts without re-executing a model or process. After controller
+Use the same `cycle --plan ... --run ...` command to inspect and resume an interrupted run. While
+another goppi process on this host still runs the alias, that command refuses with
+`LOCAL_EVALUATION_ALREADY_RUNNING` before it prepares or runs anything; run it again once that
+process has ended ([one goppi process per alias](OPERATIONS_RUNBOOK.md#one-goppi-process-per-alias)).
+Completed attempts replay authenticated receipts without re-executing a model or process. After controller
 termination, a started attempt with no trustworthy terminal outcome becomes
 `outcome_unknown_after_start`; it is not run again or filled with fabricated output. Recovery never
 signals PID/PGID values loaded from disk. PID reuse cannot grant cleanup authority.

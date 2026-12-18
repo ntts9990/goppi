@@ -287,7 +287,11 @@ export function claudePreviewProfileMaterial(input: {
 }
 
 export function createClaudePreviewSystemPromptControl(
-  inventory: HarnessInventory,
+  inventory: Readonly<{
+    files: readonly Readonly<
+      Pick<HarnessInventory["files"][number], "path" | "component" | "content" | "digest">
+    >[]
+  }>,
 ): ClaudePreviewSystemPromptControl {
   const supported = inventory.files.filter(
     (file) => file.component === "system_prompt" || file.component === "memory",

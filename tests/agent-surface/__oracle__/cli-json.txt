@@ -178,12 +178,12 @@ stderr ""
 $ goppi task result --project <project> --task task-11111111111111111111111111111111
 exit 3
 stdout ""
-stderr "{\"error\":{\"code\":\"task_not_found\",\"task_id\":\"task-11111111111111111111111111111111\"}}\n"
+stderr "{\"schema\":\"goppi.cli_error.v2\",\"error\":{\"code\":\"task_not_found\",\"task_id\":\"task-11111111111111111111111111111111\",\"remediation\":\"Run goppi task list --project <evidence-directory> to find a stored task ID.\"}}\n"
 
 $ goppi task result --project <project> --task task-1
 exit 3
 stdout ""
-stderr "{\"error\":{\"code\":\"task_not_found\",\"task_id\":\"task-1\"}}\n"
+stderr "{\"schema\":\"goppi.cli_error.v2\",\"error\":{\"code\":\"task_not_found\",\"task_id\":\"task-1\",\"remediation\":\"Run goppi task list --project <evidence-directory> to find a stored task ID.\"}}\n"
 
 $ goppi task list --project <project>
 exit 0
@@ -193,7 +193,7 @@ stderr ""
 $ goppi task show --project <project> --task task-11111111111111111111111111111111
 exit 3
 stdout ""
-stderr "{\"error\":{\"code\":\"task_read_failed\",\"task_id\":\"task-11111111111111111111111111111111\",\"next_action\":\"preserve_evidence\"}}\n"
+stderr "{\"schema\":\"goppi.cli_error.v2\",\"error\":{\"code\":\"task_read_failed\",\"task_id\":\"task-11111111111111111111111111111111\",\"next_action\":\"preserve_evidence\",\"remediation\":\"Preserve the project directory for diagnosis. Do not replace stored records.\"}}\n"
 
 # runs
 $ goppi run list
@@ -235,14 +235,14 @@ stderr ""
 $ goppi world show-attempt --project <world> --attempt absent-attempt
 exit 3
 stdout ""
-stderr "{\"error\":{\"code\":\"world_attempt_not_found\",\"attempt_id\":\"absent-attempt\",\"next_action\":\"start_new_attempt\"}}\n"
+stderr "{\"schema\":\"goppi.cli_error.v2\",\"error\":{\"code\":\"world_attempt_not_found\",\"attempt_id\":\"absent-attempt\",\"next_action\":\"start_new_attempt\",\"remediation\":\"Start a new goppi world check-docker attempt with a new attempt ID.\"}}\n"
 
 $ goppi world show-observation --project <world> --attempt probe-one
 exit 3
 stdout ""
-stderr "{\"error\":{\"code\":\"world_observation_not_found\",\"attempt_id\":\"probe-one\",\"next_action\":\"inspect_docker_attempt\"}}\n"
+stderr "{\"schema\":\"goppi.cli_error.v2\",\"error\":{\"code\":\"world_observation_not_found\",\"attempt_id\":\"probe-one\",\"next_action\":\"inspect_docker_attempt\",\"remediation\":\"Run goppi world show-attempt --project <evidence-directory> --attempt <id> to inspect the attempt.\"}}\n"
 
 $ goppi world show-observation --project <world> --attempt absent-attempt
 exit 3
 stdout ""
-stderr "{\"error\":{\"code\":\"world_observation_not_found\",\"attempt_id\":\"absent-attempt\",\"next_action\":\"inspect_docker_attempt\"}}\n"
+stderr "{\"schema\":\"goppi.cli_error.v2\",\"error\":{\"code\":\"world_observation_not_found\",\"attempt_id\":\"absent-attempt\",\"next_action\":\"inspect_docker_attempt\",\"remediation\":\"Run goppi world show-attempt --project <evidence-directory> --attempt <id> to inspect the attempt.\"}}\n"

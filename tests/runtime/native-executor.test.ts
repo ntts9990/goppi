@@ -26,6 +26,7 @@ import {
   createLocalNativeExecutor,
   type NativeInvocationStart,
 } from "../../src/runtime/native-executor.js"
+import { inspectNativeExecutable, readNativeExecutable } from "../../src/runtime/native-material.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
 import {
   HOMEBREW_NODE_COMMANDS,
@@ -47,7 +48,10 @@ async function fixture(onValidate?: () => void) {
     attempt_id: "attempt",
     operation: "runner",
     profile_identity_digest: digest(Buffer.from("profile")),
-    executable: { path: executable, content_digest: digest(await readFile(executable)) },
+    executable: {
+      path: executable,
+      content_digest: (await inspectNativeExecutable(executable)).contentDigest,
+    },
     argv: [
       "-e",
       "process.stdin.on('data',b=>process.stdout.write(b));process.stderr.write(process.env.PRIVATE_TOKEN||'missing')",
@@ -498,7 +502,7 @@ describe("durable native executor", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-  it("executes a v2 request with the injected validator and retains the v1 receipt schema", async () => {
+  it("executes a v2 request and binds its receipt to the library closure", async () => {
     let validations = 0
     const { root, request, executor } = await fixture(() => {
       validations += 1
@@ -517,13 +521,19 @@ describe("durable native executor", () => {
           data_identity_digest: digest(Buffer.from("data-identity")),
         },
       }
+      const material = await readNativeExecutable(v2)
       const result = await executor.execute(v2)
       expect(result.kind).toBe("observed")
       if (result.kind === "observed") {
         expect(result.receipt).toMatchObject({
-          schema: "goppi.native_process_receipt.v1",
+          schema: material.libraryClosureDigest
+            ? "goppi.native_process_receipt.v2"
+            : "goppi.native_process_receipt.v1",
           request_digest: calculateAnyNativeRequestDigest(v2),
           snapshot_digest: v2.harness_snapshot.source_digest,
+          ...(material.libraryClosureDigest === undefined
+            ? {}
+            : { library_closure_digest: material.libraryClosureDigest }),
         })
       }
       expect(validations).toBe(2)
@@ -561,7 +571,10 @@ describe("durable native executor", () => {
       try {
         const bound = {
           ...request,
-          executable: { path: executable, content_digest: digest(await readFile(executable)) },
+          executable: {
+            path: executable,
+            content_digest: (await inspectNativeExecutable(executable)).contentDigest,
+          },
           argv: executable === "/bin/sh" ? ["-c", "printf native"] : ["native"],
           private_environment_names: [],
         }

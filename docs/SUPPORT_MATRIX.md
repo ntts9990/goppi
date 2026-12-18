@@ -1,8 +1,7 @@
-# OSS candidate support matrix
+# OSS support matrix
 
-This policy covers the local Goppi `0.0.4` candidate. The published `0.0.3` package remains on npm.
-Build the candidate source to test `0.0.4`; see [Quickstart](QUICKSTART.en.md).
-The candidate covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
+This policy covers Goppi `0.0.5`. It follows `0.0.4`; see [Quickstart](QUICKSTART.en.md).
+It covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
 stored-run recovery, and `goppi try` onboarding. The `compare` user command is not wired or supported.
 Demo scenarios and future evaluation designs are not candidate prerequisites.
 
@@ -14,7 +13,7 @@ Demo scenarios and future evaluation designs are not candidate prerequisites.
 | Reviewed answer exchange | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi assessment export` writes a new private five-file exchange from a locally authenticated terminal reviewed assessment and, outside it, a private salt directory; the exchange carries only a salted commitment to the retained answer. `assessment verify-exchange` checks the portable content closure and, given both the retained answer and its salt directory, that commitment. Portable verification does not reauthenticate the project key or establish provenance, result quality, insurance coverage, payment authority or ROI. The historical `evalset export-assessment` path remains separate. No SDK root export, subpath or MCP tool is added. |
 | Local A/A CLI | Node.js `24.x` or `26.x` on macOS/Linux; native and explicit Docker backends | Installed `goppi aa` runs conformance-only pairs with frozen enrollment, authenticated observations and offline replay; it does not establish statistical calibration or authorize confirmation/merge/revert. |
 | Pi extension | Pi `1.8.0`, host Node.js `24.x` or `26.x`; acceptance on the `.nvmrc` version | Real Pi resource loading and slash-command dispatch are exercised through native evaluation, visible reports, cancellation, shutdown and fresh-session recovery. `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)); compatibility with and migration from earlier specifications and records (including `0.0.2` and Pi `1.5.0`) are outside the guarantee. |
-| Claude evaluated runner | Historical records only | New Claude preview model calls are refused. Older recorded results remain readable. Existing-agent CLI and MCP access is separate from an evaluated runner. |
+| Claude evaluated runner | `0.0.5`: opt-in native baseline and paired runs; Claude Code `2.1.341`; existing `claude.ai` login | The macOS product path passed with a sandboxed loopback provider. Goppi binds the executable, model, account directory, plan, grant or approved cycle, and budget. It does not read account tokens. New calls through the old preview are refused. Docker, environment tools, real provider authentication, billing, and answer quality are unverified or unsupported as stated in the guides. |
 | OMP | Structural capability compatibility only, same legacy `pi` manifest | The package contains no OMP-specific branch, adapter or runtime import. A structural host test registers five commands. OMP-native execution and equivalent trust semantics are not claimed. |
 | Codex skill setup | Node.js `24.x` or `26.x` on macOS/Linux; CLI only | `goppi setup codex` installs into a repository whose root and `.agents` directories other users cannot write. On Linux it also accepts group write for the account's user private group (login.defs `USERGROUPS_ENAB`: not root, UID equal to GID, named after the account in `/etc/group`, no other member), the default Ubuntu umask-002 shape; anything it cannot decide is refused with a `chmod go-w` fix. It reads no POSIX ACL and no account source but `/etc/group`. That rule is tested with injected account data; `goppi setup codex` has not yet been checked on a real Ubuntu host. See [answer assessment](OPERATOR_ANSWER_ASSESSMENT.md). |
 | Windows | Native win32 unsupported; WSL2 compatibility unverified | WSL2 reports a Linux Node platform and may run the Linux path, but no Windows-hosted WSL2 execution has been verified. Native Windows (cmd/PowerShell) is refused by the CLI doctor with a stable unsupported-platform code; it must not silently claim native support. |
@@ -24,25 +23,32 @@ architecture, filesystem, or host combination has been tested. Exact per-commit 
 architecture results belong in the gitignored `qa-evidence/release-<version>/` release record,
 including explicit gaps; changing those measurements does not change this support policy.
 
-Native execution needs a self-contained Node.js: the nodejs.org binaries, and those nvm and fnm
-install, carry libnode inside the executable. Every native runner, verifier and profile process runs a
-private copy of the Node.js that runs goppi, so that the bytes that run are the bytes goppi checked,
-and a Node.js that loads libnode from a path relative to its own location cannot start from that
-copy. Homebrew's `node` on macOS is such a Node.js (26.7.0 loads `@rpath/libnode.147.dylib` through
-`@loader_path/../lib`) and is unsupported for native execution: `goppi try` refuses it with
-`NODE_EXECUTABLE_LOCATION_DEPENDENT` before writing anything, `goppi doctor` reports the same code as a
-failed system check, and a native process refuses it with `EXECUTABLE_LOCATION_DEPENDENT` before
-anything is copied or started; `goppi cycle` then records those attempts as missing without naming
-the cause, so check with `goppi doctor`. Only Mach-O executables are checked (`goppi doctor` reports
-`NODE_EXECUTABLE_LINKAGE_UNCHECKED` as an advisory check when the executable is not Mach-O, cannot
-be read, or fails to read with another operating-system error such as `EIO`; in that last case
-`goppi try` on the native backend refuses with the error code as `failure_code`, exit 3, before
-claiming a directory). On Linux the measured
-distribution packages start from a copy, because they load libnode from absolute or system library
-paths: Ubuntu 26.04's `nodejs` 22.22.1 (outside the supported majors) ran from a copy, and the RPATH
-of Homebrew's Linux `node` 26.14.0 bottle names its absolute Cellar library directory (read with
-`readelf`, not run). A Linux Node.js built with `--shared` that finds libnode only through `$ORIGIN`
-would fail from the copy without a named cause. `goppi try --backend docker` does not run this check.
+Native execution copies a checked executable into a private snapshot.
+This source also copies libraries found through relative Mach-O paths or ELF `$ORIGIN` paths.
+The cache key and v2 receipt bind the library closure digest.
+A changed relative library gets a new snapshot.
+Historical v1 receipts remain readable and verifiable.
+
+Libraries loaded through absolute paths remain outside the snapshot integrity boundary.
+The copied Homebrew libnode used about 58 MiB in the measured macOS test.
+Each distinct engine digest can use additional cache space.
+
+If Goppi cannot pin a required relative library, native execution returns
+`EXECUTABLE_LOCATION_DEPENDENT`.
+`goppi try` returns `NODE_EXECUTABLE_LOCATION_DEPENDENT` before it claims a directory.
+`goppi doctor --human` reports the same cause.
+On Linux, doctor checks the Node.js library closure before it reports native support.
+An unreadable file or an operating-system read error can leave linkage unchecked.
+Docker execution does not use this native linkage check.
+
+The reviewed change completed `goppi try` with Homebrew Node 26.15.0 and official Linux Node
+24.20.0 before this port.
+The pre-Claude `33466f56` candidate passed 125 selected native and doctor tests on Homebrew Node 26.15.0.
+This integration passed focused tests with fnm Node 26.14.0.
+It has not run an installed acceptance check or a Linux CLI check.
+Other Homebrew versions have not been checked.
+The earlier Ubuntu 26.04 Node 22.22.1 copy test used an unsupported Node version.
+The Linux Homebrew Node 26.14.0 RPATH was inspected with `readelf`, not executed.
 
 Before freezing a release candidate, audit both selected production closures from their exact lockfiles:
 
@@ -113,11 +119,14 @@ decision rather than an unversioned public SDK commitment.
 
 The internal AgentRunner port separates event interpretation from native/Docker
 process execution. Pi 1.8.0 is selected for new work; `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)), and compatibility with pre-`0.0.3` records is outside the guarantee. Deterministic conformance retains its
-plain-process path. New model calls require an explicit OpenAI-compatible endpoint.
-The historical `claude_code_2_1_283_preview` records remain readable. New Claude preview
-execution is refused before credential resolution or grant consumption. Real provider behavior,
-authentication, billing and answer quality remain unverified. CLI/MCP client support is separate
-from evaluated-agent support.
+plain-process path. New Pi model calls require an explicit OpenAI-compatible endpoint.
+The opt-in `claude_code_2_1_341_native` profile uses an installed Claude CLI and an existing
+`claude.ai` login. It accepts `system_prompt` and `memory` content, with no environment tools.
+The historical `claude_code_2_1_283_preview` records remain readable. New preview execution
+is refused before credential resolution or grant consumption. Claude runs require a native
+backend. The macOS product path passed with a sandboxed loopback provider and fake test
+credentials. Real provider behavior, authentication, billing and answer quality remain
+unverified. CLI/MCP client support is separate from evaluated-agent support.
 
 The native product also provides [baseline discovery](BASELINE_DISCOVERY.md)
 without a proposal and [private observation archives](OBSERVATION_STORAGE.md).

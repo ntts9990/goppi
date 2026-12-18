@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -35,6 +36,7 @@ import {
 import { createBaselineDiscoveryStore } from "../../src/application/baseline-discovery/store.js"
 import { createLocalCommandPort } from "../../src/application/live-execution/command.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
+import { createClaudeAccountRunner } from "../../src/application/live-execution/native-claude-account.js"
 import {
   createClaudePreviewProviderPolicy,
   createClaudePreviewRunner,
@@ -59,6 +61,7 @@ import {
 import * as nativeExecutor from "../../src/runtime/native-executor.js"
 import { capturedOutput } from "../runtime/captured-output.js"
 import { EXAMPLE_MODEL } from "../support/provider-selection.js"
+import { createClaudeLoopbackProvider } from "./fixtures/claude-loopback-provider.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const roots: string[] = []
@@ -110,6 +113,177 @@ async function setup(
 }
 
 describe("product baseline discovery", () => {
+  it.skipIf(process.platform !== "darwin" && process.env["GOPPI_CLAUDE_LOOPBACK_ISOLATED"] !== "1")(
+    "runs the installed Claude CLI against a sandboxed loopback baseline provider",
+    async () => {
+      const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
+      roots.push(fixture.root)
+      await prepareClaudeHarness(fixture.root, "CLAUDE_REAL_CLI_LOOPBACK")
+      const provider = await createClaudeLoopbackProvider(fixture.root)
+      roots.push(provider.configDirectory)
+      try {
+        const runner = createClaudeAccountRunner({
+          model: "claude-sonnet-4-20250514",
+          executable: provider.executable,
+          configDirectory: provider.configDirectory,
+        })
+        const alias = "claude-loopback-baseline"
+        const preparation = await prepareBaselineDiscovery({
+          projectRoot: fixture.root,
+          alias,
+          plan: {
+            schema: "goppi.baseline_discovery_plan_authoring.v2",
+            plan_id: alias,
+            approved_draft: fixture.authored.draft.content_digest,
+            backend: "native",
+            runner,
+            verifier: fixture.plan.verifier,
+            resources: fixture.plan.resources,
+            rollout_budget: {
+              max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
+              max_reported_cost_usd: 1,
+              reported_cost_is_not_provider_billing_cap: true,
+            },
+            retention_profile: "verdict_only",
+          },
+        })
+        const result = await executeBaselineDiscovery({
+          projectRoot: fixture.root,
+          alias,
+          authorization: baselineGrant(
+            alias,
+            preparation.input_binding_digest,
+            preparation.approved.explore_case_ids.length,
+            1,
+          ),
+          now: new Date("2026-10-11T01:00:00.000Z"),
+        })
+        if (result.status !== "complete")
+          throw new Error(
+            JSON.stringify({
+              status: result.status,
+              terminal_reason: result.terminal_reason,
+              planned_cases: result.planned_cases,
+              observed_cases: result.observed_cases,
+              missing: result.missing,
+              request_count: provider.requests.length,
+            }),
+          )
+        expect(result).toMatchObject({
+          schema: "goppi.baseline_discovery_result.v2",
+          runner_profile: "claude_code_2_1_341_native",
+          support_scope: "native_claude",
+          provider_billing_verified: false,
+          status: "complete",
+        })
+        expect(provider.requests.length).toBeGreaterThan(0)
+        expect(provider.requests.every((request) => request.path.startsWith("/v1/messages"))).toBe(
+          true,
+        )
+      } finally {
+        await provider.close()
+      }
+    },
+  )
+  it("runs a separate Claude account baseline and stores the existing result form", async () => {
+    const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
+    roots.push(fixture.root)
+    await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_COMMAND")
+    const configDirectory = await realpath(fixture.root)
+    const executablePath = join(fixture.root, "claude-account-fixture")
+    const executableBody = fakeClaudeAccountExecutable()
+    await writeFile(executablePath, executableBody, { mode: 0o700 })
+    await chmod(executablePath, 0o700)
+    const runner = createClaudeAccountRunner({
+      model: EXAMPLE_MODEL,
+      executable: {
+        path: executablePath,
+        content_digest: `sha256:${createHash("sha256").update(executableBody).digest("hex")}`,
+      },
+      configDirectory,
+    })
+    const alias = "claude-account-baseline"
+    const preparation = await prepareBaselineDiscovery({
+      projectRoot: fixture.root,
+      alias,
+      plan: {
+        ...claudeBaselinePlan(
+          fixture,
+          alias,
+          createClaudePreviewRunner({
+            model: EXAMPLE_MODEL,
+            executable: fixture.plan.runner.executable,
+            providerPolicy: createClaudePreviewProviderPolicy({
+              selectedBaseUrl: "http://127.0.0.1:43123",
+              allowedBaseUrls: ["http://127.0.0.1:43123"],
+              endpointClass: "loopback_conformance",
+            }),
+          }),
+        ),
+        runner,
+      },
+    })
+    const logoutMarker = join(configDirectory, "claude-logged-out")
+    await writeFile(logoutMarker, "")
+    const grantPath = join(fixture.root, "claude-account-grant.json")
+    await writeFile(
+      grantPath,
+      JSON.stringify({
+        ...baselineGrant(
+          alias,
+          preparation.input_binding_digest,
+          preparation.approved.explore_case_ids.length,
+          1,
+        ),
+        authorized_at: new Date(Date.now() - 60_000).toISOString(),
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+      { mode: 0o600 },
+    )
+    const refused = await createLocalCommandPort({})({
+      schema: "goppi.command_request.v1",
+      command: "baseline",
+      args: ["execute", "--run", alias, "--authorization", "claude-account-grant.json"],
+      format: "json",
+      host: { kind: "cli", trusted: true, has_ui: false },
+      system: {
+        cwd: fixture.root,
+        env: {},
+        node_version: process.version,
+        platform: process.platform,
+      },
+    })
+    expect(refused).toMatchObject({
+      status: "refused",
+      data: {
+        failure_code: "CLAUDE_ACCOUNT_NOT_SIGNED_IN",
+        remediation: expect.stringContaining("own account"),
+      },
+    })
+    await expect(
+      stat(join(fixture.root, `.goppi/baseline-discoveries/${alias}/grant-consumption.json`)),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+    await rm(logoutMarker)
+    const result = await executeBaselineDiscovery({
+      projectRoot: fixture.root,
+      alias,
+      authorization: baselineGrant(
+        alias,
+        preparation.input_binding_digest,
+        preparation.approved.explore_case_ids.length,
+        1,
+      ),
+      now: new Date("2026-10-11T01:00:00.000Z"),
+    })
+    expect(result).toMatchObject({
+      schema: "goppi.baseline_discovery_result.v2",
+      runner_profile: "claude_code_2_1_341_native",
+      support_scope: "native_claude",
+      status: "complete",
+    })
+    const inspected = await inspectBaselineDiscovery({ projectRoot: fixture.root, alias })
+    expect(inspected.state).toBe("complete")
+  })
   it("keeps a prepared Claude preview readable but refuses a new model call", async () => {
     const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
     roots.push(fixture.root)
@@ -1977,6 +2151,16 @@ const events=[
 {type:"result",subtype:"success",is_error:false,num_turns:2,session_id:session,total_cost_usd:0.0125,usage:{input_tokens:11,output_tokens:7,cache_read_input_tokens:2,cache_creation_input_tokens:3},result:"unused prose",structured_output:output}
 ];process.stdout.write(events.map((event)=>JSON.stringify(event)).join("\\n")+"\\n");
 `
+}
+
+function fakeClaudeAccountExecutable(): string {
+  return fakeClaudeExecutable()
+    .replace("#!/usr/bin/env node", `#!${process.execPath}`)
+    .replace("2.1.283 (Claude Code)", "2.1.341 (Claude Code)")
+    .replace(
+      'if(process.env.ANTHROPIC_API_KEY!=="goppi-offline-canary-not-a-real-key"||process.env.ANTHROPIC_BASE_URL!=="http://127.0.0.1:43123")process.exit(9);',
+      'if(args[0]==="auth"&&args[1]==="status"){const loggedIn=!require("node:fs").existsSync(process.env.CLAUDE_CONFIG_DIR+"/claude-logged-out");process.stdout.write(JSON.stringify({loggedIn,authMethod:"claude.ai",configDirectory:process.env.CLAUDE_CONFIG_DIR})+"\\n");process.exit(0)}if(!process.env.CLAUDE_CONFIG_DIR||process.env.ANTHROPIC_API_KEY)process.exit(9);',
+    )
 }
 
 async function prepareClaudeHarness(root: string, sentinel: string) {

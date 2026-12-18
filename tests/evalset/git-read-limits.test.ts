@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process"
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { performance } from "node:perf_hooks"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   readVerifiedTaskWorldBaseBlobs,
@@ -28,18 +29,30 @@ describe("budgeted Git read limits", () => {
   it("names the whole read's deadline when a process outlives it", async () => {
     const repository = await createRepository()
     const git = await fakeGit(repository, ["/bin/sleep 1", 'exec /usr/bin/git "$@"'])
-    const session = createInventoryGitReadSession({
-      gitExecutable: git,
-      timeoutMilliseconds: 5_000,
-      totalTimeoutMilliseconds: 100,
+    // The remaining 99.6 ms is floored for Git; the measured 99.4 ms rounds to 99.
+    const readings = [0, 0.4, 0.4, 99.4]
+    let clockReads = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      const reading = readings[clockReads++]
+      if (reading === undefined) throw new Error("unexpected clock read")
+      return reading
     })
+    let limit: GitHistoryImportError["limit"]
+    try {
+      const session = createInventoryGitReadSession({
+        gitExecutable: git,
+        timeoutMilliseconds: 5_000,
+        totalTimeoutMilliseconds: 100,
+      })
+      limit = caughtLimit(() =>
+        executeReadOnlyGitBufferProcess(repository, ["rev-parse", "HEAD"], session),
+      )
+    } finally {
+      clock.mockRestore()
+    }
 
-    const limit = caughtLimit(() =>
-      executeReadOnlyGitBufferProcess(repository, ["rev-parse", "HEAD"], session),
-    )
-
-    expect(limit).toMatchObject({ name: "inventory_deadline_ms", limit: 100 })
-    expect(limit?.value).toBeGreaterThanOrEqual(100)
+    expect(clockReads).toBe(readings.length)
+    expect(limit).toMatchObject({ name: "inventory_deadline_ms", value: 99, limit: 100 })
   })
 
   it("names one Git process's timeout when the whole read still has time", async () => {

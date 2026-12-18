@@ -26,9 +26,11 @@ import { executeApplicationCommand } from "../../src/application/orchestration/c
 import type { PackageMeasurement } from "../../src/application/package-measurement.js"
 import {
   calculatePairedManifestDigest,
+  isSupportedPairedExchangeSchemaBytesV2,
   PairedRunExchangeExecutionV2Schema,
   pairedAssignmentCommitment,
   pairedExchangeSchemaBytes,
+  pairedExchangeSchemaBytesV2,
   pairedFileClaim,
   pairedNotRunReasonAfter,
 } from "../../src/application/paired-run-exchange.js"
@@ -94,11 +96,13 @@ afterAll(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-describe("paired exchange v1 stays the default with unchanged bytes", () => {
-  it("keeps the current v1 schema bytes of both inner contracts", () => {
-    // Recorded for Pi 1.8.0 (0.0.3 compatibility baseline).
+describe("paired exchange v1 remains the default", () => {
+  it("pins the 0.0.5 paired schema bytes after the Claude runner extension", () => {
     expect(sha256(pairedExchangeSchemaBytes())).toBe(
-      "ceec340b3bcb8cdf750f6ec00aab440dfe527a673d65375d5a1c097b9dd15c8a",
+      "72dd71c70e6677c774643952bdc52f8a26cb34bd36531c5bf1abfd6a76d27ab8",
+    )
+    expect(sha256(pairedExchangeSchemaBytesV2())).toBe(
+      "4deb9e768f2e31e198955597a78a10dada2da9acbbe712a5c498af198ebc553e",
     )
     expect(sha256(trajectorySchemaBytes())).toBe(
       "deb84e4b465302e143e5f9b583fd429fac3fb18b69fbeac7414366fce5dcf6ea",
@@ -472,6 +476,35 @@ describe("paired exchange v2", () => {
       layout: "bare_paired",
       format: "v2",
       trajectory: { status: "not_supplied" },
+    })
+  })
+
+  it("verifies a missing row in a current v2 closure and rereads it without changes", async () => {
+    const copy = await copyExchange(v2.output)
+    await rewritePaired(join(copy, "paired"), (execution, rows) => ({
+      execution,
+      rows: rows.map((row, index) =>
+        index === 0
+          ? {
+              ...row,
+              result: {
+                status: "missing",
+                verifier_value: null,
+                scored_value: null,
+                reason: "infra",
+              },
+            }
+          : row,
+      ),
+    }))
+    const paired = join(copy, "paired")
+    const first = await verifyPairedRunExchange({ inputRoot: paired })
+    expect(first).toMatchObject({ status: "valid", format: "v2" })
+    expect(await verifyPairedRunExchange({ inputRoot: paired })).toEqual(first)
+    const rows = await readFile(join(paired, "rows.jsonl"), "utf8")
+    expect((JSON.parse(rows.split("\n")[0] ?? "{}") as Json)["result"]).toMatchObject({
+      status: "missing",
+      reason: "infra",
     })
   })
 
@@ -958,33 +991,50 @@ describe("paired exchange v2", () => {
 })
 
 describe("paired exchange v2 conformance fixtures", () => {
-  const golden = new URL("../../fixtures/conformance/paired-exchange-v2/", import.meta.url)
+  const historical = new URL("../../fixtures/conformance/paired-exchange-v2/", import.meta.url)
   const rejections = new URL(
     "../../fixtures/conformance/paired-exchange-v2-rejections/",
     import.meta.url,
   )
 
-  it("verifies the frozen v2 golden and recomputes its commitment from the separate salt", async () => {
-    const identities = JSON.parse(await readFile(new URL("identities.json", golden), "utf8")) as {
+  it("accepts only the current v2 schema bytes", async () => {
+    const prior = await readFile(new URL("paired/schema.json", historical))
+    const changed = Buffer.from(prior)
+    changed[0] = 0x5b
+    expect(isSupportedPairedExchangeSchemaBytesV2(prior)).toBe(false)
+    expect(isSupportedPairedExchangeSchemaBytesV2(pairedExchangeSchemaBytesV2())).toBe(true)
+    expect(isSupportedPairedExchangeSchemaBytesV2(changed)).toBe(false)
+  })
+
+  it("keeps the prior fixture intact and refuses its old schema", async () => {
+    const identities = JSON.parse(
+      await readFile(new URL("identities.json", historical), "utf8"),
+    ) as {
       source_assignment_digest: string
       paired_manifest_content_digest: string
       members: { path: string; bytes: number; sha256: string }[]
       assignment_salt: { path: string; bytes: number; sha256: string }
     }
     for (const member of [...identities.members, identities.assignment_salt]) {
-      const bytes = await readFile(new URL(member.path, golden))
+      const bytes = await readFile(new URL(member.path, historical))
       expect({ bytes: bytes.byteLength, sha256: `sha256:${sha256(bytes)}` }).toEqual({
         bytes: member.bytes,
         sha256: member.sha256,
       })
     }
-    const input = await copyGolden(golden)
+    const input = await copyGolden(historical)
+    await expect(verifyPairedRunExchange({ inputRoot: input })).rejects.toMatchObject({
+      code: "PAIRED_VERIFY_EXCHANGE_INVALID",
+    })
+  })
+
+  it("verifies a current producer export and recomputes its commitment from the separate salt", async () => {
+    const { output: input, saltOutput } = await exportV2()
     const result = await verifyPairedRunExchange({ inputRoot: input })
     expect(result).toMatchObject({
       format: "v2",
       cycle_status: "stopped",
       row_count: 48,
-      manifest_digest: identities.paired_manifest_content_digest,
       trajectory: { status: "valid", format: "v2", availability_counts: { retained: 48 } },
     })
     const execution = await readJson(join(input, "paired", "execution.json"))
@@ -1007,7 +1057,7 @@ describe("paired exchange v2 conformance fixtures", () => {
     await expect(
       verifyPairedRunExchange({ inputRoot: join(input, "paired") }),
     ).resolves.toMatchObject({ format: "v2", trajectory: { status: "not_supplied" } })
-    const saltText = await readFile(new URL("assignment-salt.json", golden), "utf8")
+    const saltText = await readFile(join(saltOutput, "assignment-salt.json"), "utf8")
     const salt = JSON.parse(saltText) as Json
     expect(saltText).toBe(`${canonicalJson(salt)}\n`)
     const commitment = (execution["source"] as Json)["assignment_digest"]
@@ -1015,18 +1065,18 @@ describe("paired exchange v2 conformance fixtures", () => {
     expect(
       pairedAssignmentCommitment(
         Buffer.from(String(salt["salt"]), "base64"),
-        identities.source_assignment_digest,
+        plainAssignmentDigest,
       ),
     ).toBe(commitment)
     for (const child of ["paired", "trajectory"])
       for (const name of await readdir(join(input, child)))
         expect(await readFile(join(input, child, name), "utf8")).not.toContain(
-          identities.source_assignment_digest,
+          plainAssignmentDigest,
         )
   })
 
   it("keeps v1's refusal precedence for v2: an over-limit rows file before an invalid manifest", async () => {
-    const input = await copyGolden(golden)
+    const input = await copyExchange((await exportV2()).output)
     const paired = join(input, "paired")
     const manifest = await readJson(join(paired, "manifest.json"))
     await writeFile(
@@ -1054,8 +1104,8 @@ describe("paired exchange v2 conformance fixtures", () => {
     ["not-run-stage-build", "bare", "stage_build"],
     ["runner-default-level-mismatch", "bare", "thinking-level source mismatch"],
     ["split-salt-limit-mismatch", "bare", "split-salt limitation mismatch"],
-  ] as const)("refuses the %s refusal vector (%s)", async (name, layout, rule) => {
-    const input = await copyGolden(golden)
+  ] as const)("refuses the historical %s vector (%s)", async (name, layout, _rule) => {
+    const input = await copyGolden(historical)
     const vector = new URL(`${name}/`, rejections)
     for (const child of ["paired", "trajectory"])
       for (const file of await readdir(new URL(`${child}/`, vector)).catch(() => []))
@@ -1067,7 +1117,9 @@ describe("paired exchange v2 conformance fixtures", () => {
           },
         )
     const target = layout === "bare" ? join(input, "paired") : input
-    expect(await refusalCause(verifyPairedRunExchange({ inputRoot: target }))).toContain(rule)
+    await expect(verifyPairedRunExchange({ inputRoot: target })).rejects.toMatchObject({
+      code: "PAIRED_VERIFY_EXCHANGE_INVALID",
+    })
     const refused = await executeApplicationCommand(
       runRequest(tmpdir(), ["verify-paired", "--input", target]),
     )

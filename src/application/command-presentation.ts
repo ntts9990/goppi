@@ -29,9 +29,11 @@ import { localEvidenceScopeLines } from "./live-execution/local-evidence-scope-p
 import { NativePiRunnerSchema } from "./live-execution/native-plan-profiles.js"
 import {
   NativeBaselineProfileInfoSchema,
+  NativeClaudeAccountProfileInfoSchema,
   NativeClaudeProfileInfoSchema,
   NativeProfileInfoSchema,
   renderNativeBaselineProfileInfo,
+  renderNativeClaudeAccountProfileInfo,
   renderNativeClaudeProfileInfo,
   renderNativeProfileInfo,
 } from "./live-execution/native-profile-info.js"
@@ -158,6 +160,7 @@ export const HumanLocalRunViewSchema = z
           .object({
             status: z.enum(["measured", "not_measured"]),
             pi_reported_estimate_usd: z.number().optional(),
+            runner_reported_estimate_usd: z.number().optional(),
             lower_bound: z.boolean().optional(),
             usage_coverage: z
               .object({
@@ -576,6 +579,50 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
       "Human review remains required; merge and revert are not authorized.",
     ].join("\n")}\n`
   }
+  const commonPaired = z
+    .object({
+      schema: z.literal("goppi_eosa.paired_binary_common_report.v1"),
+      source: z.object({
+        kind: z.enum(["operator_supplied", "verified_goppi_exchange"]),
+        authentication: z.literal("not_independently_verified"),
+      }),
+      result: z.object({
+        state: z.enum(["measured", "not_measured"]),
+        reason: z.string().nullable(),
+        counts: z.object({
+          planned_cases: z.number().int(),
+          complete_cases: z.number().int(),
+          missing_cases: z.number().int(),
+        }),
+        effect: z.number().nullable(),
+        interval: z.object({ low: z.number(), high: z.number(), level: z.number() }).nullable(),
+        test: z.object({ p_value: z.number(), test_decision: z.string() }).nullable(),
+      }),
+    })
+    .passthrough()
+    .safeParse(result.data)
+  if (commonPaired.success) {
+    const { source, result: statistical } = commonPaired.data
+    return `${[
+      `Optional paired statistics: ${statistical.state}${statistical.reason === null ? "" : ` (${statistical.reason})`}`,
+      `Source: ${source.kind}; authentication not independently verified.`,
+      `Cases: ${statistical.counts.complete_cases}/${statistical.counts.planned_cases} complete; ${statistical.counts.missing_cases} missing.`,
+      ...(statistical.effect === null
+        ? []
+        : [`Candidate minus baseline effect: ${statistical.effect}`]),
+      ...(statistical.interval === null
+        ? []
+        : [
+            `Percentile interval (${statistical.interval.level}): [${statistical.interval.low}, ${statistical.interval.high}]`,
+          ]),
+      ...(statistical.test === null
+        ? []
+        : [
+            `Two-sided sign-flip p-value: ${statistical.test.p_value}; ${statistical.test.test_decision}.`,
+          ]),
+      "This result is advisory. Human review is required; merge and execution are not authorized.",
+    ].join("\n")}\n`
+  }
   const executionState = ExecutionStateSchema.safeParse(result.data)
   if (executionState.success) {
     const state = executionState.data
@@ -602,6 +649,9 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     return renderNativeBaselineProfileInfo(nativeBaselineProfile.data)
   const claudeProfile = NativeClaudeProfileInfoSchema.safeParse(result.data)
   if (claudeProfile.success) return renderNativeClaudeProfileInfo(claudeProfile.data)
+  const claudeAccountProfile = NativeClaudeAccountProfileInfoSchema.safeParse(result.data)
+  if (claudeAccountProfile.success)
+    return renderNativeClaudeAccountProfileInfo(claudeAccountProfile.data)
   const evalsetInspection = EvalsetInspectionDataSchema.safeParse(result.data)
   if (evalsetInspection.success) {
     const data = evalsetInspection.data
@@ -747,7 +797,15 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     ]
     return `${lines.join("\n")}\n`
   }
-  return `goppi ${result.command}: ${result.status} (${result.code}, exit ${result.exit_code})\n`
+  const remediationCandidate =
+    (result.command === "doctor" || result.command === "report") &&
+    result.status !== "success" &&
+    typeof result.data === "object" &&
+    result.data !== null
+      ? Reflect.get(result.data, "remediation")
+      : undefined
+  const remediation = typeof remediationCandidate === "string" ? remediationCandidate : undefined
+  return `goppi ${result.command}: ${result.status} (${result.code}, exit ${result.exit_code})\n${remediation === undefined ? "" : `Remediation: ${remediation}\n`}`
 }
 
 function renderProposalDraft(data: ProposalDraftResult): string {
@@ -1152,7 +1210,7 @@ function renderLocalRun(data: z.infer<typeof HumanLocalRunViewSchema>): string {
       : data.accounting.effects.map(({ estimate }) => String(estimate)).join(", ")
   const costValue =
     data.accounting.cost.status === "measured"
-      ? `${data.accounting.cost.lower_bound === true ? "at least " : ""}$${data.accounting.cost.pi_reported_estimate_usd}`
+      ? `${data.accounting.cost.lower_bound === true ? "at least " : ""}$${data.accounting.cost.runner_reported_estimate_usd ?? data.accounting.cost.pi_reported_estimate_usd}`
       : "not measured"
   const coverage = data.accounting.cost.usage_coverage
   const cost =
@@ -1179,7 +1237,7 @@ function renderLocalRun(data: z.infer<typeof HumanLocalRunViewSchema>): string {
     ...(data.holdout_exposure === undefined
       ? []
       : formatHoldoutExposureSummary(data.holdout_exposure)),
-    `Pi-reported cost estimate: ${cost}`,
+    `${data.accounting.cost.runner_reported_estimate_usd === undefined ? "Pi-reported" : "Claude CLI-reported"} cost estimate: ${cost}`,
     `${data.backend === "native" ? "Native" : "Docker"}-observed duration: ${duration}`,
     ...(data.evidence_scope === undefined ? [] : localEvidenceScopeLines(data.evidence_scope)),
     ...data.limitations.map((limitation) => `Limitation: ${limitation}`),
@@ -1250,3 +1308,5 @@ function renderDiagnosticBundle(
     data.redaction,
   ]
 }
+
+export { CLI_ERROR_SCHEMA, CliErrorV2Schema, cliErrorText, guidedCliError } from "./cli-error.js"

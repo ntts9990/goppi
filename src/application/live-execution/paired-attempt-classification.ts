@@ -88,7 +88,10 @@ export function candidateCodeFailureReceipt(
   operation: string,
 ): boolean {
   if (operation !== "conformance" || !receipt.output_available) return false
-  if (receipt.schema === "goppi.native_process_receipt.v1")
+  if (
+    receipt.schema === "goppi.native_process_receipt.v1" ||
+    receipt.schema === "goppi.native_process_receipt.v2"
+  )
     return receipt.termination_reason === "completed" && receipt.exit_code !== 0
   const code = receipt.exit_code
   if (receipt.termination_reason !== "completed" || code === null || code === 0) return false

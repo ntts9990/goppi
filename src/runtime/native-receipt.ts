@@ -16,13 +16,18 @@ export function receiptForObservation(
     requestDigest: string
     observed: NativeKernelObservation
     executableSource: NativeExecutableSource
+    libraryClosureDigest?: string
   }>,
 ): NativeProcessReceipt {
-  const { request, requestDigest, observed, executableSource } = input
+  const { request, requestDigest, observed, executableSource, libraryClosureDigest } = input
   const reason = nativeTerminalReason(observed.process, observed.started_at)
   const outputAvailable = observed.started_at !== null && observed.process.kind !== "spawn_error"
   return sealNativeProcessReceipt({
-    schema: "goppi.native_process_receipt.v1",
+    schema:
+      libraryClosureDigest === undefined
+        ? "goppi.native_process_receipt.v1"
+        : "goppi.native_process_receipt.v2",
+    ...(libraryClosureDigest === undefined ? {} : { library_closure_digest: libraryClosureDigest }),
     backend: "native",
     evidence_class: "trusted_local_operator_observation",
     attempt_id: request.attempt_id,
@@ -54,7 +59,13 @@ export function receiptForObservation(
 export function unknownReceipt(snapshot: NativeAttemptSnapshot): NativeProcessReceipt {
   const metadata = snapshot.reservation.metadata
   return sealNativeProcessReceipt({
-    schema: "goppi.native_process_receipt.v1",
+    schema:
+      metadata.library_closure_digest === undefined
+        ? "goppi.native_process_receipt.v1"
+        : "goppi.native_process_receipt.v2",
+    ...(metadata.library_closure_digest === undefined
+      ? {}
+      : { library_closure_digest: metadata.library_closure_digest }),
     backend: "native",
     evidence_class: "trusted_local_operator_observation",
     attempt_id: metadata.attempt_id,

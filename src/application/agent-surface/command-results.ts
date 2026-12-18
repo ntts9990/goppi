@@ -38,10 +38,15 @@ type UsabilityNextAction = z.infer<typeof UsabilityNextActionSchema>
 export type AgentReadQuery = Exclude<ReadQueryInput, Readonly<{ action: "diagnose_run" }>>
 type PlanBackend = "native" | "docker"
 
-/** A refused evaluation's error for each failure family; any other failure is COMMAND_FAILED. */
+/**
+ * A refused evaluation's error for each failure family; any other failure is COMMAND_FAILED. A run
+ * alias another goppi process holds is the same refusal this server gives a second call for an
+ * alias it is evaluating itself, so both read as MCP_EVALUATION_IN_PROGRESS.
+ */
 const FAMILY_ERRORS = {
   budget: "EVALUATION_BUDGET_EXCEEDED",
   cancelled: "EVALUATION_CANCELLED",
+  in_progress: "MCP_EVALUATION_IN_PROGRESS",
   infrastructure: "EVALUATION_INFRASTRUCTURE_UNAVAILABLE",
   integrity: "EVALUATION_EVIDENCE_UNVERIFIABLE",
   time_limit: "EVALUATION_TIME_LIMIT",
@@ -338,6 +343,7 @@ function evaluationErrorCode(result: ApplicationCommandResult): AgentErrorCode {
   const data = result.data as Readonly<Record<string, unknown>> | null
   const failure = data?.["failure_code"] ?? data?.["storage_code"]
   if (failure === "LOCAL_RUN_FIXED_PROGRAM_CHANGED") return "EVALUATION_RUN_PROGRAM_CHANGED"
+  if (failure === "EXECUTION_RECOVERY_REQUIRED") return "EVALUATION_RECOVERY_REQUIRED"
   if (
     result.code === "COMMAND_INPUT_INVALID" ||
     result.code === "ISOLATED_EXECUTION_UNAVAILABLE" ||

@@ -293,6 +293,7 @@ Files are created at mode `0600` and directories at `0700`.
 | `.goppi/local-integrity/` | The result authentication key and its pinned digest | Every stored run becomes unreadable |
 | `.goppi/runs/by-alias/` | One immutable reservation per run alias | The run cannot be found by alias |
 | `.goppi/runs/<run id>/` | Live inventories for a current run and the sealed result of a finished run | The sealed result is lost; losing only live inventory leaves makes an unfinished current run non-resumable |
+| `.goppi/run-claims/<alias>/` | Which goppi process may run an alias now: a claimed record per start and a released record once it ends; not evidence | Nothing a result rests on; while it is gone, a second start of a running alias is not refused |
 | `.goppi/evidence/` | Measurement receipts and verifier bundles | Repeated results stop verifying |
 | `.goppi/evalset/` | Drafts, approvals, partitions | Plans referencing them stop resolving |
 | `.goppi/authoring/private/` | Generated commitment nonces and one generated split salt record per `evalset_id`, which drafting reuses | Drafting that `evalset_id` again is refused with `SPLIT_SALT_RECORD_MISSING`; approved evaluation sets and runs are unaffected |
@@ -372,6 +373,12 @@ goppi doctor --human
 goppi config migrate --check --human
 goppi run list --human
 ```
+
+A run whose controller was still running, or had been killed, when the project was copied keeps an
+unreleased alias claim that names the original host, so its next cycle on another computer refuses
+with `LOCAL_RUN_CLAIM_UNCONFIRMED`. Confirm that no goppi process on the original host runs or is
+starting that alias, then remove `.goppi/run-claims/<alias>` and resume (see
+[One goppi process per alias](#one-goppi-process-per-alias)).
 
 `goppi doctor` reports project state and execution prerequisites. `goppi config migrate --check`
 compares the stored configuration schema against the one this build expects. It never writes: it
@@ -484,6 +491,54 @@ are gone, existing records cannot distinguish it from an attempt that never star
 Resuming spends local execution and model budget, so the valid v3 suggestion requires a person's
 decision and no client acts on it by itself. A result never authorizes approval, merge, revert,
 publication, or deployment.
+
+### One goppi process per alias
+
+A cycle takes the alias's execution claim before it prepares, reserves or runs anything, so one
+goppi process at a time runs an alias. The claim lives in `.goppi/run-claims/<alias>/`: each start
+publishes the next `NNNNNNNN-claimed.json`, naming its process ID, host name and an instance ID,
+and `NNNNNNNN-released.json` when it ends. Nothing is removed, and only the newest generation is
+judged. Replaying a finished run takes no claim. Before it changes anything, a cycle refuses with:
+
+- `LOCAL_EVALUATION_ALREADY_RUNNING`: a process with the recorded ID still exists on this host, so
+  its evaluation is taken to be running. Wait for it to end, then run the same command again. Until
+  it reserves the run, `goppi run show` reports the alias as missing; do not start the plan under a
+  new alias, which runs and charges it again. If that ID now belongs to another program
+  (`ps -p <pid> -o command=`), see the removal below.
+- `LOCAL_RUN_CLAIM_UNCONFIRMED`: goppi cannot observe whether the holder still runs. Either the
+  generation was recorded on another host, and the same command run there continues once that
+  process has ended, or it names this process's own ID without being this process's claim, as an
+  earlier goppi process with the same ID leaves it in a restarted container whose goppi always runs
+  as process 1. On Linux a claim also records its PID namespace, as a Docker owner does: a holder
+  recorded in another namespace on this host (another container) is unconfirmed too. When the
+  claim or this process has no readable namespace (`/proc/self/ns/pid`), waiting never clears it:
+  confirm that no goppi process runs the alias, then use the removal below.
+- `LOCAL_RUN_CLAIM_INVALID`: the newest record cannot be read as one goppi wrote. Keep it for
+  inspection.
+- `LOCAL_RUN_CLAIM_EXHAUSTED`: one alias was started 1,024 times without finishing. Inspect the run
+  with `goppi run show --run <alias> --human` before starting it again.
+
+A killed controller leaves its generation unreleased. The next cycle on the same host finds no
+process with that ID, takes the alias over with the next generation and recovers the run; an
+unreleased generation followed by a newer one records such a takeover. The same holds after a crash
+or a power loss. A controller that stopped while the cleanup of its workload was pending releases
+the alias too. That attempt's journal still names its owner, so the next cycle starts no new attempt
+before it: it stops at that attempt with `EXECUTION_BUSY` while the owner process lives, or, for a
+Pi runner attempt that left no observation, already at the stage audit with
+`LOCAL_RUN_INVENTORY_PRESENCE_INVALID`, which no restart clears. In a long-lived host such as an MCP
+server or a Pi session the owner is that host's own process: end it before the next cycle, which
+then recovers the attempt as far as its journal allows. A release that could not be written leaves
+the alias held, for other processes, until its process claims the alias again or ends.
+
+Remove `.goppi/run-claims/<alias>` by hand only after confirming that no goppi process runs or is
+starting the alias: when the recorded process ID now belongs to another program, when the recorded
+host is this computer under an earlier name and the recorded process no longer runs here, when that
+host's goppi has ended for good, or to reset an invalid or exhausted claim. The claim is not
+evidence, and the run's records stay as they are, but removing it while a goppi process holds the
+alias lets a second one start beside it. The claim assumes that one host name is one process-ID
+namespace, as goppi's other owner checks do, and an earlier goppi version that runs the same alias
+at the same time does not take it; its units still meet the attempt journal's owner check and
+`RUN_ALREADY_RESERVED`.
 
 ## Send a diagnostic bundle
 

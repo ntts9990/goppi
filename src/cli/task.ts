@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto"
-
 import { z } from "zod"
 import { agentResultText } from "../application/agent-result.js"
 import { callAgentToolForCli } from "../application/agent-surface/tools.js"
@@ -10,6 +9,7 @@ import {
   recoverTaskWorldAttemptForHosts,
   TASK_WORLD_CLAIM_SETTLE_MS,
 } from "../application/assembly/task-world.js"
+import { guidedCliError } from "../application/command-presentation.js"
 import { TaskWorldCandidateScopeError } from "../application/task-world/candidate-scope.js"
 import { TaskWorldDraftError } from "../application/task-world/draft.js"
 import {
@@ -33,7 +33,7 @@ import {
   type TaskWorldPiAttemptResult,
 } from "../contracts/task-world-execution.js"
 import { TaskWorldTaskIdSchema, type TaskWorldTaskView } from "../contracts/task-world-task.js"
-import { printableJson, printableText } from "../project/display-text.js"
+import { printableText } from "../project/display-text.js"
 import { readPrivateJsonInput } from "./private-json-input.js"
 import { runHoldingTerminalSignals, type SignalSource } from "./signal-cancellation.js"
 import {
@@ -215,7 +215,7 @@ export async function runTaskCli(
       context.stderr(
         human
           ? `${describeTaskWorldTaskListFailure()}\n`
-          : `${JSON.stringify({ error: { code: "task_list_failed", next_action: "preserve_evidence" } })}\n`,
+          : `${guidedCliError({ error: { code: "task_list_failed", next_action: "preserve_evidence" } })}\n`,
       )
       return 3
     }
@@ -263,7 +263,7 @@ export async function runTaskCli(
       context.stderr(
         human
           ? "Could not read the private review file. Use an absolute regular file owned by you with mode 0600 and the documented JSON fields.\n"
-          : `${JSON.stringify({ error: { code: "review_input_invalid", next_action: "fix_review_file" } })}\n`,
+          : `${guidedCliError({ error: { code: "review_input_invalid", next_action: "fix_review_file" } })}\n`,
       )
       return 3
     }
@@ -399,7 +399,7 @@ export async function runTaskCli(
       context.stderr(
         human
           ? `Could not resume task ${displayTaskWorldTaskId(values.get("--task") ?? "")}. ${taskError?.code ?? "Preserve the project directory for diagnosis"}.\n`
-          : `${printableJson({ error: { code: taskError?.code ?? "task_read_failed", task_id: values.get("--task"), ...(taskError?.underlyingCode === undefined ? {} : { underlying_code: taskError.underlyingCode }), next_action: taskError === undefined ? "preserve_evidence" : "inspect_partial_workspace" } })}\n`,
+          : `${guidedCliError({ error: { code: taskError?.code ?? "task_read_failed", task_id: values.get("--task"), ...(taskError?.underlyingCode === undefined ? {} : { underlying_code: taskError.underlyingCode }), next_action: taskError === undefined ? "preserve_evidence" : "inspect_partial_workspace" } })}\n`,
       )
       return 3
     }
@@ -419,7 +419,7 @@ export async function runTaskCli(
         context.stderr(
           human
             ? `Task ${printableText(retryId)} does not exist here. Create without --task for a new ID.\n`
-            : `${JSON.stringify({ error: { code: "task_retry_id_not_found", task_id: retryId, next_action: "create_task" } })}\n`,
+            : `${guidedCliError({ error: { code: "task_retry_id_not_found", task_id: retryId, next_action: "create_task" } })}\n`,
         )
         return 3
       }
@@ -427,7 +427,7 @@ export async function runTaskCli(
       context.stderr(
         human
           ? "Could not verify the existing task. Preserve the project directory.\n"
-          : `${JSON.stringify({ error: { code: "task_read_failed", task_id: retryId, next_action: "preserve_evidence" } })}\n`,
+          : `${guidedCliError({ error: { code: "task_read_failed", task_id: retryId, next_action: "preserve_evidence" } })}\n`,
       )
       return 3
     }
@@ -462,7 +462,7 @@ export async function runTaskCli(
     context.stderr(
       human
         ? `Could not create task: ${code}. Task ${printableText(failedTaskId ?? taskId)} may need inspection. Run goppi task --help.\n`
-        : `${JSON.stringify({ error: { code, task_id: failedTaskId ?? taskId, ...(underlying === undefined ? {} : { underlying_code: underlying }), next_action: "show_task" } })}\n`,
+        : `${guidedCliError({ error: { code, task_id: failedTaskId ?? taskId, ...(underlying === undefined ? {} : { underlying_code: underlying }), next_action: "show_task" } })}\n`,
     )
     return 3
   }
@@ -641,7 +641,7 @@ function taskActionError(
   context.stderr(
     human
       ? `Could not ${action} for task ${displayTaskWorldTaskId(taskId)}: ${code}. ${guidance}\n`
-      : `${printableJson({ error: { code, task_id: taskId, next_action: nextAction } })}\n`,
+      : `${guidedCliError({ error: { code, task_id: taskId, next_action: nextAction } })}\n`,
   )
   return 3
 }
@@ -758,7 +758,7 @@ function lookupFailure(
   context.stderr(
     human
       ? `${text}\n`
-      : `${printableJson({ error: failure === "not_found" ? { code: "task_not_found", task_id: taskId } : { code: "task_read_failed", task_id: taskId, next_action: "preserve_evidence" } })}\n`,
+      : `${guidedCliError({ error: failure === "not_found" ? { code: "task_not_found", task_id: taskId } : { code: "task_read_failed", task_id: taskId, next_action: "preserve_evidence" } })}\n`,
   )
   return 3
 }
@@ -767,7 +767,7 @@ function usageError(context: WorldCliContext, human: boolean): 3 {
   context.stderr(
     human
       ? "Invalid task arguments. Run goppi task --help.\n"
-      : `${JSON.stringify({ error: { code: "task_usage_invalid" } })}\n`,
+      : `${guidedCliError({ error: { code: "task_usage_invalid" } })}\n`,
   )
   return 3
 }

@@ -47,7 +47,16 @@ export async function materializeNativeCandidateSnapshot(
   runRoot: string,
   baseline: NativeHarnessSnapshot,
   proposalInput: ProposalArtifact,
-  generatedControls: readonly GeneratedHarnessControl[] = [],
+  generatedControls:
+    | readonly GeneratedHarnessControl[]
+    | ((
+        files: readonly Readonly<
+          Pick<
+            HarnessInventory["files"][number],
+            "path" | "component" | "content" | "digest" | "bytes"
+          >
+        >[],
+      ) => readonly GeneratedHarnessControl[]) = [],
 ): Promise<NativeHarnessSnapshot> {
   const proposal = ProposalArtifactSchema.parse(proposalInput)
   if (
@@ -97,8 +106,13 @@ export async function materializeNativeCandidateSnapshot(
   ) {
     throw new TypeError("PROPOSAL_MANIFEST_MISMATCH")
   }
-  return publishNativeSnapshot(runRoot, "candidate", sourceFiles, manifest, generatedControls, () =>
-    validateNativeHarnessSnapshot(projectRoot, baseline.reference),
+  return publishNativeSnapshot(
+    runRoot,
+    "candidate",
+    sourceFiles,
+    manifest,
+    typeof generatedControls === "function" ? generatedControls(sourceFiles) : generatedControls,
+    () => validateNativeHarnessSnapshot(projectRoot, baseline.reference),
   )
 }
 

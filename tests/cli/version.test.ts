@@ -34,7 +34,13 @@ describe("CLI package identity", () => {
     const output = { stdout: "", stderr: "" }
     expect(await runCli(argv, context(tmpdir(), output))).toBe(3)
     expect(output.stdout).toBe("")
-    expect(output.stderr).toBe('{"error":{"code":"CLI_USAGE_INVALID"}}\n')
+    expect(JSON.parse(output.stderr)).toEqual({
+      schema: "goppi.cli_error.v2",
+      error: {
+        code: "CLI_USAGE_INVALID",
+        remediation: "Run goppi --help and select a supported command.",
+      },
+    })
   })
 })
 

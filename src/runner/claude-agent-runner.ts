@@ -16,6 +16,8 @@ import {
 
 /** Pinned preview-protocol target. Provider authentication, billing, and quality remain unverified. */
 export const CLAUDE_CODE_ADAPTER_VERSION = "2.1.283" as const
+export const CLAUDE_CODE_NATIVE_VERSION = "2.1.341" as const
+export const CLAUDE_CODE_NATIVE_PROFILE = "claude_code_2_1_341_native" as const
 export const CLAUDE_CODE_ADAPTER_PROFILE = "claude_code_2_1_283_development" as const
 export const CLAUDE_CODE_ADAPTER_SUPPORT = "offline_protocol_only" as const
 export const CLAUDE_CODE_FORMATTER_NAME = "StructuredOutput" as const
@@ -85,6 +87,7 @@ const ClaudeAgentTraceContextSchema = AgentRunnerTraceContextSchema.unwrap()
   .extend({
     claude_session_id: z.string().uuid(),
     claude_model: PiModelIdSchema,
+    claude_support_scope: z.literal("native_claude").optional(),
   })
   .strict()
   .readonly()
@@ -100,6 +103,17 @@ export type ClaudeAgentExecutionPlan = Readonly<{
   profile: typeof CLAUDE_CODE_ADAPTER_PROFILE
   capability: typeof CLAUDE_CODE_CAPABILITY_CONTRACT
 }>
+type ClaudePlanInput = Readonly<{
+  executable: string
+  expectedVersion: string
+  instruction: string
+  systemPromptFile: string
+  model: string
+  sessionId: string
+  outputSchema: unknown
+  maxSteps: number
+  maxBudgetUsd: number
+}>
 
 /**
  * Builds a shell-free invocation with no environment tools and one internal output formatter.
@@ -112,21 +126,29 @@ export type ClaudeAgentExecutionPlan = Readonly<{
  * with `--tools ''`. The adapter admits that exact formatter contract and rejects every other
  * effective or observed tool capability.
  */
-export function createClaudeAgentExecutionPlan(
-  input: Readonly<{
-    executable: string
-    expectedVersion: string
-    instruction: string
-    systemPromptFile: string
-    model: string
-    sessionId: string
-    outputSchema: unknown
-    maxSteps: number
-    maxBudgetUsd: number
-  }>,
-): ClaudeAgentExecutionPlan {
-  const executable = z.string().min(1).parse(input.executable)
+export function createClaudeAgentExecutionPlan(input: ClaudePlanInput): ClaudeAgentExecutionPlan {
   z.literal(CLAUDE_CODE_ADAPTER_VERSION).parse(input.expectedVersion)
+  const invocation = claudeInvocation(input)
+  return Object.freeze({
+    ...invocation,
+    expectedVersion: CLAUDE_CODE_ADAPTER_VERSION,
+    profile: CLAUDE_CODE_ADAPTER_PROFILE,
+    capability: CLAUDE_CODE_CAPABILITY_CONTRACT,
+  })
+}
+
+export function createClaudeNativeExecutionPlan(input: ClaudePlanInput) {
+  z.literal(CLAUDE_CODE_NATIVE_VERSION).parse(input.expectedVersion)
+  return Object.freeze({
+    ...claudeInvocation(input),
+    expectedVersion: CLAUDE_CODE_NATIVE_VERSION,
+    profile: CLAUDE_CODE_NATIVE_PROFILE,
+    capability: CLAUDE_CODE_CAPABILITY_CONTRACT,
+  })
+}
+
+function claudeInvocation(input: ClaudePlanInput) {
+  const executable = z.string().min(1).parse(input.executable)
   const systemPromptFile = z.string().min(1).refine(isAbsolute).parse(input.systemPromptFile)
   const model = PiModelIdSchema.parse(input.model)
   const sessionId = z.string().uuid().parse(input.sessionId)
@@ -176,9 +198,6 @@ export function createClaudeAgentExecutionPlan(
       String(maxBudgetUsd),
     ]),
     stdinContent: input.instruction,
-    expectedVersion: CLAUDE_CODE_ADAPTER_VERSION,
-    profile: CLAUDE_CODE_ADAPTER_PROFILE,
-    capability: CLAUDE_CODE_CAPABILITY_CONTRACT,
   })
 }
 
@@ -377,6 +396,10 @@ export const claudeCodeAgentRunner: AgentRunnerAdapter = Object.freeze({
     return terminal.success ? resultUsage(terminal.data) : undefined
   },
 })
+export const claudeCodeNativeAgentRunner: AgentRunnerAdapter = Object.freeze({
+  ...claudeCodeAgentRunner,
+  profile: CLAUDE_CODE_NATIVE_PROFILE,
+})
 
 type SystemInitResult =
   | Readonly<{ kind: "supported"; sessionId: string }>
@@ -547,7 +570,10 @@ function createClaudeTrace(
                   intAttribute("gen_ai.usage.cache_write_tokens", usage.cacheTokens.write),
                   intAttribute("gen_ai.usage.total_tokens", usage.totalTokens),
                   doubleAttribute("gen_ai.usage.cost.total", usage.reportedCostUsd),
-                  stringAttribute("goppi.claude.support", CLAUDE_CODE_ADAPTER_SUPPORT),
+                  stringAttribute(
+                    "goppi.claude.support",
+                    context.claude_support_scope ?? CLAUDE_CODE_ADAPTER_SUPPORT,
+                  ),
                   stringAttribute("goppi.claude.formatter.name", CLAUDE_CODE_FORMATTER_NAME),
                   stringAttribute(
                     "goppi.claude.formatter.schema_digest",

@@ -15,7 +15,10 @@ import { describe, expect, it, vi } from "vitest"
 
 import {
   captureDockerDaemonSession,
+  createDockerChildEnvironment,
+  readDockerContextEndpoint,
   resolveDockerExecutable,
+  resumeDockerDaemonSession,
   runDockerCli,
   withDockerDaemonSession,
 } from "../../src/runtime/docker-cli.js"
@@ -54,6 +57,81 @@ describe("Docker executable resolution", () => {
 })
 
 describe("bounded Docker CLI subprocess", () => {
+  it("refuses a recovered session on another selected daemon before a workload command", async () => {
+    const root = mkdtempSync(join(tmpdir(), "goppi-docker-recovery-selection-"))
+    const executable = join(root, "docker.mjs")
+    const marker = join(root, "marker")
+    try {
+      writeFileSync(
+        executable,
+        [
+          `#!${process.execPath}`,
+          `import { writeFileSync } from "node:fs"`,
+          `const [command] = process.argv.slice(2)`,
+          `if (command === "context") { process.stdout.write("default\\n"); process.exit(0) }`,
+          `if (command === "info") { process.stdout.write(JSON.stringify(process.env.DOCKER_HOST?.endsWith("a.sock") ? "engine-a" : "engine-b") + "\\n"); process.exit(0) }`,
+          `if (command === "touch") { writeFileSync(${JSON.stringify(marker)}, "touched"); process.exit(0) }`,
+        ].join("\n"),
+      )
+      chmodSync(executable, 0o700)
+      vi.stubEnv("DOCKER_CONTEXT", undefined)
+      vi.stubEnv("DOCKER_HOST", "unix:///run/user/1001/a.sock")
+      const captured = await captureDockerDaemonSession({ executable, timeoutMs: 2_000 })
+      expect(captured).toMatchObject({
+        kind: "ready",
+        session: { binding: { engine_id: "engine-a" } },
+      })
+      if (captured.kind !== "ready") return
+      vi.stubEnv("DOCKER_HOST", "unix:///run/user/1001/b.sock")
+      const recovered = resumeDockerDaemonSession(executable, captured.session.binding)
+      const result = await withDockerDaemonSession(recovered, () =>
+        runDockerCli({ executable, argv: ["touch"], timeoutMs: 2_000, outputLimitBytes: 1_024 }),
+      )
+      expect(result).toMatchObject({ kind: "spawn_error", code: "DOCKER_DAEMON_BINDING_MISMATCH" })
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("uses the host daemon selection ahead of a workload and preserves context precedence", async () => {
+    const host = {
+      PATH: "/usr/bin",
+      DOCKER_HOST: "unix:///run/user/1001/docker.sock",
+      DOCKER_TLS_VERIFY: "1",
+      DOCKER_CERT_PATH: "/private/certs",
+    }
+    expect(
+      createDockerChildEnvironment(
+        { DOCKER_HOST: "unix:///wrong.sock", DOCKER_CONTEXT: "wrong" },
+        "captured-context",
+        host,
+      ),
+    ).toEqual(host)
+    expect(
+      createDockerChildEnvironment(undefined, "captured-context", {
+        ...host,
+        DOCKER_CONTEXT: "selected-context",
+      }),
+    ).toMatchObject({ DOCKER_CONTEXT: "captured-context", DOCKER_HOST: host.DOCKER_HOST })
+    vi.stubEnv("DOCKER_HOST", host.DOCKER_HOST)
+    vi.stubEnv("DOCKER_CONTEXT", undefined)
+    try {
+      expect(
+        await readDockerContextEndpoint({
+          session: {
+            executable: "unused",
+            binding: { context_name: "default", engine_id: "engine-a" },
+          },
+          timeoutMs: 1_000,
+        }),
+      ).toBe(host.DOCKER_HOST)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("reports start issuance only from the child spawn event", async () => {
     let spawned = 0
     const success = await runDockerCli({
@@ -91,6 +169,8 @@ describe("bounded Docker CLI subprocess", () => {
   it("pins context and rejects engine retargets before and after a daemon call", async () => {
     const root = mkdtempSync(join(tmpdir(), "goppi-docker-session-"))
     try {
+      vi.stubEnv("DOCKER_HOST", undefined)
+      vi.stubEnv("DOCKER_CONTEXT", undefined)
       const executable = join(root, "docker.mjs")
       const engine = join(root, "engine")
       const marker = join(root, "marker")
@@ -163,6 +243,7 @@ describe("bounded Docker CLI subprocess", () => {
       })
       expect(existsSync(marker)).toBe(false)
     } finally {
+      vi.unstubAllEnvs()
       rmSync(root, { recursive: true, force: true })
     }
   })

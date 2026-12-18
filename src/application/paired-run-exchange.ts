@@ -48,6 +48,7 @@ export const PairedRunRunnerProfileSchema = z.enum([
   "pi_0_84_4",
   "pi_1_3_0",
   "pi_1_8_0",
+  "claude_code_2_1_341_native",
 ])
 
 const ObservedBinaryResultSchema = z
@@ -319,7 +320,18 @@ const PairedRunnerDeclarationSchema = z.union([
       model: DeclaredIdentifierSchema,
       thinking_level: DeclaredIdentifierSchema,
       thinking_level_source: z.enum(["plan", "runner_default"]),
-      profile: PairedRunRunnerProfileSchema.exclude(["deterministic_node_conformance"]),
+      profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0"]),
+      identity_assurance: z.literal("declared"),
+    })
+    .strict()
+    .readonly(),
+  z
+    .object({
+      provider: z.literal("claude_code"),
+      model: DeclaredIdentifierSchema,
+      thinking_level: z.null(),
+      thinking_level_source: z.null(),
+      profile: z.literal("claude_code_2_1_341_native"),
       identity_assurance: z.literal("declared"),
     })
     .strict()
@@ -521,6 +533,10 @@ export function pairedExchangeSchemaBytesV2(): Buffer {
   return canonicalBytes(pairedExchangeSchemaDocumentV2())
 }
 
+export function isSupportedPairedExchangeSchemaBytesV2(bytes: Buffer): boolean {
+  return bytes.equals(pairedExchangeSchemaBytesV2())
+}
+
 export function isSupportedPairedExchangeSchemaBytes(bytes: Buffer): boolean {
   if (bytes.equals(pairedExchangeSchemaBytes())) return true
   return (
@@ -593,7 +609,7 @@ export function validatePairedExchangeClosureV2(input: {
   const rows = input.rows.map((row) => PairedRunExchangeRowV2Schema.parse(row))
   const execution = PairedRunExchangeExecutionV2Schema.parse(input.execution)
   const manifest = PairedRunExchangeManifestSchema.parse(input.manifest)
-  if (!input.bytes["schema.json"].equals(pairedExchangeSchemaBytesV2()))
+  if (!isSupportedPairedExchangeSchemaBytesV2(input.bytes["schema.json"]))
     throw new TypeError("PAIRED_EXCHANGE_SCHEMA_UNSUPPORTED")
   validateParsedClosure(rows, execution, manifest, input.bytes)
 }
@@ -882,7 +898,8 @@ function validateExecutionShapeV2(
   if (
     (declaration.thinking_level_source === "runner_default" &&
       declaration.thinking_level !== "max") ||
-    (declaration.profile === "deterministic_node_conformance") !==
+    (declaration.profile === "deterministic_node_conformance" ||
+      declaration.profile === "claude_code_2_1_341_native") !==
       (declaration.thinking_level_source === null)
   )
     context.addIssue({ code: "custom", message: "paired export v2 thinking-level source mismatch" })

@@ -107,7 +107,16 @@ try {
   assert.equal(tryHelp.stderr, "")
   const tryUsage = spawnSync(bin, ["try", "--approve"], { cwd: unrelatedCwd, encoding: "utf8" })
   assert.equal(tryUsage.status, 3)
-  assert.equal(tryUsage.stderr, '{"error":{"code":"CLI_USAGE_INVALID"}}\n')
+  assert.equal(tryUsage.stdout, "")
+  if (packageJson.version === "0.0.5") {
+    assert.equal(
+      tryUsage.stderr,
+      `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "CLI_USAGE_INVALID", remediation: "Run goppi try --help and check the required options." } })}\n`,
+    )
+  } else {
+    assert.ok(["0.0.3", "0.0.4"].includes(packageJson.version))
+    assert.equal(tryUsage.stderr, '{"error":{"code":"CLI_USAGE_INVALID"}}\n')
+  }
   assert.deepEqual(await readdir(unrelatedCwd), ["package.json"])
 
   const worldPredictHelp = spawnSync(bin, ["world", "predict", "--help"], {
@@ -187,9 +196,22 @@ try {
     { cwd: unrelatedCwd, encoding: "utf8" },
   )
   assert.equal(unsafeProbeInspect.status, 3)
-  assert.deepEqual(JSON.parse(unsafeProbeInspect.stderr), {
-    error: { code: "world_check_usage_invalid" },
-  })
+  assert.equal(unsafeProbeInspect.stdout, "")
+  if (packageJson.version === "0.0.5") {
+    assert.deepEqual(JSON.parse(unsafeProbeInspect.stderr), {
+      schema: "goppi.cli_error.v2",
+      error: {
+        code: "world_check_usage_invalid",
+        remediation:
+          "Run goppi world check-docker --help and provide the required project and workspace options.",
+      },
+    })
+  } else {
+    assert.ok(["0.0.3", "0.0.4"].includes(packageJson.version))
+    assert.deepEqual(JSON.parse(unsafeProbeInspect.stderr), {
+      error: { code: "world_check_usage_invalid" },
+    })
+  }
   assert.deepEqual(await readdir(unrelatedCwd), ["package.json"])
 
   const cycle = spawnSync(bin, ["cycle", "--json"], { cwd: consumerRoot, encoding: "utf8" })

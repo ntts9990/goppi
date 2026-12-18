@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { agentResultText } from "../application/agent-result.js"
 import { callAgentToolForCli } from "../application/agent-surface/tools.js"
+import { guidedCliError } from "../application/command-presentation.js"
 import {
   describeTaskWorldAttemptObservation,
   describeTaskWorldAttemptObservationLookupFailure,
@@ -100,7 +101,7 @@ export async function runWorldProbeCli(
       context.stderr(
         human
           ? `${result.summary}\n`
-          : `${printableJson({ error: result.error, subject: result.subject })}\n`,
+          : `${guidedCliError({ error: { code: result.error?.code ?? "MCP_RESULT_INVALID" } })}\n`,
       )
     return result.status === "complete" ? 0 : 3
   }
@@ -115,7 +116,7 @@ export async function runWorldProbeCli(
         context.stderr(
           human
             ? `${describeTaskWorldAttemptObservationLookupFailure(attemptId, "not_found")}\n`
-            : `${JSON.stringify({ error: { code: "world_observation_not_found", attempt_id: attemptId, next_action: "inspect_docker_attempt" } })}\n`,
+            : `${guidedCliError({ error: { code: "world_observation_not_found", attempt_id: attemptId, next_action: "inspect_docker_attempt" } })}\n`,
         )
         return 3
       }
@@ -129,7 +130,7 @@ export async function runWorldProbeCli(
       context.stderr(
         human
           ? `${describeTaskWorldAttemptObservationLookupFailure(attemptId, "read_failed")}\n`
-          : `${JSON.stringify({ error: { code: "world_observation_read_failed", attempt_id: attemptId, next_action: "preserve_evidence" } })}\n`,
+          : `${guidedCliError({ error: { code: "world_observation_read_failed", attempt_id: attemptId, next_action: "preserve_evidence" } })}\n`,
       )
       return 3
     }
@@ -145,7 +146,7 @@ export async function runWorldProbeCli(
         context.stderr(
           human
             ? `${describeTaskWorldDockerFixtureLookupFailure(attemptId, "not_found")}\n`
-            : `${JSON.stringify({ error: { code: "world_attempt_not_found", attempt_id: attemptId, next_action: "start_new_attempt" } })}\n`,
+            : `${guidedCliError({ error: { code: "world_attempt_not_found", attempt_id: attemptId, next_action: "start_new_attempt" } })}\n`,
         )
         return 3
       }
@@ -157,7 +158,7 @@ export async function runWorldProbeCli(
       context.stderr(
         human
           ? `${describeTaskWorldDockerFixtureLookupFailure(attemptId, "read_failed")}\n`
-          : `${JSON.stringify({ error: { code: "world_attempt_read_failed", attempt_id: attemptId } })}\n`,
+          : `${guidedCliError({ error: { code: "world_attempt_read_failed", attempt_id: attemptId } })}\n`,
       )
       return 3
     }
@@ -254,13 +255,13 @@ export async function runWorldProbeCli(
       context.stderr(
         human
           ? `Model-free Docker probe failed: ${error.code}${cause.underlyingCode === undefined ? "" : ` (${cause.underlyingCode})`}. Attempt: ${printableText(attemptId)}. Check ${printableJsonString(error.attempt_path)} before starting a new ID.\n`
-          : `${JSON.stringify({ error })}\n`,
+          : `${guidedCliError({ error })}\n`,
       )
     } else
       context.stderr(
         human
           ? `Model-free Docker probe failed unexpectedly. Attempt: ${printableText(attemptId)}. Preserve its workspace and project directory.\n`
-          : `${JSON.stringify({ error: { code: "world_docker_check_failed", attempt_id: attemptId } })}\n`,
+          : `${guidedCliError({ error: { code: "world_docker_check_failed", attempt_id: attemptId } })}\n`,
       )
     return signalCode ?? 3
   } finally {
@@ -310,7 +311,7 @@ function usageError(context: WorldCliContext, human = false): 3 {
   context.stderr(
     human
       ? "Invalid Docker check arguments. Run `goppi world check-docker --help` for the required inputs.\n"
-      : `${JSON.stringify({ error: { code: "world_check_usage_invalid" } })}\n`,
+      : `${guidedCliError({ error: { code: "world_check_usage_invalid" } })}\n`,
   )
   return 3
 }

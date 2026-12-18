@@ -1,12 +1,20 @@
 import { createHash } from "node:crypto"
 import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
+import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
 import { ensurePrivateProjectDirectory, resolveProjectArtifactPath } from "../project/artifacts.js"
 import { openNonBlockingNoFollow } from "../project/file-descriptors.js"
 import { isMissing, isSymbolicLinkError } from "../project/private-filesystem.js"
 import type { NativeExecutableSource, NativeProcessRequest } from "./native-contracts.js"
+import {
+  bytesSource,
+  inspectNativeLinkage,
+  readELFLoadCommands,
+  readMachOLoadCommands,
+} from "./native-linkage.js"
 
 const MAX_EXECUTABLE_BYTES = 256 * 1024 * 1024
+const MAX_LIBRARY_CLOSURE_BYTES = 512 * 1024 * 1024
 const READ_CHUNK_BYTES = 64 * 1024
 // Apple lists /System, /usr (but /usr/local), /bin and /sbin among the paths System Integrity
 // Protection protects ("About System Integrity Protection on your Mac"). Since macOS 10.15 they lie
@@ -27,7 +35,11 @@ export class NativeMaterialError extends Error {
 export type NativeExecutableMaterial = Readonly<{
   bytes: Uint8Array
   executionSource: NativeExecutableSource
+  contentDigest?: string
+  libraryClosureDigest?: string
+  libraries?: readonly NativeLibraryMaterial[]
 }>
+export type NativeLibraryMaterial = Readonly<{ path: string; digest: string; bytes: Uint8Array }>
 export type NativeExecutableInspection = Readonly<{
   realPath: string
   contentDigest: string
@@ -36,9 +48,10 @@ export type NativeExecutableInspection = Readonly<{
 /** Captures a verified executable identity without retaining the executable bytes in memory. */
 export async function inspectNativeExecutable(path: string): Promise<NativeExecutableInspection> {
   const captured = await captureNativeExecutable(path, false)
+  const closure = await captureLibraryClosure(captured.realPath, undefined, false)
   return {
     realPath: captured.realPath,
-    contentDigest: captured.contentDigest,
+    contentDigest: calculateNativeExecutableClosureDigest(captured.contentDigest, closure),
   }
 }
 
@@ -46,19 +59,247 @@ export async function readNativeExecutable(
   request: Pick<NativeProcessRequest, "executable">,
 ): Promise<NativeExecutableMaterial> {
   const captured = await captureNativeExecutable(request.executable.path, true)
-  if (captured.contentDigest !== request.executable.content_digest)
-    throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
   if (captured.bytes === undefined) throw new Error("native executable bytes were not retained")
-  return { bytes: captured.bytes, executionSource: captured.executionSource }
+  const libraries = await captureLibraryClosure(captured.realPath, captured.bytes, true)
+  const contentDigest = calculateNativeExecutableClosureDigest(captured.contentDigest, libraries)
+  if (contentDigest !== request.executable.content_digest)
+    throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+  return {
+    bytes: captured.bytes,
+    executionSource: captured.executionSource,
+    contentDigest,
+    libraries,
+    ...(libraries.length === 0 ? {} : { libraryClosureDigest: libraryClosureDigest(libraries) }),
+  }
+}
+
+function libraryClosureDigest(libraries: readonly NativeLibraryMaterial[]): string {
+  return calculateLengthPrefixedSha256([
+    "goppi:native-library-closure:v1",
+    ...libraries.flatMap((library) => [library.path, library.digest]),
+  ])
+}
+
+export function calculateNativeExecutableClosureDigest(
+  executableDigest: string,
+  libraries: readonly NativeLibraryMaterial[],
+): string {
+  if (libraries.length === 0) return executableDigest
+  return calculateLengthPrefixedSha256([
+    "goppi:native-executable-closure:v1",
+    executableDigest,
+    ...libraries.flatMap((library) => [library.path, library.digest]),
+  ])
+}
+
+/** Follows Mach-O load commands, including absolute libraries that can load relative children. */
+async function captureLibraryClosure(
+  executablePath: string,
+  executableBytes: Uint8Array | undefined,
+  retainBytes: boolean,
+): Promise<readonly NativeLibraryMaterial[]> {
+  const executableDirectory = dirname(executablePath)
+  const snapshotRoot = dirname(executableDirectory)
+  type RunPath = Readonly<{ name: string; loader: string; pinned: boolean }>
+  const uniqueRunPaths = (paths: readonly RunPath[]): RunPath[] => {
+    const keys = new Set<string>()
+    return paths.filter((path) => {
+      const key = JSON.stringify([path.name, path.loader, path.pinned])
+      if (keys.has(key)) return false
+      keys.add(key)
+      return true
+    })
+  }
+  const pending: Array<
+    Readonly<{ path: string; inheritedRunPaths: readonly RunPath[]; bytes?: Uint8Array }>
+  > = [
+    {
+      path: executablePath,
+      inheritedRunPaths: [],
+      ...(executableBytes === undefined ? {} : { bytes: executableBytes }),
+    },
+  ]
+  const seen = new Set<string>()
+  const libraries = new Map<string, NativeLibraryMaterial>()
+  let totalLibraryBytes = 0
+  while (pending.length > 0) {
+    if (seen.size > 256) throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+    const current = pending.shift()
+    if (current === undefined) break
+    const actual = await realpath(current.path)
+    const pinned =
+      current.path === executablePath ||
+      libraries.has(relative(snapshotRoot, current.path).split(sep).join("/"))
+    const seenKey = JSON.stringify([actual, pinned, current.inheritedRunPaths])
+    if (seen.has(seenKey)) continue
+    seen.add(seenKey)
+    const commands =
+      current.bytes === undefined
+        ? await readLoadCommandsFile(actual)
+        : await readLoadCommands(bytesSource(current.bytes))
+    if (commands === undefined) {
+      if (current.path === executablePath) return [] // Scripts use their existing path.
+      throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+    }
+    const currentPinned = pinned
+    const ownRunPaths = commands.runPaths.map((name) => ({
+      name,
+      loader: current.path,
+      pinned: currentPinned,
+    }))
+    const runPaths = uniqueRunPaths([...ownRunPaths, ...current.inheritedRunPaths])
+    const inheritedForChildren =
+      commands.format === "elf"
+        ? uniqueRunPaths([
+            ...current.inheritedRunPaths,
+            ...(commands.inheritRunPaths ? ownRunPaths : []),
+          ])
+        : runPaths
+    for (const name of commands.libraries) {
+      if (name.startsWith("/usr/lib/") || name.startsWith("/System/")) continue
+      const candidates =
+        commands.format === "elf" && !name.startsWith("/")
+          ? runPaths.map((runPath) => ({
+              name: `${runPath.name}/${name}`,
+              loader: runPath.loader,
+              pinned: runPath.pinned,
+            }))
+          : name.startsWith("@rpath/")
+            ? runPaths.map((runPath) => ({
+                name: `${runPath.name}/${name.slice(7)}`,
+                loader: runPath.loader,
+                pinned: runPath.pinned,
+              }))
+            : [{ name, loader: current.path, pinned: currentPinned }]
+      let selected: string | undefined
+      let locationRelative = false
+      for (const candidate of candidates) {
+        const resolved =
+          commands.format === "elf"
+            ? expandELFPath(candidate.name, candidate.loader)
+            : expandMachPath(candidate.name, candidate.loader, executableDirectory)
+        if (resolved === undefined) continue
+        try {
+          await realpath(resolved.path)
+          selected = resolved.path
+          locationRelative =
+            resolved.locationRelative &&
+            (candidate.name.startsWith("@executable_path") || candidate.pinned)
+          break
+        } catch {
+          /* Try the next run path. */
+        }
+      }
+      if (selected === undefined) {
+        if (name.startsWith("@")) throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+        continue // dyld may supply an absolute system image from its shared cache.
+      }
+      if (locationRelative) {
+        const path = relative(snapshotRoot, selected).split(sep).join("/")
+        if (
+          path.startsWith("../") ||
+          path === ".." ||
+          !/^(?:bin|lib)\/[A-Za-z0-9._/+@-]+$/.test(path)
+        )
+          throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+        const captured = await captureNativeExecutable(selected, retainBytes, false)
+        totalLibraryBytes += captured.sizeBytes
+        if (totalLibraryBytes > MAX_LIBRARY_CLOSURE_BYTES)
+          throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+        if (captured.bytes === undefined && retainBytes)
+          throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+        libraries.set(path, {
+          path,
+          digest: captured.contentDigest,
+          bytes: captured.bytes ?? new Uint8Array(),
+        })
+        pending.push({
+          path: selected,
+          inheritedRunPaths: inheritedForChildren,
+          ...(captured.bytes === undefined ? {} : { bytes: captured.bytes }),
+        })
+      } else {
+        pending.push({ path: selected, inheritedRunPaths: inheritedForChildren })
+      }
+    }
+  }
+  return [...libraries.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+}
+
+function expandELFPath(
+  name: string,
+  loaderPath: string,
+): Readonly<{ path: string; locationRelative: boolean }> | undefined {
+  const replaced = name.replace(/\$\{ORIGIN\}|\$ORIGIN/g, dirname(loaderPath))
+  return replaced.startsWith("/")
+    ? { path: resolve(replaced), locationRelative: replaced !== name }
+    : undefined
+}
+
+function expandMachPath(
+  name: string,
+  loaderPath: string,
+  executableDirectory: string,
+): Readonly<{ path: string; locationRelative: boolean }> | undefined {
+  for (const [token, root] of [
+    ["@loader_path", dirname(loaderPath)],
+    ["@executable_path", executableDirectory],
+  ] as const) {
+    if (name === token || name.startsWith(`${token}/`))
+      return {
+        path: resolve(root, name.slice(token.length).replace(/^\//, "")),
+        locationRelative: true,
+      }
+  }
+  return name.startsWith("/") ? { path: name, locationRelative: false } : undefined
+}
+
+async function readLoadCommands(source: ReturnType<typeof bytesSource>) {
+  const mach = await readMachOLoadCommands(source)
+  if (mach !== undefined) return { ...mach, format: "mach" as const }
+  const elf = await readELFLoadCommands(source)
+  if (elf !== undefined) return { ...elf, format: "elf" as const }
+  const prefix = Buffer.from(await source.read(0, 4)).toString("hex")
+  if (prefix === "cafebabe" || prefix === "cafebabf") {
+    const inspected = await inspectNativeLinkage(source)
+    if (inspected.kind === "self_contained")
+      return { libraries: [], runPaths: [], format: "mach" as const }
+  }
+  if (
+    ["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "cafebabf", "7f454c46"].includes(
+      prefix,
+    )
+  )
+    throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
+  return undefined
+}
+
+async function readLoadCommandsFile(path: string) {
+  const handle = await openNonBlockingNoFollow(path)
+  try {
+    const stats = await handle.stat()
+    return await readLoadCommands({
+      size: stats.size,
+      read: async (offset: number, length: number): Promise<Uint8Array> => {
+        const buffer = Buffer.alloc(length)
+        const { bytesRead } = await handle.read(buffer, 0, length, offset)
+        return buffer.subarray(0, bytesRead)
+      },
+    })
+  } finally {
+    await handle.close()
+  }
 }
 
 async function captureNativeExecutable(
   path: string,
   retainBytes: boolean,
+  requireExecutable = true,
 ): Promise<
   Readonly<{
     realPath: string
     contentDigest: string
+    sizeBytes: number
     executionSource: NativeExecutableSource
     bytes: Uint8Array | undefined
   }>
@@ -74,7 +315,7 @@ async function captureNativeExecutable(
     if (
       !before.isFile() ||
       before.size > BigInt(MAX_EXECUTABLE_BYTES) ||
-      (before.mode & 0o111n) === 0n
+      (requireExecutable && (before.mode & 0o111n) === 0n)
     )
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
     const hash = createHash("sha256")
@@ -129,6 +370,7 @@ async function captureNativeExecutable(
     return {
       realPath,
       contentDigest: `sha256:${hash.digest("hex")}`,
+      sizeBytes: expectedBytes,
       executionSource,
       bytes: retained?.subarray(0, totalBytes),
     }

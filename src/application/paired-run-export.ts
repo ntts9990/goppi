@@ -544,6 +544,15 @@ function pairedRunnerDeclaration(runner: LocalNativeCyclePlan["runner"]): Paired
       profile: runner.profile,
       identity_assurance: "declared",
     }
+  if (runner.profile === "claude_code_2_1_341_native")
+    return {
+      provider: "claude_code",
+      model: runner.model,
+      thinking_level: null,
+      thinking_level_source: null,
+      profile: runner.profile,
+      identity_assurance: "declared",
+    }
   return {
     provider: runner.provider ?? "undeclared",
     model: runner.model,

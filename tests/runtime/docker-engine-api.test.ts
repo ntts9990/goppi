@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   type DockerDaemonSession,
@@ -143,6 +143,8 @@ function filesHolding(value: string): string[] {
 }
 
 beforeEach(async () => {
+  vi.stubEnv("DOCKER_HOST", undefined)
+  vi.stubEnv("DOCKER_CONTEXT", undefined)
   const root = mkdtempSync(join(tmpdir(), "goppi-tr3e-"))
   const socket = join(root, "engine.sock")
   const endpointFile = join(root, "endpoint")
@@ -210,9 +212,34 @@ afterEach(async () => {
     server.close()
   }
   rmSync(fixture.root, { recursive: true, force: true })
+  vi.unstubAllEnvs()
 })
 
 describe("Engine API credential delivery", () => {
+  it("uses the selected host for the credential and refuses an invalid selected socket", async () => {
+    endpoint(join(fixture.root, "unused.sock"))
+    vi.stubEnv("DOCKER_HOST", `unix://${fixture.socket}`)
+    const connection = await open()
+    expect(await createDockerEngineContainer(connection, spec(), limits)).toEqual({
+      kind: "created",
+      id: CONTAINER_ID,
+    })
+    const create = fixture.received.find((entry) => entry.url.includes("/containers/create"))
+    expect(JSON.parse(create?.body ?? "{}")).toMatchObject({
+      Env: [`EXAMPLE_PROVIDER_API_KEY=${SYNTHETIC}`],
+    })
+    expect(fixture.received.filter((entry) => entry.body.includes(SYNTHETIC))).toEqual([create])
+    expect(filesHolding(SYNTHETIC)).toEqual([])
+
+    const received = fixture.received.length
+    vi.stubEnv("DOCKER_HOST", `unix://${join(fixture.root, "missing.sock")}`)
+    expect(await openDockerEngineConnection({ session: session(), ...limits })).toEqual({
+      kind: "refused",
+      code: "DOCKER_ENGINE_SOCKET_UNTRUSTED",
+    })
+    expect(fixture.received).toHaveLength(received)
+  })
+
   it("delivers the key only in the create body over the session context's socket", async () => {
     const connection = await open()
     const created = await createDockerEngineContainer(connection, spec(), limits)

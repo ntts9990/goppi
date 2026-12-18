@@ -102,9 +102,20 @@ execution may exit 130 (SIGINT) or 143 (SIGTERM). The command result's
 `exit_code` matches the process status, except `gate` may use its quality exit
 code. Parse the result even on a nonzero exit and inspect `status`, `code`, and
 `data`; for example, `doctor` includes `remediation_command` on failed checks.
-Application-command usage errors are a separate JSON error on standard error
-with no result on standard output. Command completion and the assessment of the candidate are
-separate: a successfully generated report can still show an indeterminate or
+Application-command usage errors write a separate JSON error to standard error.
+They write no result to standard output. Guided task and world CLI errors use
+`goppi.cli_error.v2`. Live `task policy`, `task grant`, and pre-dispatch `task run`
+refusals use it too. Default `world show-check` refusals use it.
+The strict schema is packaged at `resources/cli-error/cli_error.v2.schema.json`.
+Remediation is fixed for each error code and next action. The live refusals keep
+grant consumption, provider contact, and host diagnostic fields in the error.
+Use `world show-check --json-envelope` to read the complete
+`goppi.agent_result.v1`, including a saved subject when one exists.
+Dispatched task results keep their existing standard-output format.
+`task submit` keeps its separate semantic report format.
+Stored `goppi.command_result.v1` results also remain separate, including valid
+and refused `run verify-paired` results. Command completion and candidate
+assessment are separate. A generated report can show an indeterminate or
 rejected candidate.
 
 `goppi task result --private` is a separate evaluator-only CLI projection. It can disclose verified
@@ -263,8 +274,15 @@ same arguments, followed by a newline, refusals of those arguments included.
   `EVALUATION_INFRASTRUCTURE_UNAVAILABLE` or `EVALUATION_EVIDENCE_UNVERIFIABLE`, which is never
   retried after a change. A run alias that goppi's current fixed programs cannot resume ends in
   `EVALUATION_RUN_PROGRAM_CHANGED`, whose next actions are the run's execution state and then a new
-  alias; any other failure is `COMMAND_FAILED`, and any other input, isolation or trust refusal
-  keeps its command code. The failure code itself stays in the summary and the subject.
+  alias; a run alias another evaluation holds ends in `MCP_EVALUATION_IN_PROGRESS`, the error this
+  server also gives a second call for an alias it is evaluating itself. A Docker create whose
+  outcome goppi could not settle ends in `EVALUATION_RECOVERY_REQUIRED`. The run has no terminal
+  result and Docker may have started its container. Its next actions are the run's execution state
+  and then the same evaluation with the same plan and alias. Repeat the evaluation only after any
+  command still using the run ends. The recovery removes a late container without starting it,
+  and it never creates another container. Any other failure is
+  `COMMAND_FAILED`. Other input, isolation or trust refusals keep their command code.
+  The failure code stays in the summary and the subject.
   Every error names at least one next action.
 - `summary` is the first line `--human` prints for the same result, and `subject` is the read
   model itself, byte for byte what `--json` prints. `sealed_refs` names the sealed records the
@@ -572,7 +590,15 @@ out or stopped. Only a v3 reservation whose authenticated marker and all three r
 inventory directories are present receives a resume action, and it still requires execution
 validation plus a user spending decision. Historical
 unfinished v1/v2 reservations and v3 reservations with unavailable inventory coverage receive no
-evaluate action; replay and identity checks do not make concurrent repetition safe.
+evaluate action. One goppi process at a time evaluates a run alias. An evaluation of an alias that
+another evaluation on this host holds is refused before it prepares or runs anything
+(`MCP_EVALUATION_IN_PROGRESS`, failure code `LOCAL_EVALUATION_ALREADY_RUNNING`). Until the holder
+reserves the run, `goppi_get_execution_state` reports the alias as not found; wait for it instead
+of choosing a new alias, which would run and charge the evaluation again. A holder goppi cannot
+observe, recorded on another host, in another Linux PID namespace, or under this process's own ID
+by another process, is refused as
+`LOCAL_RUN_CLAIM_UNCONFIRMED` (`COMMAND_FAILED`), which waiting does not clear: a person confirms
+that holder ended, as the subject's remediation says.
 
 ## Protocol and limits
 

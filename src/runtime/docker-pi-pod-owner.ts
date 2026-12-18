@@ -59,6 +59,7 @@ import {
   taskWorldPiGatewayCredentialNames,
   validateTaskWorldPiDockerRequestV5,
 } from "./docker-contracts.js"
+import { classifyDockerCreateRefusal, type DockerCreateRefusal } from "./docker-create-refusal.js"
 import { inspectExactDockerImage } from "./docker-image-identity.js"
 import {
   type DockerAttemptSnapshot,
@@ -414,7 +415,8 @@ async function executeTaskWorldPiReservedInSession(
     concludeTaskWorldPiAttempt(store, dockerExecutable, attemptId, receipt, roots, timeoutMs)
   // A refusal before `20-start-intended` still concludes the pod: gateway, ledger and cleanup. A
   // conclusion that cannot finish now keeps the refusal as the detail of its retryable failure.
-  const refuse = async (code: DockerErrorCode): Promise<DockerUnavailable> => {
+  // `detail` names why, where the code alone does not: a create's refusal class (#365).
+  const refuse = async (code: DockerErrorCode, detail?: string): Promise<DockerUnavailable> => {
     if (!dockerDaemonSessionBindingValid()) return unavailable("DOCKER_UNAVAILABLE", true)
     const concluded = await conclude(
       createReceipt({
@@ -427,7 +429,7 @@ async function executeTaskWorldPiReservedInSession(
         output: null,
       }),
     )
-    if (concluded.kind === "concluded") return unavailable(code, false)
+    if (concluded.kind === "concluded") return unavailable(code, false, detail)
     return concluded.retryable ? unavailable(concluded.code, true, code) : concluded
   }
   // Every answer after the reservation leaves through the boundary below.
@@ -461,6 +463,7 @@ async function executeTaskWorldPiReservedInSession(
     if (gateway.kind !== "created")
       return await refuse(
         gateway.kind === "foreign" ? "RESOURCE_OWNERSHIP_MISMATCH" : "DOCKER_UNAVAILABLE",
+        `GATEWAY_CREATE_${gateway.refusal}`,
       )
     await store.persistTaskWorldPiRecord(attemptId, {
       schema: "goppi.task_world_pi_gateway_created.v1",
@@ -527,6 +530,7 @@ async function executeTaskWorldPiReservedInSession(
     if (candidate.kind !== "created")
       return await refuse(
         candidate.kind === "foreign" ? "RESOURCE_OWNERSHIP_MISMATCH" : "DOCKER_UNAVAILABLE",
+        `CANDIDATE_CREATE_${candidate.refusal}`,
       )
     await store.persistContainer(attemptId, {
       schema: "goppi.docker_container_created.v1",
@@ -2004,7 +2008,7 @@ async function createOwnedContainer(
   environment: Readonly<Record<string, string>> = {},
 ): Promise<
   | Readonly<{ kind: "created"; id: string }>
-  | Readonly<{ kind: "foreign" | "missing" | "unavailable" }>
+  | Readonly<{ kind: "foreign" | "missing" | "unavailable"; refusal: DockerCreateRefusal }>
 > {
   const created = await runDockerCli({
     executable: dockerExecutable,
@@ -2018,12 +2022,13 @@ async function createOwnedContainer(
       ? (created.stdout.exactText()?.trim() ?? "")
       : ""
   if (/^[a-f0-9]{12,64}$/.test(id)) return { kind: "created", id }
+  const refusal = classifyDockerCreateRefusal(created)
   const name = argv[argv.indexOf("--name") + 1] ?? ""
   const discovered = await inspectContainer(dockerExecutable, name, timeoutMs)
-  if (discovered.kind !== "available") return { kind: discovered.kind }
+  if (discovered.kind !== "available") return { kind: discovered.kind, refusal }
   return taskWorldPiOwnership(reservation, role, discovered.state) === "exact"
     ? { kind: "created", id: discovered.state.id }
-    : { kind: "foreign" }
+    : { kind: "foreign", refusal }
 }
 
 /** Configuration checks require exact ownership of a container this owner just created. */

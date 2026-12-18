@@ -1,6 +1,6 @@
 {
   "name": "@ntts9990/goppi",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "Reviewable evidence for AI agent changes under fixed evaluation conditions.",
   "type": "module",
   "sideEffects": false,
@@ -43,12 +43,14 @@
     "docs/OPERATIONS_RUNBOOK.md",
     "docs/BASELINE_DISCOVERY.md",
     "docs/PAIRED_EXPORT.md",
+    "docs/STATISTICS_COMMON_POLICY_V1.md",
     "docs/OBSERVATION_STORAGE.md",
     "docs/PRODUCT_CONTRACT.md",
     "docs/REPORT_SCHEMA.md",
     "docs/SUPPORT_MATRIX.md",
     "resources/codex/goppi-assessment/SKILL.md",
     "resources/operator-answer-exchange/evidence_result.v1.schema.json",
+    "resources/cli-error/cli_error.v2.schema.json",
     "docker/pi-1.8.0",
     "THIRD_PARTY_NOTICES.md"
   ],

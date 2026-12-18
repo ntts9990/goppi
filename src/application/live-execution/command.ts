@@ -92,6 +92,7 @@ import {
 import { validateLocalNativePlanResources } from "./native-preparation.js"
 import {
   readNativeBaselineProfileInfo,
+  readNativeClaudeAccountProfileInfo,
   readNativeClaudeProfileInfo,
   readNativeProfileInfo,
 } from "./native-profile-info.js"
@@ -238,6 +239,20 @@ async function executeLocalCommand(
           } catch {
             throw invalidProfileInput()
           }
+        }
+        if (option(request.args, "--agent", PROFILE_INPUT_REMEDIATION) === "claude-account") {
+          requireExactArgs(
+            request.args,
+            ["plan", "profile", "--agent", "--executable", "--config-dir", "--model"],
+            PROFILE_INPUT_REMEDIATION,
+          )
+          return success(
+            await readNativeClaudeAccountProfileInfo({
+              executable: option(request.args, "--executable", PROFILE_INPUT_REMEDIATION),
+              configDirectory: option(request.args, "--config-dir", PROFILE_INPUT_REMEDIATION),
+              model: option(request.args, "--model", PROFILE_INPUT_REMEDIATION),
+            }),
+          )
         }
         requireExactArgs(
           request.args,
@@ -1145,6 +1160,14 @@ const INVENTORY_BYTE_LIMIT_REMEDIATION =
   "The stored run inventory exceeded a read or record byte ceiling. This cycle may already have spent model budget. Preserve the alias, .goppi records and original key; inspect prior activity and possible charges. Do not delete or truncate evidence, or retry the alias as if no attempt ran. Bounded read-only recovery is separate from execution authority."
 
 const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
+  CLAUDE_ACCOUNT_DIRECTORY_INVALID:
+    "Select the existing absolute Claude configuration directory. Goppi reads its path only and does not read or change account files.",
+  CLAUDE_ACCOUNT_NOT_SIGNED_IN:
+    "Sign in to the installed Claude Code CLI with your own account before you choose this opt-in runner. Goppi does not log in or switch accounts. No model call started.",
+  CLAUDE_VERSION_UNSUPPORTED:
+    "Select the reviewed Claude Code 2.1.341 executable. Goppi checks the exact installed version before execution. No model call started.",
+  CLAUDE_ACCOUNT_PROBE_FAILED:
+    "The installed Claude Code version or account-status check did not finish. Check the selected executable and account directory. No model call started.",
   AUTHORING_EXCHANGE_GENERATION_RECORD_MISSING:
     "Restore the original private generation record. The draft links to that record, so Goppi cannot export a complete authoring exchange.",
   GENERATION_RECORD_TOO_LARGE:
@@ -1282,6 +1305,8 @@ const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
     "The project config exceeds 64 KiB, so this invocation started no new runner attempt. Restore a known-good .goppi/config.json or remove unnecessary whitespace, then check it with goppi config migrate --check. Keep the original project identity and run evidence; inspect prior activity and possible charges before resuming an existing alias.",
   RUN_ALREADY_RESERVED:
     "This run alias was reserved by another invocation. Inspect goppi run show --run <alias> --human and reconcile activity and possible charges before a human decides whether to resume; do not start a second execution automatically.",
+  EXECUTION_BUSY:
+    "An attempt this command reached is still held by its recorded owner: a goppi process on this host that is running it or stopped while its cleanup was pending, or a process on another host. It was not started again. Wait for that process to end, then run the same command again. In a long-lived host such as an MCP server or a Pi session the owner can be that host's own process: end it first so that the next command recovers the attempt. An attempt recorded on another host is recovered there.",
   LOCAL_RUN_INVENTORY_PRESENCE_INVALID:
     "The incomplete run's inventory or prior runner accounting cannot be verified. Preserve .goppi and its original local integrity key, inspect prior activity and possible charges, and do not recreate missing artifacts or resume this alias to bypass the mismatch.",
   LOCAL_RUN_FIXED_PROGRAM_CHANGED:

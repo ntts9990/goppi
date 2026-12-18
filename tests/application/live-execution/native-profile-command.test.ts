@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createLocalCommandPort } from "../../../src/application/live-execution/command.js"
+import { ClaudeAccountRunnerSchema } from "../../../src/application/live-execution/native-claude-account.js"
 import {
   CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
   ClaudePreviewRunnerSchema,
@@ -98,6 +99,37 @@ async function fixture() {
   return { root, credential, live, invoke }
 }
 describe("native authoring profile command", () => {
+  it("authors a separate Claude account profile without reading account files", async () => {
+    const test = await fixture()
+    const executable = join(test.root, "claude-fixture")
+    await writeFile(executable, "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+    await chmod(executable, 0o700)
+    const json = await test.invoke([
+      "config",
+      "plan",
+      "profile",
+      "--agent",
+      "claude-account",
+      "--executable",
+      executable,
+      "--config-dir",
+      test.root,
+      "--model",
+      "claude-sonnet-4-20250514",
+      "--json-envelope",
+    ])
+    expect(json.exit).toBe(0)
+    const data = JSON.parse(json.stdout).data
+    expect(data.action).toBe("native_claude_account_plan_profile")
+    expect(ClaudeAccountRunnerSchema.parse(data.runner)).toMatchObject({
+      profile: "claude_code_2_1_341_native",
+      model: "claude-sonnet-4-20250514",
+      config_directory: await realpath(test.root),
+    })
+    expect(json.stdout).not.toContain(CREDENTIAL_CANARY)
+    expect(test.credential).not.toHaveBeenCalled()
+    expect(test.live).not.toHaveBeenCalled()
+  })
   it("reads real identities in JSON and human formats without project writes or execution", async () => {
     const test = await fixture()
     const json = await test.invoke(["config", "plan", "profile", "--json-envelope"])

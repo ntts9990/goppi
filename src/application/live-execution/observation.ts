@@ -65,7 +65,8 @@ export function createLocalObservationTrace(input: {
 }): EvalTrace {
   const context = PiTraceContextSchema.parse(input.context)
   const receipt =
-    input.receipt.schema === "goppi.native_process_receipt.v1"
+    input.receipt.schema === "goppi.native_process_receipt.v1" ||
+    input.receipt.schema === "goppi.native_process_receipt.v2"
       ? verifyNativeProcessReceipt(input.receipt)
       : verifyDockerProcessReceipt(input.receipt)
   try {
@@ -145,11 +146,13 @@ export function createLocalObservationTrace(input: {
                   attribute("openinference.span.kind", "CHAIN"),
                   attribute(
                     "eval.step.id",
-                    receipt.schema === "goppi.native_process_receipt.v1"
+                    receipt.schema === "goppi.native_process_receipt.v1" ||
+                      receipt.schema === "goppi.native_process_receipt.v2"
                       ? "native_process_observation"
                       : "docker_process_observation",
                   ),
-                  ...(receipt.schema === "goppi.native_process_receipt.v1"
+                  ...(receipt.schema === "goppi.native_process_receipt.v1" ||
+                  receipt.schema === "goppi.native_process_receipt.v2"
                     ? [
                         attribute("goppi.observation.backend", "native"),
                         attribute("goppi.observation.executable_digest", receipt.executable_digest),
