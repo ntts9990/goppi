@@ -206,6 +206,13 @@ jobs:
       # Locally these stages follow check, which builds the package; the installed checks pack dist/.
       - name: Build the package
         run: pnpm run build
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        if: github.event_name == 'workflow_dispatch' && matrix.stage == 'test:e2e:statistics-cross'
+        with:
+          python-version: '3.12'
+      - name: Install pinned uv for statistics cross-check
+        if: github.event_name == 'workflow_dispatch' && matrix.stage == 'test:e2e:statistics-cross'
+        run: python -m pip install --disable-pip-version-check uv==0.13.13
       - name: Run one acceptance stage under its local stage limit
         env:
           STAGE: ${{ matrix.stage }}

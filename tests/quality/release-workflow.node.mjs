@@ -31,7 +31,7 @@ import {
   summaryHeader,
   supportsTrustedPublishing,
 } from "../../scripts/release-workflow.mjs"
-import { assertReleaseWorkflow } from "./ci-workflow.mjs"
+import { assertReleaseWorkflow, workflowJobs } from "./ci-workflow.mjs"
 
 const read = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8")
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
@@ -1574,6 +1574,28 @@ const releaseWorkflow = await read(workflowPath).catch(() =>
 
 test("the release workflow starts from a tag push or a dry run and keeps decisions in the script", () => {
   assertReleaseWorkflow(releaseWorkflow)
+})
+
+// Release v0.0.5 stopped at test:e2e:statistics-cross with `spawnSync uv ENOENT`: the verify job
+// runs every acceptance stage, and that stage needs the uv version it checks.
+test("the CI acceptance job and the release verify job install the uv the statistics cross-check requires", async () => {
+  const stage = await read("tests/e2e/statistics-cross-installed.mjs")
+  const version = /\/\^uv (\d+\\\.\d+\\\.\d+)\/u/.exec(stage)?.[1].replaceAll("\\", "")
+  assert.ok(version, "the statistics cross-check names the uv version it requires")
+  const ci = workflowJobs(await read(".github/workflows/ci.yml")).get("acceptance")
+  const verify = workflowJobs(releaseWorkflow).get("verify")
+  for (const [job, stages] of [
+    [ci, 'run: node scripts/quality.mjs acceptance --ci-stage="$STAGE"\n'],
+    [verify, "run: node scripts/release-workflow.mjs acceptance\n"],
+  ]) {
+    const python = job.indexOf("uses: actions/setup-python@")
+    const uv = job.indexOf(
+      `run: python -m pip install --disable-pip-version-check uv==${version}\n`,
+    )
+    const run = job.indexOf(stages)
+    assert.ok(python !== -1 && python < uv && uv < run, stages)
+    assert.match(job.slice(python, uv), /^ {10}python-version: '3\.12'$/m)
+  }
 })
 
 const replaceIn = (from, to) => (workflow) => {

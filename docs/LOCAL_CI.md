@@ -519,6 +519,12 @@ No stage needs Docker (the checks that mention it use a missing Docker executabl
 secret or a model credential, and the workflow keeps `permissions: contents: read` without
 secrets.
 
+`test:e2e:statistics-cross` is the one stage that needs more tools. It fetches a pinned Eosa
+commit from GitHub, builds the two Eosa wheels with `uv 0.13.13`, and checks their SHA-256.
+It installs them into a Python 3.12 virtual environment with their dependencies from PyPI.
+The stage fails if `uv` is missing or has another version. Before that stage, the acceptance
+job and the release verify job set up Python 3.12 and install `uv 0.13.13`.
+
 Linux jobs run on `ubuntu-26.04`, image version 20261111.196.1 in run 43687717291, not on
 `ubuntu-latest`. That label moved from Ubuntu 24.04 (image 20261012.334.1 in the 2026-10-18
 runs) to 26.04 between measurements, and on 26.04 the protected `/bin/echo` case of
