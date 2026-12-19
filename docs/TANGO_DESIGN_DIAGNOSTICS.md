@@ -7,10 +7,10 @@ independence, full-gate power or confirmation evidence.
 
 ## Run
 
-With Node 26.14.0 and the repository dependencies installed:
+With Node 26.15.1 and the repository dependencies installed:
 
 ```sh
-fnm exec --using 26.14.0 pnpm --silent measurement:diagnose:tango \
+fnm exec --using 26.15.1 pnpm --silent measurement:diagnose:tango \
   < examples/measurement/tango-design.json
 ```
 

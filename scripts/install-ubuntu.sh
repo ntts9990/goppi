@@ -2,13 +2,16 @@
 # goppi installer for Ubuntu 24.04 and 26.04. Run it yourself, after reading it:
 #
 #   bash install-ubuntu.sh               # Node.js 24 and 26 are both supported; see step 2
-#   bash install-ubuntu.sh --node 24     # when no Node.js 24 or 26 works yet, install 24
-#   bash install-ubuntu.sh --node 26     # or 26
+#   bash install-ubuntu.sh --node 24     # use a Node.js 24 on PATH, or install one
+#   bash install-ubuntu.sh --node 26     # the same with 26
 #
 # In order, it:
 #   1. installs the libatomic1 package when it is missing, with `sudo apt-get`. This is the only
 #      step that asks for administrator rights; nodejs.org's Node.js 26 does not start without it.
-#   2. uses the Node.js 24 or 26 on your PATH as it is. Only when there is none does it install
+#   2. uses the Node.js 24 or 26 on your PATH as it is; with --node, only one of that major. A
+#      Node.js 26 older than 26.15.1 is not used: it has CVE-2026-143945, memory corruption in
+#      JSON.parse(). Without --node, the installer then stops and installs nothing more; update
+#      that Node.js, or choose --node 24 or --node 26. When no Node.js can be used, it installs
 #      one: the major given with --node, or without it Node.js 26. It is nodejs.org's release
 #      pinned below, checked against the pinned SHA-256 and nodejs.org's SHASUMS256.txt, whose
 #      signature gpgv checks against the Node.js release keys. It goes under
@@ -17,20 +20,23 @@
 #      Its npm installs global packages into ~/.local, so goppi lands beside node in ~/.local/bin.
 #   3. runs `npm install -g @ntts9990/goppi@<this release>`, without sudo.
 #   4. runs `goppi try --human` in a temporary directory, removed afterwards, as a first check.
+#   5. checks that your PATH finds the Node.js it used before any other node, since goppi starts
+#      with the first node on PATH. If not, it prints the line that puts ~/.local/bin first.
 #
 # Run it as yourself, not with sudo: it asks for sudo only in step 1. Without a terminal (an agent
 # running it), that step does not prompt; it stops and prints the apt-get command for you to run.
 #
 # Running it again is safe: present parts are kept, and goppi is installed again.
 # Exit codes: 0 installed; 2 an option or the system is not supported; 3 libatomic1 could not be
-# installed; 4 Node.js could not be installed; 5 npm could not install goppi; 6 goppi try failed.
+# installed; 4 Node.js could not be installed; 5 npm could not install goppi; 6 goppi try failed;
+# 7 the Node.js 26 on PATH is older than 26.15.1 and --node was not given, so nothing more was
+# installed; 8 goppi is installed, but your PATH finds a Node.js 26 older than 26.15.1 first.
 set -euo pipefail
 
 # The goppi release this installer belongs to; the README links it under the tag v<this version>.
 GOPPI_VERSION=0.0.5
 # nodejs.org releases this installer installs, with the SHA-256 of each Linux archive. The default
-# major is the major of the release's .nvmrc. Its pinned release is the .nvmrc version or a newer
-# release of that major, such as one with a security fix (a quality test checks this).
+# is the release's .nvmrc version (a quality test keeps them equal).
 NODE_DEFAULT_MAJOR=26
 NODE_24_VERSION=24.24.0
 NODE_26_VERSION=26.15.1
@@ -43,7 +49,6 @@ RELEASE_KEYS_URL=https://raw.githubusercontent.com/nodejs/release-keys/55afc97b1
 RELEASE_KEYS_SHA256=bb8e51afef919d60bd3731086d61e075a065877a05f0f93cbaf9e8dbe67535ad
 
 say() { printf 'goppi installer: %s\n' "$*"; }
-warn() { printf 'goppi installer: warning: %s\n' "$*" >&2; }
 stop() {
   local code=$1
   shift
@@ -166,25 +171,41 @@ node_lacks_json_parse_fix() {
 }
 
 ours=false
-if node_version=$(working_node_major); then
+node_version=""
+found_version=""
+if found_version=$(working_node_major); then
   node_path=$(command -v node)
-  case "$(readlink -f "$node_path")" in "$node_home"/*) ours=true ;; esac
-  say "Using Node.js $node_version at $node_path."
-  if node_lacks_json_parse_fix "$node_version"; then
-    warn "Node.js $node_version has CVE-2026-143945 (JSON.parse() memory corruption); update it to 26.15.1 or newer."
-  fi
-  case "$node_choice" in "" | "${node_version%%.*}") ;; *) say "--node $node_choice was not used: a working Node.js $node_version is already on PATH." ;; esac
-else
-  found="no node on PATH"
-  if command -v node >/dev/null 2>&1; then
-    reported=$(node --version 2>&1 | head -n 1) || true
-    found="$(command -v node), which reports ${reported:-nothing}"
-  fi
-  if [ -z "$node_choice" ]; then
-    node_choice=$NODE_DEFAULT_MAJOR
-    say "No working Node.js 24 or 26 was found ($found); installing Node.js $NODE_DEFAULT_MAJOR. --node 24 or --node 26 chooses the major."
+  if [ -n "$node_choice" ] && [ "$node_choice" != "${found_version%%.*}" ]; then
+    say "Node.js $found_version at $node_path is not used, because --node $node_choice was given. It is left as it is."
+  elif node_lacks_json_parse_fix "$found_version"; then
+    [ -n "$node_choice" ] ||
+      stop 7 "Node.js $found_version at $node_path has CVE-2026-143945 (memory corruption in JSON.parse()); Node.js 26.15.1 fixes it." \
+        "goppi was not installed. This installer does not change that Node.js. Do one of these, then run this installer again:" \
+        "  - update that Node.js to 26.15.1 or newer with the tool that installed it, for example: nvm install 26  or  fnm install 26" \
+        "  - or install Node.js $NODE_24_VERSION into ~/.local with this installer: bash install-ubuntu.sh --node 24" \
+        "    (--node 26 installs Node.js $NODE_26_VERSION the same way)"
+    say "Node.js $found_version at $node_path is not used: it has CVE-2026-143945, which Node.js 26.15.1 fixes. It is left as it is."
   else
-    say "No working Node.js 24 or 26 was found ($found); installing Node.js $node_choice."
+    node_version=$found_version
+    case "$(readlink -f "$node_path")" in "$node_home"/*) ours=true ;; esac
+    say "Using Node.js $node_version at $node_path."
+  fi
+fi
+if [ -z "$node_version" ]; then
+  if [ -n "$found_version" ]; then
+    say "Installing Node.js $node_choice, as --node $node_choice asks."
+  else
+    found="no node on PATH"
+    if command -v node >/dev/null 2>&1; then
+      reported=$(node --version 2>&1 | head -n 1) || true
+      found="$(command -v node), which reports ${reported:-nothing}"
+    fi
+    if [ -z "$node_choice" ]; then
+      node_choice=$NODE_DEFAULT_MAJOR
+      say "No working Node.js 24 or 26 was found ($found); installing Node.js $NODE_DEFAULT_MAJOR. --node 24 or --node 26 chooses the major."
+    else
+      say "No working Node.js 24 or 26 was found ($found); installing Node.js $node_choice."
+    fi
   fi
   version_var="NODE_${node_choice}_VERSION"
   sha_var="NODE_SHA256_${node_choice}_${arch^^}"
@@ -278,21 +299,43 @@ fi
 head -n 2 "$try_dir/try.txt"
 say "$(goppi --version 2>/dev/null | head -n 1) is installed at $(command -v goppi), and goppi try passed."
 
+# --- 5. PATH -----------------------------------------------------------------------------------
+# goppi starts with the first node on PATH, so this terminal's PATH must find the one used here.
 goppi_dir=$(dirname "$(command -v goppi)")
-case ":$original_path:" in
-  *":$goppi_dir:"*) say "Next: goppi try --human" ;;
-  *)
-    say "goppi is in $goppi_dir, which this terminal's PATH does not include. Run this now, and in each new terminal:"
-    if [ "$goppi_dir" = "$local_bin" ]; then
-      printf '  export PATH="$HOME/.local/bin:$PATH"\n'
-      if grep -qs '\.local/bin' "$HOME/.profile"; then
-        say "From your next login (log out and back in), Ubuntu's ~/.profile adds ~/.local/bin by itself."
+other_node=""
+if [ "$ours" = true ]; then
+  first_node=$(PATH=$original_path && command -v node) || first_node=""
+  if [ -n "$first_node" ] && [ "$(readlink -f "$first_node")" != "$(readlink -f "$(command -v node)")" ]; then
+    other_node=$first_node
+    other_version=$(PATH=$original_path && node --version 2>/dev/null) || other_version=""
+    other_version=${other_version#v}
+  fi
+fi
+if [ -n "$other_node" ]; then
+  say "This terminal's PATH finds $other_node (Node.js ${other_version:-of unknown version}) before $local_bin, and goppi would run with it. Put $local_bin first; run this now, and in each new terminal:"
+  printf '  export PATH="$HOME/.local/bin:$PATH"\n'
+  say "To keep it, add that line to your shell's startup file, after any line that adds $(dirname "$other_node") to PATH."
+  say "Then: goppi try --human"
+  if [ -n "$other_version" ] && node_lacks_json_parse_fix "$other_version"; then
+    stop 8 "goppi is installed, but $other_node is Node.js $other_version, which has CVE-2026-143945." \
+      "goppi runs with it until $local_bin comes first on PATH, as above."
+  fi
+else
+  case ":$original_path:" in
+    *":$goppi_dir:"*) say "Next: goppi try --human" ;;
+    *)
+      say "goppi is in $goppi_dir, which this terminal's PATH does not include. Run this now, and in each new terminal:"
+      if [ "$goppi_dir" = "$local_bin" ]; then
+        printf '  export PATH="$HOME/.local/bin:$PATH"\n'
+        if grep -qs '\.local/bin' "$HOME/.profile"; then
+          say "From your next login (log out and back in), Ubuntu's ~/.profile adds ~/.local/bin by itself."
+        else
+          say "To keep it, add that line to ~/.profile."
+        fi
       else
-        say "To keep it, add that line to ~/.profile."
+        printf '  export PATH="%s:$PATH"\n' "$goppi_dir"
       fi
-    else
-      printf '  export PATH="%s:$PATH"\n' "$goppi_dir"
-    fi
-    say "Then: goppi try --human"
-    ;;
-esac
+      say "Then: goppi try --human"
+      ;;
+  esac
+fi

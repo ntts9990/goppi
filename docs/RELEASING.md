@@ -156,7 +156,7 @@ intended version before packaging. Move the applicable unreleased notes into a v
 and set its release date in an authorized final notes commit, then repeat verification on that
 commit before packaging.
 
-Use Node `26.14.0` from `.nvmrc` and pnpm `9.15.9`, then record the output of these commands:
+Use Node `26.15.1` from `.nvmrc` and pnpm `9.15.9`, then record the output of these commands:
 
 ```sh
 fnm use

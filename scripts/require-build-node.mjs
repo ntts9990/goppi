@@ -3,7 +3,7 @@ import { isSupportedBuildNodeVersion, supportedBuildNodeText } from "./supported
 
 if (!isSupportedBuildNodeVersion(process.version)) {
   process.stderr.write(
-    `Building goppi needs ${supportedBuildNodeText}; found ${process.version}. Use .nvmrc (26.14.0).\n`,
+    `Building goppi needs ${supportedBuildNodeText}; found ${process.version}. Use .nvmrc (26.15.1).\n`,
   )
   process.exit(1)
 }

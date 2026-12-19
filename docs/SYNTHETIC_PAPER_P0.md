@@ -5,10 +5,10 @@ The two `connection` cases check the case and evidence ID path.
 Seven cases exercise direct evidence, multiple links, a broken link, a distractor, a permission boundary, Korean wording, and a changed policy.
 One more case has an observed response but no evaluation label.
 
-Run the exporter with Node 26.14.0 and the locked pnpm version:
+Run the exporter with Node 26.15.1 and the locked pnpm version:
 
 ```sh
-fnm exec --using=26.14.0 pnpm exec tsx scripts/export-synthetic-paper-p0.ts --out-dir qa-evidence/synthetic-paper-p0
+fnm exec --using=26.15.1 pnpm exec tsx scripts/export-synthetic-paper-p0.ts --out-dir qa-evidence/synthetic-paper-p0
 ```
 
 Use an empty output directory. The exporter refuses a nonempty directory.
