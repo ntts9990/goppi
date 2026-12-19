@@ -19,8 +19,9 @@ The candidate contains changes after `0.0.4`.
   selects the pinned Node.js 24 release. Node.js 26.15.1 fixes CVE-2026-143945 in `JSON.parse()`. It
   does not use a Node.js 26 older than 26.15.1. Without `--node`, it then stops before installing
   goppi and explains how to update that Node.js. With `--node 24` or `--node 26`, it installs its
-  own pinned Node.js beside it and leaves the old one as it is. It exits with 8 when the PATH still
-  finds the old Node.js 26 first. It installs `libatomic1` only when needed. The clean Linux install
+  own pinned Node.js beside it and leaves the old one as it is. For a Node.js 26 that an earlier
+  run of the installer put in place, it offers `--node 26`, which installs the new release and
+  links the installer's `node` to it. It exits with 8 when the PATH still finds the old Node.js 26 first. It installs `libatomic1` only when needed. The clean Linux install
   job installed the candidate package on Ubuntu 24.04 and 26.04 with Node.js 24 and 26. All of these
   installs passed.
 - Native execution copies libraries found through relative Mach-O or ELF paths.

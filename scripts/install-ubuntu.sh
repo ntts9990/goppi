@@ -11,12 +11,13 @@
 #   2. uses the Node.js 24 or 26 on your PATH as it is; with --node, only one of that major. A
 #      Node.js 26 older than 26.15.1 is not used: it has CVE-2026-143945, memory corruption in
 #      JSON.parse(). Without --node, the installer then stops and installs nothing more; update
-#      that Node.js, or choose --node 24 or --node 26. When no Node.js can be used, it installs
-#      one: the major given with --node, or without it Node.js 26. It is nodejs.org's release
-#      pinned below, checked against the pinned SHA-256 and nodejs.org's SHASUMS256.txt, whose
-#      signature gpgv checks against the Node.js release keys. It goes under
-#      ~/.local/share/goppi-node, with node, npm and npx linked from ~/.local/bin. No other
-#      Node.js is changed, and no shell file is edited.
+#      that Node.js, or choose --node 24 or --node 26. When an earlier run of this installer
+#      installed that Node.js, --node 26 or --node 24 links ~/.local/bin to a new one. When no
+#      Node.js can be used, it installs one: the major given with --node, or without it Node.js
+#      26. It is nodejs.org's release pinned below, checked against the pinned SHA-256 and
+#      nodejs.org's SHASUMS256.txt, whose signature gpgv checks against the Node.js release keys.
+#      It goes under ~/.local/share/goppi-node, with node, npm and npx linked from ~/.local/bin.
+#      No other Node.js is changed, and no shell file is edited.
 #      Its npm installs global packages into ~/.local, so goppi lands beside node in ~/.local/bin.
 #   3. runs `npm install -g @ntts9990/goppi@<this release>`, without sudo.
 #   4. runs `goppi try --human` in a temporary directory, removed afterwards, as a first check.
@@ -175,19 +176,33 @@ node_version=""
 found_version=""
 if found_version=$(working_node_major); then
   node_path=$(command -v node)
+  found_ours=false
+  case "$(readlink -f "$node_path")" in "$node_home"/*) found_ours=true ;; esac
+  # What becomes of the Node.js found when this run installs another one.
+  if [ "$found_ours" = true ]; then
+    kept="It stays in $node_home, and node, npm and npx in $local_bin are linked to the Node.js installed now."
+  else
+    kept="It is left as it is."
+  fi
   if [ -n "$node_choice" ] && [ "$node_choice" != "${found_version%%.*}" ]; then
-    say "Node.js $found_version at $node_path is not used, because --node $node_choice was given. It is left as it is."
+    say "Node.js $found_version at $node_path is not used, because --node $node_choice was given. $kept"
   elif node_lacks_json_parse_fix "$found_version"; then
+    # One that an earlier run of this installer put in place: only --node replaces its links.
+    [ -n "$node_choice" ] || [ "$found_ours" = false ] ||
+      stop 7 "Node.js $found_version at $node_path has CVE-2026-143945 (memory corruption in JSON.parse()); Node.js 26.15.1 fixes it." \
+        "goppi was not installed. An earlier run of this installer installed that Node.js, and this run replaces it only when you ask. Run this installer again with one of these:" \
+        "  bash install-ubuntu.sh --node 26   (installs Node.js $NODE_26_VERSION and links node, npm and npx in $local_bin to it)" \
+        "  bash install-ubuntu.sh --node 24   (the same with Node.js $NODE_24_VERSION)"
     [ -n "$node_choice" ] ||
       stop 7 "Node.js $found_version at $node_path has CVE-2026-143945 (memory corruption in JSON.parse()); Node.js 26.15.1 fixes it." \
         "goppi was not installed. This installer does not change that Node.js. Do one of these, then run this installer again:" \
         "  - update that Node.js to 26.15.1 or newer with the tool that installed it, for example: nvm install 26  or  fnm install 26" \
         "  - or install Node.js $NODE_24_VERSION into ~/.local with this installer: bash install-ubuntu.sh --node 24" \
         "    (--node 26 installs Node.js $NODE_26_VERSION the same way)"
-    say "Node.js $found_version at $node_path is not used: it has CVE-2026-143945, which Node.js 26.15.1 fixes. It is left as it is."
+    say "Node.js $found_version at $node_path is not used: it has CVE-2026-143945, which Node.js 26.15.1 fixes. $kept"
   else
     node_version=$found_version
-    case "$(readlink -f "$node_path")" in "$node_home"/*) ours=true ;; esac
+    ours=$found_ours
     say "Using Node.js $node_version at $node_path."
   fi
 fi
