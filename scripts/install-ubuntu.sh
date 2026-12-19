@@ -43,6 +43,7 @@ RELEASE_KEYS_URL=https://raw.githubusercontent.com/nodejs/release-keys/55afc97b1
 RELEASE_KEYS_SHA256=bb8e51afef919d60bd3731086d61e075a065877a05f0f93cbaf9e8dbe67535ad
 
 say() { printf 'goppi installer: %s\n' "$*"; }
+warn() { printf 'goppi installer: warning: %s\n' "$*" >&2; }
 stop() {
   local code=$1
   shift
@@ -155,11 +156,23 @@ working_node_major() {
   case "$version" in v24.* | v26.*) printf '%s' "${version#v}" ;; *) return 1 ;; esac
 }
 
+# Whether a version such as 26.14.0 is a Node.js 26 release before 26.15.1. Those have
+# CVE-2026-143945, memory corruption in JSON.parse(); Node.js 24 does not.
+node_lacks_json_parse_fix() {
+  local major minor patch
+  IFS=. read -r major minor patch <<<"$1"
+  patch=${patch%%[!0-9]*}
+  [ "$major" = 26 ] && { [ "$minor" -lt 15 ] || { [ "$minor" = 15 ] && [ "${patch:-0}" -lt 1 ]; }; }
+}
+
 ours=false
 if node_version=$(working_node_major); then
   node_path=$(command -v node)
   case "$(readlink -f "$node_path")" in "$node_home"/*) ours=true ;; esac
   say "Using Node.js $node_version at $node_path."
+  if node_lacks_json_parse_fix "$node_version"; then
+    warn "Node.js $node_version has CVE-2026-143945 (JSON.parse() memory corruption); update it to 26.15.1 or newer."
+  fi
   case "$node_choice" in "" | "${node_version%%.*}") ;; *) say "--node $node_choice was not used: a working Node.js $node_version is already on PATH." ;; esac
 else
   found="no node on PATH"
