@@ -7,10 +7,10 @@ non-inferiority power or the probability that Goppi's full gate approves a candi
 
 ## Run
 
-From a development checkout with Node 26.14.0 and dependencies installed:
+From a development checkout with Node 26.15.1 and dependencies installed:
 
 ```sh
-fnm exec --using 26.14.0 pnpm --silent measurement:diagnose \
+fnm exec --using 26.15.1 pnpm --silent measurement:diagnose \
   < examples/measurement/directional-design.json
 ```
 

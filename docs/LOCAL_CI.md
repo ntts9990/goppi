@@ -4,7 +4,7 @@ Use Node 26 (exact version in `.nvmrc`; Node 24.11.0 or newer also builds) and p
 `pnpm install --frozen-lockfile --ignore-scripts`. No Docker, model credentials,
 web service or GitHub runner is needed for the normal gates. The runner fails early
 if execution uses an unsupported Node major. For an existing fnm installation, use
-`fnm use` before Git operations, or `fnm exec --using=26.14.0 pnpm run quality:quick`
+`fnm use` before Git operations, or `fnm exec --using=26.15.1 pnpm run quality:quick`
 for a one-off check. The pre-push hook inherits your shell PATH.
 
 Standard quality gates now save each run, including failures, under the ignored

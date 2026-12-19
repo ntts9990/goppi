@@ -1,11 +1,11 @@
 #!/bin/sh
 # Create an installed, synthetic v2 exchange with observed false and missing rows.
-# Run with: fnm exec --using=26.14.0 sh scripts/reproduce-statistics-installed-exchange.sh
+# Run with the checkout's .nvmrc Node.js: fnm exec --using=.nvmrc sh scripts/reproduce-statistics-installed-exchange.sh
 set -eu
 
 source_ref=${GOPPI_STATISTICS_SOURCE_REF:-c7041d5eb220ea3d797236c66efd76fbd28f2e4c}
 source_sha=$(git rev-parse "$source_ref^{commit}")
-test "$(node --version)" = v26.14.0
+test "$(node --version)" = "v$(cat .nvmrc)"
 artifact_dir=$(mktemp -d /tmp/goppi-statistics-exchange.XXXXXX)
 artifact_dir=$(cd "$artifact_dir" && pwd -P)
 mkdir -p "$artifact_dir/consumer" "$artifact_dir/project" "$artifact_dir/release-pack"

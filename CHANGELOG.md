@@ -14,11 +14,16 @@ The candidate contains changes after `0.0.4`.
 
 ### Added
 
-- An Ubuntu installer is added. The READMEs link to its `v0.0.5` tag URL. It reuses a working Node.js
-  24 or 26. When none works, it installs pinned Node.js 26.14.0 by default; `--node 24` selects
-  the pinned Node.js 24 release. It installs `libatomic1` only when needed. The clean Linux install
-  job installed the candidate package on Ubuntu 24.04 and 26.04 with Node.js 24 and 26. All of
-  these installs passed.
+- An Ubuntu installer is added. The READMEs link to its `v0.0.5` tag URL. It reuses a working
+  Node.js 24 or 26. When none works, it installs pinned Node.js 26.15.1 by default; `--node 24`
+  selects the pinned Node.js 24 release. Node.js 26.15.1 fixes CVE-2026-143945 in `JSON.parse()`. It
+  does not use a Node.js 26 older than 26.15.1. Without `--node`, it then stops before installing
+  goppi and explains how to update that Node.js. With `--node 24` or `--node 26`, it installs its
+  own pinned Node.js beside it and leaves the old one as it is. For a Node.js 26 that an earlier
+  run of the installer put in place, it offers `--node 26`, which installs the new release and
+  links the installer's `node` to it. It exits with 8 when the PATH still finds the old Node.js 26 first. It installs `libatomic1` only when needed. The clean Linux install
+  job installed the candidate package on Ubuntu 24.04 and 26.04 with Node.js 24 and 26. All of these
+  installs passed.
 - Native execution copies libraries found through relative Mach-O or ELF paths.
   The cache key and v2 receipt bind the executable and library digests.
   Historical v1 receipts remain readable.
@@ -28,6 +33,8 @@ The candidate contains changes after `0.0.4`.
 
 ### Changed
 
+- Development, CI and the release workflow use Node.js 26.15.1 from `.nvmrc`.
+  Node.js 26.15.1 fixes CVE-2026-143945. The packed tarball does not change.
 - Guided CLI errors and live `task policy`, `task grant`, and pre-dispatch `task run` refusals
   on standard error now use `goppi.cli_error.v2`.
   Default `world show-check` refusals use it too.

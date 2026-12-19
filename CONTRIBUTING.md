@@ -19,7 +19,7 @@ OS·Node 버전(Docker 경로라면 Docker 버전도 포함), 실행 명령, 기
 리팩토링 전 동작을 테스트로 고정한 뒤 변경 후 재검증합니다. 같은 문제에 별도의 parser·writer·runner를
 추가하려면 기존 방식이 맞지 않는 구체적인 이유를 남겨주세요.
 
-소스 빌드와 검사에는 Node **26**(`.nvmrc`의 26.14.0) 또는 Node 24의 **24.11.0 이상**과 pnpm
+소스 빌드와 검사에는 Node **26**(`.nvmrc`의 26.15.1) 또는 Node 24의 **24.11.0 이상**과 pnpm
 9.15.9가 필요합니다. 설치된 CLI는 Node 24.x·26.x 전체에서 동작하지만, 빌드 도구(tsdown)가 Node 24에서는
 24.11.0 이상을 요구합니다. 검증 명령과 런타임 버전은 [로컬 CI](docs/LOCAL_CI.md)와
 [goppi-preflight](.agents/skills/goppi-preflight/SKILL.md)가 관리합니다. 변경 범위에 맞는
