@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ntts9990/goppi/blob/main/experiments/aa-rate/schemas/result.v1.schema.json",
+  "title": "A/A rate study result",
+  "description": "What the runner observed for every session of one assignment table, and when it ran. The runner makes no comparison: the analysis compares the two arm runs of a bundle. The file holds integers and strings only, so that its digest is the same in each language.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "study_id",
+    "preregistration_digest",
+    "assignment_digest",
+    "pins_digest",
+    "evidence",
+    "runner",
+    "limits",
+    "totals",
+    "stop",
+    "runs",
+    "sessions"
+  ],
+  "properties": {
+    "schema": { "const": "goppi.aa_rate_result.v1" },
+    "study_id": { "$ref": "#/$defs/name" },
+    "preregistration_digest": { "$ref": "#/$defs/digest" },
+    "assignment_digest": { "$ref": "#/$defs/digest" },
+    "pins_digest": {
+      "description": "The SHA-256 of the bytes of the file that lists the pinned evaluator, data and images.",
+      "$ref": "#/$defs/digest"
+    },
+    "evidence": {
+      "description": "`synthetic`: written by hand or by a generator, no session ran. `fake_provider`: sessions ran against a provider that is not a model. `local_model`: sessions ran against a model on hardware of the operator, and no provider charges for a request. `paid_provider`: sessions ran against a provider account that charges for requests.",
+      "enum": ["synthetic", "fake_provider", "local_model", "paid_provider"]
+    },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "$ref": "#/$defs/label" },
+        "version": { "$ref": "#/$defs/label" }
+      }
+    },
+    "limits": {
+      "description": "The limits that the runner applied. They are a copy of `limits` in the pre-registration values.",
+      "$ref": "#/$defs/limits"
+    },
+    "totals": {
+      "description": "The value that the runner counted against each campaign limit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessions", "turns", "duration_ms", "cost"],
+      "properties": {
+        "sessions": {
+          "description": "The number of sessions that started.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "turns": { "$ref": "#/$defs/count_or_unknown" },
+        "duration_ms": {
+          "description": "The time that the campaign used of its time limit: the time by the system clock from `started_at` of the first run to `ended_at` of the last run. The time that the runner waited and the time between two runs count. When the sum of `duration_ms` of the runs is larger, the value is that sum.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["amount", "currency"],
+          "properties": {
+            "amount": { "$ref": "#/$defs/amount_or_unknown" },
+            "currency": { "$ref": "#/$defs/currency" }
+          }
+        }
+      }
+    },
+    "stop": {
+      "description": "Why the runner started no more sessions. `completed`: the runner did each arm run of the table. Each session started, or it did not start because its arm run ended early or because the preparation of its arm run failed. `paused`: the runner stopped and will continue in a later run. `operator_stop`: a person stopped the campaign, or ended a paused campaign that does not continue. `session_cap`, `turn_cap`, `time_cap`, `cost_cap`: the worst case of the next bundle did not fit in that limit. `worst_case_unverified`: the worst-case cost of a session is not verified. `preparation_failed`: the runner could not prepare a session. `amount_above_worst_case`: a session cost more than the worst-case cost.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": { "$ref": "#/$defs/stop_reason" },
+        "detail": { "$ref": "#/$defs/detail" }
+      }
+    },
+    "runs": {
+      "description": "One entry for each time that the runner process ran, for example one entry for each night, in time order. The sessions of one arm run are in one entry. The last entry has the reason of `stop`, or `paused` when a person ended a paused campaign. An entry before the last entry has the reason `paused`, `preparation_failed` or `runner_error`.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["goppi", "started_at", "ended_at", "duration_ms", "stop_reason"],
+        "properties": {
+          "goppi": {
+            "description": "The goppi build that ran the sessions of this run. `revision` is the Git commit. The analysis compares the two values with the frozen values.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "revision"],
+            "properties": {
+              "version": { "$ref": "#/$defs/label" },
+              "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+            }
+          },
+          "started_at": { "$ref": "#/$defs/utc_time" },
+          "ended_at": { "$ref": "#/$defs/utc_time" },
+          "duration_ms": {
+            "description": "The time from the start to the end of the run, from a timer that a change of the system clock does not move. The time that the runner waited for its turn or for memory counts. When the runner ended without a timer value, it is the time from `started_at` to `ended_at`. It is not less than the sum of the times of the sessions of the run. The time limit of the campaign counts `totals.duration_ms`.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "stop_reason": { "$ref": "#/$defs/stop_reason" },
+          "detail": { "$ref": "#/$defs/detail" }
+        }
+      }
+    },
+    "sessions": {
+      "description": "One entry for each session of the assignment table, in any order.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/session" }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "digest_or_unknown": {
+      "oneOf": [{ "$ref": "#/$defs/digest" }, { "const": "unknown" }]
+    },
+    "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "detail": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+    "utc_time": {
+      "description": "A UTC time with `Z`, for example `2026-12-22T01:02:03Z` or `2026-12-22T01:02:03.456Z`.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$"
+    },
+    "utc_time_or_unknown": {
+      "oneOf": [{ "$ref": "#/$defs/utc_time" }, { "const": "unknown" }]
+    },
+    "count_or_unknown": {
+      "description": "A count that the runner observed, or `unknown`. Zero means that the runner observed zero.",
+      "oneOf": [{ "type": "integer", "minimum": 0 }, { "const": "unknown" }]
+    },
+    "amount": {
+      "description": "A decimal string with at most six decimal places.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?$"
+    },
+    "amount_or_unknown": {
+      "oneOf": [{ "$ref": "#/$defs/amount" }, { "const": "unknown" }]
+    },
+    "currency": {
+      "description": "An ISO 4217 code.",
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "currency"],
+      "properties": {
+        "amount": { "$ref": "#/$defs/amount" },
+        "currency": { "$ref": "#/$defs/currency" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["campaign", "session"],
+      "properties": {
+        "campaign": {
+          "description": "The limits of the full campaign. The runner starts a bundle only when the worst case of the bundle fits in each limit, so a total is not more than its limit. `duration_ms` is the limit of the time by the system clock, and the time that the runner waited counts.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sessions", "turns", "duration_ms", "bundle_reserve_ms", "cost"],
+          "properties": {
+            "sessions": { "type": "integer", "minimum": 1 },
+            "turns": { "type": "integer", "minimum": 1 },
+            "duration_ms": { "type": "integer", "minimum": 1 },
+            "bundle_reserve_ms": {
+              "description": "The time that must remain in the time limit before the runner starts one bundle: the worst case of the bundle. The runner and the check use the same value. The runner stops with `time_cap` when less time remains.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "cost": { "$ref": "#/$defs/money" }
+          }
+        },
+        "session": {
+          "description": "The limits of one session. A session that reaches a limit ends. When goppi gave it no classification, the limit of turns, cost or output tokens gives the outcome `failed`, and the time limit gives no outcome.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["turns", "duration_ms", "cost", "worst_case_cost", "worst_case"],
+          "properties": {
+            "turns": { "type": "integer", "minimum": 1 },
+            "duration_ms": { "type": "integer", "minimum": 1 },
+            "cost": { "$ref": "#/$defs/money" },
+            "worst_case_cost": {
+              "description": "The most that one session can cost. The runner keeps this amount free in the cost limit of the campaign before it starts a session.",
+              "$ref": "#/$defs/money"
+            },
+            "worst_case": {
+              "description": "`verified`: a check showed that a session cannot cost more than `worst_case_cost`. `not_verified`: there is no such check, and the runner starts no session.",
+              "enum": ["verified", "not_verified"]
+            }
+          }
+        }
+      }
+    },
+    "stop_reason": {
+      "enum": [
+        "completed",
+        "paused",
+        "session_cap",
+        "turn_cap",
+        "time_cap",
+        "cost_cap",
+        "operator_stop",
+        "runner_error",
+        "worst_case_unverified",
+        "preparation_failed",
+        "amount_above_worst_case"
+      ]
+    },
+    "cost": {
+      "description": "What the session cost. An amount that is not known is `unknown` with the source `none`. It is never zero.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "currency", "source"],
+      "properties": {
+        "amount": { "$ref": "#/$defs/amount_or_unknown" },
+        "currency": {
+          "description": "The currency of the cost limit, or `unknown` when the amount is `unknown`.",
+          "oneOf": [{ "$ref": "#/$defs/currency" }, { "const": "unknown" }]
+        },
+        "source": {
+          "description": "`cli_reported`: the agent CLI reported the amount. `provider_reported`: a usage or billing record of the provider gave the amount. `estimated`: calculated from observed usage and a price list. `no_charge`: no provider charges for the requests of the session, for example a local model. `none`: there is no source.",
+          "enum": ["cli_reported", "provider_reported", "estimated", "no_charge", "none"]
+        }
+      }
+    },
+    "cli": {
+      "description": "The agent CLI that ran the session. A value that the runner did not observe is `unknown`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "executable_sha256"],
+      "properties": {
+        "name": { "$ref": "#/$defs/label" },
+        "version": { "$ref": "#/$defs/label" },
+        "executable_sha256": {
+          "description": "The SHA-256 of the bytes of the executable file.",
+          "$ref": "#/$defs/digest_or_unknown"
+        }
+      }
+    },
+    "sampling": {
+      "description": "The sampling settings of the model in the session, for example `temperature` and `seed`. A setting that the runner did not observe has the value `unknown`. A setting that was not set has the value `not_set`.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value"],
+        "properties": {
+          "name": { "$ref": "#/$defs/code" },
+          "value": { "$ref": "#/$defs/label" }
+        }
+      }
+    },
+    "preparations": {
+      "description": "How many times the runner prepared the session: 1, or 2 when the first preparation failed.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    },
+    "goppi_file": {
+      "description": "The goppi file that holds the classification of the session. The digest is of the file bytes. One baseline run writes one file, so the sessions of an arm run name the same file. Each arm run has its own file, so two arm runs do not have one digest.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sha256"],
+      "properties": {
+        "name": { "$ref": "#/$defs/label" },
+        "sha256": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "session": {
+      "oneOf": [
+        {
+          "title": "A session that started and ended",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "session_id",
+            "status",
+            "end_state",
+            "end_reason",
+            "classified_by",
+            "preparations",
+            "started_at",
+            "ended_at",
+            "duration_ms",
+            "turns",
+            "internal_requests",
+            "cost",
+            "cli",
+            "model",
+            "sampling",
+            "harness_digest"
+          ],
+          "properties": {
+            "session_id": { "$ref": "#/$defs/identifier" },
+            "status": { "const": "finished" },
+            "end_state": {
+              "description": "`completed`: the task of the session has an outcome. `infra`: the infrastructure failed, and the task has no outcome. `unknown`: the session ended, the task has no outcome, and the runner cannot tell that the infrastructure failed.",
+              "enum": ["completed", "infra", "unknown"]
+            },
+            "outcome": {
+              "description": "The outcome of the task. It is there only when `end_state` is `completed`.",
+              "enum": ["passed", "failed"]
+            },
+            "end_reason": {
+              "description": "`finished`: the session ended by itself. `session_output_cap`: the answer reached the limit of output tokens, and the session has the outcome of the cut answer. `session_turn_cap`, `session_time_cap`, `session_cost_cap`: the session reached a limit of one session. A session at the time limit cannot have the outcome `passed`. `error`: an error ended the session.",
+              "enum": [
+                "finished",
+                "session_output_cap",
+                "session_turn_cap",
+                "session_time_cap",
+                "session_cost_cap",
+                "error"
+              ]
+            },
+            "classified_by": {
+              "description": "`goppi`: `end_state` and `outcome` are a copy of the classification that goppi gave the session. `runner`: goppi gave no classification, and the runner applied the rule for that case.",
+              "enum": ["goppi", "runner"]
+            },
+            "goppi_file": { "$ref": "#/$defs/goppi_file" },
+            "preparations": { "$ref": "#/$defs/preparations" },
+            "first_preparation_failure": { "$ref": "#/$defs/code" },
+            "started_at": {
+              "description": "The time of the system clock when the session started. The sessions start in the order of `sequence`.",
+              "$ref": "#/$defs/utc_time"
+            },
+            "ended_at": { "$ref": "#/$defs/utc_time_or_unknown" },
+            "duration_ms": {
+              "description": "The time of the session from a timer that a change of the system clock does not move. It is from 1 second less to 5 seconds more than the time from `started_at` to `ended_at`. A larger difference shows that the system clock changed or that the computer slept, and the check accepts that for at most 1% of the sessions. A sum and a comparison with a limit use the larger of the two times, and the clock times when this value is `unknown`. A session with neither this value nor `ended_at` shows no time, so no limit of one session and no sum can see it. The report counts these sessions. A session with the end reason `session_time_cap` has a value that is not less than the time limit of one session. A session with an outcome that lasted more than 5 seconds longer than that limit must have that end reason.",
+              "$ref": "#/$defs/count_or_unknown"
+            },
+            "turns": { "$ref": "#/$defs/count_or_unknown" },
+            "internal_requests": { "$ref": "#/$defs/count_or_unknown" },
+            "cost": { "$ref": "#/$defs/cost" },
+            "cli": { "$ref": "#/$defs/cli" },
+            "model": { "$ref": "#/$defs/label" },
+            "sampling": { "$ref": "#/$defs/sampling" },
+            "harness_digest": {
+              "description": "The digest of the harness that the session used. When the runner has no report of goppi for the session, it is the digest that goppi gave when it prepared the run.",
+              "$ref": "#/$defs/digest"
+            },
+            "image_digest": { "$ref": "#/$defs/digest" },
+            "report_sha256": { "$ref": "#/$defs/digest" },
+            "detail": { "$ref": "#/$defs/detail" }
+          }
+        },
+        {
+          "title": "A session that started and has no recorded end. The runner does not run it again.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "session_id",
+            "status",
+            "preparations",
+            "started_at",
+            "cost",
+            "cli",
+            "model",
+            "sampling",
+            "harness_digest"
+          ],
+          "properties": {
+            "session_id": { "$ref": "#/$defs/identifier" },
+            "status": { "const": "started_not_finished" },
+            "preparations": { "$ref": "#/$defs/preparations" },
+            "first_preparation_failure": { "$ref": "#/$defs/code" },
+            "started_at": { "$ref": "#/$defs/utc_time" },
+            "turns": { "$ref": "#/$defs/count_or_unknown" },
+            "internal_requests": { "$ref": "#/$defs/count_or_unknown" },
+            "cost": { "$ref": "#/$defs/cost" },
+            "cli": { "$ref": "#/$defs/cli" },
+            "model": { "$ref": "#/$defs/label" },
+            "sampling": { "$ref": "#/$defs/sampling" },
+            "harness_digest": {
+              "description": "The digest of the harness that the session used. When the runner has no report of goppi for the session, it is the digest that goppi gave when it prepared the run.",
+              "$ref": "#/$defs/digest"
+            },
+            "image_digest": { "$ref": "#/$defs/digest" },
+            "detail": { "$ref": "#/$defs/detail" }
+          }
+        },
+        {
+          "title": "A session that the runner did not start",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["session_id", "status", "reason"],
+          "properties": {
+            "session_id": { "$ref": "#/$defs/identifier" },
+            "status": { "const": "not_started" },
+            "reason": {
+              "description": "A stop reason other than `completed`, or a reason that ended the arm run of the session. `session_time_cap`: a session before it in the same arm run reached the time limit of one session, and goppi ended the baseline run. `arm_run_ended`: the baseline run ended early for a different cause, and `detail` gives the cause. `preparation_failed`: the runner could not prepare the arm run of the session. A later arm run can start after the runner starts again. After a different stop reason, no later session starts.",
+              "enum": [
+                "session_time_cap",
+                "arm_run_ended",
+                "paused",
+                "session_cap",
+                "turn_cap",
+                "time_cap",
+                "cost_cap",
+                "operator_stop",
+                "runner_error",
+                "worst_case_unverified",
+                "preparation_failed",
+                "amount_above_worst_case"
+              ]
+            },
+            "preparations": { "$ref": "#/$defs/preparations" },
+            "first_preparation_failure": { "$ref": "#/$defs/code" },
+            "detail": { "$ref": "#/$defs/detail" }
+          }
+        }
+      ]
+    }
+  }
+}

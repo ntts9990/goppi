@@ -58,7 +58,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           ) => {
             if (firstRead) {
               firstRead = false
-              return target.read(buffer, offset, Math.max(0, length - 1), position)
+              return target.read(buffer, offset, Math.floor(length / 2), position)
             }
             return { bytesRead: 0, buffer }
           }
@@ -114,7 +114,7 @@ async function probe(path: string): Promise<unknown> {
 }
 
 describe("native executable material", () => {
-  it("inspects and retains one ordinary executable identity", async () => {
+  it("reads one ordinary executable identity and describes the file for a copy", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-native-material-"))
     const path = join(root, "executable")
     const bytes = Buffer.from("#!/bin/sh\nprintf ordinary\\n\n")
@@ -131,30 +131,43 @@ describe("native executable material", () => {
       const canonicalPath = await realpath(path)
       expect(identity).toEqual({ realPath: canonicalPath, contentDigest: digest })
       expect(material.executionSource).toBe("private_content_snapshot")
-      expect(Buffer.from(material.bytes)).toEqual(bytes)
+      expect(material.file).toEqual({
+        sourcePath: canonicalPath,
+        digest,
+        sizeBytes: bytes.byteLength,
+      })
       expect(await readFile(path)).toEqual(bytes)
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   })
 
-  it("refuses an executable larger than the retained-byte limit", async () => {
+  it("refuses a larger executable by its size, unless the caller allows that size", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-native-material-limit-"))
     const path = join(root, "executable")
+    const size = 256 * 1024 * 1024 + 1
     try {
       await writeFile(path, "#!/bin/sh\n", { mode: 0o700 })
       await chmod(path, 0o700)
-      await truncate(path, 256 * 1024 * 1024 + 1)
+      await truncate(path, size)
 
       await expect(inspectNativeExecutable(path)).rejects.toMatchObject({
-        code: "EXECUTABLE_IDENTITY_MISMATCH",
+        code: "EXECUTABLE_TOO_LARGE",
+        message:
+          "The file executable has 268435457 bytes. Goppi runs an executable of at most 268435456 bytes here.",
+      })
+      const { contentDigest } = await inspectNativeExecutable(path, size)
+      const executable = { path, content_digest: contentDigest }
+      expect((await readNativeExecutable({ executable }, size)).file.sizeBytes).toBe(size)
+      await expect(readNativeExecutable({ executable }, size - 1)).rejects.toMatchObject({
+        code: "EXECUTABLE_TOO_LARGE",
       })
     } finally {
       await rm(root, { recursive: true, force: true })
     }
-  })
+  }, 30_000)
 
-  it.each(["inspect", "retain"] as const)(
+  it.each(["inspect", "read"] as const)(
     "refuses a short descriptor read during %s",
     async (operation) => {
       const root = await mkdtemp(join(tmpdir(), "goppi-native-material-short-read-"))

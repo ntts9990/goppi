@@ -178,5 +178,8 @@ function assertNever(value: never): never {
   throw new TypeError(`Unknown fixed program version: ${String(value)}`)
 }
 
+/** The conformance runner's file in a harness snapshot. */
+export const CONFORMANCE_RUNNER_PATH = "tools/task-runner.mjs"
+
 /** Where the Docker runner image mounts the harness's runner. */
-export const DOCKER_CONFORMANCE_RUNNER_URL = "/goppi/harness/tools/task-runner.mjs"
+export const DOCKER_CONFORMANCE_RUNNER_URL = `/goppi/harness/${CONFORMANCE_RUNNER_PATH}`

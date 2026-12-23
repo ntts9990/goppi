@@ -199,6 +199,12 @@ describeFake("v1-v4 attached start against a fake Docker CLI (no daemon)", () =>
       state: "started",
     },
     {
+      label: "a start between the last look and the removal",
+      config: { startDelayMs: 10_000, lateStartOn: "remove" },
+      limits: { workload: 1_000, cli: 3_000 },
+      state: "unknown",
+    },
+    {
       label: "an ended watcher",
       config: { eventsFailAt: "attach", startDelayMs: 10_000 },
       limits: { workload: 1_000, cli: 3_000 },
@@ -2153,6 +2159,18 @@ describe("Docker terminal classification and receipt exit code", () => {
       exitCode: null,
     },
     {
+      label: "an immediate exit",
+      reason: "completed",
+      state: {
+        startedAt: "2026-11-14T00:00:00.000Z",
+        finishedAt: "2026-11-14T00:00:00.000Z",
+        running: false,
+        startError: false,
+        exitCode: 0,
+      },
+      exitCode: 0,
+    },
+    {
       label: "an exited container",
       reason: "completed",
       state: {
@@ -2184,6 +2202,19 @@ describe("Docker terminal classification and receipt exit code", () => {
       output: null,
     })
     expect(receipt.exit_code).toBe(exitCode)
+    if (state.finishedAt === null) {
+      expect(receipt.observed_finished_at).toBeNull()
+      expect(receipt.duration_ms).toBeNull()
+      expect(receipt.duration_unavailable_reason).toBe("docker_finish_time_missing")
+    } else {
+      expect(receipt.observed_finished_at).toBe(state.finishedAt)
+      expect(receipt.duration_unavailable_reason).toBeUndefined()
+      expect(receipt.duration_ms).toBe(
+        state.startedAt === null
+          ? null
+          : Date.parse(state.finishedAt) - Date.parse(state.startedAt),
+      )
+    }
   })
 
   it("judges a run's end for its input check by its receipt as by its process, but an OOM kill", () => {

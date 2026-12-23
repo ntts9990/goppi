@@ -520,8 +520,9 @@ export type DockerProcessReceipt = Readonly<{
   stdout_digest: string | null
   stderr_digest: string | null
   observed_started_at: string | null
-  observed_finished_at: string
+  observed_finished_at: string | null
   duration_ms: number | null
+  duration_unavailable_reason?: "docker_finish_time_missing"
   content_digest: string
 }>
 
@@ -1406,9 +1407,12 @@ export function verifyDockerProcessReceipt(input: unknown): DockerProcessReceipt
     !nullableDigest(receipt.stderr_digest, digest) ||
     !nullableDate(receipt.observed_started_at) ||
     !nullableDate(receipt.observed_finished_at) ||
-    receipt.observed_finished_at === null ||
     (receipt.duration_ms !== null &&
       (!Number.isSafeInteger(receipt.duration_ms) || receipt.duration_ms < 0)) ||
+    (receipt.observed_finished_at === null &&
+      (receipt.duration_ms !== null ||
+        receipt.duration_unavailable_reason !== "docker_finish_time_missing")) ||
+    (receipt.observed_finished_at !== null && receipt.duration_unavailable_reason !== undefined) ||
     contentDigest !== dockerProcessReceiptDigest(payload)
   )
     throw new TypeError("DOCKER_RECEIPT_INVALID")
@@ -1700,6 +1704,7 @@ const RECEIPT_KEYS = new Set([
   "observed_started_at",
   "observed_finished_at",
   "duration_ms",
+  "duration_unavailable_reason",
   "content_digest",
 ])
 

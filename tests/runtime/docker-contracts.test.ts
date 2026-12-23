@@ -206,6 +206,20 @@ describe("Docker process contracts", () => {
     expect(() => verifyDockerProcessReceipt({ ...receipt, exit_code: 9 })).toThrow(
       "DOCKER_RECEIPT_INVALID",
     )
+    const { content_digest: _digest, ...payload } = receipt
+    const missingFinish = sealDockerProcessReceipt({
+      ...payload,
+      observed_finished_at: null,
+      duration_ms: null,
+      duration_unavailable_reason: "docker_finish_time_missing",
+    })
+    expect(verifyDockerProcessReceipt(missingFinish)).toEqual(missingFinish)
+    expect(() =>
+      verifyDockerProcessReceipt({ ...missingFinish, duration_unavailable_reason: undefined }),
+    ).toThrow("DOCKER_RECEIPT_INVALID")
+    expect(() => verifyDockerProcessReceipt({ ...missingFinish, duration_ms: 1_000 })).toThrow(
+      "DOCKER_RECEIPT_INVALID",
+    )
   })
 
   it("keeps create recovery metadata out of the strict v1 receipt", () => {

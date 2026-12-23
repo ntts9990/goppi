@@ -94,7 +94,7 @@ const BUSY_CODES = new Set([
   "SLOT_ALREADY_CLAIMED",
 ])
 
-/** An unsettled Docker create (#356): goppi try's cycle replays its alias, which recovers it. */
+/** An unsettled Docker create: goppi try's cycle replays its alias, which recovers it. */
 const RECOVERY_REMEDIATION =
   "Wait for any goppi command still using this directory to finish, then run the same goppi try again; it resumes the same run alias, whose recovery starts nothing new."
 

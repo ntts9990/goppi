@@ -1,0 +1,128 @@
+{
+  "schema": "goppi.aa_rate_preregistration.v1",
+  "study_id": "aa-rate-example-pilot",
+  "purpose": "pilot",
+  "assignment_digest": "sha256:fbf39eff3b82cc8e33cfed03700ea88339de002e3ab4236223cf1eef69a8e31a",
+  "pins_digest": "sha256:e5b4c722a5392d4c68fd40e2c2bb45a1d3d6fdc6e82e9d42e3dde441d3c856bb",
+  "execution": {
+    "evidence": "synthetic",
+    "approval": {
+      "status": "not_approved"
+    }
+  },
+  "configuration": {
+    "goppi": {
+      "version": "0.0.6",
+      "revision": "0000000000000000000000000000000000000000"
+    },
+    "harness": {
+      "name": "example-harness",
+      "digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "request_extension": {
+        "path": "harness/extensions/example-request.mjs",
+        "sha256": "sha256:53fcdcb3807ddcbb4364032a5e0d80b2e9720dd20c217560e46f580e57288f27"
+      }
+    },
+    "agent_cli": {
+      "name": "example-cli",
+      "version": "1.0.0",
+      "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+    },
+    "model": "example-model",
+    "sampling": [
+      {
+        "name": "temperature",
+        "value": "0.7"
+      },
+      {
+        "name": "seed",
+        "value": "not_set"
+      }
+    ],
+    "evaluator": {
+      "name": "example-evaluator",
+      "version": "1",
+      "digest": "sha256:c89b0c9404cfa9b58ab05fee46fd118ae01e3c0c4f0e4fb41f274518629ecd4a"
+    },
+    "execution_path": "example only; no execution path is decided"
+  },
+  "tasks": [
+    {
+      "id": "candidate-01",
+      "source": "example only",
+      "digest": "sha256:f71c3bd117d2ba2c91bb9941f65f222457189319511f71d2f523b88d3c1ecf87"
+    },
+    {
+      "id": "candidate-02",
+      "source": "example only",
+      "digest": "sha256:e309b21721d4f24fe6a8664800e1502f11998a391950a3355d9029d4226adec1"
+    },
+    {
+      "id": "candidate-03",
+      "source": "example only",
+      "digest": "sha256:e1879c9cfb6ccee8021f480b79725c3e5fcb74e5b2a99e5b670bd429d7a8114c"
+    },
+    {
+      "id": "candidate-04",
+      "source": "example only",
+      "digest": "sha256:1230de66d36abf2181a23e1aa381e5a714b8d0d81b65c5072ac7a2848bfdc9f1"
+    }
+  ],
+  "limits": {
+    "campaign": {
+      "sessions": 12,
+      "turns": 1000,
+      "duration_ms": 7200000,
+      "bundle_reserve_ms": 1700000,
+      "cost": {
+        "amount": "5.00",
+        "currency": "USD"
+      }
+    },
+    "session": {
+      "turns": 30,
+      "duration_ms": 120000,
+      "cost": {
+        "amount": "0.50",
+        "currency": "USD"
+      },
+      "worst_case_cost": {
+        "amount": "0.50",
+        "currency": "USD"
+      },
+      "worst_case": "verified"
+    }
+  },
+  "analysis": {
+    "sources": {
+      "path": "experiments/aa-rate",
+      "files": 20,
+      "sha256": "sha256:ea51f7bb21ef6a60a7438d852d05527e85d2d5adf9c70eb28a9a4546c633d984"
+    },
+    "document": {
+      "path": "experiments/aa-rate/PREREGISTRATION.md",
+      "sha256": "sha256:1a19868d3b6b3f57f523b3202b9ae40155dc1491b3727c608f573acc615d9a0c"
+    }
+  },
+  "task_selection": {
+    "bundles": 3,
+    "minimum_complete_bundles": 2,
+    "first_range": {
+      "minimum_pass_rate": "0.3",
+      "maximum_pass_rate": "0.7"
+    },
+    "fallback_range": {
+      "minimum_pass_rate": "0.2",
+      "maximum_pass_rate": "0.8"
+    },
+    "order": "nearest_to_half_then_list_order",
+    "tasks_needed": 2
+  },
+  "main_size": {
+    "sessions_per_bundle": 4,
+    "duration_ms": 3600000,
+    "run_overhead_ms": 60000,
+    "review_session_duration_ms": 60000,
+    "bundle_counts": [10, 5]
+  }
+}

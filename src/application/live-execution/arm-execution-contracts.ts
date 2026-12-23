@@ -9,10 +9,14 @@ import type {
 } from "../../binding/paired-trajectory.js"
 import type { ExternalVerifierOutcome, VerifierEvidenceBundle } from "../../binding/types.js"
 import type { HarnessManifest } from "../../contracts/common.js"
+import type { PiCostSource } from "../../contracts/pi-declared-model.js"
+import type { ProviderError } from "../../contracts/provider-error.js"
+import type { ResponseModelRecord } from "../../contracts/response-model.js"
 import type { EvalTrace } from "../../contracts/trace.js"
 import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
 import type { ApprovedEvalsetBundle } from "../../evalset/storage.js"
 import type { AgentRunnerProviderOutage } from "../../runner/agent-runner.js"
+import type { RunnerReport } from "../../runner/runner-report.js"
 import type {
   DockerProcessReceipt,
   DockerProcessRequest,
@@ -25,6 +29,8 @@ import type {
   NativeProcessReceipt,
 } from "../../runtime/native-contracts.js"
 import type { FinalVerifierExpectedV2 } from "../../verifier/local-protocol.js"
+import type { AnswerStop } from "./answer-stop.js"
+import type { RecordedUnknownAttemptCost } from "./attempt-accounting-contracts.js"
 import type { LocalExecutionProgressEvent } from "./cancellation.js"
 import type { LocalDockerCycleCaseImage } from "./case-images.js"
 import type { LocalProcessReceipt } from "./execution-port.js"
@@ -98,6 +104,7 @@ export type RunnerReportedUsage =
       output_tokens: number
       total_tokens: number
       pi_reported_cost_usd: number
+      cost_source?: PiCostSource | undefined
       cache_tokens?: Readonly<{ read: number; write: number }> | undefined
     }>
   | Readonly<{
@@ -111,10 +118,22 @@ export type RunnerReportedUsage =
       cache_tokens?: Readonly<{ read: number; write: number }> | undefined
     }>
 
+/** An answered attempt whose provider did not report its tokens, or only not its cost. */
+export type UnreportedAttemptCost = Readonly<{
+  kind: "usage_not_reported" | "cost_not_reported"
+  completed_assistant_messages: number
+  lower_bound: Readonly<{
+    input_tokens: number
+    output_tokens: number
+    total_tokens: number
+    pi_reported_cost_usd: number
+  }>
+}>
+
 /** A transport-failed provider attempt has an unknown cost with a zero lower bound, not zero cost. */
-export type UnknownAttemptCost = Readonly<{
+export type TransportAttemptCost = Readonly<{
   kind: "transport_error"
-  error_message: string
+  provider_error: ProviderError
   completed_assistant_messages: 0
   lower_bound: Readonly<{
     input_tokens: 0
@@ -124,9 +143,11 @@ export type UnknownAttemptCost = Readonly<{
   }>
 }>
 
+export type UnknownAttemptCost = TransportAttemptCost | UnreportedAttemptCost
+
 export type RunnerUnknownAttemptCost = Readonly<{
   kind: "transport_error"
-  error_message: string
+  provider_error: ProviderError
   completed_assistant_messages: 0
   lower_bound: Readonly<{
     input_tokens: 0
@@ -158,6 +179,11 @@ export type ArmProcessFact<
   runnerUnknownCost?: RunnerUnknownAttemptCost
   /** The cause of an interrupted billed attempt travels beside observed usage. */
   providerOutage?: AgentRunnerProviderOutage
+  answerStop?: AnswerStop
+  /** What the runner process said about itself; only a runner that Goppi does not ship has one. */
+  runnerReport?: RunnerReport
+  /** Other model names that the provider reported in the completed messages. */
+  responseModel?: ResponseModelRecord
 }>
 
 export type FinalArmProcessFact<
@@ -356,7 +382,8 @@ export type LocalRolloutBudgetLedger = {
 export type RecordedRunnerAttempt = Readonly<{
   receipt: LocalProcessReceipt
   usage?: RunnerReportedUsage
-  unknownCost?: UnknownAttemptCost | RunnerUnknownAttemptCost
+  unknownCost?: RecordedUnknownAttemptCost
+  runnerReport?: RunnerReport
 }>
 
 export type FinalArmBudgetLedger = Omit<LocalRolloutBudgetLedger, "recordedAttempts"> &

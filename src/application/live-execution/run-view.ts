@@ -1,16 +1,46 @@
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
-import { pairedDelta } from "../../measurement/fixed-horizon.js"
+import type { PiCostSource } from "../../contracts/pi-declared-model.js"
+import {
+  countProviderErrors,
+  type ProviderErrorCounts,
+  providerErrorLines,
+} from "../../contracts/provider-error.js"
+import type { RunResponseModel } from "../../contracts/response-model.js"
+import type { DevelopmentStage } from "../../contracts/stage.js"
 import type { ReadProjectByteBudget } from "../../project/artifacts.js"
 import { renderReviewReport } from "../../report/render.js"
-import { summarizeCostCoverage } from "./cost-coverage.js"
-import { formatDeclaredCriteria } from "./criteria.js"
+import {
+  runCli,
+  runnerErrorLines,
+  runnerStopLimitation,
+  stopsRun,
+} from "../../runner/runner-report.js"
+import {
+  LOCAL_RUN_QUALITY_EXIT_CODES,
+  type LocalRunClassification,
+  localRunComparisonLines,
+  showsObservedComparison,
+} from "../local-run-classification.js"
+import { countCutAnswers, cutAnswerLines, type PairedCutAnswerCounts } from "./answer-stop.js"
+import { lastAnsweredAttempts } from "./answered-attempts.js"
+import { attemptProviderError } from "./attempt-accounting-contracts.js"
+import {
+  costReporter,
+  costSourceText,
+  costText,
+  readRunnerCost,
+  summarizeCostCoverage,
+  thinkingLevelText,
+} from "./cost-coverage.js"
+import { formatDeclaredCriteria, worstCasePassLimitations } from "./criteria.js"
 import {
   holdoutExposureLimitationLines,
   renderHoldoutExposureMarkdown,
 } from "./holdout-exposure-contracts.js"
 import { summarizeHoldoutExposure } from "./holdout-exposure-view.js"
 import { loadLocalIntegrityKey } from "./integrity-key.js"
+import { countPairedLimitStops, limitStopLines, type PairedLimitStops } from "./limit-stops.js"
 import {
   type LocalEvidenceScope,
   LocalEvidenceScopeSchema,
@@ -18,10 +48,17 @@ import {
 } from "./local-evidence-scope-contract.js"
 import { localEvidenceScopeLines } from "./local-evidence-scope-presentation.js"
 import { inspectLocalEvidenceSources } from "./local-evidence-source.js"
+import { missingVerdictCause, missingVerdictLines } from "./missing-verdicts.js"
+import { type SentThinkingLevel, sentThinkingLevel } from "./pi-declared-model.js"
 import { isPiRunnerProfile } from "./pi-profile-descriptor.js"
 import { LocalDockerCyclePlanSchema } from "./plan.js"
-import { projectLocalRunClassification } from "./run-classification.js"
+import {
+  projectLocalRunClassification,
+  projectLocalRunComparison,
+  projectLocalRunPairOutcomes,
+} from "./run-classification.js"
 import { loadLocalRunEvidenceContext } from "./run-evidence.js"
+import { projectRunResponseModel } from "./run-response-model.js"
 import {
   isRepeatedLocalRunResult,
   type LocalRunResult,
@@ -174,7 +211,7 @@ async function renderLocalRunView(
   context: Awaited<ReturnType<typeof loadLocalRunEvidenceContext>>,
   evidenceScope: LocalEvidenceScope,
 ) {
-  const { plan, criteria } = context
+  const { plan, criteria, plannedCases } = context
   const holdoutExposure =
     (result.schema === "goppi.local_run_result.v3" ||
       result.schema === "goppi.local_run_result.v4") &&
@@ -200,29 +237,52 @@ async function renderLocalRunView(
     proposal: { status: "available", proposal_digest: plan.proposal },
   })
   const repeated = isRepeatedLocalRunResult(result)
-  const { classification, missing, partial } = projectLocalRunClassification(result)
+  const projection = projectLocalRunClassification(result)
+  const { classification, missing } = projection
+  const comparison = projectLocalRunComparison(result, projection, plan.measurement_policy)
   // Preserve every reported cost, including verifier usage when present. A verifier with no
   // usage is not a missing bill unless some verifier in this run reported usage.
-  const usages = result.observations.flatMap(({ usage, runner_usage }) => {
-    const reported = runner_usage ?? usage
-    return reported === undefined ? [] : [reported]
+  const costs = result.observations.map((observation) => {
+    if (observation.operation === "runner") {
+      const recorded =
+        observation.usage ??
+        observation.runner_usage ??
+        observation.unknown_cost ??
+        observation.runner_unknown_cost
+      return { ...readRunnerCost(plan.runner, observation), recorded: recorded !== undefined }
+    }
+    const usage = observation.runner_usage ?? observation.usage
+    return {
+      known: usage !== undefined,
+      atLeastUsd:
+        usage === undefined
+          ? 0
+          : "runner_reported_cost_usd" in usage
+            ? usage.runner_reported_cost_usd
+            : usage.pi_reported_cost_usd,
+      source: null,
+      recorded: usage !== undefined,
+    }
   })
   const claudeAccount = result.profile === "claude_code_2_1_341_native"
-  const costSourceLabel = claudeAccount ? "Claude CLI-reported" : "Pi-reported"
+  const costSourceLabel = costReporter(result.profile)
   const coverage = summarizeCostCoverage(
-    result.observations.map((observation) => ({
+    result.observations.map((observation, index) => ({
       operation: observation.operation,
-      hasUsage: observation.usage !== undefined || observation.runner_usage !== undefined,
+      hasUsage: costs[index]?.known === true,
       terminationReason: observation.receipt.termination_reason,
       exitCode: observation.receipt.exit_code,
+      providerOutage: observation.provider_outage !== undefined,
     })),
   )
-  const unknownCostCount = result.observations.filter(
-    (observation) =>
-      observation.operation === "runner" &&
-      (observation.unknown_cost !== undefined || observation.runner_unknown_cost !== undefined),
-  ).length
-  const exposeCoverage = (usages.length > 0 && coverage.lowerBound) || unknownCostCount > 0
+  const unknownCostCount = costs.filter((cost) => cost.recorded && !cost.known).length
+  const costMeasured = costs.some((cost) => cost.known || cost.atLeastUsd > 0)
+  const costSource = costs.find((cost) => cost.source !== null)?.source
+  const thinkingLevel = isPiRunnerProfile(result.profile)
+    ? sentThinkingLevel(plan.runner)
+    : undefined
+  const responseModel = projectRunResponseModel(result, plan.runner)
+  const exposeCoverage = (costMeasured && coverage.lowerBound) || unknownCostCount > 0
   const costCoverage = {
     runner_attempts: coverage.runnerAttempts,
     runner_attempts_with_usage: coverage.runnerAttemptsWithUsage,
@@ -234,17 +294,10 @@ async function renderLocalRunView(
   const durations = result.observations.flatMap(({ receipt }) =>
     receipt.duration_ms === null ? [] : [receipt.duration_ms],
   )
-  const observedCost = usages.reduce(
-    (sum, usage) =>
-      sum +
-      ("runner_reported_cost_usd" in usage
-        ? usage.runner_reported_cost_usd
-        : usage.pi_reported_cost_usd),
-    0,
-  )
+  const observedCost = costs.reduce((sum, cost) => sum + cost.atLeastUsd, 0)
   const observedDuration = durations.reduce((sum, value) => sum + value, 0)
   const cost =
-    usages.length === 0 || !Number.isFinite(observedCost)
+    !costMeasured || !Number.isFinite(observedCost)
       ? {
           status: "not_measured" as const,
           ...(exposeCoverage ? { usage_coverage: costCoverage } : {}),
@@ -254,6 +307,7 @@ async function renderLocalRunView(
           ...(claudeAccount
             ? { runner_reported_estimate_usd: observedCost }
             : { pi_reported_estimate_usd: observedCost }),
+          ...(costSource == null ? {} : { cost_source: costSource }),
           ...(exposeCoverage ? { lower_bound: true as const, usage_coverage: costCoverage } : {}),
         }
   const durationMeasurable =
@@ -269,7 +323,26 @@ async function renderLocalRunView(
           milliseconds: observedDuration,
         }
       : { status: "not_measured" as const }
+  const missingDockerFinishCount = result.observations.filter(
+    ({ receipt }) =>
+      receipt.schema === "goppi.docker_process_receipt.v1" &&
+      receipt.duration_unavailable_reason === "docker_finish_time_missing",
+  ).length
+  const nonNullDockerFinish = result.observations.some(
+    ({ receipt }) =>
+      receipt.schema === "goppi.docker_process_receipt.v1" && receipt.observed_finished_at !== null,
+  )
+  const runnerReports = result.observations.map((observation) => observation.runner_report)
+  const replayedAttempts = new Set(result.resume_replays)
+  const isReplayed = (observation: LocalRunResult["observations"][number]) =>
+    replayedAttempts.has(observation.receipt.attempt_id)
+  const cli = runCli(runnerReports)
   const limitations = [
+    ...runnerReports.filter(stopsRun).map(runnerStopLimitation),
+    ...runnerErrorLines(
+      result.observations.filter((item) => !isReplayed(item)).map((item) => item.runner_report),
+      result.observations.filter(isReplayed).map((item) => item.runner_report),
+    ),
     ...unavailableExecutionLimitations(result, rendered.report.counts.evaluated_stages),
     result.profile === "synthetic_conformance"
       ? "Synthetic conformance only; this is not model efficacy or customer ROI evidence."
@@ -285,8 +358,22 @@ async function renderLocalRunView(
       ? []
       : [
           "Declared criteria use nominal score intervals; finite-sample calibration and power are not established.",
+          ...worstCasePassLimitations(plan.measurement_policy, {
+            held_in: completePairs(result, "held_in"),
+            held_out: completePairs(result, "held_out"),
+          }),
         ]),
     ...(holdoutExposure === undefined ? [] : holdoutExposureLimitationLines()),
+    ...(missingDockerFinishCount === 0
+      ? []
+      : [
+          `Docker-reported finish time is missing for ${missingDockerFinishCount} receipt(s); duration is not measured for those attempts.`,
+        ]),
+    ...(nonNullDockerFinish
+      ? [
+          "Docker receipt finish-time provenance is not sealed. A non-null finish in an older receipt may be Docker-reported or a local-clock fallback; this report cannot distinguish them from the timestamp or digest alone.",
+        ]
+      : []),
     ...(result.resume_replays === undefined
       ? []
       : [resumeReplayLimitation(result.resume_replays.length)]),
@@ -298,6 +385,11 @@ async function renderLocalRunView(
     ...(isPiRunnerProfile(result.profile)
       ? [
           "Pi-reported usage includes only completed assistant messages. An estimate without a lower-bound flag does not prove complete billing.",
+        ]
+      : []),
+    ...(costSource === "user_declared_token_prices"
+      ? [
+          "The cost estimate uses the token prices that the user declared in the plan. Goppi did not check these prices, and the estimate is not a bill.",
         ]
       : []),
     ...(claudeAccount
@@ -318,27 +410,58 @@ async function renderLocalRunView(
         ]
       : []),
   ]
+  const pairOutcomes = projectLocalRunPairOutcomes(result)
+  const plannedAnswers = plannedCases * plan.repeats
+  const answers = lastAnsweredAttempts(result.observations)
+  const cutAnswers = (arm: "baseline" | "candidate") =>
+    countCutAnswers(
+      answers.filter((attempt) => attempt.variant === arm),
+      plannedAnswers,
+    )
+  const runnerReceipts = (arm: "baseline" | "candidate") =>
+    result.observations.flatMap(({ operation, variant, receipt }) =>
+      operation === "runner" && variant === arm ? [receipt] : [],
+    )
+  const attemptFacts = {
+    limit_stops: countPairedLimitStops(
+      { baseline: runnerReceipts("baseline"), candidate: runnerReceipts("candidate") },
+      plan.resources,
+    ),
+    cut_answers: { baseline: cutAnswers("baseline"), candidate: cutAnswers("candidate") },
+    provider_errors: countProviderErrors(
+      result.observations.flatMap((observation) => attemptProviderError(observation) ?? []),
+    ),
+  }
   const accounting = {
     paired: rendered.report.counts.primary_complete_pairs,
     missing,
     effects: rendered.report.effects,
     cost,
     duration,
-    observed_effect: latestObservedEffect(result),
+    observed_effect: projection.observed_effect,
+    ...(pairOutcomes === undefined ? {} : { pair_outcomes: pairOutcomes }),
   }
-  const observedChange = classifyObservedChange(missing > 0 || partial, accounting.observed_effect)
   return {
-    schema: "goppi.local_run_view.v5" as const,
+    schema: "goppi.local_run_view.v6" as const,
     action,
     ...(result.backend === "native" ? { backend: "native" as const } : {}),
     run_id: result.cycle.run_id,
     run_alias: result.reservation.alias,
     command_completed: true,
     classification,
-    quality_exit_code: qualityExit(classification),
+    quality_exit_code: LOCAL_RUN_QUALITY_EXIT_CODES[classification],
     profile: result.profile,
-    observed_change: observedChange,
+    ...(cli === undefined ? {} : { claude_code: cli }),
+    observed_change: projection.observed_change,
+    ...comparison,
     accounting,
+    ...(attemptFacts.limit_stops === undefined ? {} : { limit_stops: attemptFacts.limit_stops }),
+    cut_answers: attemptFacts.cut_answers,
+    ...(attemptFacts.provider_errors === undefined
+      ? {}
+      : { provider_errors: attemptFacts.provider_errors }),
+    ...(responseModel === undefined ? {} : { response_model: responseModel }),
+    ...(thinkingLevel === undefined ? {} : { thinking_level_sent: thinkingLevel }),
     ...(criteria === undefined ? {} : { criteria }),
     ...(repeated
       ? {
@@ -357,7 +480,12 @@ async function renderLocalRunView(
     ...(holdoutExposure === undefined ? {} : { holdout_exposure: holdoutExposure }),
     evidence_scope: evidenceScope,
     limitations,
-    next_action: nextAction(classification, result.reservation.alias),
+    next_action: [
+      ...(result.backend === "native"
+        ? missingVerdictLines(rendered.report.counts.missing_units.by_reason.verifier_infra)
+        : []),
+      nextAction(classification, result.reservation.alias),
+    ].join(" "),
     ...(action === "report"
       ? {
           report_digest: rendered.report.content_digest,
@@ -365,10 +493,19 @@ async function renderLocalRunView(
             appendLocalAccounting(
               rendered.markdown,
               classification,
+              {
+                ...comparison,
+                observed_change: projection.observed_change,
+                ...(responseModel === undefined ? {} : { response_model: responseModel }),
+              },
+              attemptFacts,
               accounting,
+              costSourceLabel,
               limitations,
               result.backend === "native",
+              thinkingLevel,
             ) +
+            renderStageProcessDurations(result) +
             (criteria === undefined
               ? ""
               : `\n## Declared evaluation criteria\n\n${formatDeclaredCriteria(criteria)
@@ -383,6 +520,43 @@ async function renderLocalRunView(
         }
       : {}),
   }
+}
+
+/** Receipt durations retain their backend-specific observation boundary. */
+export function renderStageProcessDurations(
+  result: Pick<LocalRunResult, "backend" | "cycle" | "observations">,
+): string {
+  if (result.observations.length === 0) return ""
+  const stages = result.cycle.stage_artifacts.map((artifact) => artifact.stage)
+  const rows = stages.map((stage) => {
+    const observations = result.observations.filter((item) => item.stage === stage)
+    const durations = observations.map((item) => item.receipt.duration_ms)
+    const total = durations.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+    const measured =
+      observations.length > 0 &&
+      durations.every((value) => value !== null) &&
+      Number.isFinite(total) &&
+      total <= Number.MAX_SAFE_INTEGER
+    const missingDockerFinish = observations.some(
+      ({ receipt }) =>
+        receipt.schema === "goppi.docker_process_receipt.v1" &&
+        receipt.duration_unavailable_reason === "docker_finish_time_missing",
+    )
+    const duration = measured
+      ? `${total} ms`
+      : missingDockerFinish
+        ? "not measured (Docker finish time missing)"
+        : "not measured"
+    return `| ${stage} | ${observations.length} | ${duration} |`
+  })
+  const native = result.backend === "native"
+  const title = native
+    ? "Native attempt receipt duration by stage"
+    : "Docker container-state duration by stage"
+  const boundary = native
+    ? "Native duration_ms runs from caller entry into runNativeProcess to its finish callback. A completed attempt includes supervisor startup, workload execution, supervisor cleanup and exit, and terminal-result delivery. It is not the difference between child spawn and caller exit timestamps. A call that fails before workload start can still have a duration; it is not workload time. An early stop or fallback can finish before cleanup is complete. Preparation before the call, receipt storage, and work-directory cleanup afterward are excluded."
+    : "New Docker duration_ms values use Docker-reported container state startedAt and finishedAt. Older receipts may contain a local-clock fallback for a non-null finish. The receipt does not seal finish-time provenance, so this view cannot distinguish those sources. Container preparation and later result handling are excluded."
+  return `\n### ${title}\n\n${boundary} The stage sum includes recorded retries and excludes gaps between attempts. If any receipt duration is null, the sum is not measured. This sum differs from canonical executeStage call time in microseconds. A stage wall time is not measured.\n\n| Stage | Receipts | Receipt duration |\n| --- | ---: | --- |\n${rows.join("\n")}\n`
 }
 
 function createLocalEvidenceScope(
@@ -431,6 +605,17 @@ export function isDisruptedRunLimitation(limitation: string): boolean {
   )
 }
 
+/** Why the results of a run are missing, as far as its view says so. */
+export function missingResultCauses(
+  view: Readonly<{ limitations: readonly string[]; next_action: string }>,
+): readonly string[] {
+  const verdicts = missingVerdictCause(view.next_action)
+  return [
+    ...(verdicts === undefined ? [] : [verdicts]),
+    ...view.limitations.filter(isDisruptedRunLimitation),
+  ]
+}
+
 /**
  * Names what a resume cost. Without it the replayed units read as ordinary infrastructure
  * failures, although most of them were paid for and many had completed.
@@ -439,40 +624,13 @@ export function resumeReplayLimitation(count: number): string {
   return `${RESUMED_RUN_LIMITATION} ${count} runner attempts stored before it had no stored answer, so they were replayed as infra missing whatever they had settled to (a completed attempt, pass or fail, or a step-budget or cost-overrun failure). Stored timeouts and output limits stayed scored and stored transport failures stayed missing, so the resumed units are not a neutral subsample; re-run under a new alias if many units had settled.`
 }
 
-function latestObservedEffect(result: LocalRunResult) {
-  const stage = result.cycle.stage_artifacts.findLast(
-    (artifact) =>
-      artifact.status === "evaluated" &&
-      artifact.measurement_receipt.missingness_sensitivity.complete_cases > 0,
+/** The complete primary pairs of an evaluated stage; empty when the stage was not evaluated. */
+function completePairs(result: LocalRunResult, stage: DevelopmentStage): readonly number[] {
+  return result.cycle.stage_artifacts.flatMap((artifact) =>
+    artifact.stage === stage && artifact.status === "evaluated"
+      ? [artifact.measurement_receipt.missingness_sensitivity.complete_cases]
+      : [],
   )
-  if (stage?.status !== "evaluated") return { status: "not_measured" as const }
-  const sensitivity = stage.measurement_receipt.missingness_sensitivity
-  return {
-    status: "observed" as const,
-    stage: stage.stage,
-    complete_pairs: sensitivity.complete_cases,
-    estimate: pairedDelta(sensitivity.counts.complete_case),
-  }
-}
-
-function classifyObservedChange(
-  incomplete: boolean,
-  effect: ReturnType<typeof latestObservedEffect>,
-): "better" | "worse" | "unchanged" | "incomplete" | "not_measured" {
-  if (incomplete) return "incomplete"
-  if (effect.status === "not_measured") return "not_measured"
-  const estimate = effect.estimate
-  if (estimate > 0) return "better"
-  if (estimate < 0) return "worse"
-  return "unchanged"
-}
-
-function qualityExit(
-  classification: "screened" | "confirmed" | "indeterminate" | "rejected" | "incomplete",
-): 0 | 2 | 3 {
-  if (classification === "screened" || classification === "confirmed") return 0
-  if (classification === "rejected") return 3
-  return 2
 }
 
 function unavailableExecutionLimitations(
@@ -505,12 +663,14 @@ function unavailableExecutionLimitations(
   ]
 }
 
-function nextAction(classification: string, alias: string): string {
+function nextAction(classification: LocalRunClassification, alias: string): string {
+  if (classification === "improvement_observed")
+    return `Run goppi report --run ${alias} --human; a person must review the observed improvement. It is not confirmed and it authorizes no merge.`
   if (classification === "screened")
     return `Review held-in evidence, then inspect goppi gate --run ${alias}.`
   if (classification === "confirmed") return "Review the sealed report before any merge decision."
   if (classification === "rejected")
-    return "Inspect the regression evidence and revise the proposal."
+    return "Inspect the gate reasons in the report and revise the proposal."
   if (classification === "incomplete")
     return "Resolve missing execution evidence and rerun goppi cycle with a new alias."
   return `Run goppi report --run ${alias} --human; review its gate reasons, confirmation readiness, and local execution limitations. If the evaluation design changes, seal new inputs and a new plan, then run under a new alias.`
@@ -518,7 +678,17 @@ function nextAction(classification: string, alias: string): string {
 
 function appendLocalAccounting(
   markdown: string,
-  classification: ReturnType<typeof projectLocalRunClassification>["classification"],
+  classification: LocalRunClassification,
+  comparison: ReturnType<typeof projectLocalRunComparison> &
+    Readonly<{
+      observed_change: Parameters<typeof showsObservedComparison>[0]
+      response_model?: RunResponseModel
+    }>,
+  attempts: Readonly<{
+    limit_stops: PairedLimitStops | undefined
+    cut_answers: PairedCutAnswerCounts
+    provider_errors: ProviderErrorCounts | undefined
+  }>,
   accounting: Readonly<{
     paired: number
     missing: number
@@ -528,6 +698,7 @@ function appendLocalAccounting(
       pi_reported_estimate_usd?: number
       runner_reported_estimate_usd?: number
       lower_bound?: boolean
+      cost_source?: PiCostSource
       usage_coverage?: Readonly<{
         runner_attempts: number
         runner_attempts_with_usage: number
@@ -539,17 +710,37 @@ function appendLocalAccounting(
     }>
     duration: Readonly<{ status: string; milliseconds?: number }>
   }>,
+  costSourceLabel: string,
   limitations: readonly string[],
   native = false,
+  thinkingLevel?: SentThinkingLevel,
 ): string {
+  const compared = showsObservedComparison(comparison.observed_change)
   const coverage = accounting.cost.usage_coverage
+  const costUsd =
+    accounting.cost.runner_reported_estimate_usd ?? accounting.cost.pi_reported_estimate_usd
   const costLabel =
-    accounting.cost.status === "measured"
-      ? `${accounting.cost.lower_bound === true ? "at least " : ""}$${accounting.cost.runner_reported_estimate_usd ?? accounting.cost.pi_reported_estimate_usd}`
+    accounting.cost.status === "measured" && costUsd !== undefined
+      ? `${accounting.cost.lower_bound === true ? "at least " : ""}${costText(costUsd)}`
       : "not measured"
   const coverageLabel =
     coverage === undefined
       ? ""
       : ` (runner usage ${coverage.runner_attempts_with_usage}/${coverage.runner_attempts} observed; ${coverage.runner_attempts_with_unknown_cost} unknown cost; verifier usage ${coverage.verifier_attempts_with_usage}/${coverage.verifier_attempts} observed; ${coverage.partial_usage_attempts} partial usage)`
-  return `${markdown}\n## Local execution accounting\n\n- Local execution evidence classification: **${classification}**\n- Paired: ${accounting.paired}; missing: ${accounting.missing}\n- ${accounting.cost.runner_reported_estimate_usd === undefined ? "Pi-reported" : "Claude CLI-reported"} cost estimate: ${costLabel}${coverageLabel}\n- ${native ? "Native" : "Docker"}-observed duration: ${accounting.duration.status === "measured" ? `${accounting.duration.milliseconds} ms` : "not measured"}\n- Effects recorded: ${accounting.effects.length}\n${limitations.map((limitation) => `- Limitation: ${limitation}`).join("\n")}\n`
+  const sourceText = costSourceText(accounting.cost.cost_source)
+  const sourceLabel = sourceText === "" ? "" : `; ${sourceText}`
+  const thinkingLine = thinkingLevel === undefined ? "" : `- ${thinkingLevelText(thinkingLevel)}\n`
+  const durationLabel = native
+    ? "Native call duration (runNativeProcess entry to finish)"
+    : "Docker-observed duration"
+  return `${markdown}\n## Local execution accounting\n\n- Local execution evidence classification: **${classification}**\n${[
+    ...localRunComparisonLines({ classification, ...comparison }, { nameEqualSets: true }),
+    ...limitStopLines(attempts.limit_stops, { compared }),
+    ...cutAnswerLines(attempts.cut_answers, "report", { compared }),
+    ...providerErrorLines(attempts.provider_errors),
+  ]
+    .map((line) => `- ${line}\n`)
+    .join(
+      "",
+    )}- Paired: ${accounting.paired}; missing: ${accounting.missing}\n- ${costSourceLabel} cost estimate: ${costLabel}${coverageLabel}${sourceLabel}\n${thinkingLine}- ${durationLabel}: ${accounting.duration.status === "measured" ? `${accounting.duration.milliseconds} ms` : "not measured"}\n- Effects recorded: ${accounting.effects.length}\n${limitations.map((limitation) => `- Limitation: ${limitation}`).join("\n")}\n`
 }

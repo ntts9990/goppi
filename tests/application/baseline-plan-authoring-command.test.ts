@@ -26,7 +26,8 @@ const PRIVATE_CANARY = "C21_PRIVATE_VERIFIER_CANARY"
 const PATH_CANARY = "c21-private-path-canary.cjs"
 const CREDENTIAL_CANARY = "C21_CREDENTIAL_CANARY"
 const REMEDIATION =
-  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes."
+  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes. Model facts for openai_compatible: --token-prices input=<usd>,output=<usd>,cache_read=<usd>,cache_write=<usd> (US dollars for one million tokens), --reasoning-field reasoning_effort, --output-limit-field <max_tokens|max_completion_tokens>, and --thinking-level <low|high|max>."
+const TOKEN_PRICES = "input=0.6,output=2.2,cache_read=0.11,cache_write=0.6"
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -91,6 +92,8 @@ function draftArgs(verifierPath: string): string[] {
     "example-model-1",
     "--credential-env",
     "EXAMPLE_PROVIDER_API_KEY",
+    "--token-prices",
+    TOKEN_PRICES,
     "--verifier",
     verifierPath,
     "--max-fresh-runner-attempts",
@@ -117,6 +120,8 @@ describe("baseline plan authoring command", () => {
       "openai_compatible",
       "--endpoint",
       "https://models.example.com/v1",
+      "--token-prices",
+      "cache_write=0.6,cache_read=0.11,output=2.2,input=0.6",
       "--max-reported-cost-usd",
       "0.25",
       "--verifier",
@@ -145,6 +150,15 @@ describe("baseline plan authoring command", () => {
         ordinary_environment_names: [],
         credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
+        declared_model: {
+          schema: "goppi.pi_declared_model.v1",
+          token_prices_usd_per_million: {
+            input: 0.6,
+            output: 2.2,
+            cache_read: 0.11,
+            cache_write: 0.6,
+          },
+        },
       },
       verifier: {
         executable: plan.runner.executable,
@@ -154,7 +168,7 @@ describe("baseline plan authoring command", () => {
       resources: {
         workload_timeout_ms: 120_000,
         termination_grace_ms: 1_000,
-        stdout_bytes: 1_048_576,
+        stdout_bytes: 67_108_864,
         stderr_bytes: 1_048_576,
       },
       rollout_budget: {
@@ -183,6 +197,10 @@ describe("baseline plan authoring command", () => {
       "Plan: baseline-plan-1; approved draft reference: approved-evalset-1",
     )
     expect(human.stdout).toContain("Model: example-model-1; verifier digest: sha256:")
+    expect(human.stdout).toContain(
+      "Declared token prices (US dollars for one million tokens): input 0.6; output 2.2; cache read 0.11; cache write 0.6",
+    )
+    expect(human.stdout).toContain("Reasoning level in the model requests: not sent")
     expect(human.stdout).toContain("Runner attempts: 20; Pi-reported cost limit: $0.25")
     expect(human.stdout).toContain("timeout 120000 ms")
     expect(human.stdout).toContain("Retention: audit_private; explicit extension entrypoints: 0")
@@ -270,6 +288,11 @@ describe("baseline plan authoring command", () => {
     ["invalid model", "--model", "bad model!"],
     ["invalid plan alias", "--plan-id", "unsafe alias"],
     ["invalid draft reference", "--approved-draft", "unsafe reference"],
+    ["prices without cache prices", "--token-prices", "input=1,output=2"],
+    ["price negative", "--token-prices", "input=-1,output=2,cache_read=1,cache_write=1"],
+    ["price repeated", "--token-prices", "input=1,input=1,output=2,cache_read=1,cache_write=1"],
+    ["price unknown name", "--token-prices", "input=1,output=2,cache_read=1,cache_write=1,x=1"],
+    ["price not a number", "--token-prices", "input=free,output=2,cache_read=1,cache_write=1"],
   ])("refuses invalid scalar: %s", async (_name, flag, value) => {
     const test = await fixture()
     const args = draftArgs(test.verifierPath)
@@ -277,6 +300,62 @@ describe("baseline plan authoring command", () => {
     expectRedactedRawRefusal(await test.invoke([...args, "--json"]))
     expect(test.credential).not.toHaveBeenCalled()
     expect(test.live).not.toHaveBeenCalled()
+  })
+
+  it("refuses a model without token prices, and says why and how to correct it", async () => {
+    const test = await fixture()
+    const args = draftArgs(test.verifierPath)
+    args.splice(args.indexOf("--token-prices"), 2)
+    const json = await test.invoke([...args, "--json-envelope"])
+    expect(json.exit).toBe(3)
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      status: "refused",
+      data: {
+        failure_code: "TOKEN_PRICES_REQUIRED",
+        message: expect.stringContaining("cannot keep the cost cap"),
+        remediation: expect.stringContaining("--token-prices"),
+      },
+    })
+    const human = await test.invoke([...args, "--human"])
+    expect(`${human.stdout}${human.stderr}`).toMatch(/^ERROR: Goppi cannot keep the cost cap/u)
+  })
+
+  it("sends a selected reasoning level only when the model is declared to accept it", async () => {
+    const test = await fixture()
+    const args = [...draftArgs(test.verifierPath), "--thinking-level", "high"]
+    const refused = await test.invoke([...args, "--json-envelope"])
+    expect(refused.exit).toBe(3)
+    expect(JSON.parse(refused.stdout).data).toMatchObject({
+      failure_code: "REASONING_FIELD_REQUIRED",
+      message: expect.stringContaining("would not send the level"),
+    })
+    const accepted = await test.invoke([
+      ...args,
+      "--reasoning-field",
+      "reasoning_effort",
+      "--human",
+    ])
+    expect(accepted.stdout).toContain("Reasoning level in the model requests: high")
+    const unknownField = await test.invoke([...args, "--reasoning-field", "thinking", "--json"])
+    expectRedactedRawRefusal(unknownField)
+  })
+
+  it("writes the request field of the output limit into the plan", async () => {
+    const test = await fixture()
+    const args = draftArgs(test.verifierPath)
+    const plan = async (extra: readonly string[]) => {
+      const result = await test.invoke([...args, ...extra, "--json"])
+      expect(result.exit).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    const field = ["--output-limit-field", "max_completion_tokens"]
+    expect(JSON.stringify(await plan(field))).toContain(
+      '"output_limit_request_field":"max_completion_tokens"',
+    )
+    expect(JSON.stringify(await plan([]))).not.toContain("output_limit_request_field")
+    expectRedactedRawRefusal(
+      await test.invoke([...args, "--output-limit-field", "max_output_tokens", "--json"]),
+    )
   })
 
   it.each([

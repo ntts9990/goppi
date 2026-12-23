@@ -106,8 +106,8 @@ export async function runHoldingTerminalSignals<T extends 0 | 3>(
   }
 }
 
-/** Shell interruption status is separate from the rendered application result's 0/2/3. */
-export function localCliExitCode<T extends 0 | 2 | 3>(
+/** Shell interruption status is separate from the rendered application result's 0/2/3/4. */
+export function localCliExitCode<T extends 0 | 2 | 3 | 4>(
   signal: AbortSignal,
   fallback: T,
 ): T | 130 | 143 {

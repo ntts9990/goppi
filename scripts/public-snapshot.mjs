@@ -136,7 +136,27 @@ export function parseManifest(text) {
   const markers = manifest.markers.map((marker) => {
     if (typeof marker.id !== "string" || typeof marker.pattern !== "string")
       throw new SnapshotError("each marker needs an id and a pattern")
-    return { ...marker, regex: new RegExp(marker.pattern, `g${marker.flags ?? ""}`) }
+    const names = marker.public_repositories ?? []
+    if (
+      !Array.isArray(names) ||
+      names.some((name) => typeof name !== "string" || !/^[\w./-]+$/.test(name))
+    )
+      throw new SnapshotError(`marker ${marker.id} public_repositories must be repository names`)
+    if (names.length > 0 && !marker.pattern.includes("(?<public>"))
+      throw new SnapshotError(
+        `marker ${marker.id} public_repositories needs a (?<public>...) group`,
+      )
+    const name = `(?<![\\w-])(?:${names.map((entry) => entry.replaceAll(".", "\\.")).join("|")})`
+    const publicName =
+      names.length === 0
+        ? null
+        : {
+            // A parenthesized or bracketed number names the repository only on the same line.
+            sameLine: new RegExp(`${name}[ \\t]+$`, "i"),
+            // Other forms may follow the name after one line break, but not after a blank line.
+            oneBreak: new RegExp(`${name}(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)$`, "i"),
+          }
+    return { ...marker, regex: new RegExp(marker.pattern, `g${marker.flags ?? ""}`), publicName }
   })
   if (!isExcluded(manifest.overlay_root, manifest.exclude))
     throw new SnapshotError("the overlay root must itself be excluded")
@@ -390,8 +410,8 @@ function yamlStructure(text) {
  * Public workflows: GitHub-hosted runners, a read-only top-level token, and no write scope
  * except `id-token: write` (npm trusted publishing) and `contents: write` (the GitHub Release) in
  * an approved job. The readback job may publish a Release only after the approved publish job
- * succeeds. Triggers that run with
- * the base repository's secrets for untrusted code are forbidden. The check reads block-style
+ * succeeds, and that job must wait for the plan and the installed pair check. Triggers that run
+ * with the base repository's secrets for untrusted code are forbidden. The check reads block-style
  * YAML; flow mappings, anchors, aliases and merge keys could hide keys from it, so they fail.
  */
 export function checkWorkflow(file) {
@@ -441,7 +461,7 @@ export function checkWorkflow(file) {
       grant === "contents: write" &&
       /^ {4}needs: \[verify, publish\]$/m.test(body) &&
       /^ {4}if: github\.event_name == 'push'$/m.test(body) &&
-      /^ {4}needs: \[verify, plan\]$/m.test(publishBody) &&
+      /^ {4}needs: \[verify, plan, candidate-pairs\]$/m.test(publishBody) &&
       /^ {4}if: github\.event_name == 'push'$/m.test(publishBody) &&
       /^ {4}environment: npm$/m.test(publishBody)
     )
@@ -478,9 +498,22 @@ export function checkWorkflow(file) {
 
 /**
  * Find internal identifiers in public file paths, text and link targets, after Unicode
- * normalization and removal of invisible characters, minus declared allowances. A file that is
+ * normalization and removal of invisible characters, minus declared allowances and a marker's
+ * `public` matches right after one of its public repository names. A file that is
  * not readable as text must be declared as a reviewed binary.
  */
+/**
+ * Whether a match of the marker's `public` group comes right after one of its public repository
+ * names. Other groups of the pattern, such as a development repository name, a URL or a comment
+ * head, never pass this way.
+ */
+function namesPublicRepository(marker, text, match) {
+  if (marker.publicName === null || match.groups?.public === undefined) return false
+  const before = text.slice(Math.max(0, match.index - 80), match.index)
+  const separator = /^[([]/.test(match[0]) ? marker.publicName.sameLine : marker.publicName.oneBreak
+  return separator.test(before)
+}
+
 export function checkMarkers(files, manifest) {
   const findings = []
   const allowed = (path, marker, match) =>
@@ -502,12 +535,15 @@ export function checkMarkers(files, manifest) {
         ["text", normalize(file.text ?? "")],
       ])
         for (const match of text.matchAll(marker.regex))
-          if (!allowed(file.path, marker.id, match[0]))
+          if (
+            !allowed(file.path, marker.id, match[0]) &&
+            !namesPublicRepository(marker, text, match)
+          )
             findings.push({
               check: "marker",
               path: file.path,
               line: source === "path" ? 0 : lineOf(text, match.index),
-              detail: `${marker.id}: ${match[0]}`,
+              detail: `${marker.id}: ${match[0]}${source === "path" ? " in the path" : ""}`,
             })
     }
   }
@@ -627,13 +663,15 @@ export async function main(args, repo = process.cwd()) {
   }
 }
 
+/** One line per finding: the check, the public path (and line, for text), and the detail. */
+export function formatFinding({ check, path, line, detail }) {
+  return `${check}\t${path}${line ? `:${line}` : ""}\t${detail}`
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
     const result = await main(process.argv.slice(2))
-    for (const finding of result.findings)
-      process.stderr.write(
-        `${finding.check}\t${finding.path}${finding.line ? `:${finding.line}` : ""}\t${finding.detail}\n`,
-      )
+    for (const finding of result.findings) process.stderr.write(`${formatFinding(finding)}\n`)
     process.stdout.write(`${JSON.stringify({ ...result, findings: result.findings.length })}\n`)
     process.exitCode = result.findings.length === 0 ? 0 : 1
   } catch (error) {

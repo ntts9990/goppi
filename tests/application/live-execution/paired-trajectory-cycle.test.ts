@@ -3,13 +3,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { calculateRunId, parseCycleRequest } from "../../../src/application/cycle/boundaries.js"
+import { createLocalDockerCommandPort } from "../../../src/application/live-execution/command.js"
 import { runLocalNativeCycle } from "../../../src/application/live-execution/cycle.js"
 import { loadLocalIntegrityKey } from "../../../src/application/live-execution/integrity-key.js"
 import { readLocalRunInventoryPresenceMarker } from "../../../src/application/live-execution/inventory-presence.js"
 import { prepareLocalNativeCycle } from "../../../src/application/live-execution/native-preparation.js"
 import { loadAuthenticatedNativePairedRun } from "../../../src/application/live-execution/paired-run-projection.js"
 import { loadPairedTrajectoryForRun } from "../../../src/application/live-execution/paired-trajectory-source.js"
+import { executeApplicationCommand } from "../../../src/application/orchestration/command-service.js"
 import { ProjectConfigSchema } from "../../../src/project/contracts.js"
+import { addOrdinaryPrivateFiles } from "../../project/ordinary-private-files.js"
 import {
   createHistoricalLocalRunReservation,
   publishHistoricalLocalRunReservation,
@@ -17,10 +20,11 @@ import {
 import { preparePairedTrajectoryCycleFixture } from "./paired-trajectory-fixture.js"
 
 const roots = new Set<string>()
+// Removing a project of over 4,096 files can take more than the default 10 s on a busy host.
 afterEach(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true })
   roots.clear()
-})
+}, 60_000)
 describe("paired trajectory native cycle composition", () => {
   it("refuses a resultless v1 reservation without authenticated inventory presence", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-trajectory-v1-cycle-"))
@@ -172,4 +176,72 @@ describe("paired trajectory native cycle composition", () => {
     expect(unchangedStatuses.every((status) => status === "ok")).toBe(true)
     expect(fixture.credentialCalls()).toBeGreaterThan(0)
   }, 120_000)
+
+  it("completes, reports and exports a cycle whose verifier directory holds over 4,096 files", async () => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-trajectory-many-files-"))
+    roots.add(root)
+    const alias = "trajectory-many-files"
+    // The runner stops after same_batch (12 cases, 2 arms, 2 repeats), which keeps the cycle short.
+    const fixture = await preparePairedTrajectoryCycleFixture(root, { runnerUnavailableAfter: 48 })
+    const verifier = await addOrdinaryPrivateFiles(root, ".goppi/evidence/verifier")
+    const before = await readdir(verifier)
+
+    const result = await runLocalNativeCycle({
+      projectRoot: root,
+      plan: fixture.plan,
+      runAlias: alias,
+      resolveCredential: fixture.resolveCredential,
+      nativeExecutor: fixture.executor,
+    })
+    expect(result.cycle.stage_artifacts.map(({ stage, status }) => ({ stage, status }))).toEqual([
+      { stage: "same_batch", status: "evaluated" },
+      { stage: "held_in", status: "closed" },
+    ])
+
+    const calls = fixture.calls()
+    const local = createLocalDockerCommandPort({
+      resolveCredential: async () => {
+        throw new Error("a stored run is read without credentials")
+      },
+    })
+    const request = (command: "gate" | "measure" | "report" | "run", args: readonly string[]) =>
+      ({
+        schema: "goppi.command_request.v1",
+        command,
+        args,
+        format: "json",
+        host: { kind: "cli", trusted: true, has_ui: false },
+        system: {
+          cwd: root,
+          env: {},
+          node_version: process.versions.node,
+          platform: process.platform,
+        },
+      }) as const
+    for (const command of ["report", "measure", "gate"] as const)
+      expect(await local(request(command, ["--run", alias])), command).toMatchObject({
+        status: "success",
+      })
+    expect(
+      await executeApplicationCommand(
+        request("run", [
+          "export-paired",
+          "--run",
+          alias,
+          "--output",
+          join(await exportParent(), "exchange"),
+        ]),
+      ),
+    ).toMatchObject({ status: "success" })
+    expect(fixture.calls()).toBe(calls)
+    // The other files stay where they were.
+    const after = new Set(await readdir(verifier))
+    expect(before.filter((name) => !after.has(name))).toEqual([])
+  }, 120_000)
 })
+
+async function exportParent(): Promise<string> {
+  const parent = await mkdtemp(join(tmpdir(), "goppi-trajectory-export-"))
+  roots.add(parent)
+  return parent
+}

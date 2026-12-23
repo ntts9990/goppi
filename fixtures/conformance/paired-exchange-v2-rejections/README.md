@@ -1,13 +1,15 @@
 # Paired exchange v2 refusal vectors
 
-These vectors use the earlier Pi-only schema. The 0.0.5 verifier refuses that schema before it
-checks each named defect. Current producer tests check the named defects with recomputed manifests.
+These vectors use the earlier Pi-only schema. The verifier of 0.0.5 and later refuses that schema
+before it checks each named defect. Current producer tests check the named defects with recomputed
+manifests.
 
 > **Historical local vectors.** These refusals are pinned to the earlier v2 fixture.
 
 Each directory holds only the files that differ from the golden in
 [`../paired-exchange-v2/`](../paired-exchange-v2/). Every changed file's claim and manifest content
-digest were recomputed for the earlier verifier. The 0.0.5 verifier stops at the old schema.
+digest were recomputed for the earlier verifier. The verifier of 0.0.5 and later stops at the
+old schema.
 Copy the fixture's `paired/`, and `trajectory/` for an outer-exchange case, into a new
 `0700` directory with files set to `0600`, then replace the files the vector provides. Each case
 exits `3` with outer `code: "COMMAND_FAILED"` and `data.storage_code:

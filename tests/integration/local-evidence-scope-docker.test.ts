@@ -41,7 +41,7 @@ describeDocker("local evidence scope over real Docker receipts", () => {
     expect(result.cycle.stage_artifacts[0]?.stage).toBe("same_batch")
 
     const { view } = await loadAuthenticatedLocalRunView(project.root, alias, "gate")
-    expect(view.schema).toBe("goppi.local_run_view.v5")
+    expect(view.schema).toBe("goppi.local_run_view.v6")
     expect(view.evidence_scope.result_authentication).toBe("checked")
     expect(view.evidence_scope.stages.find((stage) => stage.stage === "same_batch")).toMatchObject({
       source_binding: "checked",

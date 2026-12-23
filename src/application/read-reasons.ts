@@ -1,10 +1,14 @@
 import { z } from "zod"
 
+import { PI_INSTALLATION_CODES } from "../runtime/pi-installation.js"
+
 /**
  * The reason codes of the application's read queries: why a project, plan or run reads as it
  * does. The read models carry them, and an agent result's verdict names the ones that explain it.
  */
 export const ReadReasonCodeSchema = z.enum([
+  ...PI_INSTALLATION_CODES,
+  "NATIVE_PI_PROFILE_IDENTITY_MISMATCH",
   "activity_unknown",
   "artifact_too_large",
   "execution_not_ready",

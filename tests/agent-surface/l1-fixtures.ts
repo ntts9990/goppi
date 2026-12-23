@@ -1,9 +1,15 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
+import { initializeProject } from "../../src/application/init.js"
 import { baselineFailureSource } from "../../src/application/live-execution/baseline-failure-source-binding.js"
 import { initLocalExample } from "../../src/application/live-execution/example.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
+import {
+  createLocalNativeCyclePlan,
+  storeLocalNativeCyclePlan,
+} from "../../src/application/live-execution/native-plan.js"
+import { calculateLocalNativeRequiredRuns } from "../../src/application/live-execution/native-preparation.js"
 import {
   createLocalDockerCyclePlan,
   storeLocalDockerCyclePlan,
@@ -15,6 +21,7 @@ import {
 } from "../../src/application/live-execution/run-store.js"
 import type { TaskWorldTaskResult } from "../../src/contracts/task-world-task-result.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../src/evalset/local-authoring.js"
+import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
 import {
   sealDockerProcessReceipt,
   type TaskWorldDockerRequestV3,
@@ -25,7 +32,10 @@ import {
   createDockerAttemptStore,
   sealTaskWorldMountCheckpoint,
 } from "../../src/runtime/docker-store.js"
+import { COMPAT_SELECTION, exampleDeclaredModel } from "../support/provider-selection.js"
 import { syntheticTaskResult } from "../task-world/task-result-fixture.js"
+
+type Assignments = Parameters<typeof calculateLocalNativeRequiredRuns>[0]
 
 /**
  * The L1 fixture of the agent surface: ten
@@ -121,8 +131,16 @@ export async function storeUnfinishedRun(root: string): Promise<string> {
   return reserved.plan_digest
 }
 
-/** An initialized example project with an approved evaluation set and one sealed Docker plan. */
-export async function storeValidPlan(root: string): Promise<string> {
+/** An initialized example project with an approved evaluation set and an imported proposal. */
+async function storeExampleSources(
+  root: string,
+  maxRuns: (assignments: Assignments) => number,
+): Promise<
+  Readonly<{
+    paths: Awaited<ReturnType<typeof initLocalExample>>["paths"]
+    bindings: Readonly<{ approvedDraftDigest: string; proposalDigest: string }>
+  }>
+> {
   const paths = (await initLocalExample(root, { scenario: "better" })).paths
   const evalsetSpec = JSON.parse(await readFile(join(root, paths.evalset_authoring), "utf8"))
   const authored = await authorLocalEvalset(root, evalsetSpec, {
@@ -148,19 +166,71 @@ export async function storeValidPlan(root: string): Promise<string> {
       ...proposalSpec,
       rollout_budget: {
         ...proposalSpec.rollout_budget,
-        max_runs: approved.partition.assignments.length * 2,
+        max_runs: maxRuns(approved.partition.assignments),
       },
     },
     baselineFailureSource,
   )
   if (proposal.kind !== "proposal") throw new Error("fixture proposal declined")
+  return {
+    paths,
+    bindings: {
+      approvedDraftDigest: authored.draft.content_digest,
+      proposalDigest: proposal.artifact.content_digest,
+    },
+  }
+}
+
+/** An example project with one sealed Docker plan. */
+export async function storeValidPlan(root: string): Promise<string> {
+  const { paths, bindings } = await storeExampleSources(
+    root,
+    (assignments) => assignments.length * 2,
+  )
   const authoring = JSON.parse(await readFile(join(root, paths.docker_plan_authoring), "utf8"))
-  const plan = createLocalDockerCyclePlan(authoring, {
-    approvedDraftDigest: authored.draft.content_digest,
-    proposalDigest: proposal.artifact.content_digest,
-  })
+  const plan = createLocalDockerCyclePlan(authoring, bindings)
   await storeLocalDockerCyclePlan(root, plan)
   return plan.content_digest
+}
+
+/**
+ * An example project whose native plans run Pi. Each call of the returned function stores one plan
+ * with the given changes to a runner that names the Pi identity `identity`.
+ */
+export async function storeNativePiPlans(
+  root: string,
+  identity: string,
+): Promise<(planId: string, runner?: Readonly<Record<string, unknown>>) => Promise<string>> {
+  const { paths, bindings } = await storeExampleSources(root, (assignments) =>
+    calculateLocalNativeRequiredRuns(assignments, 1),
+  )
+  await enrollProjectDataIdentity(root)
+  await initializeProject(root, "./harness")
+  const authoring = JSON.parse(await readFile(join(root, paths.native_plan_authoring), "utf8"))
+  return async (planId, runner = {}) => {
+    const plan = createLocalNativeCyclePlan(
+      {
+        ...authoring,
+        plan_id: planId,
+        runner: {
+          profile: "pi_1_8_0",
+          executable: authoring.runner.executable,
+          profile_identity_digest: identity,
+          provider: COMPAT_SELECTION.provider,
+          endpoint: COMPAT_SELECTION.endpoint,
+          model: COMPAT_SELECTION.model,
+          declared_model: exampleDeclaredModel(),
+          ordinary_environment_names: [],
+          credential_environment_names: [COMPAT_SELECTION.credentialEnvName],
+          pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
+          ...runner,
+        },
+      },
+      bindings,
+    )
+    await storeLocalNativeCyclePlan(root, plan)
+    return plan.content_digest
+  }
 }
 
 export const WORLD_ATTEMPT = "probe-one"

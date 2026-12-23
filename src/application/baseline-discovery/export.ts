@@ -8,11 +8,18 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { ResponseModelRecordSchema } from "../../contracts/response-model.js"
 import {
   writeImmutableProjectBatch,
   writeImmutableProjectJson,
 } from "../../project/immutable-artifacts.js"
 import { NativeProcessReceiptSchema } from "../../runtime/native-contracts.js"
+import { AnswerStopSchema } from "../live-execution/answer-stop.js"
+import { hasCompletedMessage } from "../live-execution/answered-attempts.js"
+import {
+  ObservedUsageSchema,
+  UnknownAttemptCostSchema,
+} from "../live-execution/attempt-accounting-contracts.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
 import { readBaselineObservation } from "../observations/store.js"
 import {
@@ -36,7 +43,10 @@ import {
   countBaselineRows,
   projectBaselineAnswer,
   projectBaselineAttempt,
+  projectBaselinePiUsage,
+  reconcileBaselineCost,
 } from "./export-row-projection.js"
+import { BaselineProviderOutageSchema } from "./projection.js"
 import { inspectBaselineDiscovery } from "./service.js"
 import { createBaselineDiscoveryStore } from "./store.js"
 
@@ -149,59 +159,29 @@ export const BaselineCaseExchangeRowSchema = z
   .readonly()
 export type BaselineCaseExchangeRow = z.infer<typeof BaselineCaseExchangeRowSchema>
 
-const RunnerUsageSchema = z
-  .object({
-    input_tokens: z.number().int().nonnegative(),
-    output_tokens: z.number().int().nonnegative(),
-    total_tokens: z.number().int().nonnegative(),
-    pi_reported_cost_usd: z.number().finite().nonnegative(),
-    cache_tokens: z
-      .object({ read: z.number().int().nonnegative(), write: z.number().int().nonnegative() })
-      .strict()
-      .readonly()
-      .optional(),
-  })
-  .strict()
-  .readonly()
-const UnknownCostSchema = z
-  .object({
-    kind: z.literal("transport_error"),
-    error_message: z.string().min(1),
-    completed_assistant_messages: z.literal(0),
-    lower_bound: z
-      .object({
-        input_tokens: z.literal(0),
-        output_tokens: z.literal(0),
-        total_tokens: z.literal(0),
-        pi_reported_cost_usd: z.literal(0),
-      })
-      .strict()
-      .readonly(),
-  })
-  .strict()
-  .readonly()
-const ProviderOutageSchema = z
-  .object({
-    errorMessage: z.string().min(1),
-    completedAssistantMessages: z.number().int().positive(),
-  })
-  .strict()
-  .readonly()
 const ReceiptArtifactSchema = z
   .object({
     runner: NativeProcessReceiptSchema,
     verifier: NativeProcessReceiptSchema.optional(),
-    runner_usage: RunnerUsageSchema.optional(),
-    runner_unknown_cost: UnknownCostSchema.optional(),
-    runner_provider_outage: ProviderOutageSchema.optional(),
+    runner_usage: ObservedUsageSchema.optional(),
+    runner_unknown_cost: UnknownAttemptCostSchema.optional(),
+    runner_provider_outage: BaselineProviderOutageSchema.optional(),
+    answer_stop: AnswerStopSchema.optional(),
+    runner_response_model: ResponseModelRecordSchema.optional(),
   })
   .strict()
   .readonly()
   .superRefine((receipt, context) => {
     if (receipt.runner_usage !== undefined && receipt.runner_unknown_cost !== undefined)
       context.addIssue({ code: "custom", message: "runner cost state conflict" })
-    if (receipt.runner_provider_outage !== undefined && receipt.runner_usage === undefined)
+    if (
+      receipt.runner_provider_outage !== undefined &&
+      receipt.runner_usage === undefined &&
+      (receipt.runner_unknown_cost?.completed_assistant_messages ?? 0) === 0
+    )
       context.addIssue({ code: "custom", message: "outage requires observed partial usage" })
+    if (receipt.runner_response_model !== undefined && !hasCompletedMessage(receipt))
+      context.addIssue({ code: "custom", message: "model names require a completed message" })
   })
 
 export const BaselineCaseExchangeExportSchema = z
@@ -326,6 +306,7 @@ export async function exportBaselineDiscovery(
       input.projectRoot,
       preparation.approved.explore_case_ids,
       preparation.approved.evalset_digest,
+      plan.runner,
       result.data,
       includeAnswers,
       {
@@ -421,6 +402,7 @@ async function buildRows(
   projectRoot: string,
   plannedCaseIds: readonly string[],
   evalsetDigest: string,
+  runner: BaselineDiscoveryPlan["runner"],
   result: z.infer<typeof BaselineDiscoveryResultSchema>,
   includeAnswers: boolean,
   limits: Readonly<{ maxSourceBytes: number; deadline: number }>,
@@ -472,12 +454,35 @@ async function buildRows(
         observation_manifest_digest: stored?.manifest.content_digest ?? null,
         outcome: primary,
         attempt: projectBaselineAttempt(receipt),
-        usage: exportUsage(receipt),
+        usage: {
+          ...usageV1(projectBaselinePiUsage(runner, receipt)),
+          cost_unit: "USD",
+          missing_values_are_zero: false,
+        },
         answer: projectBaselineAnswer(stored, includeAnswers),
       }),
     )
   }
   return rows
+}
+
+/** Exchange v1 has no `cost_unknown` row and no declared cost source, and its bytes do not change. */
+function usageV1(usage: ReturnType<typeof projectBaselinePiUsage>) {
+  if (usage.status === "cost_unknown")
+    return {
+      status: "unknown" as const,
+      input_tokens: null,
+      output_tokens: null,
+      total_tokens: null,
+      cache_read_tokens: null,
+      cache_write_tokens: null,
+      reported_cost: null,
+      source: "runner_unknown_cost" as const,
+      lower_bound: true,
+    }
+  return usage.reported_cost === null
+    ? usage
+    : { ...usage, source: "pi_reported_runner_usage" as const }
 }
 
 function observationOutcome(
@@ -496,57 +501,11 @@ function receiptArtifact(value: unknown): z.infer<typeof ReceiptArtifactSchema> 
   return parsed.data
 }
 
-function exportUsage(receipt: z.infer<typeof ReceiptArtifactSchema> | undefined) {
-  if (receipt?.runner_unknown_cost !== undefined)
-    return {
-      status: "unknown" as const,
-      input_tokens: null,
-      output_tokens: null,
-      total_tokens: null,
-      cache_read_tokens: null,
-      cache_write_tokens: null,
-      reported_cost: null,
-      cost_unit: "USD" as const,
-      source: "runner_unknown_cost" as const,
-      lower_bound: true,
-      missing_values_are_zero: false,
-    }
-  const usage = receipt?.runner_usage
-  if (usage === undefined)
-    return {
-      status: "not_stored_per_case" as const,
-      input_tokens: null,
-      output_tokens: null,
-      total_tokens: null,
-      cache_read_tokens: null,
-      cache_write_tokens: null,
-      reported_cost: null,
-      cost_unit: "USD" as const,
-      source: "product_result_stores_aggregate_only" as const,
-      lower_bound: false,
-      missing_values_are_zero: false,
-    }
-  return {
-    status:
-      receipt?.runner_provider_outage === undefined ? ("observed" as const) : ("partial" as const),
-    input_tokens: usage.input_tokens,
-    output_tokens: usage.output_tokens,
-    total_tokens: usage.total_tokens,
-    cache_read_tokens: usage.cache_tokens?.read ?? null,
-    cache_write_tokens: usage.cache_tokens?.write ?? null,
-    reported_cost: usage.pi_reported_cost_usd,
-    cost_unit: "USD" as const,
-    source: "pi_reported_runner_usage" as const,
-    lower_bound: receipt?.runner_provider_outage !== undefined,
-    missing_values_are_zero: false,
-  }
-}
-
 function outcomeMap(outcomes: readonly z.infer<typeof ExternalVerifierOutcomeSchema>[]) {
   return new Map(outcomes.map((outcome) => [outcome.case_id, outcome]))
 }
 
-function aggregateCostFor(
+export function aggregateCostFor(
   rows: readonly BaselineCaseExchangeRow[],
   runnerProfile: string,
   freshAttempts: number,
@@ -566,16 +525,19 @@ function aggregateCostFor(
   const measured = rows.filter(
     (row) => row.usage.status === "observed" || row.usage.status === "partial",
   )
-  const observedCost = measured.reduce((sum, row) => sum + (row.usage.reported_cost ?? 0), 0)
-  const coveredAttempts = rows.filter((row) => row.attempt.status === "available").length
+  const everyAttemptHasRow =
+    rows.filter((row) => row.attempt.status === "available").length >= freshAttempts
+  const observedCost = reconcileBaselineCost(
+    measured.reduce((sum, row) => sum + (row.usage.reported_cost ?? 0), 0),
+    resultCost,
+    everyAttemptHasRow,
+  )
   const incompleteCoverage =
     rows.some(
       (row) =>
         row.attempt.status === "available" &&
         (row.usage.status === "unknown" || row.usage.status === "not_stored_per_case"),
-    ) || coveredAttempts < freshAttempts
-  if (observedCost !== resultCost)
-    throw new BaselineCaseExchangeError("BASELINE_EXCHANGE_SOURCE_INVALID")
+    ) || !everyAttemptHasRow
   const lowerBound =
     resultLowerBound || incompleteCoverage || measured.some((row) => row.usage.lower_bound)
   return {

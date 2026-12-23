@@ -75,6 +75,9 @@ describe("installed-compatible optional paired CLI", () => {
     )
     expect(human.exit).toBe(0)
     expect(human.output).toContain("Candidate minus baseline effect")
+    expect(human.output).toMatch(
+      /^Percentile interval \(0\.95\): \[.+, .+\]\. With few cases, it does not guarantee the stated level\.$/mu,
+    )
     expect(human.output).toContain("Human review is required")
   })
 

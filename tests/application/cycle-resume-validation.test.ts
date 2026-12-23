@@ -1,16 +1,13 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { describe, expect, it, vi } from "vitest"
 import { runManualCycle } from "../../src/application/cycle/service.js"
 import { DIGEST_B } from "../contracts/fixtures.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { createFixture } from "./cycle-fixtures.js"
 
 describe("runManualCycle", () => {
   it("rejects a changed project configuration when resuming a sealed run", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-stale-config-"))
+    const root = await temporaryDirectory("goppi-cycle-stale-config-")
     const fixture = createFixture(root)
     const paused = await runManualCycle(
       { ...fixture.input, pause_after_stage: "same_batch" },
@@ -37,7 +34,7 @@ describe("runManualCycle", () => {
 
   it("rejects a changed measurement policy before reusing a sealed stage", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-stale-measurement-policy-"))
+    const root = await temporaryDirectory("goppi-cycle-stale-measurement-policy-")
     const fixture = createFixture(root)
     const paused = await runManualCycle(
       { ...fixture.input, pause_after_stage: "same_batch" },
@@ -68,7 +65,7 @@ describe("runManualCycle", () => {
 
   it("rejects a tampered approval receipt before executing a stage", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-approval-"))
+    const root = await temporaryDirectory("goppi-cycle-approval-")
     const fixture = createFixture(root)
     const approved = await fixture.ports.loadApproved()
     const executeStage = vi.fn(fixture.ports.executeStage)
@@ -89,7 +86,7 @@ describe("runManualCycle", () => {
 
   it("rejects an authentic stored artifact when verified with the wrong authority key", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-wrong-attestation-key-"))
+    const root = await temporaryDirectory("goppi-cycle-wrong-attestation-key-")
     const fixture = createFixture(root)
     const paused = await runManualCycle(
       { ...fixture.input, pause_after_stage: "same_batch" },

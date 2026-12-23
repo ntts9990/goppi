@@ -1,5 +1,6 @@
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { readNativeExecutable } from "../../runtime/native-material.js"
+import { readClaudeAccountExecutable } from "./native-claude-account.js"
 import {
   type NativePiBaseIdentity,
   type NativePiRuntimePaths,
@@ -13,11 +14,12 @@ import {
 } from "./pi-profile-descriptor.js"
 
 export async function validateExecutables(plan: LocalNativeCyclePlan): Promise<void> {
+  const claude = plan.runner.profile === "claude_code_2_1_341_native" ? plan.runner : undefined
+  if (claude !== undefined) await readClaudeAccountExecutable(claude)
   const identities = new Map(
-    [plan.runner.executable, plan.verifier.executable].map((executable) => [
-      canonicalJson(executable),
-      executable,
-    ]),
+    [...(claude === undefined ? [plan.runner.executable] : []), plan.verifier.executable].map(
+      (executable) => [canonicalJson(executable), executable],
+    ),
   )
   for (const executable of identities.values()) await readNativeExecutable({ executable })
 }

@@ -10,10 +10,13 @@ import {
 import {
   cliErrorText,
   HumanLocalRunViewSchema,
+  piInstallationRefusal,
   renderApplicationCommand,
+  unreadableLocalRunView,
 } from "../application/command-presentation.js"
 import { commandUsage } from "../application/command-usage.js"
 import { ApplicationError } from "../application/errors.js"
+import type { LocalRunQualityExitCode } from "../application/local-run-classification.js"
 import {
   type ApplicationCommandService,
   executeApplicationCommand,
@@ -30,11 +33,18 @@ export type CliContext = Readonly<{
   readonly stderr: (text: string) => void
 }>
 
+/** A refusal that says why in one line. Its JSON result stays on stdout; stderr gets the error. */
+const ExplainedRefusalSchema = z.object({
+  failure_code: z.string().min(1),
+  message: z.string().min(1),
+  remediation: z.string().min(1),
+})
+
 export async function runCli(
   argv: readonly string[],
   context: CliContext,
   execute: ApplicationCommandService = executeApplicationCommand,
-): Promise<0 | 2 | 3> {
+): Promise<LocalRunQualityExitCode> {
   if (argv.length === 0 || (argv.length === 1 && argv[0] === "--help")) {
     context.stdout(rootUsage())
     return 0
@@ -79,11 +89,28 @@ export async function runCli(
         platform: context.platform,
       },
     })
-    context.stdout(
-      format === "json"
-        ? `${JSON.stringify(argv.includes("--json-envelope") ? result : jsonOutput(result))}\n`
-        : renderApplicationCommand(result),
-    )
+    const piRefusal = piInstallationRefusal(result)
+    if (format === "json") {
+      context.stdout(
+        `${JSON.stringify(argv.includes("--json-envelope") ? result : jsonOutput(result))}\n`,
+      )
+      const explained =
+        result.status === "refused" ? ExplainedRefusalSchema.safeParse(result.data).data : undefined
+      if (piRefusal !== undefined)
+        context.stderr(
+          `${cliErrorText({ error: { code: piRefusal.code } }, piRefusal.remediation)}\n`,
+        )
+      else if (explained !== undefined) {
+        const { failure_code: code, message, remediation } = explained
+        context.stderr(`${cliErrorText({ error: { code, message } }, remediation)}\n`)
+      }
+      // The human output has the cause in its own text. JSON keeps the result as the command gave it.
+      const unreadable = result.command === "gate" ? unreadableLocalRunView(result) : undefined
+      if (unreadable !== undefined) context.stderr(`${unreadable}\n`)
+    } else {
+      const print = piRefusal === undefined ? context.stdout : context.stderr
+      print(renderApplicationCommand(result))
+    }
     return cliExitCode(result)
   } catch (cause) {
     if (
@@ -122,10 +149,16 @@ function parseFormat(argv: readonly string[]): "json" | "human" {
   return human || argv.includes("--help") ? "human" : "json"
 }
 
-function cliExitCode(result: ApplicationCommandResult): 0 | 2 | 3 {
+/**
+ * `gate` exits with the quality exit code of its local run view. A run view that cannot be read has
+ * no quality result, so it exits with 3 and never with 0. Another successful result, such as the
+ * help text or the gate of the fixture pilot, is not a run view and keeps its command exit code.
+ */
+function cliExitCode(result: ApplicationCommandResult): LocalRunQualityExitCode {
   if (result.command !== "gate" || result.status !== "success") return result.exit_code
   const parsed = HumanLocalRunViewSchema.safeParse(result.data)
-  return parsed.success ? parsed.data.quality_exit_code : result.exit_code
+  if (parsed.success) return parsed.data.quality_exit_code
+  return unreadableLocalRunView(result) === undefined ? result.exit_code : 3
 }
 
 function jsonOutput(result: ApplicationCommandResult): unknown {

@@ -16,14 +16,103 @@ For v2 held-in target improvement, the nominal Tango score interval uses two-sid
 Equality fails. Alpha must be in `(0, 0.5)` with representable confidence tails. Minimum pairs remain
 an information floor, not a power guarantee. Held-out NI keeps its distinct lower-bound comparison
 against negative NI margin. Unsupported cost/scalar/time estimands are rejected rather than relabeled.
-Existing policy v1 retains its exact mid-p screen, parser and digest; explicit Docker plan v3 or native plan v1 is required to opt
-into policy v2. Local views v3 disclose the declaration. Empirical A/A and broader finite-sample
+Existing policy v1 retains its exact mid-p screen, parser and digest; explicit Docker plan v3 or v4 or native plan v1 is required to opt
+into policy v2. The local run view discloses the declaration. Empirical A/A and broader finite-sample
 calibration remain pending.
+
+### Worst-case pass probability
+
+Alpha is a nominal value in policy v2. The Tango interval is an approximation, so a criterion can
+pass more often than alpha although the true difference does not meet it. The effect is largest
+when there are few pairs.
+
+Goppi calculates the worst case for one pair count, one alpha and one criterion. The worst case is
+the highest pass probability when the true difference does not meet the criterion. The calculation
+uses the interval of the verdict. It does not change a verdict, a gate or an exit code.
+
+The calculation assumes that the cases are a random sample from one large population. Then all pairs
+are independent and have the same outcome probabilities. Within this assumption, the worst case
+covers every rate at which the two arms disagree.
+
+**For a fixed set of cases, the pass probability can be higher than the worst case.** When you run
+the same cases again, each case has its own probabilities. Some cases change from run to run, and
+other cases always give the same result. This is possible although the pairs are independent. This
+example uses alpha 0.05 and improvement 0.05:
+
+- There are 23 independent pairs. The two arms run separately.
+- In 8 pairs, the success probability is 0.428125 for the baseline and 0.571875 for the candidate.
+- In the other 15 pairs, the two arms always give the same result.
+- The average improvement is exactly 0.05, so it does not meet the criterion.
+- The criterion passes in 8.11% of evaluations. The calculated worst case for 23 pairs is 7.12%.
+
+This is an example and not the maximum. Goppi does not calculate the maximum for a fixed set of
+cases.
+
+This table gives the worst case for a random sample of cases at alpha 0.05, rounded to two decimals:
+
+| Pairs | Improvement 0.05 | Improvement 0.10 | NI margin 0.10 | NI margin 0.15 | NI margin 0.20 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% |
+| 2 | 0.00% | 0.00% | 0.00% | 18.06% | 16.00% |
+| 3 | 14.47% | 0.00% | 9.11% | 9.83% | 8.19% |
+| 4 | 7.60% | 9.15% | 5.16% | 7.19% | 5.64% |
+| 5 | 4.98% | 6.28% | 7.56% | 10.77% | 8.70% |
+| 6 | 4.35% | 5.75% | 6.92% | 6.60% | 7.17% |
+| 8 | 5.78% | 6.32% | 8.85% | 6.71% | 6.03% |
+| 12 | 5.86% | 5.07% | 6.18% | 8.13% | 6.87% |
+| 20 | 6.26% | 7.46% | 5.80% | 5.71% | 6.92% |
+| 30 | 6.08% | 8.70% | 7.14% | 5.50% | 5.50% |
+| 80 | 6.26% | 5.69% | 5.19% | 5.34% | 5.65% |
+
+- In this table, the highest values occur with 2 to 5 pairs. From 6 pairs, each value is below 10%.
+- More pairs do not always decrease the value to 5% or less, because alpha is nominal.
+- A value of 0% means that no result can pass with that pair count. The design cannot show success.
+- If cases are related, for example in one task family, the pairs are not independent. The actual
+  probability can then be higher.
+
+Goppi shows a line only when the worst case is above alpha:
+
+- `goppi config plan seal` and `goppi config docker-plan seal` check two pair counts for each stage:
+  `minimum_pairs` and the number of approved cases.
+- `goppi cycle`, `goppi measure`, `goppi gate` and `goppi report` check the complete pairs of each
+  evaluated stage.
+
+```text
+Limitation: With 3 pairs from a random sample of cases, the improvement criterion can pass in up to 14.5% of evaluations when the true improvement is not more than 0.05. The target is 5%.
+```
+
+The line rounds the probability up to three significant digits. JSON output has the same text in
+`limitations`. The run view schema does not change. In the seal output, `limitations` is an optional
+field of `goppi.local_command_output.v1`. Goppi does not calculate the value above 200 pairs. In that
+case, the line says that the value was not calculated.
+
+No line appears when the worst case for a random sample is at most alpha. This does not show that the
+pass probability of a fixed set of cases is at most alpha.
+
+Goppi does not do this calculation for policy v1. Thus, no line appears with policy v1, and this does
+not show that the pass probability is at most alpha. The default `goppi try` example uses policy v1.
+
+To choose a pair count:
+
+1. Declare alpha and the two margins before you see a result.
+2. Find the lowest pair count that you accept. Declare it as `minimum_pairs`.
+3. Read the worst case for that count and for the planned count. For other counts and margins, use the
+   design diagnostics in a development checkout. `docs/TANGO_DESIGN_DIAGNOSTICS.md` in the source
+   repository describes them.
+4. If the worst case is too high for your decision, add approved cases and increase `minimum_pairs`.
+   Then do step 3 again, because the value does not decrease at each count.
+5. Check separately that the design can find a real improvement. The worst case does not show power.
+
+These steps use the assumption of a random sample. For a fixed set of cases, the worst case is a
+guide and not a limit.
+
+Policy v2 still accepts each positive `minimum_pairs`. The worst case informs a person. It does not
+refuse a plan.
 
 ## Repeated local execution
 
-A sealed native plan binds 2–100 repeats to the existing measurement policy. The v2
-measurement receipt binds an ordered repeat registry; each arm references an unchanged verifier
+A sealed native plan binds 1–100 repeats to the existing measurement policy. With two or more
+repeats, the v2 measurement receipt binds an ordered repeat registry; each arm references an unchanged verifier
 bundle v1 whose source run ID is derived from the outer run, stage, stage input and repeat index.
 Legacy single-repeat plan/artifact bytes and digest domains are preserved.
 
@@ -79,7 +168,7 @@ Each planned unit has one of these dispositions:
   after its declared retry policy and is reported by arm and reason.
 
 `agent_answer` is an answer the agent produced that fails the answer contract, or no answer at all.
-The unit keeps which one as its `detail`. On goppi's local evaluation path it has five sources:
+The unit keeps which one as its `detail`. On goppi's local evaluation path it has six sources:
 
 - The verifier or the isolated producer's deterministic input admission refused the answer before
   judging it (`answer_not_json`,
@@ -115,7 +204,7 @@ The unit keeps which one as its `detail`. On goppi's local evaluation path it ha
   code going over the plan's memory limit, `agent_budget`. goppi judges this when the runner first
   runs: a resumed unit that only its receipt rebuilds, and the local A/A projection, which reads
   receipts only, keep `infra`, the resume with `resume_replays`.
-- Historical version 2 wrote that marker before importing the harness runner, so a non-zero exit
+  Historical version 2 wrote that marker before importing the harness runner, so a non-zero exit
   cannot prove the runner loaded. Its saved `candidate_code_failed` detail is unavailable on replay:
   `goppi cycle` refuses it with `LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED`, and local source
   inspection marks it unverified. Missing or unreadable version evidence is also unverified; stored
@@ -196,6 +285,11 @@ vote in the comparison. As a missing unit it is excluded from complete-case infe
 the worst/best missingness sensitivity and by `maximum_case_drop_rate`, and never scored against
 either arm. Its cost is unknown with a lower bound of zero, never a measured zero: a transport
 failure costs wall time and a unit, not a silent zero.
+
+This rule covers transport failures only. A timeout that a slow provider causes stays a `false`
+for the arm that was running, and the baseline arm always runs first. A failed baseline unit makes
+the candidate look better. The limits of the fixed order and the steps for a baseline failure are
+in [Run order and its limit](LOCAL_NATIVE_EVALUATION.md#run-order-and-its-limit).
 
 The stable profile accepts only `{ kind: "binary", value: boolean }`. Scalar observations are rejected,
 not coerced, thresholded, or counted as failures. Experimental bounded outcomes may use scalar values

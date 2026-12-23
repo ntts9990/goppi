@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -15,6 +14,7 @@ import {
 } from "../../src/application/orchestration/command-service.js"
 import { ProjectError } from "../../src/project/errors.js"
 import { ProjectDataIdentityError } from "../../src/project/project-identity-store.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 const legacyApplicationCommandService: ApplicationCommandService = executeApplicationCommand
 
@@ -35,7 +35,7 @@ const fixedRunRequest = {
 describe("executeApplicationCommand", () => {
   it("refuses an untrusted host before project initialization", async () => {
     // Given
-    const root = join(await mkdtemp(join(tmpdir(), "goppi-untrusted-")), "missing")
+    const root = join(await temporaryDirectory("goppi-untrusted-"), "missing")
 
     // When
     const result = await executeApplicationCommand({
@@ -59,7 +59,7 @@ describe("executeApplicationCommand", () => {
   })
 
   it("preserves the existing one-argument command service signature", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-command-signature-"))
+    const root = await temporaryDirectory("goppi-command-signature-")
 
     const result = await legacyApplicationCommandService(commandRequest(root, "run"))
 
@@ -72,7 +72,7 @@ describe("executeApplicationCommand", () => {
 
   it("initializes through the shared service when trusted", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-command-init-"))
+    const root = await temporaryDirectory("goppi-command-init-")
     await mkdir(join(root, "harness"))
 
     // When
@@ -95,7 +95,7 @@ describe("executeApplicationCommand", () => {
     "fails closed without spawning for the unconfigured %s command",
     async (command) => {
       // Given
-      const root = await mkdtemp(join(tmpdir(), `goppi-${command}-`))
+      const root = await temporaryDirectory(`goppi-${command}-`)
 
       // When
       const result = await executeApplicationCommand({
@@ -253,7 +253,7 @@ describe("executeApplicationCommand", () => {
   })
 
   it("does not call the injected live command port for an untrusted command", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-live-untrusted-"))
+    const root = await temporaryDirectory("goppi-live-untrusted-")
     const executeLiveCommand = vi.fn()
     const service = createApplicationCommandService({ executeLiveCommand })
 
@@ -267,7 +267,7 @@ describe("executeApplicationCommand", () => {
   })
 
   it("does not call the injected live command port for a fixture command", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-live-fixture-"))
+    const root = await temporaryDirectory("goppi-live-fixture-")
     const executeLiveCommand = vi.fn()
     const service = createApplicationCommandService({ executeLiveCommand })
 

@@ -1,0 +1,252 @@
+{
+  "baseline_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "common_input": {
+    "additional_repeat_slots_excluded": 4,
+    "cases": [
+      {
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        },
+        "case_id": "one"
+      },
+      {
+        "baseline": {
+          "reason": "not_started",
+          "status": "missing"
+        },
+        "candidate": {
+          "status": "observed",
+          "value": 1
+        },
+        "case_id": "two"
+      }
+    ],
+    "primary_repeat_index": 0,
+    "schema": "goppi_eosa.paired_binary_common_input.v1",
+    "split": "confirm",
+    "stage": "held_out"
+  },
+  "common_input_digest": "sha256:d8c9021a1733dafad9c9fc58e0c5bda9f4511731094343b08a88c83b39ba1179",
+  "common_input_path": "ROOT/.goppi/external-paired/pair-a/common-input.json",
+  "cost_declarations": {
+    "declared": 0,
+    "no_cost": 4
+  },
+  "counts": {
+    "format_error": 0,
+    "grader_failure": 0,
+    "missing": 4,
+    "observed": 4
+  },
+  "evidence_grade": "external_submission",
+  "grader_isolation": "prompt_only",
+  "human_review": "required",
+  "pair_binary_input": {
+    "metadata": {
+      "baseline_context_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "candidate_context_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "evaluator_id": "sha256:b687c5ef0cfd84e18616d9d8456ecf9ebf4f2ae164b5f7d9cc526d6935d7a0fa",
+      "evidence_grade": "external_submission",
+      "grader_isolation": "prompt_only"
+    },
+    "outcome_definition": {
+      "name": "sealed_verifier_binary",
+      "positive_means": "The sealed verifier returned true."
+    },
+    "planned_slots": [
+      {
+        "arm": "baseline",
+        "case_id": "one",
+        "repeat": 0
+      },
+      {
+        "arm": "candidate",
+        "case_id": "one",
+        "repeat": 0
+      },
+      {
+        "arm": "baseline",
+        "case_id": "one",
+        "repeat": 1
+      },
+      {
+        "arm": "candidate",
+        "case_id": "one",
+        "repeat": 1
+      },
+      {
+        "arm": "baseline",
+        "case_id": "two",
+        "repeat": 0
+      },
+      {
+        "arm": "candidate",
+        "case_id": "two",
+        "repeat": 0
+      },
+      {
+        "arm": "baseline",
+        "case_id": "two",
+        "repeat": 1
+      },
+      {
+        "arm": "candidate",
+        "case_id": "two",
+        "repeat": 1
+      }
+    ],
+    "primary_case_ids": ["one", "two"],
+    "schema": "paired_binary_input.v1",
+    "slot_records": [
+      {
+        "arm": "baseline",
+        "case_id": "one",
+        "outcome": 0,
+        "repeat": 0
+      },
+      {
+        "arm": "candidate",
+        "case_id": "one",
+        "outcome": 1,
+        "repeat": 0
+      },
+      {
+        "arm": "baseline",
+        "case_id": "one",
+        "missing_reason": "not_started",
+        "repeat": 1,
+        "source_reason": "missing"
+      },
+      {
+        "arm": "candidate",
+        "case_id": "one",
+        "missing_reason": "not_started",
+        "repeat": 1,
+        "source_reason": "missing"
+      },
+      {
+        "arm": "baseline",
+        "case_id": "two",
+        "missing_reason": "not_started",
+        "repeat": 0,
+        "source_reason": "missing"
+      },
+      {
+        "arm": "candidate",
+        "case_id": "two",
+        "outcome": 1,
+        "repeat": 0
+      },
+      {
+        "arm": "baseline",
+        "case_id": "two",
+        "outcome": 1,
+        "repeat": 1
+      },
+      {
+        "arm": "candidate",
+        "case_id": "two",
+        "missing_reason": "not_started",
+        "repeat": 1,
+        "source_reason": "missing"
+      }
+    ],
+    "source": {
+      "producer": "goppi",
+      "run_id": "pair-a",
+      "version": "external-paired-v1"
+    }
+  },
+  "pair_binary_input_digest": "sha256:50b0e921425e88e824485c65cacee0ee69ecd947d85651c0980e9c43fae16327",
+  "pair_binary_input_path": "ROOT/.goppi/external-paired/pair-a/pair-binary-input.json",
+  "plan_digest": "sha256:b687c5ef0cfd84e18616d9d8456ecf9ebf4f2ae164b5f7d9cc526d6935d7a0fa",
+  "rows": [
+    {
+      "arm": "baseline",
+      "case_id": "one",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 0,
+      "status": "observed",
+      "tool": null,
+      "value": 0
+    },
+    {
+      "arm": "candidate",
+      "case_id": "one",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 0,
+      "status": "observed",
+      "tool": null,
+      "value": 1
+    },
+    {
+      "arm": "baseline",
+      "case_id": "one",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 1,
+      "status": "missing",
+      "tool": null,
+      "value": null
+    },
+    {
+      "arm": "candidate",
+      "case_id": "one",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 1,
+      "status": "missing",
+      "tool": null,
+      "value": null
+    },
+    {
+      "arm": "baseline",
+      "case_id": "two",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 0,
+      "status": "missing",
+      "tool": null,
+      "value": null
+    },
+    {
+      "arm": "candidate",
+      "case_id": "two",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 0,
+      "status": "observed",
+      "tool": null,
+      "value": 1
+    },
+    {
+      "arm": "baseline",
+      "case_id": "two",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 1,
+      "status": "observed",
+      "tool": null,
+      "value": 1
+    },
+    {
+      "arm": "candidate",
+      "case_id": "two",
+      "execution": null,
+      "grader_isolation": "prompt_only",
+      "repeat_index": 1,
+      "status": "missing",
+      "tool": null,
+      "value": null
+    }
+  ],
+  "schema": "goppi.external_paired_report.v1"
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { bytesSource, readELFLoadCommands } from "../../src/runtime/native-linkage.js"
+import { readELFLoadCommands } from "../../src/runtime/native-linkage.js"
+import { bytesSource } from "../support/bytes-source.js"
 
 describe("ELF dynamic load commands", () => {
   it("reads DT_NEEDED and a location-relative DT_RUNPATH from PT_DYNAMIC", async () => {

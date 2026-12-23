@@ -88,6 +88,50 @@ describe("native observation", () => {
       /raw-private-task-canary|image_repo_digest|container_id|oom_killed/u,
     )
   })
+  it("records a failure that the runner named, but not for a process that goppi stopped", () => {
+    const runner = { ...request, operation: "runner" as const }
+    const ended = (reason: "completed" | "signaled", exitCode: number | null) => {
+      const { content_digest: _contentDigest, ...payload } = receipt(reason)
+      return sealNativeProcessReceipt({
+        ...payload,
+        request_digest: calculateNativeRequestDigest(runner),
+        exit_code: exitCode,
+      })
+    }
+    const purposes = [
+      { kind: "failure", disposition: "agent_budget" },
+      { kind: "failure", disposition: "agent_answer", detail: "no_answer" },
+    ] as const
+    for (const purpose of purposes) {
+      const record = (
+        value: ReturnType<typeof receipt>,
+        cause: Readonly<{ processCause?: "runner_reported_end" }>,
+      ) =>
+        createLocalObservationTrace({
+          context: piTraceContext,
+          request: runner,
+          receipt: value,
+          purpose: { ...purpose, ...cause },
+        })
+      const reported = { processCause: "runner_reported_end" } as const
+      expect(JSON.stringify(record(ended("completed", 1), reported))).toContain(
+        '{"key":"goppi.observation.process_cause","value":{"stringValue":"runner_reported_end"}}',
+      )
+      expect(() => record(ended("completed", 1), {})).toThrow("DOCKER_OBSERVATION_CAUSE_MISMATCH")
+      expect(() => record(ended("signaled", null), reported)).toThrow(
+        "DOCKER_OBSERVATION_CAUSE_MISMATCH",
+      )
+      // Without the stored output, nothing shows what the runner named.
+      const { content_digest: _contentDigest, ...payload } = ended("completed", 1)
+      const unstored = sealNativeProcessReceipt({
+        ...payload,
+        output_available: false,
+        stdout: { ...payload.stdout, digest: null },
+        stderr: { ...payload.stderr, digest: null },
+      })
+      expect(() => record(unstored, reported)).toThrow("DOCKER_OBSERVATION_CAUSE_MISMATCH")
+    }
+  })
   it("refuses a receipt after the immutable executable identity changes", () => {
     // Given / When / Then
     expect(() =>

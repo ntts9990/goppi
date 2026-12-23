@@ -23,15 +23,11 @@ import {
   exportBaselineDiscoveryV2,
 } from "../../src/application/baseline-discovery/export-v2.js"
 import { BaselineCaseExchangeScopeSchema } from "../../src/application/baseline-discovery/scope.js"
-import {
-  executeBaselineDiscovery,
-  prepareBaselineDiscovery,
-} from "../../src/application/baseline-discovery/service.js"
 import { executeApplicationCommand } from "../../src/application/orchestration/command-service.js"
 import { VerifierEvidenceBundleSchema } from "../../src/binding/types.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
-import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
+import { createDeterministicBaseline } from "./baseline-discovery-fixture.js"
 
 const roots = new Set<string>()
 const eosa = resolve(import.meta.dirname, "../../../eosa")
@@ -372,58 +368,9 @@ describe("baseline case exchange v2", () => {
 })
 
 async function deterministicBaseline(alias: string) {
-  const fixture = await createNativeAaFixture()
-  roots.add(fixture.root)
-  const preparation = await prepareBaselineDiscovery({
-    projectRoot: fixture.root,
-    alias,
-    plan: baselinePlan(fixture, alias),
-  })
-  await executeBaselineDiscovery({
-    projectRoot: fixture.root,
-    alias,
-    authorization: grant(
-      alias,
-      preparation.input_binding_digest,
-      preparation.approved.explore_case_ids.length,
-      0,
-    ),
-    now: new Date("2026-10-11T01:00:00.000Z"),
-  })
-  return { fixture, alias }
-}
-
-function baselinePlan(fixture: Awaited<ReturnType<typeof createNativeAaFixture>>, alias: string) {
-  return {
-    schema: "goppi.baseline_discovery_plan_authoring.v1" as const,
-    plan_id: `${alias}-plan`,
-    approved_draft: fixture.authored.draft.content_digest,
-    backend: "native" as const,
-    runner: fixture.plan.runner,
-    verifier: fixture.plan.verifier,
-    resources: fixture.plan.resources,
-    rollout_budget: {
-      max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
-      max_reported_cost_usd: 0,
-      reported_cost_is_not_provider_billing_cap: true as const,
-    },
-    retention_profile: "audit_private" as const,
-  }
-}
-
-function grant(alias: string, binding: string, attempts: number, cost: number) {
-  return {
-    schema: "goppi.baseline_execution_grant.v1" as const,
-    authorization_id: `${alias}-grant`,
-    run_alias: alias,
-    input_binding_digest: binding,
-    authorized_by: "exchange-v2-test-reviewer",
-    authorized_at: "2026-10-11T00:00:00.000Z",
-    expires_at: "2026-10-12T00:00:00.000Z",
-    max_fresh_runner_attempts: attempts,
-    max_reported_cost_usd: cost,
-    reported_cost_is_not_provider_billing_cap: true as const,
-  }
+  const source = await createDeterministicBaseline(alias)
+  roots.add(source.fixture.root)
+  return source
 }
 
 async function freshOutput(label: string) {

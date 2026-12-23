@@ -11,6 +11,7 @@ import type { LocalDockerExecutor } from "../../runtime/docker-contracts.js"
 import type { LocalNativeExecutor } from "../../runtime/native-contracts.js"
 import type { StageExecutionResult } from "../cycle/contracts.js"
 import type { StageExecutionRequest } from "../cycle/service.js"
+import { recordedProviderOutage } from "./attempt-accounting-contracts.js"
 import { calculateLocalAttemptId } from "./attempt-identity.js"
 import type { LocalExecutionProgressEvent } from "./cancellation.js"
 import { throwIfLocalExecutionCancelled } from "./cancellation.js"
@@ -213,8 +214,11 @@ function assertIsolatedJsonStageAdmission(
     }
     let program: ReturnType<typeof createIsolatedScorerProgram>
     try {
-      program = createIsolatedScorerProgram(privateCase.verifier_body)
-    } catch {
+      program = createIsolatedScorerProgram(privateCase.verifier_body, context.plan.verifier)
+    } catch (cause) {
+      if (cause instanceof TypeError && cause.message === "ISOLATED_JSON_VERIFIER_PLAN_MISMATCH") {
+        throw new LocalDockerStageError("ISOLATED_JSON_VERIFIER_PLAN_MISMATCH")
+      }
       throw new LocalDockerStageError("ISOLATED_JSON_METHOD_INVALID")
     }
     if (
@@ -359,12 +363,10 @@ function createPairedInput(
                 : { runner_unknown_cost: fact.runnerUnknownCost }),
               ...(fact.providerOutage === undefined
                 ? {}
-                : {
-                    provider_outage: {
-                      error_message: fact.providerOutage.errorMessage,
-                      completed_assistant_messages: fact.providerOutage.completedAssistantMessages,
-                    },
-                  }),
+                : { provider_outage: recordedProviderOutage(fact.providerOutage) }),
+              ...(fact.answerStop === undefined ? {} : { answer_stop: fact.answerStop }),
+              ...(fact.runnerReport === undefined ? {} : { runner_report: fact.runnerReport }),
+              ...(fact.responseModel === undefined ? {} : { response_model: fact.responseModel }),
             }),
         }),
   }

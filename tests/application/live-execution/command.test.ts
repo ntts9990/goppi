@@ -11,6 +11,7 @@ import { createLocalDockerCommandPort } from "../../../src/application/live-exec
 import { loadLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
 import { runCli } from "../../../src/cli/run.js"
+import { temporaryDirectory } from "../../support/temporary-directory.js"
 import {
   createHistoricalLocalRunReservation,
   publishHistoricalLocalRunReservation,
@@ -52,12 +53,12 @@ describe("local Docker command port", () => {
             code: "COMMAND_FAILED",
             data: {
               failure_code: "NODE_VERSION_UNSUPPORTED",
-              remediation: expect.stringContaining("Use Node.js 24 or 26"),
+              remediation: expect.stringContaining("Use Node.js 24.x or 26.x (26.15.1 or later)"),
             },
           })
         } else {
           expect(output).toContain("NODE_VERSION_UNSUPPORTED")
-          expect(output).toContain("Use Node.js 24 or 26")
+          expect(output).toContain("Use Node.js 24.x or 26.x (26.15.1 or later)")
         }
         expect(output).not.toContain(root)
         expect(await readdir(root)).toEqual([])
@@ -70,7 +71,7 @@ describe("local Docker command port", () => {
   })
 
   it("runs explicit authoring, approval, import, and plan sealing without resolving credentials", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-command-"))
+    const root = await temporaryDirectory("goppi-local-command-")
     const docker = await fakeDocker(root)
     const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" }))
     const execute = createLocalDockerCommandPort({ resolveCredential, dockerExecutable: docker })
@@ -147,6 +148,7 @@ describe("local Docker command port", () => {
       request(root, "config", ["docker-plan", "seal", "--spec", planPath]),
     )
     expect(resealed).toEqual(plan)
+    expect(plan.data).not.toHaveProperty("limitations")
     expect(resolveCredential).not.toHaveBeenCalled()
     expect(await stat(join(root, ".goppi/docker-plans"))).toBeDefined()
     await expect(stat(join(root, ".goppi/runs/by-alias"))).rejects.toMatchObject({ code: "ENOENT" })
@@ -173,6 +175,66 @@ describe("local Docker command port", () => {
     expect(mapped.data).not.toHaveProperty("verifier_image")
 
     await reserveGuidedRuns(root, [plan.data, mapped.data])
+
+    await writeFile(
+      join(root, planPath),
+      JSON.stringify({
+        ...planSpec,
+        schema: "goppi.local_docker_cycle_plan_authoring.v3",
+        plan_id: "declared-criteria-plan",
+        measurement_policy: {
+          ...planSpec.measurement_policy,
+          schema: "goppi.measurement_policy.v2",
+          primary_metric: {
+            kind: "paired_binary_task_success_rate",
+            success_source: "independent_verifier",
+            analysis_unit: "case",
+            contrast: "candidate_minus_baseline",
+          },
+          fixed_horizon: {
+            ...planSpec.measurement_policy.fixed_horizon,
+            minimum_meaningful_improvement: 0.05,
+            minimum_pairs: 3,
+          },
+        },
+      }),
+    )
+    const declared = await execute(
+      request(root, "config", ["docker-plan", "seal", "--spec", planPath]),
+    )
+    // Each stage has 12 approved cases, and the policy accepts as few as 3 complete pairs.
+    const limitations = [
+      "With 3 pairs from a random sample of cases, the improvement criterion can pass in up to 14.5% of evaluations when the true improvement is not more than 0.05. The target is 5%.",
+      "With 12 pairs from a random sample of cases, the improvement criterion can pass in up to 5.87% of evaluations when the true improvement is not more than 0.05. The target is 5%.",
+      "With 3 pairs from a random sample of cases, the non-inferiority criterion can pass in up to 9.12% of evaluations when the true decrease is 0.1 or more. The target is 5%.",
+      "With 12 pairs from a random sample of cases, the non-inferiority criterion can pass in up to 6.18% of evaluations when the true decrease is 0.1 or more. The target is 5%.",
+    ]
+    expect(declared).toMatchObject({
+      status: "success",
+      data: { schema: "goppi.local_command_output.v1", limitations },
+    })
+    let human = ""
+    const context = {
+      cwd: root,
+      env: {},
+      platform: process.platform,
+      nodeVersion: process.versions.node,
+      stdout: (text: string) => {
+        human += text
+      },
+      stderr: () => {},
+    }
+    expect(
+      await runCli(
+        ["config", "docker-plan", "seal", "--spec", planPath, "--human"],
+        context,
+        createApplicationCommandService({
+          executeLiveCommand: refuseLiveCommand,
+          executeLocalCommand: execute,
+        }),
+      ),
+    ).toBe(0)
+    expect(human).toContain(limitations.map((text) => `Limitation: ${text}\n`).join(""))
 
     await writeFile(
       join(root, planPath),
@@ -207,7 +269,7 @@ describe("local Docker command port", () => {
   })
 
   it("names the path, mode, and chmod command when a spec directory is not private", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-command-"))
+    const root = await temporaryDirectory("goppi-local-command-")
     const docker = await fakeDocker(root)
     const execute = createLocalDockerCommandPort({
       resolveCredential: async () => ({}),
@@ -239,7 +301,7 @@ describe("local Docker command port", () => {
   })
 
   it("refuses placeholder approval metadata and malformed command arguments", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-command-invalid-"))
+    const root = await temporaryDirectory("goppi-local-command-invalid-")
     const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "unused" }))
     const execute = createLocalDockerCommandPort({ resolveCredential })
     const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
@@ -344,7 +406,7 @@ describe("local Docker command port", () => {
   })
 
   it("accepts an 8 MiB spec read and refuses one byte more before effects", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-command-limit-"))
+    const root = await temporaryDirectory("goppi-local-command-limit-")
     const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: "must-not-be-read" }))
     const execute = createLocalDockerCommandPort({ resolveCredential })
     const initialized = await execute(request(root, "init", ["example", "--scenario", "better"]))
@@ -375,7 +437,7 @@ describe("local Docker command port", () => {
   })
 
   it("keeps stored views read-only and avoids Docker and credential access on failure", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-view-"))
+    const root = await temporaryDirectory("goppi-local-view-")
     const marker = join(root, "docker-called")
     const docker = join(root, "docker-probe.sh")
     await writeFile(docker, `#!/bin/sh\nprintf x >> '${marker}'\nexit 1\n`, "utf8")

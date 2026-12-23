@@ -39,6 +39,8 @@ export type TaskWorldLiveRunReport = Readonly<{
   stream: "stdout" | "stderr"
   json: string
   text: string
+  /** Internal display hint; never added to the JSON result. */
+  failure_reason?: string
 }>
 
 /** The next action of a refusal that consumed nothing: fix the named prerequisite, then rerun. */
@@ -73,6 +75,27 @@ export function taskWorldLiveRunStatus(result: TaskWorldLiveRunResult): 0 | 3 {
     taskWorldLiveModelTurnComplete(attempt.live)
     ? 0
     : 3
+}
+
+/** The first observed reason a dispatched attempt missed the successful provider-turn row. */
+export function taskWorldLiveRunFailureReason(result: TaskWorldLiveRunResult): string {
+  if (result.executor_code !== null) return result.executor_code
+  const attempt = result.attempt
+  if (attempt.gate !== "attempt_recorded") return attempt.gate
+  if (attempt.outcome !== "completed") return attempt.outcome ?? "outcome_unknown"
+  const contact = attempt.live.provider_contact
+  if (contact.state === "http_response_received") {
+    if (contact.status < 200 || contact.status >= 300) return `http_${contact.status}`
+  } else if (contact.state === "unknown") {
+    return contact.reason
+  } else if (contact.state === "contact_unknown_after_forward") {
+    return contact.state
+  } else return "provider_not_contacted"
+  const completion = attempt.live.model_completion
+  if (completion.state === "incomplete") return completion.reason
+  if (completion.state !== "complete") return `model_${completion.state}`
+  if (attempt.live.q5.state !== "clean") return attempt.live.q5.state
+  return "run_incomplete"
 }
 
 /** The one next action of a refusal before the claim, which consumed nothing. */
@@ -238,6 +261,7 @@ export function taskWorldLiveRunReport(
   return {
     status,
     stream: "stdout",
+    ...(status === 3 ? { failure_reason: taskWorldLiveRunFailureReason(result) } : {}),
     json: printableJson({
       state: "handed_to_owner",
       task_id: result.task_id,

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { rmSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -17,6 +18,8 @@ const evidenceDirectory = resolve(evidenceArgument)
 await mkdir(evidenceDirectory, { recursive: true })
 
 const root = await mkdtemp(join(tmpdir(), "goppi-proposal-qa-"))
+// An exit handler also runs after an error. What the run found stays in the evidence directory.
+process.once("exit", () => rmSync(root, { recursive: true, force: true }))
 const targetPath = join(root, "harness", "skills", "verification", "SKILL.md")
 await mkdir(join(root, "harness", "skills", "verification"), { recursive: true })
 await writeFile(targetPath, createProposalRequest().target.content, "utf8")

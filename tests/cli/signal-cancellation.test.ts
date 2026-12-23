@@ -139,7 +139,7 @@ describe("local execution CLI signals", () => {
 
   it("maps the first termination signal and preserves ordinary application exits", () => {
     const controller = new AbortController()
-    for (const code of [0, 2, 3] as const)
+    for (const code of [0, 2, 3, 4] as const)
       expect(localCliExitCode(controller.signal, code)).toBe(code)
     controller.abort("SIGTERM")
     expect(localCliExitCode(controller.signal, 3)).toBe(143)

@@ -10,17 +10,17 @@ const vectors = [
     kind: "screened",
     report_digest: "sha256:0e830de0e556374db70cf434a6644eab2f9f112814237ed32988a70dc70c392a",
     canonical_sha256: "sha256:ef3b13202c7a007a63174d997f3cd65fc64c5aa0e2d7f721afdbc54f51a50e0b",
-    markdown_sha256: "sha256:f3479e8692dddfb01dd04957acfabea39b8b4ad8dc1b002d0c8f339625292c1d",
+    markdown_sha256: "sha256:6e22027c60ae87f112f11ce371ae60d559ed6fe7b1c1507ece92afeb9f1e1d5d",
     canonical_bytes: 3927,
-    markdown_bytes: 3590,
+    markdown_bytes: 4230,
   },
   {
     kind: "indeterminate",
     report_digest: "sha256:09cf24af8da63abe71ef741db1b2c458ef8f20677f009635462d4a54ee340912",
     canonical_sha256: "sha256:24463ba700db8dc0efdb7468173849b14ec33fdcb1185279ee5d9b1ee207654a",
-    markdown_sha256: "sha256:21e8de945f49374705a3ba9e55e6a02f294f128a3254b1a35dc2c5eda353011e",
+    markdown_sha256: "sha256:54cfffd02610b229ee71ca2bc85e848a3d1e4d096035c64148f41057549cde25",
     canonical_bytes: 2486,
-    markdown_bytes: 2855,
+    markdown_bytes: 3441,
   },
 ] as const
 

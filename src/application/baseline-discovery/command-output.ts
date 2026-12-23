@@ -1,6 +1,8 @@
 import { z } from "zod"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { CutAnswerCountsSchema } from "../live-execution/answer-stop.js"
+import { LimitStopsSchema } from "../live-execution/limit-stops.js"
 import { PendingBaselineAnswerMetadataListSchema } from "../observations/pending-query.js"
 import {
   AnyBaselineDiscoveryResultSchema,
@@ -11,6 +13,11 @@ import {
   type BaselineDiscoveryResult,
 } from "./contracts.js"
 import { safeBaselineNextDiscovery } from "./next-discovery.js"
+import {
+  BaselineRunnerReadingSchema,
+  readBaselineCutAnswers,
+  type StoredBaselineReading,
+} from "./runner-reading.js"
 
 export const BaselinePreparationOutputSchema = z
   .object({
@@ -22,6 +29,14 @@ export const BaselinePreparationOutputSchema = z
     next_command: z.string().min(1),
     plan_execution_limits:
       BaselineDiscoveryPlanAuthoringV1Schema.unwrap().shape.rollout_budget.optional(),
+    shorter_plan_time_limit: z
+      .object({
+        workload_timeout_ms: z.number().int().positive(),
+        cases: z.number().int().positive(),
+        max_case_timeout_ms: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
     authorization_template: z
       .object({
         schema: z.literal("goppi.baseline_execution_grant.v1"),
@@ -56,6 +71,9 @@ export const BaselineExecutionOutputSchema = z
     schema: z.literal("goppi.local_command_output.v1"),
     action: z.literal("baseline_execute"),
     result: AnyBaselineDiscoveryResultSchema,
+    runner_reading: BaselineRunnerReadingSchema.optional(),
+    limit_stops: LimitStopsSchema.optional(),
+    cut_answers: CutAnswerCountsSchema.optional(),
     next_discovery: z.unknown().optional(),
   })
   .passthrough()
@@ -72,6 +90,9 @@ export const BaselineInspectionOutputSchema = z
     confirmation_case_access: z.literal(false),
     paired_effect_available: z.literal(false),
     result: AnyBaselineDiscoveryResultSchema.optional(),
+    runner_reading: BaselineRunnerReadingSchema.optional(),
+    limit_stops: LimitStopsSchema.optional(),
+    cut_answers: CutAnswerCountsSchema.optional(),
     next_discovery: z.unknown().optional(),
     pending_answers: PendingBaselineAnswerMetadataListSchema.optional(),
   })
@@ -97,12 +118,24 @@ export function baselineVerifierControlNextCommand(alias: string): string {
 export function createBaselinePrepareOutput(
   preparation: BaselineDiscoveryPreparation,
   plan: BaselineDiscoveryPlanAuthoring,
+  caseTimeouts: readonly number[],
 ) {
+  const planTimeout = plan.resources.workload_timeout_ms
+  const longer = caseTimeouts.filter((timeout) => timeout > planTimeout)
   return {
     schema: "goppi.local_command_output.v1",
     action: "baseline_prepare",
     preparation,
     plan_execution_limits: plan.rollout_budget,
+    ...(longer.length === 0
+      ? {}
+      : {
+          shorter_plan_time_limit: {
+            workload_timeout_ms: planTimeout,
+            cases: longer.length,
+            max_case_timeout_ms: Math.max(...longer),
+          },
+        }),
     authorization_template: {
       schema: "goppi.baseline_execution_grant.v1",
       authorization_id: "<unique-authorization-id>",
@@ -121,11 +154,16 @@ export function createBaselinePrepareOutput(
   } as const satisfies z.input<typeof BaselinePreparationOutputSchema>
 }
 
-export function createBaselineExecuteOutput(result: BaselineDiscoveryResult) {
+export function createBaselineExecuteOutput(
+  result: BaselineDiscoveryResult,
+  stored: StoredBaselineReading | undefined,
+) {
   return {
     schema: "goppi.local_command_output.v1",
     action: "baseline_execute",
     result,
+    ...stored,
+    cut_answers: readBaselineCutAnswers(result),
     next_discovery: safeBaselineNextDiscovery(result),
   } as const satisfies z.input<typeof BaselineExecutionOutputSchema>
 }

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
 
+/** A GitHub Actions expression, written without a template-like string literal. */
+const expression = (inner) => ["$", "{{ ", inner, " }}"].join("")
+/** The workflow text without its comment lines. */
+const code = (text) => text.replace(/^\s*#.*\n/gm, "")
+
 /** The text of each CI workflow job, by job ID. */
 export function workflowJobs(workflow) {
   const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^(?= {2}[\w-]+:$)/m)
@@ -45,8 +50,10 @@ export function workflowEntries(workflow) {
  *   failure or drop `-e`, and no `BASH_ENV`, `ENV`, `SHELLOPTS` or `BASHOPTS`, which change the
  *   shell before the command runs;
  * - every condition depends on the event, inputs or cancellation, never on a constant or on
- *   `always()`, `success()` or `failure()`, which run a job whose dependencies failed;
- * - a command has no pipe or `||` (the last command decides), `;`, `!`, `&` (background), a
+ *   `always()`, `success()` or `failure()`, which run a job whose dependencies failed; only the
+ *   step that removes a job's temporary directory has `always()`, since it checks nothing;
+ * - a command has no pipe or `||` (the last command decides), `;`, `!` except the runner
+ *   temporary root symlink check, or `&` (background), a
  *   backtick or a `$(...)` other than a whole `name=$(...)` line (`-e` ignores a failed
  *   substitution inside an argument), `exit`, `eval`, a here-document, `sh -c` or `bash -c`
  *   (the inner shell has no `-e`), `set +`, or a backslash (a YAML escape could hide any of
@@ -63,7 +70,14 @@ export function assertNoFailureTurnedGreen(workflow) {
   // A flow mapping, even inside a flow sequence, hides its keys from the block-style reader.
   assert.doesNotMatch(code, /^\s*(?:-\s+)?(?:["']?[\w-]+["']?\s*:\s*)?\[?\s*\{(?!\{)/m)
   const entries = workflowEntries(workflow)
-  const conditions = entries.filter((entry) => entry.key === "if").map((entry) => entry.value)
+  const conditions = workflowEntries(
+    code.replace(
+      /^( {8}| {6}- )name: Remove job temporary directory\n {8}if: always\(\)$/gm,
+      "$1name: Remove job temporary directory",
+    ),
+  )
+    .filter((entry) => entry.key === "if")
+    .map((entry) => entry.value)
   assert.ok(conditions.length > 0)
   for (const condition of conditions) {
     assert.match(condition, /\b(?:github|inputs)\.|\bcancelled\(\)/, `constant if: ${condition}`)
@@ -74,13 +88,21 @@ export function assertNoFailureTurnedGreen(workflow) {
   assert.ok(commands.length > 0)
   for (const command of commands) {
     assert.doesNotMatch(command, /^[*&]/, command)
+    const checkedCommand = command
+      .replace(/^test ! -L "\$CI_TEMP_ROOT"$/gm, "")
+      .replaceAll(
+        'printf \'%s\\n\' "TMPDIR=$job_tmp" "TMP=$job_tmp" "TEMP=$job_tmp" >> "$GITHUB_ENV"',
+        "",
+      )
     assert.doesNotMatch(
-      command,
+      checkedCommand,
       /[|;`\\]|(?<!&)&(?!&)|(?:^|\s)!\s|\bset\s+\+|\b(?:exit|eval)\b|<<|\b(?:ba|da|k|z)?sh\s+-c\b/,
       command,
     )
     // A whole `name=$(...)` assignment fails with its substitution; any other `$(` does not.
-    const unwrapped = command.replace(/^[A-Za-z_]\w*=\$\(([^()$]*)\)$/gm, "$1")
+    const unwrapped = command
+      .replaceAll("free_bytes=$((free_blocks * block_size))", "")
+      .replace(/^[A-Za-z_]\w*=\$\(([^()\n]*)\)$/gm, "$1")
     assert.doesNotMatch(unwrapped, /\$\(/, command)
     if (command.includes("\n")) assert.doesNotMatch(command, /&&/, command)
   }
@@ -101,13 +123,13 @@ export function assertNoFailureTurnedGreen(workflow) {
  *   uses `contents: write` to make the GitHub Release public;
  * - every step has an ID and every job ends with the summary step, which runs after a failure too,
  *   so the run summary names the step that stopped a job;
+ * - the installed pairs are checked twice with read-only permission: on the packed tarball before
+ *   the publish job, which needs them to pass, and on npm's tarball after readback; both take the
+ *   eosa commit from the tag message;
  * - nothing else builds, packs, publishes or touches a GitHub Release.
  */
 export function assertReleaseWorkflow(workflow) {
-  // A GitHub Actions expression, written without a template-like string literal.
-  const expression = (inner) => ["$", "{{ ", inner, " }}"].join("")
   assertNoFailureTurnedGreen(workflow)
-  const code = (text) => text.replace(/^\s*#.*\n/gm, "")
   // Exactly two triggers: a tag push, and a manual dry run whose only input is optional.
   assert.match(
     code(workflow),
@@ -115,7 +137,10 @@ export function assertReleaseWorkflow(workflow) {
   )
   assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m)
   const jobs = workflowJobs(workflow)
-  assert.deepEqual([...jobs.keys()], ["verify", "plan", "publish", "readback"])
+  assert.deepEqual(
+    [...jobs.keys()],
+    ["verify", "plan", "candidate-pairs", "publish", "readback", "published-pairs"],
+  )
   const stepsOf = (job) =>
     code(jobs.get(job))
       .split(/^(?= {6}- )/m)
@@ -137,6 +162,21 @@ export function assertReleaseWorkflow(workflow) {
     assert.ok(step.includes(`          ${script} tag --tag "$RELEASE_TAG" `))
   }
   tagStep(verify[tag])
+  // The step after it asks GitHub whether the released eosa contains the commit that accepted the
+  // exchange contract and the one that the tag message names.
+  assert.equal(
+    verify[tag + 1],
+    [
+      "      - name: Check the released eosa tag",
+      "        id: eosa-tag",
+      "        if: github.event_name == 'push'",
+      "        env:",
+      `          GH_TOKEN: ${expression("github.token")}`,
+      `          EOSA_COMMIT: ${expression("steps.tag.outputs.eosa_commit")}`,
+      `        run: ${script} eosa-tag --eosa-commit "$EOSA_COMMIT"`,
+      "",
+    ].join("\n"),
+  )
   assert.equal(
     verify[pack],
     [
@@ -175,7 +215,7 @@ export function assertReleaseWorkflow(workflow) {
   for (const [command] of planned) assert.match(command, / --dry-run$/)
 
   const publish = code(jobs.get("publish"))
-  assert.match(publish, /^ {4}needs: \[verify, plan\]$/m)
+  assert.match(publish, /^ {4}needs: \[verify, plan, candidate-pairs\]$/m)
   assert.match(publish, /^ {4}if: github\.event_name == 'push'$/m)
   assert.match(publish, /^ {4}environment: npm$/m)
   assert.match(publish, /^ {4}permissions:\n {6}contents: write\n {6}id-token: write\n {4}steps:$/m)
@@ -224,6 +264,36 @@ export function assertReleaseWorkflow(workflow) {
   assert.match(readbackSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
   assert.doesNotMatch(readbackSteps[release], /--draft/)
 
+  // The eosa commit comes from the tag: a commit written in the tagged tree could not be the one
+  // that records the tagged tree's own commit.
+  assert.ok(
+    code(jobs.get("verify")).includes(
+      `      eosa_commit: ${expression("steps.tag.outputs.eosa_commit")}\n`,
+    ),
+  )
+  const pairJob = (name, needs, inputs) =>
+    [
+      `    name: ${name}`,
+      `    needs: ${needs}`,
+      "    if: github.event_name == 'push'",
+      "    permissions:",
+      "      contents: read",
+      "    uses: ./.github/workflows/published-pairs.yml",
+      "    with:",
+      ...["eosa_commit", "sha256", ...inputs].map(
+        (input) => `      ${input}: ${expression(`needs.verify.outputs.${input}`)}`,
+      ),
+    ].join("\n")
+  const bodyOf = (job) => code(jobs.get(job)).trimEnd().split("\n").slice(1).join("\n")
+  assert.equal(
+    bodyOf("candidate-pairs"),
+    pairJob("Check installed pairs before npm", "verify", ["package"]),
+  )
+  assert.equal(
+    bodyOf("published-pairs"),
+    pairJob("Check installed npm and PyPI pairs", "[verify, readback]", []),
+  )
+
   for (const [job, name] of [
     ["verify", "Verify release tarball"],
     ["plan", "Plan npm and the GitHub Release"],
@@ -256,5 +326,78 @@ export function assertReleaseWorkflow(workflow) {
       ),
     ].length,
     0,
+  )
+}
+
+/**
+ * Fails when the workflow that checks the installed pairs could pass without checking them. GitHub
+ * reports a job as successful when a condition skipped its checks, and npm publication follows that
+ * job. The text of its jobs is therefore exact, except for the pinned action versions: one job
+ * without a condition, and one check for each value of `package`, on the packed tarball or on
+ * npm's. Above the jobs there is no `env` or `defaults`, which would apply to every check: a
+ * NODE_OPTIONS there could end the script before it checks anything.
+ */
+export function assertPairWorkflow(workflow) {
+  assertNoFailureTurnedGreen(workflow)
+  const pinned = (actual, expected) => {
+    try {
+      assert.deepEqual(actual, expected)
+    } catch (error) {
+      assert.fail(
+        `published-pairs.yml decides whether npm publication goes ahead. If you intended this change, check that every call still runs one of its two pair checks and fails when a pair fails, then update assertPairWorkflow in tests/quality/ci-workflow.mjs.\n\n${error.message}`,
+      )
+    }
+  }
+  const topLevel = code(workflow).match(/^\S.*$/gm)
+  pinned(
+    topLevel.map((line) => line.split(":")[0]),
+    ["name", "on", "permissions", "jobs"],
+  )
+  const check =
+    '        run: node scripts/check-published-pair.mjs release --tag "$RELEASE_TAG" --eosa-ref "$EOSA_COMMIT" --goppi-sha256 "$GOPPI_SHA256"'
+  pinned(
+    code(workflow.slice(workflow.search(/^jobs:$/m))).replace(
+      /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/gm,
+      "@<pinned>",
+    ),
+    [
+      "jobs:",
+      "  installed-pairs:",
+      "    name: Install and check every pair",
+      "    runs-on: ubuntu-24.04",
+      "    timeout-minutes: 45",
+      "    env:",
+      `      RELEASE_TAG: ${expression("github.ref_name")}`,
+      `      EOSA_COMMIT: ${expression("inputs.eosa_commit")}`,
+      `      GOPPI_SHA256: ${expression("inputs.sha256")}`,
+      "    steps:",
+      "      - uses: actions/checkout@<pinned>",
+      "        with:",
+      "          persist-credentials: false",
+      "      - uses: actions/setup-node@<pinned>",
+      "        with:",
+      "          node-version-file: .nvmrc",
+      "          package-manager-cache: false",
+      "      - uses: actions/setup-python@<pinned>",
+      "        with:",
+      "          python-version: '3.12'",
+      "      - name: Install pinned uv for the candidate pair",
+      "        run: python -m pip install --disable-pip-version-check uv==0.13.13",
+      "      - name: Download the packed tarball",
+      "        if: inputs.package != ''",
+      "        uses: actions/download-artifact@<pinned>",
+      "        with:",
+      "          name: npm-package",
+      `          path: ${expression("runner.temp")}/package`,
+      "      - name: Check the pairs with the packed tarball",
+      "        if: inputs.package != ''",
+      "        env:",
+      `          PACKAGE: ${expression("inputs.package")}`,
+      `${check} --goppi-tarball "$RUNNER_TEMP/package/$PACKAGE"`,
+      "      - name: Check the pairs with the published tarball",
+      "        if: inputs.package == ''",
+      check,
+      "",
+    ].join("\n"),
   )
 }

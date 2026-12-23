@@ -24,13 +24,10 @@ import {
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import { executeApplicationCommand } from "../../src/application/orchestration/command-service.js"
 import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
-import {
-  type AnyNativeProcessRequest,
-  calculateAnyNativeRequestDigest,
-  sealNativeProcessReceipt,
-} from "../../src/runtime/native-contracts.js"
+import type { AnyNativeProcessRequest } from "../../src/runtime/native-contracts.js"
 import { createLocalNativeExecutor } from "../../src/runtime/native-executor.js"
-import { capturedOutput } from "../runtime/captured-output.js"
+import { exampleDeclaredModel } from "../support/provider-selection.js"
+import { completedObservation, piBaselineStdout } from "./baseline-discovery-fixture.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const roots: string[] = []
@@ -96,7 +93,7 @@ describe("baseline Pi runtime migration", () => {
   it.each([PI_0_84_4_PROFILE_DESCRIPTOR, PI_1_3_0_PROFILE_DESCRIPTOR])(
     "reads historical $version preparation and refuses execution without new side effects",
     async (historical) => {
-      const fixture = await createNativeAaFixture()
+      const fixture = await createNativeAaFixture({ maxCostUsd: 1 })
       roots.push(fixture.root)
       await enrollProjectDataIdentity(fixture.root)
       const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
@@ -219,7 +216,7 @@ describe("baseline Pi runtime migration", () => {
   )
 
   it("executes a prepared Pi 1.5 baseline through the selected runner profile", async () => {
-    const fixture = await createNativeAaFixture()
+    const fixture = await createNativeAaFixture({ maxCostUsd: 1 })
     roots.push(fixture.root)
     await enrollProjectDataIdentity(fixture.root)
     const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
@@ -242,6 +239,7 @@ describe("baseline Pi runtime migration", () => {
           ordinary_environment_names: [],
           credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
           pi_resources: { extension_entrypoints: [] },
+          declared_model: exampleDeclaredModel(),
         },
         verifier: fixture.plan.verifier,
         resources: fixture.plan.resources,
@@ -280,7 +278,7 @@ describe("baseline Pi runtime migration", () => {
             requests.push(request)
             if (request.operation !== "runner") return delegate.execute(request, executionOptions)
             const instruction = JSON.parse(request.stdin.content) as { answer: string }
-            const stdout = selectedPiStdout(instruction.answer)
+            const stdout = piBaselineStdout(instruction.answer)
             executionOptions?.onStdoutChunk?.(new TextEncoder().encode(stdout), "100")
             return completedObservation(request, stdout)
           },
@@ -335,87 +333,4 @@ describe("baseline Pi runtime migration", () => {
 
 async function filesBelow(root: string): Promise<readonly string[]> {
   return (await readdir(root, { recursive: true })).sort()
-}
-
-function completedObservation(request: AnyNativeProcessRequest, stdout: string) {
-  const digest = (value: string) =>
-    `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`
-  return {
-    kind: "observed" as const,
-    process: { kind: "completed" as const, exitCode: 0, stdout, stderr: "" },
-    output: capturedOutput(stdout),
-    cleanup: "complete" as const,
-    receipt: sealNativeProcessReceipt({
-      schema: "goppi.native_process_receipt.v1",
-      backend: "native",
-      evidence_class: "trusted_local_operator_observation",
-      attempt_id: request.attempt_id,
-      request_digest: calculateAnyNativeRequestDigest(request),
-      executable_digest: request.executable.content_digest,
-      executable_source: "verified_host_system_path",
-      profile_identity_digest: request.profile_identity_digest,
-      snapshot_digest: request.harness_snapshot.source_digest,
-      platform: process.platform === "darwin" ? "darwin" : "linux",
-      architecture: process.arch,
-      process_instance_id: null,
-      observed_pid: null,
-      observed_pgid: null,
-      observed_start_token: null,
-      termination_reason: "completed",
-      exit_code: 0,
-      exit_signal: null,
-      output_available: true,
-      stdout: { bytes: Buffer.byteLength(stdout), digest: digest(stdout), truncated: false },
-      stderr: { bytes: 0, digest: digest(""), truncated: false },
-      observed_started_at: "2026-10-11T01:00:00.000Z",
-      observed_finished_at: "2026-10-11T01:00:01.000Z",
-      duration_ms: 1_000,
-    }),
-  }
-}
-
-function selectedPiStdout(answer: string): string {
-  const system = {
-    role: "system",
-    content: "",
-    sections: { fixture: null },
-    toolsAdded: [],
-    timestamp: 1,
-  }
-  const user = { role: "user", content: "fixture", timestamp: 2 }
-  const assistant = {
-    role: "assistant",
-    content: [{ type: "text", text: answer }],
-    api: "openai-completions",
-    provider: "openai_compatible",
-    model: "example-model-1",
-    usage: {
-      input: 1,
-      output: 1,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cacheWrite1h: 0,
-      reasoning: 0,
-      totalTokens: 2,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason: "stop",
-    timestamp: 3,
-  }
-  return `${[
-    { type: "session", version: 3, id: "session", timestamp: "now", cwd: "/fixture" },
-    { type: "agent_start" },
-    { type: "turn_start" },
-    { type: "message_start", message: system },
-    { type: "message_end", message: system },
-    { type: "message_start", message: user },
-    { type: "message_end", message: user },
-    { type: "message_start", message: { role: "assistant" } },
-    { type: "message_end", message: assistant },
-    { type: "turn_end", message: assistant, toolResults: [] },
-    { type: "agent_end", messages: [], willRetry: false },
-    { type: "agent_settled" },
-  ]
-    .map((event) => JSON.stringify(event))
-    .join("\n")}\n`
 }

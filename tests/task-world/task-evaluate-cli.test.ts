@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process"
 import { EventEmitter, once } from "node:events"
 import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { evaluateTaskWorldPiAttempt } from "../../src/application/task-world/attempt-evaluation.js"
 import { describeTaskWorldAttemptEvaluationResult } from "../../src/application/task-world/task-result.js"
 import { runTaskCli } from "../../src/cli/task.js"
@@ -12,6 +13,7 @@ import {
   taskWorldAttemptEvaluationStatus,
 } from "../../src/contracts/task-world-attempt-evaluation.js"
 import { hasDockerAttemptState } from "../../src/runtime/docker-store.js"
+import { ownTemporaryRoot } from "../support/temporary-directory.js"
 import {
   acceptanceCreates,
   attemptConfig,
@@ -33,6 +35,7 @@ const describeFlow =
     ? describe.skip
     : describe
 
+beforeEach(ownTemporaryRoot)
 afterEach(cleanupExecutionFixtures)
 
 function evaluateArgv(attempt: Evaluation, root = attempt.fixture.calibrationRoot): string[] {
@@ -70,11 +73,18 @@ describeFlow("goppi task evaluate (fake Docker)", () => {
     expect(await cli(argv)).toEqual(first)
     expect((await attempt.fake.calls()).length).toBe(calls)
     expect(first.stdout).toBe(`${JSON.stringify(await attempt.evaluate())}\n`)
-    expect(await cli([...argv, "--human"])).toEqual({
-      code: 0,
-      stdout: `${describeTaskWorldAttemptEvaluationResult(result, attempt.project)}\n`,
-      stderr: "",
-    })
+    const human = await cli([...argv, "--human"])
+    expect(human.code).toBe(0)
+    expect(human.stderr).toBe("")
+    expect(human.stdout.split("\n")[0]).toContain(
+      "EVALUATE: verdict observed_accept_local_unverified",
+    )
+    expect(human.stdout.trimEnd().split("\n")).toHaveLength(3)
+    const recordPath = human.stdout.match(/^Record: (.+)$/mu)?.[1] ?? ""
+    const record = JSON.parse(await readFile(recordPath, "utf8"))
+    expect(JSON.parse(record.stdout)).toEqual(result)
+    expect(record.full_text).toBe(describeTaskWorldAttemptEvaluationResult(result, attempt.project))
+    expect(record.counts).toEqual({ cases: 1, passed: 1, failed: 0, unknown: 0 })
     expect((await attempt.fake.calls()).length).toBe(calls)
   }, 180_000)
 
@@ -163,6 +173,26 @@ describeFlow("goppi task evaluate (fake Docker)", () => {
     expect(source.listenerCount("SIGINT")).toBe(0)
     expect(source.listenerCount("SIGTERM")).toBe(0)
     expect(existsSync(attempt.sealPath)).toBe(false)
+    expect((await attempt.fake.calls()).length).toBe(calls)
+
+    const humanSource = new EventEmitter()
+    const humanOutput: string[] = []
+    const humanInterrupted = runTaskCli([...argv, "--human"], {
+      cwd: "/",
+      stdout: () => undefined,
+      stderr: (text) => humanOutput.push(text),
+      signalSource: humanSource,
+    })
+    humanSource.emit("SIGINT")
+    expect(humanOutput.join("")).toMatch(/^Stopping the evaluation: /u)
+    expect(humanOutput.join("")).not.toContain("ERROR:")
+    expect(await humanInterrupted).toBe(130)
+    expect(humanOutput.join("")).toContain("\nERROR: interrupted_before_evaluation\n")
+    const humanRecordPath = humanOutput.join("").match(/^Record: (.+)$/mu)?.[1] ?? ""
+    const humanRecord = JSON.parse(await readFile(humanRecordPath, "utf8"))
+    expect(humanRecord.exit_code).toBe(130)
+    expect(humanRecord.reason).toBe("interrupted_before_evaluation")
+    expect(humanRecord.stderr).toContain("Interrupted before the evaluation started")
     expect((await attempt.fake.calls()).length).toBe(calls)
 
     // (a) An abort before the test's reservation: the seal is written whole, no run is reserved.

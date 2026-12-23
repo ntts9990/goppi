@@ -1,0 +1,50 @@
+[
+  {
+    "model": "example-model-1",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 256
+  },
+  {
+    "model": "example-model-1",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 256
+  },
+  {
+    "model": "example-model-1",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 256
+  },
+  {
+    "model": "example-model-1",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 256
+  },
+  {
+    "model": "example-model-1",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 256
+  },
+  {
+    "model": "example-model-1",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 256
+  }
+]

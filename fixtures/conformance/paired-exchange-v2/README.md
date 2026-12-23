@@ -1,7 +1,7 @@
 # Paired exchange v2 conformance golden
 
-This fixture records the earlier Pi-only v2 schema. The 0.0.5 verifier refuses it.
-Use a current producer export for 0.0.5 verification.
+This fixture records the earlier Pi-only v2 schema. The verifier of 0.0.5 and later refuses it.
+Use a current producer export to verify with 0.0.5 and later.
 
 > **Historical local fixture.** The files retain the earlier schema and its recorded hashes.
 > This fixture is not an installed-package verification result.
@@ -30,7 +30,7 @@ checkable.
 (`4700ec2d5679e5454bf7eaa5eb59429cc0ff452e736f4828bbc91695c64df7d4`); this synthetic digest is
 not the digest of this source checkout.
 
-To confirm the 0.0.5 refusal, copy `paired/` and `trajectory/` into a new `0700` directory.
+To confirm that 0.0.5 and later refuse it, copy `paired/` and `trajectory/` into a new `0700` directory.
 Set the file modes to `0600`. Run `goppi run verify-paired --input <that directory> --json`.
 The command returns `PAIRED_VERIFY_EXCHANGE_INVALID`. Keep `assignment-salt.json` outside the
 exchange. Verification does not read it.

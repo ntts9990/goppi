@@ -1,5 +1,4 @@
-import { lstat, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -10,11 +9,12 @@ import {
 } from "../../src/project/artifacts.js"
 import { ProjectError } from "../../src/project/errors.js"
 import { canonicalProjectRoot } from "../../src/project/private-filesystem.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("project artifacts", () => {
   it("leaves the old complete JSON when interrupted before rename", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-atomic-"))
+    const root = await temporaryDirectory("goppi-atomic-")
     const target = join(root, "config.json")
     await writeFile(target, '{"state":"old"}', "utf8")
 
@@ -35,8 +35,8 @@ describe("project artifacts", () => {
 
   it("rejects a symlink escape before artifact access", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-path-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-outside-"))
+    const root = await temporaryDirectory("goppi-path-")
+    const outside = await temporaryDirectory("goppi-outside-")
     await symlink(outside, join(root, "escape"))
 
     // When
@@ -47,8 +47,8 @@ describe("project artifacts", () => {
   })
 
   it.each(["", "/", "/."])("rejects a symlink project root with suffix %j", async (suffix) => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-root-owner-"))
-    const holder = await mkdtemp(join(tmpdir(), "goppi-root-owner-link-"))
+    const root = await temporaryDirectory("goppi-root-owner-")
+    const holder = await temporaryDirectory("goppi-root-owner-link-")
     const linkedRoot = join(holder, "project")
     await symlink(root, linkedRoot, "dir")
 
@@ -63,7 +63,7 @@ describe("project artifacts", () => {
 
   it("reserves content-addressed run directories immutably", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-run-"))
+    const root = await temporaryDirectory("goppi-run-")
     const digest = `sha256:${"c".repeat(64)}`
 
     // When
@@ -78,7 +78,7 @@ describe("project artifacts", () => {
 
   it("rejects an invalid run digest with a stable typed code", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-run-invalid-"))
+    const root = await temporaryDirectory("goppi-run-invalid-")
 
     // When
     const action = reserveRunDirectory(root, "latest")

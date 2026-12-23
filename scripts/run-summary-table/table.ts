@@ -15,8 +15,8 @@
  *   module reshapes and labels; it never re-derives a verdict.
  * - **The verdict leads.** A run that ended `indeterminate` or `incomplete` says so in the
  *   first line of the table, with the stop reason next to it, before any digest.
- * - **The cost figure is Pi's own estimate**, computed from a built-in price table against
- *   token counts. It is never labelled as spend or billing, and the coverage of the
+ * - **The cost figure is Pi's own estimate**, computed from its built-in price table, or from
+ *   the prices that the user declared in the plan, against token counts. It is never labelled as spend or billing, and the coverage of the
  *   estimate (how many runner attempts reported usage at all) is printed beside it. The
  *   coverage is read from the stored observations: verifier attempts join it only when one of
  *   them carried usage, and otherwise the table says that none did.
@@ -36,9 +36,14 @@
 import type { z } from "zod"
 
 import type { HumanLocalRunViewSchema } from "../../src/application/command-presentation.js"
+import { recordedProviderError } from "../../src/application/live-execution/attempt-accounting-contracts.js"
 import { summarizeCostCoverage } from "../../src/application/live-execution/cost-coverage.js"
 import type { LocalCyclePlan } from "../../src/application/live-execution/local-plan.js"
-import { PI_DEFAULT_THINKING_LEVEL } from "../../src/application/live-execution/pi-profile.js"
+import {
+  type PiModelRunner,
+  piThinkingLevelRequest,
+  readPiUsage,
+} from "../../src/application/live-execution/pi-declared-model.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
@@ -46,6 +51,8 @@ import {
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
 import type { LocalRunResult } from "../../src/application/live-execution/run-store.js"
 import type { VerifierEvidenceBundle } from "../../src/binding/types.js"
+import type { PiCostSource } from "../../src/contracts/pi-declared-model.js"
+import { describeProviderError } from "../../src/contracts/provider-error.js"
 import type { DevelopmentStage } from "../../src/contracts/stage.js"
 import type { EvalCase, Evalset, SplitName } from "../../src/evalset/types.js"
 import { plannedDisposition } from "../../src/measurement/planned-disposition.js"
@@ -256,6 +263,8 @@ export type AttemptRow = Readonly<{
   exitCode: Reported<number>
   durationMs: Reported<number>
   usage: Reported<AttemptUsage>
+  /** The provider connection ended after a billed response, so the last request left no usage. */
+  providerOutage?: true
 }>
 
 export type StageRow = Readonly<{
@@ -388,6 +397,8 @@ export type RunSummaryTable = Readonly<{
   }>
   cost: Readonly<{
     piReportedEstimateUsd: Reported<number>
+    /** Where the cost comes from; omitted when the record names no source. */
+    source?: PiCostSource
     inputTokens: Reported<number>
     outputTokens: Reported<number>
     /** Runner attempts that reported usage, over runner attempts observed. */
@@ -441,7 +452,7 @@ export function buildRunSummaryTable(source: RunSummarySource): RunSummaryTable 
   const cases = buildCaseRows(source.evaluatedStages)
   const pairCounts = buildPairCounts(source.evaluatedStages, cases)
   const pointEstimate = source.observedEffect
-  const attempts = buildAttemptRows(source.result)
+  const attempts = buildAttemptRows(source.result, source.plan.runner)
   const transportFailures = countTransportFailures(source.result)
   const providerOutages = countProviderOutages(source.result)
   return {
@@ -543,7 +554,12 @@ export function buildRunSummaryTable(source: RunSummarySource): RunSummaryTable 
       resumeReplays: source.result.resume_replays?.length ?? 0,
     },
     attempts: { rows: attempts, terminationReasons: countTerminationReasons(attempts) },
-    cost: buildCost(attempts, transportFailures, source.result.reservation.backend ?? "docker"),
+    cost: {
+      ...buildCost(attempts, transportFailures, source.result.reservation.backend ?? "docker"),
+      ...(source.view.accounting.cost.cost_source === undefined
+        ? {}
+        : { source: source.view.accounting.cost.cost_source }),
+    },
     downtime: buildDowntime(source.result),
     limitations: source.view.limitations,
   }
@@ -873,7 +889,7 @@ function countProviderOutages(result: LocalRunResult): number {
   ).length
 }
 
-function buildAttemptRows(result: LocalRunResult): readonly AttemptRow[] {
+function buildAttemptRows(result: LocalRunResult, runner: PiModelRunner): readonly AttemptRow[] {
   return result.observations.map((observation) => ({
     caseId: observation.case_id,
     stage: observation.stage,
@@ -902,16 +918,9 @@ function buildAttemptRows(result: LocalRunResult): readonly AttemptRow[] {
           }
         : { status: "measured", value: observation.receipt.duration_ms },
     usage:
-      observation.usage === undefined
-        ? {
-            status: "absent",
-            reason:
-              observation.operation === "verifier"
-                ? "이 verifier 시도의 저장된 관측에 usage가 없다"
-                : observation.unknown_cost === undefined
-                  ? "이 시도는 완료된 assistant 메시지를 남기지 않아 usage가 기록되지 않았다"
-                  : `공급자 요청이 전송 단계에서 실패해(${observation.unknown_cost.error_message}) 완료된 assistant 메시지가 0개였다. 비용은 미상이며 하한 0이다`,
-          }
+      observation.usage === undefined ||
+      (observation.operation === "runner" && readPiUsage(runner, observation).cost === null)
+        ? { status: "absent", reason: missingUsageReason(observation) }
         : {
             status: "measured",
             value: {
@@ -923,7 +932,24 @@ function buildAttemptRows(result: LocalRunResult): readonly AttemptRow[] {
                 : { cacheTokens: observation.usage.cache_tokens }),
             },
           },
+    ...("provider_outage" in observation && observation.provider_outage !== undefined
+      ? { providerOutage: true as const }
+      : {}),
   }))
+}
+
+function missingUsageReason(observation: LocalRunResult["observations"][number]): string {
+  if (observation.operation === "verifier") return "이 verifier 시도의 저장된 관측에 usage가 없다"
+  if (observation.usage !== undefined)
+    return "이 기록의 비용 0은 Goppi가 토큰 가격을 몰랐다는 뜻이다. 비용은 미상이다"
+  const unknown = observation.unknown_cost
+  if (unknown === undefined)
+    return "이 시도는 완료된 assistant 메시지를 남기지 않아 usage가 기록되지 않았다"
+  if (unknown.kind === "transport_error")
+    return `공급자 요청이 전송 단계에서 실패해(${describeProviderError(recordedProviderError(unknown))}) 완료된 assistant 메시지가 0개였다. 비용은 미상이며 하한 0이다`
+  return unknown.kind === "usage_not_reported"
+    ? "공급자 응답에 토큰 사용량이 없었다. 토큰과 비용은 미상이다"
+    : "공급자 응답에 비용이 없었다. 비용은 미상이다"
 }
 
 function countTerminationReasons(
@@ -936,6 +962,17 @@ function countTerminationReasons(
   return [...counts.entries()]
     .map(([reason, count]) => ({ reason, count }))
     .sort((left, right) => left.reason.localeCompare(right.reason))
+}
+
+function thinkingLevelValue(runner: PiModelRunner): Reported<string> {
+  const request = piThinkingLevelRequest(runner)
+  if (!request.sent)
+    return { status: "absent", reason: "이 run의 요청에는 추론 수준이 들어가지 않았다" }
+  if (request.source === "plan") return { status: "measured", value: request.level }
+  return {
+    status: "absent",
+    reason: `계획이 이 값을 선언하지 않았다. 생략된 계획은 \`${request.level}\`으로 동작한다`,
+  }
 }
 
 /**
@@ -971,7 +1008,7 @@ function buildCost(
         ? `이 run에는 저장된 ${backend === "native" ? "네이티브 프로세스" : "Docker"} 관측이 없다`
         : runners.length === 0
           ? "이 run에는 저장된 runner 시도가 없다"
-          : `관측된 runner 시도 ${runners.length}건 중 usage를 보고한 시도가 없다`
+          : `관측된 runner 시도 ${runners.length}건 중 비용을 아는 시도가 없다`
     return {
       piReportedEstimateUsd: { status: "absent", reason },
       inputTokens: { status: "absent", reason },
@@ -1172,13 +1209,7 @@ function buildPolicyRows(plan: LocalCyclePlan): readonly PolicyRow[] {
       { label: "runner model", value: measured(plan.runner.model) },
       {
         label: "runner thinking level",
-        value:
-          plan.runner.thinking_level === undefined
-            ? {
-                status: "absent",
-                reason: `계획이 이 값을 선언하지 않았다. 생략된 계획은 \`${PI_DEFAULT_THINKING_LEVEL}\`으로 동작한다`,
-              }
-            : measured(plan.runner.thinking_level),
+        value: thinkingLevelValue(plan.runner),
       },
       {
         label: "runner 자격증명 환경변수",
@@ -1238,7 +1269,9 @@ function verdictSection(table: RunSummaryTable): readonly string[] {
     `- 봉인된 보고서의 분류: \`${verdict.sealedClassification}\`` +
       (verdict.sealedClassification === verdict.classification
         ? ""
-        : ` — 결측 또는 부분 단계가 있어 실행 view가 \`${verdict.classification}\`으로 내려 읽는다`),
+        : verdict.classification === "improvement_observed"
+          ? " — held-in 선별을 통과했고 봉인된 held-in 주장이 개선 규칙을 충족했고 마지막 평가 단계의 관측 차이도 양수여서 실행 view가 `improvement_observed`(개선 관찰됨, 미확정)로 읽는다"
+          : ` — 결측 또는 부분 단계가 있어 실행 view가 \`${verdict.classification}\`으로 내려 읽는다`),
     `- lifecycle: \`${verdict.lifecycleState}\``,
     `- **human_review: ${verdict.humanReview}** · merge_authorized: ${verdict.mergeAuthorized} · revert_authorized: ${verdict.revertAuthorized}`,
     ...effectLines(verdict.pointEstimate, verdict.observedEffects),
@@ -1331,7 +1364,7 @@ function caveatSection(table: RunSummaryTable): readonly string[] {
     "- `screened / indeterminate / rejected`는 발표의 PASS/FAIL/HOLD와 자동으로 대응하지 않는다.",
     ...provenanceLines(table.provenance),
     "- 개선 주장은 하지 않는다.",
-    "- 비용 수치는 **Pi가 자체 가격표와 토큰 수로 계산한 추정치**이며 공급자 청구서가 아니다.",
+    `- 비용 수치는 **${costBasis(table.cost.source)}**이며 공급자 청구서가 아니다.`,
     ...table.limitations.map((limitation) => `- 실행이 기록한 한계: ${limitation}`),
   ]
 }
@@ -1581,7 +1614,7 @@ function missingSection(table: RunSummaryTable): readonly string[] {
   if (table.missing.providerOutages > 0) {
     lines.push(
       `- 공급자 연결 중단 시도: ${table.missing.providerOutages}건. 시도가 이미 청구된 뒤 공급자 ` +
-        "연결이 끊겨 끝난 경우이며, 저장된 시도 기록의 provider_outage로 센 값이다. 비용은 측정됐지만 " +
+        "연결이 끊겨 끝난 경우이며, 저장된 시도 기록의 provider_outage로 센 값이다. 중단 전까지의 비용만 측정됐고 " +
         "모델 턴 증거가 없으므로 채점하지 않고 infra 결측으로 셌다. 위 전송 단계 실패와 함께, infra " +
         "결측 중 네트워크가 결정한 몫이다.",
     )
@@ -1740,6 +1773,14 @@ function runnerCacheLines(table: RunSummaryTable): readonly string[] {
   ]
 }
 
+function costBasis(source: PiCostSource | undefined): string {
+  if (source === "user_declared_token_prices")
+    return "사용자가 계획에 적은 토큰 가격과 토큰 수로 계산한 추정치"
+  return source === "provider_reported"
+    ? "공급자가 응답마다 알린 비용의 합계"
+    : "Pi가 자체 내장 가격표와 토큰 수로 계산한 추정치"
+}
+
 function costSection(table: RunSummaryTable): readonly string[] {
   const cost = table.cost
   const coverage = summarizeCostCoverage(
@@ -1748,6 +1789,7 @@ function costSection(table: RunSummaryTable): readonly string[] {
       hasUsage: row.usage.status === "measured",
       terminationReason: row.terminationReason,
       exitCode: row.exitCode.status === "measured" ? row.exitCode.value : null,
+      providerOutage: row.providerOutage === true,
     })),
   )
   // Verifier attempts are in the coverage only when a stored verifier observation carried usage.
@@ -1759,7 +1801,7 @@ function costSection(table: RunSummaryTable): readonly string[] {
   const lines = [
     "## 비용",
     "",
-    "아래 금액은 **Pi가 자체 내장 가격표와 토큰 수로 계산한 추정치**다. 공급자 청구서도, 실제 결제액도 아니다.",
+    `아래 금액은 **${costBasis(cost.source)}**다. 공급자 청구서도, 실제 결제액도 아니다.`,
     "",
     `- Pi 추정 비용: ${formatReported(cost.piReportedEstimateUsd, money)}`,
     `- 입력 토큰: ${formatReported(cost.inputTokens, String)}`,

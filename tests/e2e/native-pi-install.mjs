@@ -3,21 +3,18 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { access, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { exerciseNativePiTransport } from "./native-pi-transport.mjs"
 import { installedDirHash, tarballDirHash } from "./package-dir-hash.mjs"
-import {
-  assertInstalledPi15Closure,
-  cleanEnvironment,
-  installPackedPiConsumer,
-} from "./pi-host-fixture.mjs"
+import { cleanEnvironment, installPackedPiConsumer, installUserPi } from "./pi-host-fixture.mjs"
 
 const root = await mkdtemp(join(tmpdir(), "goppi-native-pi-install-"))
 try {
   const repository = fileURLToPath(new URL("../..", import.meta.url))
   const consumer = await installPackedPiConsumer(repository, root)
-  await assertInstalledPi15Closure(consumer.consumerRoot)
+  const userPi = await installUserPi(repository, join(root, "user-pi"))
+  assertUserPiProfile(consumer, userPi)
   const packageRoot = join(consumer.consumerRoot, "node_modules/@ntts9990/goppi")
   await assert.rejects(access(join(packageRoot, "dist/runtime/native-pi-launcher.mjs")), {
     code: "ENOENT",
@@ -34,7 +31,7 @@ try {
     "drop_after_partial",
     "cancel",
   ]) {
-    const result = await exerciseNativePiTransport(packageRoot, consumer.piPackageRoot, { mode })
+    const result = await exerciseNativePiTransport(packageRoot, userPi.piPackageRoot, { mode })
     assert.equal(result.pi_version, "1.8.0")
     assert.equal(result.loopback_requests, mode === "success" ? 2 : 1)
     if (mode === "drop_after_partial") {
@@ -83,6 +80,24 @@ try {
   )
 } finally {
   await rm(root, { recursive: true, force: true })
+}
+
+/** The installed CLI reads one identity from the user's Pi, through its variable or PATH. */
+function assertUserPiProfile(consumer, userPi) {
+  const profile = (environment) => {
+    const result = spawnSync(consumer.goppiBin, ["config", "plan", "profile", "--json"], {
+      cwd: consumer.consumerRoot,
+      env: { ...cleanEnvironment(), ...environment },
+      encoding: "utf8",
+      timeout: 60_000,
+    })
+    assert.equal(result.status, 0, result.stdout || result.stderr)
+    return JSON.parse(result.stdout).pi
+  }
+  const selected = profile({ GOPPI_PI_EXECUTABLE: userPi.piExecutable })
+  assert.equal(selected.version, "1.8.0")
+  const PATH = [dirname(userPi.piExecutable), dirname(process.execPath)].join(delimiter)
+  assert.deepEqual(profile({ PATH }), selected)
 }
 
 async function assertCrossVersionMaterialRefusal(packageRoot) {
@@ -262,7 +277,8 @@ async function exerciseInstalledV2Handoff(root, fixture, run, v1Output, consumer
     "installed tree and packed package must hash equally",
   )
   assert.deepEqual(execution.export_build.build_digest, { dirHash: installedDigest })
-  assert.equal(execution.source.runner_declaration.thinking_level_source, "runner_default")
+  assert.equal(execution.source.runner_declaration.thinking_level, null)
+  assert.equal(execution.source.runner_declaration.thinking_level_source, "not_sent")
   assert.ok(execution.stages.every((stage) => stage.stage_build.record_state === "recorded"))
   assert.ok(
     execution.stages.every(

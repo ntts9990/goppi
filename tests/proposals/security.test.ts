@@ -1,5 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
@@ -16,6 +15,7 @@ import {
 } from "../../src/proposals/providers.js"
 import { proposeReviewArtifact } from "../../src/proposals/service.js"
 import { createFileProposalStore } from "../../src/proposals/store.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { createProposalRequest, importedOutput } from "./fixtures.js"
 
 describe("proposal security boundary", () => {
@@ -44,7 +44,7 @@ describe("proposal security boundary", () => {
     ],
   ] as const)("rejects %s before persistence", async (_label, outputPatch, code) => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     const provider = createImportedProposalProvider({ ...importedOutput, ...outputPatch })
 
     // When
@@ -63,7 +63,7 @@ describe("proposal security boundary", () => {
 
   it("names each provider field that holds protected evaluation material", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     const provider = createImportedProposalProvider({
       ...importedOutput,
       replacement: "Never open the held-out cases.",
@@ -103,7 +103,7 @@ describe("proposal security boundary", () => {
     ["ligature", "con\u{fb01}rm"],
   ])("refuses and names a field holding a %s compatibility form", async (_label, word) => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     const provider = createImportedProposalProvider({
       ...importedOutput,
       prediction: {
@@ -198,7 +198,7 @@ describe("proposal security boundary", () => {
 
   it("enforces the configured command-provider cost ceiling", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     let calls = 0
     const provider = createCommandProposalProvider(
       { executable: "pi", provider: "configured", model: "configured", max_cost_usd: 10 },
@@ -225,7 +225,7 @@ describe("proposal security boundary", () => {
 
   it("persists configured command-provider provenance", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     const provider = createCommandProposalProvider(
       { executable: "pi", provider: "provider-id", model: "model-id", max_cost_usd: 30 },
       async () => importedOutput,
@@ -252,8 +252,8 @@ describe("proposal security boundary", () => {
 
   it("refuses a proposal store symlink escape", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-outside-"))
+    const root = await temporaryDirectory("goppi-proposal-")
+    const outside = await temporaryDirectory("goppi-outside-")
     await mkdir(join(root, ".goppi"), { recursive: true })
     await writeFile(join(outside, "sentinel"), "safe", "utf8")
     const { symlink } = await import("node:fs/promises")

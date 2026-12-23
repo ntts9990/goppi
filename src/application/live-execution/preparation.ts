@@ -17,7 +17,7 @@ import {
   inventoryHarness,
   materializeCandidateSnapshot,
 } from "./harness-snapshot.js"
-import { materializePiProfileForDescriptor } from "./pi-profile.js"
+import { materializePiProfileForDescriptor, piRunnerSelection } from "./pi-profile.js"
 import {
   assertExecutablePiRunnerProfile,
   PI_1_8_0_PROFILE_DESCRIPTOR,
@@ -190,17 +190,14 @@ function buildPiProfiles(
       plan.runner.credential_environment_names[0],
       plan.runner.endpoint ?? "",
       String(evalCase.budget.max_tokens),
+      ...(plan.runner.declared_model === undefined
+        ? []
+        : [canonicalJson(plan.runner.declared_model), plan.runner.thinking_level ?? ""]),
     ]).slice(7)
     profiles.set(
       evalCase.case_id,
       materializePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
-        provider: plan.runner.provider,
-        model: plan.runner.model,
-        credentialEnvName: plan.runner.credential_environment_names[0],
-        ...(plan.runner.endpoint === undefined ? {} : { endpoint: plan.runner.endpoint }),
-        ...(plan.runner.thinking_level === undefined
-          ? {}
-          : { thinkingLevel: plan.runner.thinking_level }),
+        ...piRunnerSelection(plan.runner),
         maxTokens: evalCase.budget.max_tokens,
         controlId,
         systemPromptPaths: promptPaths.map(inContainer),

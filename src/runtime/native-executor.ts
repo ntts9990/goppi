@@ -1,9 +1,9 @@
-import { lstat, realpath, rm } from "node:fs/promises"
+import { lstat, realpath } from "node:fs/promises"
 import { hostname } from "node:os"
-import { basename, relative, resolve, sep } from "node:path"
+import { basename, join, relative, resolve, sep } from "node:path"
 import { NO_OUTPUT } from "./captured-stream.js"
 import type { LocalProcessExecutionOptions } from "./local-process-contracts.js"
-import { cacheNativeExecutable } from "./native-cache.js"
+import { placeNativeExecutable } from "./native-cache.js"
 import {
   type AnyLocalNativeExecutor,
   type AnyNativeProcessRequest,
@@ -17,18 +17,29 @@ import {
   validateAnyNativeProcessRequest,
 } from "./native-contracts.js"
 import { runNativeProcess } from "./native-kernel.js"
-import {
-  NativeMaterialError,
-  prepareNativeOwnedDirectories,
-  readNativeExecutable,
-} from "./native-material.js"
+import { NativeMaterialError, readNativeExecutable } from "./native-material.js"
 import { isSupportedNativePlatform } from "./native-platform.js"
 import { nativeTerminalReason, receiptForObservation, unknownReceipt } from "./native-receipt.js"
+import {
+  createNativeRunDirectory,
+  locateNativeRunRoot,
+  NativeRunDirectoryError,
+  type OwnedNativeRunDirectory,
+  projectPackageType,
+  removeAbandonedNativeRunDirectories,
+  removeNativeRunDirectory,
+} from "./native-run-directory.js"
+import {
+  copyNativeHarnessSnapshot,
+  relocateNativePath,
+  searchPathOutsideProject,
+} from "./native-run-launch.js"
 import {
   createNativeAttemptStore,
   type NativeAttemptSnapshot,
   type NativeAttemptStore,
   NativeStorageError,
+  nativeAttemptDirectory,
 } from "./native-store.js"
 
 class NativeSpawnAdmissionRejected extends Error {
@@ -42,6 +53,11 @@ export function createLocalNativeExecutor(
     projectRoot: string
     snapshotValidator: AnyNativeSnapshotValidator
     beforeSpawn?: () => Promise<void>
+    /**
+     * Throws `NativeRunDirectoryError` when no directory can hold a run, and gives no result. For a
+     * caller whose same command continues the work after the user made a place.
+     */
+    refuseWithoutPlace?: boolean
   }>,
 ): LocalNativeExecutor & AnyLocalNativeExecutor {
   const hostPath = process.env["PATH"] ?? "/usr/bin:/bin"
@@ -52,6 +68,26 @@ export function createLocalNativeExecutor(
     return storePromise
   }
   const active = new Set<string>()
+  // Before the first run below a root, the directories that dead runs of this project left there are
+  // removed. The root itself is prepared for each run: the system or the user can remove it while
+  // this process lives.
+  const swept = new Map<string, Promise<void>>()
+  const runRoot = async (storage: NativeAttemptStore): Promise<string> => {
+    const root = await locateNativeRunRoot(storage.root)
+    let sweep = swept.get(root)
+    if (sweep === undefined) {
+      sweep = removeAbandonedNativeRunDirectories(storage, root, async (attemptId) => {
+        if (active.has(attemptId)) return false
+        const snapshot = await storage.inspect(attemptId)
+        return snapshot !== null && !ownerMayBeAlive(snapshot)
+      })
+      swept.set(root, sweep)
+      // A failure can pass: the next run tries again.
+      sweep.catch(() => swept.delete(root))
+    }
+    await sweep
+    return root
+  }
   return Object.freeze({
     execute: async (requestInput, options) => {
       if (!isSupportedNativePlatform(process.platform))
@@ -70,18 +106,22 @@ export function createLocalNativeExecutor(
       try {
         const existing = await storage.inspect(request.attempt_id)
         if (existing !== null) return existingResult(existing, requestDigest)
-        const material = await readNativeExecutable(request)
+        const material = await readNativeExecutable(request, options?.maxExecutableBytes)
+        // No attempt is reserved when no directory outside the project can hold the run.
+        const root = await runRoot(storage)
         // An executable runs under its requested name, by which multi-call executables pick their
         // function (BusyBox reads argv[0], Ubuntu's Rust coreutils the kernel's AT_EXECFN): in
         // place when its whole link chain is protected, so the kernel follows the links itself,
         // and otherwise as a private copy that keeps the name (echo for /bin/echo, not busybox).
+        // The copy stands outside the project, as the run directory does.
         const executable =
           material.executionSource === "verified_host_system_path"
             ? request.executable.path
-            : await cacheNativeExecutable(storage.root, {
+            : await placeNativeExecutable(storage.root, {
                 digest: request.executable.content_digest,
                 name: basename(request.executable.path),
                 material,
+                unlisted: request.operation === "verifier" && !(await isOwnNode(request)),
               })
         await input.snapshotValidator(storage.root, request.harness_snapshot)
         const environment = await privateEnvironment(request, options)
@@ -101,44 +141,100 @@ export function createLocalNativeExecutor(
         if (reservation.kind === "existing")
           return existingResult(reservation.snapshot, requestDigest)
         active.add(request.attempt_id)
-        const owned = await prepareNativeOwnedDirectories(storage.root, request.attempt_id)
-        const cwd = await validateWorkingDirectory(owned.work, request.working_directory_relative)
-        // Validate bound snapshot immediately before the sole spawn boundary.
-        await input.snapshotValidator(storage.root, request.harness_snapshot)
-        // A file run in place is read again here: still the same bytes, and still in place.
-        if (
-          material.executionSource === "verified_host_system_path" &&
-          (await readNativeExecutable(request)).executionSource !== "verified_host_system_path"
+        // The working directory, HOME, the temporary directory and the harness files of the
+        // process all stand outside the project.
+        const run = await createNativeRunDirectory(
+          storage,
+          root,
+          request.attempt_id,
+          await projectPackageType(storage.root),
         )
-          throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+        let launch: Parameters<typeof runNativeProcess>[0]
         try {
-          await input.beforeSpawn?.()
-        } catch (rejection) {
-          throw new NativeSpawnAdmissionRejected(rejection)
+          const cwd = await validateWorkingDirectory(run.work, request.working_directory_relative)
+          // The request names harness files in the project. The process gets a copy of them, and
+          // each path of the snapshot in its arguments and environment names the copy.
+          const projectRoots = [storage.root, resolve(input.projectRoot)] as const
+          const snapshots = [
+            ...projectRoots.map((projectRoot) =>
+              join(projectRoot, request.harness_snapshot.source_leaf_relative),
+            ),
+            // The verifier of an answer assessment names its file from this working directory, which
+            // was the one of the process. Stored requests hold that path, so it stays readable.
+            relative(
+              join(
+                nativeAttemptDirectory(storage.root, request.attempt_id),
+                "work",
+                request.working_directory_relative,
+              ),
+              join(storage.root, request.harness_snapshot.source_leaf_relative),
+            ),
+          ]
+          await copyNativeHarnessSnapshot(
+            join(storage.root, request.harness_snapshot.source_leaf_relative),
+            run.snapshot,
+          )
+          const relocate = (value: string) => relocateNativePath(value, snapshots, run.snapshot)
+          // Validate bound snapshot immediately before the sole spawn boundary.
+          await input.snapshotValidator(storage.root, request.harness_snapshot)
+          // A file run in place is read again here: still the same bytes, and still in place.
+          if (
+            material.executionSource === "verified_host_system_path" &&
+            (await readNativeExecutable(request, options?.maxExecutableBytes)).executionSource !==
+              "verified_host_system_path"
+          )
+            throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+          launch = {
+            executable,
+            argv: request.argv.map(relocate),
+            cwd,
+            stdin: request.stdin.content,
+            durableAttempt: {
+              project_root: storage.root,
+              attempt_id: request.attempt_id,
+              request_digest: requestDigest,
+              run_directory: {
+                path: run.root,
+                dev: String(run.owned.identity.dev),
+                ino: String(run.owned.identity.ino),
+              },
+            },
+            onLateNoStart: () => void concludeCleanup(storage, run.owned),
+            limits: request.limits,
+            environment: {
+              ...Object.fromEntries(
+                Object.entries({ ...request.environment, ...environment }).map(
+                  ([name, value]) => [name, relocate(value)] as const,
+                ),
+              ),
+              PATH: await searchPathOutsideProject(hostPath, projectRoots),
+              HOME: run.home,
+              TMPDIR: run.tmp,
+              TMP: run.tmp,
+              TEMP: run.tmp,
+            },
+            ...(options?.signal === undefined ? {} : { signal: options.signal }),
+            ...(options?.onStdoutChunk === undefined
+              ? {}
+              : { onStdoutChunk: options.onStdoutChunk }),
+            ...(options?.dropStdoutLine === undefined
+              ? {}
+              : { dropStdoutLine: options.dropStdoutLine }),
+          }
+          try {
+            await input.beforeSpawn?.()
+          } catch (rejection) {
+            throw new NativeSpawnAdmissionRejected(rejection)
+          }
+        } catch (cause) {
+          // No process started, so nothing uses the directory. If it cannot be removed now, the
+          // run that follows the end of this process removes it.
+          await removeNativeRunDirectory(run.owned).catch((removal: unknown) => {
+            if (!(removal instanceof Error)) throw removal
+          })
+          throw cause
         }
-        const observed = await runNativeProcess({
-          executable,
-          argv: request.argv,
-          cwd,
-          stdin: request.stdin.content,
-          durableAttempt: {
-            project_root: storage.root,
-            attempt_id: request.attempt_id,
-            request_digest: requestDigest,
-          },
-          limits: request.limits,
-          environment: {
-            ...request.environment,
-            ...environment,
-            PATH: hostPath,
-            HOME: owned.home,
-            TMPDIR: owned.tmp,
-            TMP: owned.tmp,
-            TEMP: owned.tmp,
-          },
-          ...(options?.signal === undefined ? {} : { signal: options.signal }),
-          ...(options?.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
-        })
+        const observed = await runNativeProcess(launch)
         const receipt = receiptForObservation({
           request,
           requestDigest,
@@ -149,13 +245,10 @@ export function createLocalNativeExecutor(
             : { libraryClosureDigest: material.libraryClosureDigest }),
         })
         const persisted = await storage.persistReceipt(request.attempt_id, receipt)
-        const cleanup = observed.cleanup
-        if (cleanup === "complete") {
-          await rm(owned.work, { recursive: true, force: true })
-          await rm(owned.home, { recursive: true, force: true })
-          await rm(owned.tmp, { recursive: true, force: true })
-          await storage.persistCleanup(request.attempt_id)
-        }
+        // The run is over and its receipt is stored. A directory that cannot be removed does not
+        // take the result away; the cleanup is then reported and recorded as pending.
+        const cleanup =
+          observed.cleanup === "complete" ? await concludeCleanup(storage, run.owned) : "pending"
         return {
           kind: "observed",
           process: observed.process,
@@ -165,6 +258,10 @@ export function createLocalNativeExecutor(
         }
       } catch (cause) {
         if (cause instanceof NativeSpawnAdmissionRejected) throw cause.rejection
+        if (cause instanceof NativeRunDirectoryError) {
+          if (input.refuseWithoutPlace === true) throw cause
+          return unavailable(cause.code, false)
+        }
         if (cause instanceof NativeMaterialError)
           return unavailable(
             cause.code === "INVALID_REQUEST" || cause.code === "EXECUTABLE_LOCATION_DEPENDENT"
@@ -209,6 +306,27 @@ export function createLocalNativeExecutor(
     },
   })
 }
+
+/** The Node.js that runs Goppi holds no grading code: a verifier gets its program another way. */
+async function isOwnNode(request: AnyNativeProcessRequest): Promise<boolean> {
+  return (await realpath(request.executable.path)) === (await realpath(process.execPath))
+}
+
+/** Removes the run directory of a run whose processes are gone, then records the cleanup. */
+async function concludeCleanup(
+  storage: NativeAttemptStore,
+  owned: OwnedNativeRunDirectory,
+): Promise<"complete" | "pending"> {
+  try {
+    await removeNativeRunDirectory(owned)
+    await storage.persistCleanup(owned.attemptId)
+    return "complete"
+  } catch (cause) {
+    if (cause instanceof Error) return "pending"
+    throw cause
+  }
+}
+
 function unavailable(
   code: NativeErrorCode,
   retryable: boolean,
@@ -246,6 +364,7 @@ export function classifyNativeInvocationStart(
       case "ABORTED":
       case "PRIVATE_ENVIRONMENT_INVALID":
       case "EXECUTABLE_LOCATION_DEPENDENT":
+      case "RUN_DIRECTORY_UNAVAILABLE":
         return "observed_not_started"
       case "STATE_TOO_LARGE":
       case "STORAGE_FAILED":

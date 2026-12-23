@@ -93,6 +93,8 @@ afterEach(async () => {
   roots.clear()
 })
 
+// The limits are at least three times the slowest of six release runs on GitHub's runners.
+// On a busy host these tests went past 60 s and 120 s without a defect.
 describe("stored local evidence source inspection", () => {
   it.each([undefined, "candidate_output_invalid"] as const)(
     "marks legacy producer history without a scan attestation unavailable offline (%s)",
@@ -123,7 +125,7 @@ describe("stored local evidence source inspection", () => {
         ),
       ).toBe(true)
     },
-    60_000,
+    180_000,
   )
 
   it.each([undefined, "candidate_output_invalid"] as const)(
@@ -179,7 +181,7 @@ describe("stored local evidence source inspection", () => {
         ),
       ).toEqual(before)
     },
-    60_000,
+    180_000,
   )
 
   it.each([
@@ -230,7 +232,7 @@ describe("stored local evidence source inspection", () => {
       expect(dispatched).toEqual([])
       expect(resolveCredential).not.toHaveBeenCalled()
     },
-    60_000,
+    180_000,
   )
 
   it("stops a reused evaluated held-out stage whose producer scan is legacy", async () => {
@@ -270,7 +272,7 @@ describe("stored local evidence source inspection", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "PRODUCER_CREDENTIAL_SCAN_UNATTESTED" })
-  }, 60_000)
+  }, 180_000)
 
   it("checks every planned same-batch and held-in unit from stored isolated sources", async () => {
     const fixture = await completedFixture()
@@ -397,7 +399,7 @@ describe("stored local evidence source inspection", () => {
     } finally {
       now.mockRestore()
     }
-  }, 60_000)
+  }, 180_000)
 
   it("rebuilds stored requests with the fixed programs the run recorded", async () => {
     const fixture = await completedFixture()
@@ -413,7 +415,7 @@ describe("stored local evidence source inspection", () => {
     expect(unknown.some((stage) => stage.reason_codes.includes("unsupported_method"))).toBe(true)
     await recordFixedProgramVersion(fixture, FIXED_PROGRAM_VERSION)
     expect((await inspect()).some((stage) => stage.source_binding === "checked")).toBe(true)
-  }, 60_000)
+  }, 180_000)
 
   it("still checks a run that version 1's programs finished", async () => {
     forceVersion1.on = true
@@ -430,7 +432,7 @@ describe("stored local evidence source inspection", () => {
     expect(checked.map((stage) => stage.stage)).toEqual(["same_batch", "held_in"])
     await recordFixedProgramVersion(fixture, FIXED_PROGRAM_VERSION)
     await expect(inspect()).rejects.toThrow("ISOLATED_RUNNER_SOURCE_MISMATCH")
-  }, 120_000)
+  }, 360_000)
 
   it("does not replay a v2 failure claim after its completed result early-return", async () => {
     const fixture = await completedFixture("conformance_candidate_failure")
@@ -506,7 +508,7 @@ describe("stored local evidence source inspection", () => {
       }),
     ).rejects.toMatchObject({ code: "LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED" })
     expect(await readFile(resultPath)).toEqual(originalResultBytes)
-  }, 60_000)
+  }, 180_000)
 
   it("preserves legacy single-repeat results without candidate-failure claims", async () => {
     const singleRepeatNoClaim = await completedFixture()
@@ -520,7 +522,7 @@ describe("stored local evidence source inspection", () => {
         ),
       ).resolves.toEqual(singleRepeatNoClaim.result)
     }
-  }, 60_000)
+  }, 180_000)
 
   it("scans persisted non-primary repeats before replaying an old candidate-failure claim", async () => {
     const noClaim = await completedFixture(undefined, false, 6, false, 2)
@@ -607,7 +609,7 @@ describe("stored local evidence source inspection", () => {
       }),
     ).rejects.toMatchObject({ code: "LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED" })
     expect(await readFile(resultPath)).toEqual(originalResultBytes)
-  }, 120_000)
+  }, 360_000)
 
   it("checks a producer that wrote nothing by its receipt's digest of the empty output", async () => {
     const fixture = await completedFixture("candidate_output_empty")
@@ -615,7 +617,7 @@ describe("stored local evidence source inspection", () => {
     const stages = await inspector(fixture)()
     // The unit is the candidate's invalid output, and the stage is still source-checked.
     expect(stages.some((stage) => stage.source_binding === "checked")).toBe(true)
-  }, 60_000)
+  }, 180_000)
 
   /**
    * An empty output is bound only by the receipt's digest of it, and its observation keeps no raw
@@ -681,7 +683,7 @@ describe("stored local evidence source inspection", () => {
 
       await expect(inspector(fixture)()).rejects.toThrow("ISOLATED_PRODUCER_SOURCE_MISMATCH")
     },
-    90_000,
+    360_000,
   )
 
   it("answers for a shared-process run without its inventory marker", async () => {
@@ -703,7 +705,7 @@ describe("stored local evidence source inspection", () => {
         .filter((stage) => stage.source_binding === "unavailable")
         .every((stage) => stage.reason_codes.includes("legacy_shared_process")),
     ).toBe(true)
-  }, 60_000)
+  }, 180_000)
 
   it("returns a non-positive legacy method fact for a stored deterministic shared-process run", async () => {
     const fixture = await nonIsolatedCompletedFixture()
@@ -736,7 +738,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("LOCAL_EVIDENCE_SUBJECT_MISMATCH")
-  }, 60_000)
+  }, 180_000)
 
   it("throws when an evaluated stage loses a required scorer checkpoint", async () => {
     const fixture = await completedFixture()
@@ -759,7 +761,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("LOCAL_EVIDENCE_REQUIRED_SOURCE_MISSING")
-  }, 60_000)
+  }, 180_000)
 
   it.each(["artifact", "reference"] as const)(
     "refuses a current run whose report-linked stage %s copy disappeared",
@@ -809,7 +811,7 @@ describe("stored local evidence source inspection", () => {
         next_actions: [],
       })
     },
-    60_000,
+    180_000,
   )
 
   it.each(["candidate_output", "verifier"] as const)(
@@ -826,7 +828,7 @@ describe("stored local evidence source inspection", () => {
       expect(stages.some((stage) => stage.source_binding === "unavailable")).toBe(true)
       expect(stages.every((stage) => stage.source_binding !== "checked")).toBe(true)
     },
-    60_000,
+    180_000,
   )
 
   it("reports the fully audited baseline arm when the candidate scorer fails", async () => {
@@ -844,7 +846,7 @@ describe("stored local evidence source inspection", () => {
     if (first?.coverage.status !== "measured") throw new Error("expected measured source coverage")
     expect(first.coverage.checked).toBeGreaterThan(0)
     expect(first.coverage.checked).toBeLessThan(first.coverage.planned)
-  }, 60_000)
+  }, 180_000)
 
   it("refuses an extra authenticated scorer attempt after a recorded scorer failure", async () => {
     const fixture = await completedFixture("candidate_verifier_failure")
@@ -901,7 +903,7 @@ describe("stored local evidence source inspection", () => {
       storage_state: "invalid",
       next_actions: [],
     })
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a repeat-tagged scorer after a single-repeat producer failure", async () => {
     const fixture = await completedFixture("candidate_output_invalid")
@@ -949,7 +951,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("ISOLATED_ARM_INVENTORY_MISMATCH")
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a settled scorer whose authenticated observation was deleted", async () => {
     const fixture = await completedFixture()
@@ -978,7 +980,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow()
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a missing producer checkpoint when a failed scorer was recorded downstream", async () => {
     const fixture = await completedFixture("verifier")
@@ -1000,7 +1002,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("LOCAL_EVIDENCE_REQUIRED_SOURCE_MISSING")
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a deleted producer parse-failure checkpoint after a completed process", async () => {
     const fixture = await completedFixture("candidate_output_invalid")
@@ -1076,7 +1078,7 @@ describe("stored local evidence source inspection", () => {
       storage_state: "invalid",
       next_actions: [],
     })
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a missing observation for a recorded failed scorer attempt", async () => {
     const fixture = await completedFixture("verifier")
@@ -1105,7 +1107,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("LOCAL_EVIDENCE_REQUIRED_SOURCE_MISSING")
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a recorded scorer failure even when its producer checkpoint and scorer receipt both disappeared", async () => {
     const fixture = await completedFixture("verifier")
@@ -1141,7 +1143,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("LOCAL_EVIDENCE_REQUIRED_SOURCE_MISSING")
-  }, 60_000)
+  }, 180_000)
 
   it("refuses a prepared runner whose checkpoint and observation both disappeared", async () => {
     const fixture = await completedFixture("candidate_output")
@@ -1167,7 +1169,7 @@ describe("stored local evidence source inspection", () => {
         key: fixture.key,
       }),
     ).rejects.toThrow("LOCAL_EVIDENCE_REQUIRED_SOURCE_MISSING")
-  }, 60_000)
+  }, 180_000)
 
   it.each(["candidate_output", "verifier"] as const)(
     "refuses a deleted producer observation after an observed %s failure",
@@ -1201,7 +1203,7 @@ describe("stored local evidence source inspection", () => {
         }),
       ).rejects.toThrow()
     },
-    60_000,
+    180_000,
   )
 
   it("keeps an observed binary false answer source-checked without changing its score", async () => {
@@ -1232,7 +1234,7 @@ describe("stored local evidence source inspection", () => {
       key: fixture.key,
     })
     expect(scopes.filter((scope) => scope.source_binding === "checked")).toHaveLength(2)
-  }, 60_000)
+  }, 180_000)
 
   it("keeps a closed repeated stage not captured instead of calling it unsupported evidence", async () => {
     const project = await isolatedCycleProject({ caseCount: 6, repeats: 2 })
@@ -1284,7 +1286,7 @@ describe("stored local evidence source inspection", () => {
     expect(facts).toMatchObject([
       { source_binding: "not_captured", reason_codes: ["closed_stage"] },
     ])
-  }, 60_000)
+  }, 180_000)
 })
 
 async function completedFixture(

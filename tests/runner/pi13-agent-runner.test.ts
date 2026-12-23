@@ -96,7 +96,10 @@ describe("Pi 1.3.0 agent runner", () => {
       pi130AgentRunner.parse(parseInput(captureWithPi130(pi13TerminalEvents(providerFailure)))),
     ).toEqual({
       disposition: "agent_transport",
-      transport: { errorMessage: "Connection error.", completedAssistantMessages: 0 },
+      transport: {
+        providerError: { kind: "connection_failed", status_code: null },
+        completedAssistantMessages: 0,
+      },
     })
     expect(
       pi130AgentRunner.parse(parseInput(captureWithPi130(pi13TerminalEvents(cancelled)))),

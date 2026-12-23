@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -9,19 +10,18 @@ import { sealApplicationCommandResult } from "../../../src/application/command-c
 import { renderApplicationCommand } from "../../../src/application/command-presentation.js"
 import { initializeProject } from "../../../src/application/init.js"
 import type { LocalExecutionProgressEvent } from "../../../src/application/live-execution/cancellation.js"
-import { createLocalDockerCommandPort } from "../../../src/application/live-execution/command.js"
 import { runLocalDockerCycle } from "../../../src/application/live-execution/cycle.js"
 import { loadLocalIntegrityKey } from "../../../src/application/live-execution/integrity-key.js"
 import { loadLocalObservations } from "../../../src/application/live-execution/observation-store.js"
+import * as declaredModel from "../../../src/application/live-execution/pi-declared-model.js"
+import * as piProfile from "../../../src/application/live-execution/pi-profile.js"
 import {
   createLocalDockerCyclePlan,
   loadLocalDockerCyclePlan,
   storeLocalDockerCyclePlan,
 } from "../../../src/application/live-execution/plan.js"
-import {
-  resolveLocalReference,
-  storeLocalReference,
-} from "../../../src/application/live-execution/references.js"
+import * as preparation from "../../../src/application/live-execution/preparation.js"
+import { storeLocalReference } from "../../../src/application/live-execution/references.js"
 import { readAuthenticatedPairedStageEvidence } from "../../../src/application/live-execution/repeat-replay.js"
 import { loadLocalRunInventories } from "../../../src/application/live-execution/run-inventories.js"
 import {
@@ -50,6 +50,8 @@ import {
 } from "../../../src/runtime/docker-contracts.js"
 import { createDockerAttemptStore, dockerContainerName } from "../../../src/runtime/docker-store.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
+import { exampleDeclaredModel } from "../../support/provider-selection.js"
+import { DOCKER_CYCLE_CREDENTIAL, prepareDockerPiCycle } from "./docker-cycle-fixture.js"
 import { claimRecords } from "./run-claim-fixtures.js"
 
 /**
@@ -92,8 +94,8 @@ vi.mock("../../../src/application/live-execution/stage-store.js", async (importO
 })
 
 const DIGEST = `sha256:${"a".repeat(64)}`
-const PLAN_IMAGE = "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e"
-const CREDENTIAL = "transport-cycle-key-0123456789"
+/** Every scripted turn answers with 7 output tokens, so it costs the 0.01 US dollars it reports. */
+const SCRIPTED_PRICES = { input: 0, output: 10_000 / 7, cache_read: 0, cache_write: 0 }
 const roots = new Set<string>()
 /** A whole cycle takes a few seconds alone and more under the parallel suite. */
 const CYCLE_TIMEOUT_MS = 60_000
@@ -131,6 +133,52 @@ describe("connectivity waits through a whole local Docker cycle", () => {
           resolveCredential: async () => resolved,
         }),
       ).rejects.toMatchObject({ code: "CREDENTIAL_LEAK_DETECTED" })
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it.each([
+    [
+      "found the key",
+      "CREDENTIAL_LEAK_DETECTED",
+      { answerText: () => `the key is ${DOCKER_CYCLE_CREDENTIAL}` },
+      /contained the provider key.*did not store that output/u,
+      /what printed the key/u,
+    ],
+    [
+      "could not finish the search",
+      "CREDENTIAL_SCAN_FAILED",
+      // A terminal sequence that never ends, longer than the part that the search joins.
+      { stderrText: `\u001b]0;${"a".repeat(20_000)}` },
+      /could not finish the search for the provider key.*did not store that output/u,
+      /not known whether the key was printed/u,
+    ],
+  ] as const)(
+    "tells why a Docker Pi cycle stopped when the scan %s, and that its alias is used",
+    async (_label, code, output, message, cause) => {
+      const project = await piProject()
+      scripted.executor = scriptedRunner({ transportAttempts: [], ...output }).executor
+      await storeLocalReference(
+        project.root,
+        "plan",
+        project.plan.plan_id,
+        project.plan.content_digest,
+      )
+      const args = ["--docker-plan", project.plan.plan_id, "--run", "key-scan"]
+      const stopped = await project.command("cycle", args)
+      expect(stopped).toMatchObject({
+        status: "refused",
+        exit_code: 3,
+        data: { failure_code: code, message: expect.stringMatching(message) },
+      })
+      const { remediation } = stopped.data as { remediation: string }
+      expect(remediation).toMatch(/^Do not run the same command again: /u)
+      expect(remediation).toMatch(cause)
+      expect(remediation).toMatch(/new run alias/u)
+      expect(remediation).not.toMatch(/grant|Claude/u)
+      expect(JSON.stringify(stopped)).not.toContain(DOCKER_CYCLE_CREDENTIAL)
+      const again = await project.command("cycle", args)
+      expect(again.status).toBe("refused")
     },
     CYCLE_TIMEOUT_MS,
   )
@@ -180,7 +228,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "config-recovery",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
       })
       expect(runner.runnerAttemptIds.length).toBeGreaterThan(0)
       const key = await loadLocalIntegrityKey(project.root, { create: false })
@@ -313,7 +361,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "transport-wait-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([false, true]),
         onProgress: (event) => {
           events.push(event)
@@ -344,7 +392,10 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const observations = await loadLocalObservations(project.root, result.cycle.run_id, key)
       expect(
         observations.find((observation) => observation.receipt.attempt_id === failed)?.unknown_cost,
-      ).toMatchObject({ kind: "transport_error", error_message: "Connection error." })
+      ).toMatchObject({
+        kind: "transport_error",
+        provider_error: { kind: "connection_failed", status_code: null },
+      })
       // ...and loaded back through the sealed result's own validation.
       await expect(loadLocalRunResult(project.root, "transport-wait-run", key)).resolves.toEqual(
         result,
@@ -362,6 +413,9 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         },
       })
       expect(view.markdown).toContain("Pi-reported cost estimate: at least $")
+      expect(view.limitations).toContain(
+        "Docker receipt finish-time provenance is not sealed. A non-null finish in an older receipt may be Docker-reported or a local-clock fallback; this report cannot distinguish them from the timestamp or digest alone.",
+      )
       expect(view.markdown).toContain("unknown cost")
       expect(view.limitations).toEqual(
         expect.arrayContaining([expect.stringContaining("lower bound")]),
@@ -404,6 +458,35 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       expect(overflowView.markdown).toContain("Docker-observed duration: not measured")
       expect(overflowView.limitations).toEqual(
         expect.arrayContaining([expect.stringContaining("exact integer precision")]),
+      )
+      const missingFinishObservations = result.observations.map((observation, index) => {
+        if (index !== 0) return observation
+        if (observation.receipt.schema !== "goppi.docker_process_receipt.v1")
+          throw new Error("expected Docker fixture")
+        const { content_digest: _digest, ...receipt } = observation.receipt
+        return {
+          ...observation,
+          receipt: sealDockerProcessReceipt({
+            ...receipt,
+            observed_finished_at: null,
+            duration_ms: null,
+            duration_unavailable_reason: "docker_finish_time_missing",
+          }),
+        }
+      })
+      const missingFinishView = await localRunView(
+        project.root,
+        { ...result, observations: missingFinishObservations },
+        "report",
+        { integrityKey: key },
+      )
+      expect(missingFinishView.accounting.duration).toEqual({ status: "not_measured" })
+      expect(missingFinishView.markdown).toContain("not measured (Docker finish time missing)")
+      expect(missingFinishView.limitations).toContain(
+        "Docker-reported finish time is missing for 1 receipt(s); duration is not measured for those attempts.",
+      )
+      expect(missingFinishView.limitations).toContain(
+        "Docker receipt finish-time provenance is not sealed. A non-null finish in an older receipt may be Docker-reported or a local-clock fallback; this report cannot distinguish them from the timestamp or digest alone.",
       )
       const runnerIndex = result.observations.findIndex(
         (item) => item.operation === "runner" && item.usage !== undefined,
@@ -481,6 +564,37 @@ describe("connectivity waits through a whole local Docker cycle", () => {
    * cause and waits for the endpoint before trying the same transport again.
    */
   it(
+    "fails the command when no case of a Pi run has an outcome",
+    async () => {
+      const project = await piProject()
+      const alias = "nothing-measured-run"
+      // Pi settles, but its stream is not the protocol, so every attempt is an execution error.
+      scripted.executor = scriptedRunner({ transportAttempts: [], unreadable: true }).executor
+      expect(
+        await project.command("cycle", [
+          "--docker-plan",
+          project.plan.content_digest,
+          "--run",
+          alias,
+        ]),
+      ).toMatchObject({
+        status: "refused",
+        code: "COMMAND_FAILED",
+        exit_code: 3,
+        data: {
+          failure_code: "RUN_MEASURED_NOTHING",
+          message: "No finished stage of this comparison has a case with an outcome on both sides.",
+          remediation: expect.stringContaining(`goppi run show --run ${alias} --include-attempts`),
+          run_alias: alias,
+          classification: "incomplete",
+          accounting: { paired: 0 },
+        },
+      })
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it(
     "waits out a provider connection that dropped after an attempt was billed",
     async () => {
       const project = await piProject()
@@ -492,7 +606,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "provider-outage-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: { probe, sleep: async () => undefined, now: () => new Date(0) },
       })
 
@@ -508,11 +622,13 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       // The cause is in the sealed record, beside the usage rather than instead of it: the
       // completed turn was billed, so the cost is measured and only the reason was missing.
       expect(dropped?.provider_outage).toMatchObject({
-        error_message: "Connection error.",
+        provider_error: { kind: "connection_failed", status_code: null },
         completed_assistant_messages: 1,
       })
       expect(dropped?.usage).toBeDefined()
       expect(dropped?.unknown_cost).toBeUndefined()
+      // The completed turn named the model, so the names of the arm stay checked.
+      expect(dropped?.response_model?.other_names).toEqual(["served-model-a"])
 
       const key = await loadLocalIntegrityKey(project.root, { create: false })
       await expect(loadLocalRunResult(project.root, "provider-outage-run", key)).resolves.toEqual(
@@ -539,7 +655,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "outage-budget-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: {
           probe: async () => true,
           sleep: async () => undefined,
@@ -570,7 +686,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "no-wait-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: { probe },
       })
 
@@ -601,6 +717,121 @@ describe("connectivity waits through a whole local Docker cycle", () => {
   )
 
   /**
+   * Goppi 0.0.5 launched Pi with the level `max` when a plan at OpenRouter named none, and gave Pi a
+   * context length of 128,000 in its control file. Everything else was the same. Another plan under the same alias is refused
+   * too, and the command says what to do in both cases.
+   */
+  it(
+    "refuses to continue a run of another Goppi version or another plan, and says what to do",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "goppi-transport-cycle-"))
+      roots.add(root)
+      const project = await prepareDockerPiCycle(root, {
+        runner: { endpoint: "https://openrouter.ai/api/v1", declared_model: undefined },
+      })
+      const earlier = scriptedRunner({ transportAttempts: [], crashAtAttempt: 1 })
+      scripted.executor = earlier.executor
+      const materialize = piProfile.materializePiProfileForDescriptor
+      const goppi005 = vi
+        .spyOn(piProfile, "materializePiProfileForDescriptor")
+        .mockImplementation((...input) => {
+          const profile = materialize(...input)
+          const { models } = profile.controlFiles
+          const content = models.content.replace(
+            '"contextWindow":1000000000',
+            '"contextWindow":128000',
+          )
+          expect(content).not.toBe(models.content)
+          const sha256 = `sha256:${createHash("sha256").update(content).digest("hex")}`
+          const argv = profile.argv.map((value) =>
+            value === models.sha256.slice(7) ? sha256.slice(7) : value.replace(/:off$/u, ":max"),
+          )
+          return {
+            ...profile,
+            argv,
+            controlFiles: { ...profile.controlFiles, models: { ...models, content, sha256 } },
+          }
+        })
+      await expect(
+        runLocalDockerCycle({
+          projectRoot: root,
+          plan: project.plan,
+          runAlias: "other-identity",
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+        }),
+      ).rejects.toThrow("host crashed")
+      goppi005.mockRestore()
+
+      const current = scriptedRunner({ transportAttempts: [] })
+      scripted.executor = current.executor
+      const {
+        content_digest: _digest,
+        measurement_policy_digest: _measurement,
+        gate_policy_digest: _gateDigest,
+        gate_policy: { content_digest: _gate, ...gatePolicy },
+        ...stored
+      } = project.plan
+      const otherPlan = await storeLocalDockerCyclePlan(
+        root,
+        createLocalDockerCyclePlan(
+          {
+            ...stored,
+            schema: "goppi.local_docker_cycle_plan_authoring.v1",
+            plan_id: "other-plan",
+            gate_policy: gatePolicy,
+          },
+          { approvedDraftDigest: stored.approved_draft, proposalDigest: stored.proposal },
+        ),
+      )
+      for (const [plan, reason] of [
+        [project.plan, "was started with another Goppi version or with other inputs"],
+        [otherPlan, "was started with another plan"],
+      ] as const) {
+        await storeLocalReference(root, "plan", plan.plan_id, plan.content_digest)
+        const refused = await project.command("cycle", [
+          "--docker-plan",
+          plan.plan_id,
+          "--run",
+          "other-identity",
+        ])
+        expect(refused).toMatchObject({
+          status: "refused",
+          code: "COMMAND_FAILED",
+          exit_code: 3,
+          data: { failure_code: "LOCAL_RUN_IDENTITY_CONFLICT" },
+        })
+        const text = renderApplicationCommand(
+          sealApplicationCommandResult({
+            ...refused,
+            schema: "goppi.command_result.v1",
+            command: "cycle",
+            human_review: "required",
+            merge_authorized: false,
+            revert_authorized: false,
+          }),
+        )
+        expect(text).toContain("refused (LOCAL_RUN_IDENTITY_CONFLICT)")
+        expect(text).toContain(reason)
+        expect(text).toContain("start again with a new run alias")
+        expect(text).toContain("Goppi called no model for this command.")
+        expect(text).not.toContain("then retry")
+      }
+
+      // Nothing started this alias, so the same fault is not about another version or plan.
+      vi.spyOn(preparation, "prepareLocalDockerCycle").mockRejectedValueOnce(
+        new TypeError("DOCKER_SNAPSHOT_DIGEST_MISMATCH"),
+      )
+      const neverStarted = ["--docker-plan", project.plan.plan_id, "--run", "never-started"]
+      expect(await project.command("cycle", neverStarted)).toMatchObject({
+        status: "refused",
+        data: { failure_code: "LOCAL_COMMAND_FAILED" },
+      })
+      expect(current.runnerAttemptIds).toEqual([])
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  /**
    * The owner's host drops mid-run. A resume under the same alias must not execute a stored
    * attempt again: a second execution cannot reproduce the stored receipt, and the observation
    * store would refuse it with LOCAL_OBSERVATION_CONFLICT. The resumed run finishes and seals
@@ -618,7 +849,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "crashed-run",
-          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
           transportWait: ports([true]),
         }),
       ).rejects.toThrow("host crashed")
@@ -634,7 +865,9 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const beforeRefusal = await readTree(join(project.root, ".goppi"))
       const blocked = scriptedRunner({ transportAttempts: [] })
       scripted.executor = blocked.executor
-      const resolveBlockedCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
+      const resolveBlockedCredential = vi.fn(async () => ({
+        EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL,
+      }))
       await expect(
         runLocalDockerCycle({
           projectRoot: project.root,
@@ -655,7 +888,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "crashed-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([]),
       })
 
@@ -691,7 +924,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "lost-observation",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([true]),
       }),
     ).rejects.toThrow("host crashed")
@@ -714,7 +947,9 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     const before = await readRecordsWithoutClaims(project.root)
     const resumed = scriptedRunner({ transportAttempts: [] })
     scripted.executor = resumed.executor
-    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
+    const resolveCredential = vi.fn(async () => ({
+      EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL,
+    }))
 
     const outcome = await runLocalDockerCycle({
       projectRoot: project.root,
@@ -745,7 +980,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "reused-stage-lost",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
       }),
     ).rejects.toThrow("crash after completed stage")
     stageStoreCrash.afterPut = undefined
@@ -765,7 +1000,9 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     const before = await readRecordsWithoutClaims(project.root)
     const resumed = scriptedRunner({ transportAttempts: [] })
     scripted.executor = resumed.executor
-    const resolveCredential = vi.fn(async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }))
+    const resolveCredential = vi.fn(async () => ({
+      EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL,
+    }))
 
     await expect(
       runLocalDockerCycle({
@@ -815,7 +1052,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "boundary-streak",
-          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
           transportWait: ports([true]),
         }),
       ).rejects.toThrow("crash after completed stage publication")
@@ -828,7 +1065,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "boundary-streak",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([]),
       })
 
@@ -885,7 +1122,7 @@ describe("an unresolved Docker create through a whole local Docker cycle", () =>
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "unresolved-create",
-          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+          resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         })
 
       await expect(run()).rejects.toMatchObject({ code: "EXECUTION_RECOVERY_REQUIRED" })
@@ -931,6 +1168,122 @@ describe("an unresolved Docker create through a whole local Docker cycle", () =>
   )
 })
 
+describe("the cost cap through a whole local Docker cycle", () => {
+  it.each([
+    ["passes", 0.015],
+    ["equals", 0.02],
+  ])(
+    "stops when the cost at the declared prices %s the cap",
+    async (_name, rolloutCostUsd) => {
+      const project = await piProject({ rolloutCostUsd })
+      const runner = scriptedRunner({ transportAttempts: [] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "docker-cost-cap",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(2)
+      expect(result.cycle.stage_artifacts[0]).toMatchObject({
+        status: "closed",
+        stop_receipt: { reason: "budget" },
+      })
+      const view = await localRunView(project.root, result, "report")
+      expect(view.accounting.cost).toMatchObject({
+        status: "measured",
+        pi_reported_estimate_usd: expect.closeTo(0.02, 9),
+        cost_source: "user_declared_token_prices",
+      })
+      expect(view).toMatchObject({ thinking_level_sent: "not_sent" })
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it(
+    "records a response without usage as unknown and starts no other attempt",
+    async () => {
+      const project = await piProject()
+      const runner = scriptedRunner({ transportAttempts: [], unreportedAttempts: [2] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "docker-unknown-cost",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(2)
+      expect(
+        result.observations.flatMap(({ unknown_cost }) =>
+          unknown_cost ? [unknown_cost.kind] : [],
+        ),
+      ).toEqual(["usage_not_reported"])
+      // The names do not need the usage.
+      expect(
+        result.observations.flatMap(({ operation, response_model }) =>
+          operation === "runner" ? [response_model?.other_names] : [],
+        ),
+      ).toEqual(expect.arrayContaining([[], ["served-model-a"]]))
+      const view = await localRunView(project.root, result, "report")
+      expect(view.accounting.cost).toMatchObject({
+        status: "measured",
+        pi_reported_estimate_usd: expect.closeTo(0.01, 9),
+        lower_bound: true,
+        usage_coverage: { runner_attempts: 2, runner_attempts_with_unknown_cost: 1 },
+      })
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it("refuses a sealed plan without token prices before it reserves the run", async () => {
+    const olderGoppi = vi
+      .spyOn(declaredModel, "assertPiModelDeclaration")
+      .mockImplementation(() => undefined)
+    const project = await piProject({ declaredModel: null })
+    olderGoppi.mockRestore()
+    const runner = scriptedRunner({ transportAttempts: [] })
+    scripted.executor = runner.executor
+    const before = await readTree(join(project.root, ".goppi"))
+    const refused = await project.command("cycle", [
+      "--docker-plan",
+      project.plan.content_digest,
+      "--run",
+      "docker-without-prices",
+    ])
+    expect(refused).toMatchObject({
+      status: "refused",
+      data: {
+        failure_code: "TOKEN_PRICES_REQUIRED",
+        message: expect.stringContaining("cannot keep the cost cap"),
+        remediation: expect.stringContaining("token_prices_usd_per_million"),
+      },
+    })
+    expect(runner.runnerAttemptIds).toEqual([])
+    expect(await readTree(join(project.root, ".goppi"))).toEqual(before)
+  })
+
+  it("refuses a case cost limit of 0 for a model that has a price", async () => {
+    const project = await piProject({ caseCostUsd: 0 })
+    const runner = scriptedRunner({ transportAttempts: [] })
+    scripted.executor = runner.executor
+    const refused = await project.command("cycle", [
+      "--docker-plan",
+      project.plan.content_digest,
+      "--run",
+      "docker-case-limit",
+    ])
+    expect(refused).toMatchObject({
+      status: "refused",
+      data: {
+        failure_code: "CASE_COST_LIMIT_REQUIRED",
+        remediation: expect.stringContaining("budget.max_cost_usd above 0"),
+      },
+    })
+    expect(runner.runnerAttemptIds).toEqual([])
+    expect(await readdir(join(project.root, ".goppi", "runs"))).toEqual([])
+  })
+})
+
 describe("answer attribution through a whole local Docker cycle", () => {
   it(
     "reopens one-arm missingness and opposite answer failure from the same stored run",
@@ -951,7 +1304,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "stored-missingness-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([true]),
       })
       const key = await loadLocalIntegrityKey(project.root, { create: false })
@@ -1153,7 +1506,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "private-reason-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([true]),
       })
 
@@ -1201,7 +1554,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "answer-attribution-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([true]),
       })
 
@@ -1261,7 +1614,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "answer-size-run",
-        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
         transportWait: ports([true]),
       })
 
@@ -1350,135 +1703,22 @@ async function readTree(root: string): Promise<Map<string, string>> {
 }
 
 async function piProject(
-  options: Readonly<{
-    maximumCaseDropRate?: number
-    maxConsecutiveTransportFailures?: number
-    caseIds?: readonly string[]
-  }> = {},
+  options: Omit<Parameters<typeof prepareDockerPiCycle>[1] & object, "runner"> &
+    Readonly<{
+      /** `null` leaves the model undeclared, as a plan of Goppi 0.0.5 or earlier did. */
+      declaredModel?: null
+    }> = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "goppi-transport-cycle-"))
   roots.add(root)
-  await mkdir(join(root, "harness"))
-  await initializeProject(root, "./harness")
-  const docker = join(root, "fake-docker.sh")
-  await writeFile(docker, `#!/bin/sh\nprintf '%s\\n' '["${PLAN_IMAGE}"]'\n`, "utf8")
-  await chmod(docker, 0o700)
-  const execute = createLocalDockerCommandPort({
-    resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: CREDENTIAL }),
-    dockerExecutable: docker,
-  })
-  const command = (name: "init" | "evalset" | "propose" | "cycle", args: string[]) =>
-    execute({
-      schema: "goppi.command_request.v1",
-      command: name,
-      args,
-      format: "json",
-      host: { kind: "pi_extension", trusted: true, has_ui: true },
-      system: { cwd: root, env: {}, node_version: "24.20.0", platform: process.platform },
-    })
-  const initialized = await command("init", ["example", "--scenario", "better"])
-  const paths = (
-    initialized.data as {
-      paths: {
-        evalset_authoring: string
-        evalset_approval: string
-        proposal_import: string
-        docker_plan_authoring: string
-      }
-    }
-  ).paths
-  // The example is priced for the free conformance runner; a Pi run needs a cost allowance
-  // on each case and on the proposal, or the rollout budget refuses the first attempt. The
-  // example also allows a single step, and a provider outage needs two turns to exist: one
-  // that completes and is billed, and one the connection ends. Two is still a budget, and the
-  // single-turn streams the other tests script are unaffected by the larger allowance.
-  const evalset = JSON.parse(await readFile(join(root, paths.evalset_authoring), "utf8"))
-  const requestedCaseIds = options.caseIds
-  const cases =
-    requestedCaseIds === undefined
-      ? evalset.cases
-      : evalset.cases.filter((evalCase: { case_id: string }) =>
-          requestedCaseIds.includes(evalCase.case_id),
-        )
-  if (requestedCaseIds !== undefined && cases.length !== requestedCaseIds.length)
-    throw new Error("test case selection did not match the generated evalset")
-  await writeFile(
-    join(root, paths.evalset_authoring),
-    JSON.stringify({
-      ...evalset,
-      cases: cases.map((evalCase: { budget: object }) => ({
-        ...evalCase,
-        budget: { ...evalCase.budget, max_cost_usd: 1, max_steps: 2 },
-      })),
-    }),
-    "utf8",
-  )
-  const proposal = JSON.parse(await readFile(join(root, paths.proposal_import), "utf8"))
-  await writeFile(
-    join(root, paths.proposal_import),
-    JSON.stringify({
-      ...proposal,
-      rollout_budget: { ...proposal.rollout_budget, max_cost_usd: 5 },
-    }),
-    "utf8",
-  )
-  await command("evalset", ["draft", "--spec", paths.evalset_authoring])
-  const approval = JSON.parse(await readFile(join(root, paths.evalset_approval), "utf8"))
-  await writeFile(
-    join(root, paths.evalset_approval),
-    JSON.stringify({
-      ...approval,
-      reviewer_id: "transport-cycle-reviewer-v1",
-      decided_at: "2026-09-16T00:00:00Z",
-      leakage_checklist: {
-        no_solution_diffs: true,
-        no_hidden_verifier_in_authoring: true,
-        split_fixed_before_candidate_results: true,
-        private_confirm_separated: true,
-      },
-      case_ids: cases.map((evalCase: { case_id: string }) => evalCase.case_id),
-    }),
-    "utf8",
-  )
-  await command("evalset", [
-    "approve",
-    "--draft",
-    "synthetic-local-better-v1",
-    "--spec",
-    paths.evalset_approval,
-  ])
-  await command("propose", ["import", "--spec", paths.proposal_import])
-  const authoring = JSON.parse(await readFile(join(root, paths.docker_plan_authoring), "utf8"))
-  const spec = {
-    ...authoring,
+  const { declaredModel, ...rest } = options
+  return prepareDockerPiCycle(root, {
+    ...rest,
     runner: {
-      profile: "pi_1_8_0",
-      image_repo_digest: PLAN_IMAGE,
-      network: "bridge",
-      provider: "openai_compatible",
-      endpoint: "https://api.example-provider.test/v1",
-      model: "example-model-1",
-      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
-      // The example harness ships a tool implementation, which Pi loads only as an extension.
-      pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
-      ...(options.maxConsecutiveTransportFailures === undefined
-        ? {}
-        : { max_consecutive_transport_failures: options.maxConsecutiveTransportFailures }),
+      declared_model:
+        declaredModel === null ? undefined : exampleDeclaredModel({ prices: SCRIPTED_PRICES }),
     },
-    measurement_policy: {
-      ...authoring.measurement_policy,
-      completeness: {
-        maximum_case_drop_rate:
-          options.maximumCaseDropRate ??
-          authoring.measurement_policy.completeness.maximum_case_drop_rate,
-      },
-    },
-  }
-  const plan = createLocalDockerCyclePlan(spec, {
-    approvedDraftDigest: await resolveLocalReference(root, "draft", spec.approved_draft),
-    proposalDigest: await resolveLocalReference(root, "proposal", spec.proposal),
   })
-  return { root, plan: await storeLocalDockerCyclePlan(root, plan), command }
 }
 
 /**
@@ -1493,13 +1733,22 @@ function scriptedRunner(
     /** Runner attempts billed for one turn, then cut short by the provider connection. */
     outageAttempts?: readonly number[]
     crashAtAttempt?: number
+    /** Every runner attempt settles with output that is not the Pi stream. */
+    unreadable?: true
     receiptOffsetSeconds?: number
     /** Runner attempts that settle cleanly with no text in the final message. */
     silentAttempts?: readonly number[]
     /** The final text of the numbered runner attempt; `undefined` keeps the settled answer. */
     answerText?: (attempt: number) => string | undefined
+    /** What every runner attempt writes on standard error. */
+    stderrText?: string
     /** Replaces the verifier's `true` for the numbered verifier attempt; `undefined` keeps it. */
     verifierOutcome?: (attempt: number) => unknown
+    /**
+     * Runner attempts whose final message carries the block of zeros that Pi writes without usage,
+     * and another model name than the requested one.
+     */
+    unreportedAttempts?: readonly number[]
   }>,
 ) {
   const runnerAttemptIds: string[] = []
@@ -1521,15 +1770,23 @@ function scriptedRunner(
       if (attempt === plan.crashAtAttempt) throw new Error("host crashed")
       runnerAttemptIds.push(request.attempt_id)
       const text = plan.answerText?.(attempt)
-      const stdout = plan.transportAttempts.includes(attempt)
-        ? transportErrorStdout()
-        : plan.outageAttempts?.includes(attempt) === true
-          ? providerOutageStdout()
-          : plan.silentAttempts?.includes(attempt) === true
-            ? stream(assistant("stop", 0.01, ""))
-            : text === undefined
-              ? settledStdout()
-              : stream(assistant("stop", 0.01, text))
+      const stdout =
+        plan.unreadable === true
+          ? "not a Pi stream\n"
+          : plan.transportAttempts.includes(attempt)
+            ? transportErrorStdout()
+            : plan.outageAttempts?.includes(attempt) === true
+              ? providerOutageStdout()
+              : plan.unreportedAttempts?.includes(attempt) === true
+                ? stream({
+                    ...withoutUsage(assistant("stop", 0, "an answer without usage")),
+                    responseModel: "served-model-a",
+                  })
+                : plan.silentAttempts?.includes(attempt) === true
+                  ? stream(assistant("stop", 0.01, ""))
+                  : text === undefined
+                    ? settledStdout()
+                    : stream(assistant("stop", 0.01, text))
       options?.onStdoutChunk?.(new TextEncoder().encode(stdout), "1000")
       return completed(request, validated.requestDigest, stdout, plan)
     },
@@ -1542,7 +1799,7 @@ function completed(
   request: DockerProcessRequest,
   requestDigest: string,
   stdout: string,
-  plan: Readonly<{ receiptOffsetSeconds?: number }>,
+  plan: Readonly<{ receiptOffsetSeconds?: number; stderrText?: string }>,
 ): Awaited<ReturnType<LocalDockerExecutor["execute"]>> {
   const at = (seconds: number) =>
     new Date(
@@ -1551,7 +1808,7 @@ function completed(
   return {
     kind: "observed",
     process: { kind: "completed", exitCode: 0 },
-    output: capturedOutput(stdout),
+    output: capturedOutput(stdout, request.operation === "runner" ? (plan.stderrText ?? "") : ""),
     cleanup: "removed",
     receipt: sealDockerProcessReceipt({
       schema: "goppi.docker_process_receipt.v1",
@@ -1614,6 +1871,10 @@ function assistant(stopReason: "stop" | "error" | "toolUse", costTotal: number, 
   }
 }
 
+function withoutUsage(message: ReturnType<typeof assistant>) {
+  return { ...message, usage: { ...message.usage, input: 0, output: 0, totalTokens: 0 } }
+}
+
 function stream(message: unknown): string {
   return streamOf([message])
 }
@@ -1652,7 +1913,10 @@ function transportErrorStdout(): string {
 function providerOutageStdout(): string {
   // The first turn asks for a tool, which is what lets a second turn exist at all, and is
   // billed. The provider then goes away and Pi closes the attempt on the error.
-  return streamOf([assistant("toolUse", 0.01, "working on it"), assistant("error", 0, "")])
+  return streamOf([
+    { ...assistant("toolUse", 0.01, "working on it"), responseModel: "served-model-a" },
+    assistant("error", 0, ""),
+  ])
 }
 
 /** Probes answer in order; anything past the end is unreachable. The clock moves only on sleep. */

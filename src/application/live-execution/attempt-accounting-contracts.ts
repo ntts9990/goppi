@@ -1,5 +1,59 @@
 import { z } from "zod"
 
+import { PiCostSourceSchema } from "../../contracts/pi-declared-model.js"
+import { type ProviderError, ProviderErrorSchema } from "../../contracts/provider-error.js"
+import type { AgentRunnerProviderOutage } from "../../runner/agent-runner.js"
+import { classifyPiErrorText } from "../../runner/pi-provider-error.js"
+
+/**
+ * Why a provider request failed. goppi 0.0.5 and earlier stored the provider's own text in
+ * `error_message`, which can quote a part of the API key. The field is still read, so an old
+ * record keeps its digest, but nothing writes it: `recordedProviderError` is what a reader uses.
+ */
+export const RecordedProviderErrorFields = {
+  provider_error: ProviderErrorSchema.optional(),
+  error_message: z.string().trim().min(1).max(200).optional(),
+} as const
+
+type RecordedProviderErrorCarrier = Readonly<{
+  provider_error?: ProviderError | undefined
+  error_message?: string | undefined
+}>
+
+export function requireOneProviderError(
+  record: RecordedProviderErrorCarrier,
+  context: z.RefinementCtx,
+): void {
+  if ((record.provider_error === undefined) === (record.error_message === undefined))
+    context.addIssue({
+      code: "custom",
+      message: "a failed provider request needs either provider_error or the older error_message",
+      path: ["provider_error"],
+    })
+}
+
+/** The kind and the status code of a recorded provider error, also for an older record. */
+export function recordedProviderError(record: RecordedProviderErrorCarrier): ProviderError {
+  return record.provider_error ?? classifyPiErrorText(record.error_message)
+}
+
+/**
+ * The provider error of an attempt record. Undefined does not mean that no provider error
+ * occurred: a run that goppi stopped records none, and a Claude run names it in `runner_report`.
+ */
+export function attemptProviderError(
+  attempt: Readonly<{
+    unknown_cost?: RecordedUnknownAttemptCost | undefined
+    runner_unknown_cost?: RecordedUnknownAttemptCost | undefined
+    provider_outage?: RecordedProviderErrorCarrier | undefined
+  }>,
+): ProviderError | undefined {
+  // An answer without usage or without cost is an unknown cost too, but no provider error.
+  const unknown = attempt.unknown_cost ?? attempt.runner_unknown_cost
+  const record = unknown?.kind === "transport_error" ? unknown : attempt.provider_outage
+  return record === undefined ? undefined : recordedProviderError(record)
+}
+
 const CacheTokensSchema = z
   .object({
     read: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -14,17 +68,24 @@ export const ObservedUsageSchema = z
     output_tokens: z.number().int().nonnegative(),
     total_tokens: z.number().int().nonnegative(),
     pi_reported_cost_usd: z.number().finite().nonnegative(),
+    /**
+     * Where the cost comes from. Optional and never defaulted: Goppi 0.0.5 and earlier wrote no
+     * source, and stored 0 for every attempt at an OpenAI-compatible endpoint (`readPiUsage`).
+     */
+    cost_source: PiCostSourceSchema.optional(),
     cache_tokens: CacheTokensSchema.optional(),
   })
   .strict()
   .readonly()
   .superRefine((usage, context) => {
-    if ("cache_tokens" in usage && usage.cache_tokens === undefined) {
-      context.addIssue({
-        code: "custom",
-        message: "cache tokens must be omitted entirely rather than undefined",
-        path: ["cache_tokens"],
-      })
+    for (const field of ["cache_tokens", "cost_source"] as const) {
+      if (field in usage && usage[field] === undefined) {
+        context.addIssue({
+          code: "custom",
+          message: `${field} must be omitted entirely rather than undefined`,
+          path: [field],
+        })
+      }
     }
   })
 
@@ -42,11 +103,10 @@ export const ClaudeObservedUsageSchema = z
   .strict()
   .readonly()
 
-export const UnknownAttemptCostSchema = z
+const TransportAttemptCostSchema = z
   .object({
     kind: z.literal("transport_error"),
-    /** Bounded and single-line at the source; re-bounded here because this record is durable. */
-    error_message: z.string().trim().min(1).max(200),
+    ...RecordedProviderErrorFields,
     completed_assistant_messages: z.literal(0),
     lower_bound: z
       .object({
@@ -60,11 +120,40 @@ export const UnknownAttemptCostSchema = z
   })
   .strict()
   .readonly()
+  .superRefine(requireOneProviderError)
+
+/**
+ * An attempt that got an answer but whose cost is unknown, which stops the run before the next
+ * attempt. `cost_not_reported`: the tokens are complete and only the cost is a lower bound.
+ * `usage_not_reported`: at least one response carried no token usage, so every value is a lower
+ * bound, and a 0 means that nothing was reported.
+ */
+export const UnreportedAttemptCostSchema = z
+  .object({
+    kind: z.enum(["usage_not_reported", "cost_not_reported"]),
+    completed_assistant_messages: z.number().int().min(1),
+    lower_bound: z
+      .object({
+        input_tokens: z.number().int().nonnegative(),
+        output_tokens: z.number().int().nonnegative(),
+        total_tokens: z.number().int().nonnegative(),
+        pi_reported_cost_usd: z.number().finite().nonnegative(),
+      })
+      .strict()
+      .readonly(),
+  })
+  .strict()
+  .readonly()
+
+export const UnknownAttemptCostSchema = z.union([
+  TransportAttemptCostSchema,
+  UnreportedAttemptCostSchema,
+])
 
 export const ClaudeUnknownAttemptCostSchema = z
   .object({
     kind: z.literal("transport_error"),
-    error_message: z.string().trim().min(1).max(200),
+    ...RecordedProviderErrorFields,
     completed_assistant_messages: z.literal(0),
     lower_bound: z
       .object({
@@ -80,6 +169,7 @@ export const ClaudeUnknownAttemptCostSchema = z
   })
   .strict()
   .readonly()
+  .superRefine(requireOneProviderError)
 
 /**
  * The provider error that ended an attempt which had already been billed.
@@ -95,14 +185,27 @@ export const ClaudeUnknownAttemptCostSchema = z
  */
 export const ProviderOutageSchema = z
   .object({
-    /** Bounded and single-line at the source; re-bounded here because this record is durable. */
-    error_message: z.string().trim().min(1).max(200),
+    ...RecordedProviderErrorFields,
     completed_assistant_messages: z.number().int().min(1),
   })
   .strict()
   .readonly()
+  .superRefine(requireOneProviderError)
 
-/** Observed usage and unknown cost are mutually exclusive; an outage requires observed usage. */
+export function recordedProviderOutage(
+  outage: AgentRunnerProviderOutage,
+): z.infer<typeof ProviderOutageSchema> {
+  return {
+    provider_error: outage.providerError,
+    completed_assistant_messages: outage.completedAssistantMessages,
+  }
+}
+
+export type RecordedUnknownAttemptCost =
+  | z.infer<typeof UnknownAttemptCostSchema>
+  | z.infer<typeof ClaudeUnknownAttemptCostSchema>
+
+/** Observed usage and unknown cost are mutually exclusive; an outage requires a billed attempt. */
 export function validateAttemptAccountingExclusivity(
   observation: Readonly<{
     usage?: unknown
@@ -125,12 +228,14 @@ export function validateAttemptAccountingExclusivity(
       path: ["unknown_cost"],
     })
   }
-  // The outage exists to explain a billed attempt that ended early. Without observed usage it
+  // The outage exists to explain a billed attempt that ended early. Without a completed message it
   // would describe a request that never landed, which is a transport failure with its own record.
-  if (observation.provider_outage !== undefined && usageCount === 0) {
+  const billed =
+    usageCount > 0 || UnreportedAttemptCostSchema.safeParse(observation.unknown_cost).success
+  if (observation.provider_outage !== undefined && !billed) {
     context.addIssue({
       code: "custom",
-      message: "a provider outage must accompany the observed usage it interrupted",
+      message: "a provider outage must accompany the billed attempt it interrupted",
       path: ["provider_outage"],
     })
   }

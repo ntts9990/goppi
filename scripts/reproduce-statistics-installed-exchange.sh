@@ -1,12 +1,14 @@
 #!/bin/sh
 # Create an installed, synthetic v2 exchange with observed false and missing rows.
 # Run with the checkout's .nvmrc Node.js: fnm exec --using=.nvmrc sh scripts/reproduce-statistics-installed-exchange.sh
+# The artifact directory it makes under TMPDIR and prints stays for the caller to read and remove.
 set -eu
 
 source_ref=${GOPPI_STATISTICS_SOURCE_REF:-c7041d5eb220ea3d797236c66efd76fbd28f2e4c}
 source_sha=$(git rev-parse "$source_ref^{commit}")
 test "$(node --version)" = "v$(cat .nvmrc)"
-artifact_dir=$(mktemp -d /tmp/goppi-statistics-exchange.XXXXXX)
+store_dir=$(pnpm store path)
+artifact_dir=$(mktemp -d "${TMPDIR:-/tmp}/goppi-statistics-exchange.XXXXXX")
 artifact_dir=$(cd "$artifact_dir" && pwd -P)
 mkdir -p "$artifact_dir/consumer" "$artifact_dir/project" "$artifact_dir/release-pack"
 git clone --shared --no-checkout -q "$PWD" "$artifact_dir/source"
@@ -14,7 +16,9 @@ git -C "$artifact_dir/source" checkout --detach -q "$source_sha"
 
 (
   cd "$artifact_dir/source"
-  pnpm install --frozen-lockfile --ignore-scripts
+  # Copy packages from the checkout's store. Hard links would touch files that every checkout shares,
+  # and pnpm would add a store of its own to a temporary directory on another file system.
+  pnpm install --frozen-lockfile --ignore-scripts --package-import-method copy --store-dir "$store_dir"
   node scripts/pack-release.mjs --pack-destination "$artifact_dir/release-pack" > "$artifact_dir/pack.json" 2> "$artifact_dir/pack.log"
 )
 pack_name=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).name' "$artifact_dir/pack.json")

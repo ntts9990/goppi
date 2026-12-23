@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest"
 import { tangoScoreInterval } from "../../src/measurement/fixed-horizon.js"
 import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 import { diagnoseTangoDesign } from "../../src/measurement/tango-design.js"
+import { directScore, Z_95 } from "./tango-score-oracle.js"
 
 const REQUEST_SCHEMA = "goppi.tango_design_request.v1" as const
-const Z_95 = 1.6448536269514722
 
 type FixedHorizon = Readonly<{
   alpha: number
@@ -37,7 +37,7 @@ describe("Tango design diagnostics", () => {
     const result = diagnoseTangoDesign({ schema: REQUEST_SCHEMA, designs: [inputDesign] })
 
     expect(result).toEqual({
-      schema: "goppi.tango_design_diagnostics.v1",
+      schema: "goppi.tango_design_diagnostics.v2",
       scope: "policy_v2_tango_criteria_with_information_floor_only",
       method: "finite_binomial_mixture_existing_tango_score_rule",
       assumptions: [
@@ -73,6 +73,7 @@ describe("Tango design diagnostics", () => {
               effect: 0.05,
               probability: null,
             },
+            worst_case_pass_probability: expect.closeTo(0.0734, 4),
           },
           non_inferiority: {
             stage: "held_out",
@@ -83,6 +84,7 @@ describe("Tango design diagnostics", () => {
               effect: -0.1,
               probability: null,
             },
+            worst_case_pass_probability: expect.closeTo(0.0525, 4),
           },
         },
       ],
@@ -265,6 +267,7 @@ describe("Tango design diagnostics", () => {
     expect(point.target_improvement).toMatchObject({
       probability_at_specified_effect: 0,
       null_boundary: { status: "computed", effect: 0.1, probability: 0 },
+      worst_case_pass_probability: 0,
     })
     expect(point.non_inferiority).toEqual({
       stage: "held_out",
@@ -275,7 +278,24 @@ describe("Tango design diagnostics", () => {
         effect: -0.3,
         probability: null,
       },
+      worst_case_pass_probability: 0,
     })
+  })
+
+  it("reports one worst case for every discordance probability and effect", () => {
+    const points = [
+      design({ planned_cases: 3, discordance_probability: 0.05, effect: 0 }),
+      design({ planned_cases: 3, discordance_probability: 0.6, effect: 0.05 }),
+      design({ planned_cases: 3, discordance_probability: 1, effect: 0.05 }),
+    ].map(diagnose)
+
+    for (const point of points) {
+      expect(point.target_improvement.worst_case_pass_probability).toBeCloseTo(0.1447, 4)
+      expect(point.non_inferiority.worst_case_pass_probability).toBeCloseTo(0.0911, 4)
+      expect(point.target_improvement.null_boundary.probability ?? 0).toBeLessThanOrEqual(
+        point.target_improvement.worst_case_pass_probability,
+      )
+    }
   })
 
   it("preserves requested order and duplicates", () => {
@@ -480,51 +500,4 @@ function enumerateSequences(input: Design, effect: number, threshold: number): n
 
   visit(input.planned_cases, 0, 0, 1)
   return crossingProbability
-}
-
-function directScore(total: number, failPass: number, passFail: number, threshold: number): number {
-  const nuisance = constrainedNuisance(total, failPass, passFail, threshold)
-  const variance = total * (2 * nuisance + threshold - threshold ** 2)
-  const numerator = failPass - passFail - total * threshold
-  if (variance <= 0) return numerator >= 0 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
-  return numerator / Math.sqrt(variance)
-}
-
-function constrainedNuisance(
-  total: number,
-  failPass: number,
-  passFail: number,
-  threshold: number,
-): number {
-  let lower = Math.max(0, -threshold)
-  let upper = (1 - threshold) / 2
-  const concordant = total - failPass - passFail
-  if (likelihoodDerivative(lower, failPass, passFail, concordant, threshold) <= 0) return lower
-  if (likelihoodDerivative(upper, failPass, passFail, concordant, threshold) >= 0) return upper
-  for (let iteration = 0; iteration < 100; iteration += 1) {
-    const middle = (lower + upper) / 2
-    if (likelihoodDerivative(middle, failPass, passFail, concordant, threshold) > 0) lower = middle
-    else upper = middle
-  }
-  return (lower + upper) / 2
-}
-
-function likelihoodDerivative(
-  nuisance: number,
-  failPass: number,
-  passFail: number,
-  concordant: number,
-  threshold: number,
-): number {
-  return (
-    positiveRatio(failPass, nuisance + threshold) +
-    positiveRatio(passFail, nuisance) -
-    positiveRatio(2 * concordant, 1 - 2 * nuisance - threshold)
-  )
-}
-
-function positiveRatio(count: number, denominator: number): number {
-  if (count === 0) return 0
-  if (denominator <= 0) return Number.POSITIVE_INFINITY
-  return count / denominator
 }

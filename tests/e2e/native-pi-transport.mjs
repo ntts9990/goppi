@@ -84,7 +84,8 @@ export async function exerciseNativePiTransport(
       version,
       provider: "example-provider",
       model: "example-model-1",
-      thinkingLevel: "max",
+      // The model below accepts no reasoning level, and Goppi asks for none in that case.
+      thinkingLevel: options.thinkingLevel ?? "off",
       modelsContent: JSON.stringify({
         providers: {
           "example-provider": {
@@ -117,7 +118,9 @@ export async function exerciseNativePiTransport(
     await mkdir(home)
     const instruction = "Unicode 한글 task\n\n"
     const guard = fileURLToPath(new URL("./pi-loopback-network-guard.mjs", import.meta.url))
-    child = spawn(process.execPath, ["--import", guard, launcher, JSON.stringify(material)], {
+    const sdkEntry = join(piPackageRoot, "dist/index.js")
+    const argv = ["--import", guard, launcher, JSON.stringify(material), sdkEntry]
+    child = spawn(process.execPath, argv, {
       cwd,
       env: {
         HOME: home,

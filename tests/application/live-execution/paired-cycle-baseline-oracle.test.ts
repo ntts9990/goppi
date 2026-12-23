@@ -428,7 +428,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > TypeError:BASELINE_EXCHANGE_SOURCE_INVALID",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "observation_object_changed": {
@@ -447,7 +447,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > ObservationStoreError:OBSERVATION_ARTIFACT_INVALID > ZodError",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "preparation_of_another_alias": {
@@ -466,7 +466,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > BaselineDiscoveryError:BASELINE_DISCOVERY_IDENTITY_CONFLICT",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "result_one_byte": {
@@ -485,7 +485,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > BaselineDiscoveryError:BASELINE_DISCOVERY_ARTIFACT_INVALID > ProjectError:AUTHENTICATED_ARTIFACT_INVALID > LocalAaError:LOCAL_AA_ARTIFACT_INVALID",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "result_resealed_with_another_key": {
@@ -504,12 +504,12 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > BaselineDiscoveryError:BASELINE_DISCOVERY_ARTIFACT_INVALID > ProjectError:AUTHENTICATED_ARTIFACT_INVALID > LocalAaError:LOCAL_AA_ARTIFACT_INVALID",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
         },
         "remediations": {
-          "5a5eab50": "Inspect the authenticated baseline failure from the selected Pi runtime, imported proposal, exact run/case binding, and current harness. Restore the original sealed source artifacts; the draft command does not repair or substitute them.",
+          "3253696c": "Check --proposal, --run and --case. This command accepts only a baseline that ran with the supported Pi version, a proposal that came from this baseline run and case, and a harness that did not change after that run. For a baseline that ran with Claude Code, write the plan as docs/BASELINE_DISCOVERY.md describes. After a new baseline, make a new proposal from it with goppi propose draft --run <new baseline>. If all this is right, a stored source artifact is damaged or missing: restore the original; the draft command does not repair or substitute it.",
           "a3238c40": "The selected baseline case is not an authenticated binary-false explore observation for this unchanged harness. Inspect the baseline export and current harness, then choose the exact run and case ID; missing, passed, scalar, endpoint-failure or stale evidence cannot author this proposal.",
           "bad8eb1d": "Inspect the authenticated baseline source, exact explore case, verifier result and current harness. Restore original sealed artifacts or choose a valid recorded failure; the draft command does not repair them.",
         },
@@ -547,7 +547,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > BaselineDiscoveryError:BASELINE_DISCOVERY_ARTIFACT_INVALID",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "plan_only_without_history": {
@@ -566,12 +566,12 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > BaselineDiscoveryError:BASELINE_DISCOVERY_NOT_PREPARED",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
         },
         "remediations": {
-          "5a5eab50": "Inspect the authenticated baseline failure from the selected Pi runtime, imported proposal, exact run/case binding, and current harness. Restore the original sealed source artifacts; the draft command does not repair or substitute them.",
+          "3253696c": "Check --proposal, --run and --case. This command accepts only a baseline that ran with the supported Pi version, a proposal that came from this baseline run and case, and a harness that did not change after that run. For a baseline that ran with Claude Code, write the plan as docs/BASELINE_DISCOVERY.md describes. After a new baseline, make a new proposal from it with goppi propose draft --run <new baseline>. If all this is right, a stored source artifact is damaged or missing: restore the original; the draft command does not repair or substitute it.",
           "a3238c40": "The selected baseline case is not an authenticated binary-false explore observation for this unchanged harness. Inspect the baseline export and current harness, then choose the exact run and case ID; missing, passed, scalar, endpoint-failure or stale evidence cannot author this proposal.",
           "bad8eb1d": "Inspect the authenticated baseline source, exact explore case, verifier result and current harness. Restore original sealed artifacts or choose a valid recorded failure; the draft command does not repair them.",
         },
@@ -609,7 +609,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > ProjectArtifactTooLargeError:ARTIFACT_TOO_LARGE",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "draft_after_90_seconds": {
@@ -658,7 +658,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > ObservationStoreError:OBSERVATION_MANIFEST_INVALID > ProjectArtifactTooLargeError:ARTIFACT_TOO_LARGE",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
           "projection_after_30_seconds": {
@@ -677,12 +677,12 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             },
             "plan": {
               "chain": "PairedPlanDraftError:PAIRED_PLAN_DRAFT_SOURCE_INVALID > LocalProposalImportError:BASELINE_FAILURE_INVALID > BaselineFailureProjectionError:BASELINE_FAILURE_PROJECTION_INVALID > TypeError:BASELINE_EXCHANGE_SOURCE_INVALID",
-              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=5a5eab50",
+              "outcome": "refused COMMAND_FAILED 3 PAIRED_PLAN_DRAFT_SOURCE_INVALID remediation=3253696c",
             },
           },
         },
         "remediations": {
-          "5a5eab50": "Inspect the authenticated baseline failure from the selected Pi runtime, imported proposal, exact run/case binding, and current harness. Restore the original sealed source artifacts; the draft command does not repair or substitute them.",
+          "3253696c": "Check --proposal, --run and --case. This command accepts only a baseline that ran with the supported Pi version, a proposal that came from this baseline run and case, and a harness that did not change after that run. For a baseline that ran with Claude Code, write the plan as docs/BASELINE_DISCOVERY.md describes. After a new baseline, make a new proposal from it with goppi propose draft --run <new baseline>. If all this is right, a stored source artifact is damaged or missing: restore the original; the draft command does not repair or substitute it.",
           "8360b1f0": "Use goppi config plan draft --proposal <digest-or-alias> --run <baseline-alias> --case <exact-explore-id> --repeats <reviewed-1..100>.",
           "935121dc": "Use the exact command syntax and a strict project-relative JSON spec.",
           "a3238c40": "The selected baseline case is not an authenticated binary-false explore observation for this unchanged harness. Inspect the baseline export and current harness, then choose the exact run and case ID; missing, passed, scalar, endpoint-failure or stale evidence cannot author this proposal.",

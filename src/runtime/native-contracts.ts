@@ -207,6 +207,7 @@ export type NativeErrorCode =
   | "ABORTED"
   | "PRIVATE_ENVIRONMENT_INVALID"
   | "EXECUTABLE_LOCATION_DEPENDENT"
+  | "RUN_DIRECTORY_UNAVAILABLE"
 export const NativeExecutableSourceSchema = z.enum([
   "private_content_snapshot",
   "verified_host_system_path",

@@ -1,0 +1,26 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "evalset",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.evalset_authoring_exchange_verify_result.v1",
+    "action": "evalset_verify_authoring_exchange",
+    "state": "evalset_approved",
+    "draft_digest": "sha256:105248a75b97521453bc4f04b325806d8f4a2435049a26ddb5c08ef89c1e732d",
+    "approval_receipt_digest": "sha256:a18f343e6c7d090c9bc962e8ebcb429512bd89c38af616391c25abc068b40a6f",
+    "generation_digest": "sha256:531f7d80030c1e7a30ba72e39027b5fef1d5bb0bacc84f65caf4eacea13c9d05",
+    "manifest_digest": "sha256:4b0471b901e78107ffcc181e6914fbb6cdaa14df0f97b1472abff17820098b9e",
+    "integrity_scope": "self_consistent_content_closure",
+    "authenticity": "content_digest_only",
+    "private_draft_digest_independently_recomputed": false,
+    "profile_criteria_sealed": false,
+    "independent_provenance_established": false,
+    "next_command": null
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "<CONTENT_DIGEST>"
+}

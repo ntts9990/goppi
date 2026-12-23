@@ -48,6 +48,9 @@ describe("stored local projection identity", () => {
 
     // Computed once again on 2026-12-08, when the fixture began binding a sealed project config
     // and a stored proposal and leaving the evidence the historical reader reopens.
+    // The local view digest was computed again on 2026-12-22: the v6 view adds the comparison result
+    // and the pair outcomes, and then `cut_answers` with its line in the report. The other four values
+    // did not change. The last change is only the name `stopped_before_answer` in `cut_answers`.
     expect({
       result_digest: result.cycle.content_digest,
       result_bytes_sha256: sha256(storedBefore),
@@ -62,7 +65,7 @@ describe("stored local projection identity", () => {
         "sha256:36ee85e42e390e849950c2c18646670f38bbb2df43e1635691e05aeeed934017",
       canonical_report_digest:
         "sha256:89e34d8a80f60ff7438fff0cea7b30df6a1cd9759302e71f08e1ebc7690c4b83",
-      local_view_sha256: "sha256:d92c9157541c1b189199abd366bf4327bfc396482e4506e6d3687a30dbc439a6",
+      local_view_sha256: "sha256:9ae52e0e11620ed9c13f3f8f86787e3ea690ca8b10378d7b33bb36734710bc50",
     })
     expect(await readFile(resultPath, "utf8")).toBe(storedBefore)
   })

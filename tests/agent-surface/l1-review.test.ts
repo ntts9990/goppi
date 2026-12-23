@@ -164,7 +164,7 @@ describe("evaluation refusals read apart on their canonical fields (AX-1 review 
         "unavailable",
         ["preserve_evidence", "get_execution_state"],
       ],
-      // An unsettled Docker create (#356): its state, then the same alias after a wait.
+      // An unsettled Docker create: its state, then the same alias after a wait.
       [
         "EXECUTION_RECOVERY_REQUIRED",
         "EVALUATION_RECOVERY_REQUIRED",
@@ -177,6 +177,15 @@ describe("evaluation refusals read apart on their canonical fields (AX-1 review 
       [
         "LOCAL_RUN_FIXED_PROGRAM_CHANGED",
         "EVALUATION_RUN_PROGRAM_CHANGED",
+        "input_invalid",
+        "after_change",
+        "refused",
+        ["get_execution_state", "edit_input"],
+      ],
+      // A run alias that another plan, Goppi version or input reserved: the same two actions.
+      [
+        "LOCAL_RUN_IDENTITY_CONFLICT",
+        "LOCAL_RUN_IDENTITY_CONFLICT",
         "input_invalid",
         "after_change",
         "refused",

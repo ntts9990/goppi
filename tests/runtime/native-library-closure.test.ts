@@ -42,7 +42,7 @@ describe("native library closure", () => {
     }
   })
 
-  it("uses one bytewise path order in the digest and cache manifest", async () => {
+  it("uses one bytewise path order in the digest and the cache", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-library-order-"))
     const executable = join(root, "source", "bin", "node")
     await mkdir(dirname(executable), { recursive: true })

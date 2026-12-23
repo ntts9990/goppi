@@ -1,0 +1,201 @@
+{
+  "harm_margin_check": {
+    "passed": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v1",
+        "conclusion": "needs_human_review",
+        "reasons": ["HUMAN_DECISION_REQUIRED"],
+        "evidence_state": "criteria_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "no_harm_found",
+            "codes": []
+          }
+        ]
+      }
+    },
+    "worsening confirmed": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v1",
+        "conclusion": "reject",
+        "reasons": ["HARM_PAIRED_DIFFERENCE_BELOW_MARGIN"],
+        "evidence_state": "criteria_not_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "harm_established",
+            "codes": ["HARM_PAIRED_DIFFERENCE_BELOW_MARGIN"]
+          }
+        ]
+      }
+    },
+    "record changed": {
+      "exit_code": 2,
+      "error": {
+        "code": "INPUT_BINDING_MISMATCH",
+        "exit_code": 2,
+        "location": "/ledger",
+        "next_action": "CORRECT_INPUT_BINDING",
+        "reason": "LEDGER_ENTRY_DIGEST_MISMATCH",
+        "retryable": false,
+        "schema": "evidence_error.v2"
+      }
+    },
+    "worsening not assessed": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v1",
+        "conclusion": "needs_human_review",
+        "reasons": ["INTERVAL_CROSSES_MARGIN", "HUMAN_DECISION_REQUIRED"],
+        "evidence_state": "evidence_insufficient",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "undetermined",
+            "codes": ["INTERVAL_CROSSES_MARGIN"]
+          }
+        ]
+      }
+    },
+    "input refused": {
+      "exit_code": 2,
+      "error": {
+        "code": "INVALID_INPUT",
+        "exit_code": 2,
+        "location": "/ledger",
+        "next_action": "CORRECT_INPUT",
+        "reason": "SCHEMA_VALIDATION_FAILED",
+        "retryable": false,
+        "schema": "evidence_error.v2",
+        "schema_failure": {
+          "expected": ["entries"],
+          "keyword": "required",
+          "path": ""
+        }
+      }
+    }
+  },
+  "cost_and_time_check": {
+    "LEDGER_ENTRY_DIGEST_MISMATCH": {
+      "exit_code": 2,
+      "error": {
+        "code": "INPUT_BINDING_MISMATCH",
+        "exit_code": 2,
+        "location": "/ledger",
+        "next_action": "CORRECT_INPUT_BINDING",
+        "reason": "LEDGER_ENTRY_DIGEST_MISMATCH",
+        "retryable": false,
+        "schema": "evidence_error.v2"
+      }
+    },
+    "COST_COVERAGE_MISMATCH": {
+      "exit_code": 2,
+      "error": {
+        "code": "INPUT_BINDING_MISMATCH",
+        "exit_code": 2,
+        "location": "/ledger",
+        "next_action": "CORRECT_INPUT_BINDING",
+        "reason": "COST_COVERAGE_MISMATCH",
+        "retryable": false,
+        "schema": "evidence_error.v2"
+      }
+    },
+    "INVALID_ARGUMENTS_SEE_HELP": {
+      "exit_code": 2,
+      "error": {
+        "code": "USAGE_ERROR",
+        "exit_code": 2,
+        "location": "",
+        "next_action": "CORRECT_ARGUMENTS",
+        "reason": "INVALID_ARGUMENTS_SEE_HELP",
+        "retryable": false,
+        "schema": "evidence_error.v2"
+      }
+    },
+    "SOURCE_READ_FAILED": {
+      "exit_code": 2,
+      "error": {
+        "code": "SOURCE_READ_FAILED",
+        "exit_code": 2,
+        "location": "/ledger",
+        "next_action": "PROVIDE_REGULAR_LOCAL_FILE",
+        "reason": "SOURCE_READ_FAILED",
+        "retryable": false,
+        "schema": "evidence_error.v2"
+      }
+    },
+    "no evidence state": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_ledger.v4"
+      }
+    },
+    "limit exceeded": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v3",
+        "conclusion": "reject",
+        "reasons": ["COST_TIME_ABOVE_LIMIT"],
+        "evidence_state": "criteria_not_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "limit_exceeded",
+            "codes": ["COST_TIME_ABOVE_LIMIT"]
+          }
+        ]
+      }
+    },
+    "limit met": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v3",
+        "conclusion": "needs_human_review",
+        "reasons": ["HUMAN_DECISION_REQUIRED"],
+        "evidence_state": "criteria_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "limit_not_exceeded",
+            "codes": []
+          }
+        ]
+      }
+    },
+    "interval crosses the limit": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v3",
+        "conclusion": "needs_human_review",
+        "reasons": ["INTERVAL_CROSSES_LIMIT", "HUMAN_DECISION_REQUIRED"],
+        "evidence_state": "evidence_insufficient",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "undetermined",
+            "codes": ["INTERVAL_CROSSES_LIMIT"]
+          }
+        ]
+      }
+    },
+    "no criterion": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v3",
+        "conclusion": "needs_human_review",
+        "reasons": ["NO_CRITERION_REGISTERED", "HUMAN_DECISION_REQUIRED"],
+        "evidence_state": "no_criterion_registered",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "finding": "no_criterion",
+            "codes": ["NO_CRITERION_REGISTERED"]
+          }
+        ]
+      }
+    }
+  }
+}

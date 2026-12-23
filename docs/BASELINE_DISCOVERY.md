@@ -15,7 +15,7 @@
 사용할 수 없다. 새 Pi 기준선 탐색은 명시한 OpenAI 호환 엔드포인트를 사용한다.
 Claude 기준선은 [별도 native 경로](#claude-native-execution)를 사용한다.
 Pi 실행에는 공급자 자격 증명과 별도의 input-bound grant가 필요하다.
-Claude 실행에는 기존 로그인과 별도의 input-bound grant가 필요하다. Draft와
+Claude 실행에는 API 키와 별도의 input-bound grant가 필요하다. Draft와
 `baseline prepare`는 평가 모델을 호출하지 않지만 `baseline execute`에는 모델 비용이 들 수 있다.
 
 1. 별도 프로젝트에서 `goppi init --target harness`를 완료하고 실제 하네스 파일을 둔다.
@@ -23,23 +23,25 @@ Claude 실행에는 기존 로그인과 별도의 input-bound grant가 필요하
 3. 후보 변경과 독립적으로 판정하는 verifier를 준비한다. 올바른 답, 의도적 오답, malformed 입력을
    직접 넣어 프로토콜과 판정 방향을 확인한다. baseline prepare는 이 의미 검사를 대신하지 않는다.
 4. runner와 verifier 실행 파일 digest, 사례별 시간·토큰·비용 예산, 보존 profile을 검토한다.
-5. Pi 모델 키와 authoring/grant 파일을 Git 밖의 비공개 경로에 둔다. Claude는 기존 로그인을 사용한다.
+5. Pi로 실행하려면 [Pi 1.8.0을 설치](QUICKSTART.md#pi-설치)한다.
+6. Pi나 Claude의 모델 키와 authoring/grant 파일을 Git 밖의 비공개 경로에 둔다.
 
 [첫 실제 평가](FIRST_OWN_EVALUATION.md)는 evalset 작성부터 이 기준선 경로까지 연결한다.
 
 ## 준비, 실행 승인, 조회
 
 먼저 native plan spec을 비공개 프로젝트 파일로 작성한다. `approved_draft`는 승인된 draft의
-alias 또는 digest여야 한다. `max_reported_cost_usd`는 Pi가 보고한 비용을 보고 실행을 멈추는
-상한이며 provider 청구 hard cap이 아니다. Pi 확장을 지정한 기준선에서는 그 확장이 Pi와 같은
+alias 또는 digest여야 한다. `max_reported_cost_usd`는 기록한 비용이 이 값에 닿으면 실행을 멈추는
+상한이며 provider 청구 hard cap이 아니다. OpenAI 호환 엔드포인트의 비용은
+[계획에 적은 토큰 가격](#토큰-가격과-추론-수준)으로 계산한다. Pi 확장을 지정한 기준선에서는 그 확장이 Pi와 같은
 프로세스에서 Pi가 보고하는 사용량을 고쳐 쓸 수 있으므로 이 상한이 그 지출을 잡는다고 보장하지
 않는다([측정 프로필](MEASUREMENT_PROFILES.md#boundary-contract)).
 
 Pi에서 확장 진입점을 지정하지 않는 기준선은 설치된 명령으로 현재 authoring plan 전체를
 만들 수 있다. 모델에는 기본값이 없고 verifier는 65,536 UTF-8 byte 이하의 비공개
 project-relative regular file이어야 한다. JSON 결과에는 verifier 원문이 포함되므로 `umask 077`과
-비공개 출력 경로를 사용한다. 아래 plan ID, approved draft, model, attempt 수와 cost는 권장
-기본값이 아닌 예시이므로 실제 평가에서 검토한 다섯 값으로 모두 바꾼다.
+비공개 출력 경로를 사용한다. 아래 plan ID, approved draft, model, 토큰 가격, attempt 수와 cost는
+권장 기본값이 아닌 예시이므로 실제 평가에서 검토한 여섯 값으로 모두 바꾼다.
 
 ```sh
 umask 077
@@ -51,6 +53,7 @@ goppi config baseline-plan draft \
   --endpoint https://api.example-provider.test/v1 \
   --model example-model-1 \
   --credential-env EXAMPLE_API_KEY \
+  --token-prices input=0.60,output=2.20,cache_read=0.60,cache_write=0.60 \
   --verifier verifier/verify.cjs \
   --max-fresh-runner-attempts 10 \
   --max-reported-cost-usd 0.25 \
@@ -63,8 +66,8 @@ goppi config baseline-plan draft \
 evalset을 resolve하지 않고 하네스를 검사하지 않으며, 실행 권한 생성·credential 판독·프로세스나
 모델 호출도 하지 않는다. `baseline prepare`는 검토된 evalset을 resolve하고 explore 선택,
 harness, 실행 파일, resource와 budget을 결속하지만 credential을 읽거나 모델을 호출하지 않는다.
-실행에는 별도의 input-bound grant가 필요하다. Claude 계정 경로의 prepare는 설치된 CLI의 버전과
-로그인 상태를 확인한다. 이 확인은 모델을 호출하지 않는다. Goppi는 계정 토큰을 읽지 않는다.
+실행에는 별도의 input-bound grant가 필요하다. Claude 경로의 prepare는 설치된 CLI의 digest와 버전을
+확인한다. 이 확인은 모델을 호출하지 않고 API 키를 읽지 않는다.
 
 확장 진입점이나 다른 Pi runner 설정이 필요하면 기존 `goppi config plan profile --json`의
 identity와 [native runner 작성 안내](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan)를
@@ -73,7 +76,7 @@ verifier, 승인 평가셋, resources, budget, retention은 별도로 작성하�
 Spec과 grant 파일은 비공개 권한(예: `chmod 600 <파일>`)으로 저장한다.
 새 프로젝트에는 canonical graph/cache와 data identity를 결속하는 현재 authoring 경로를 사용한다.
 단순 Pi 명령도 아래의 versioned wire contract를 출력한다. 기존 Pi 기록은 기존 읽기 계약으로
-유지된다. 구 Claude preview의 새 모델 호출은 거부된다. 새 Claude 계정 경로는 아래 절을 따른다.
+유지된다. 구 Claude preview의 새 모델 호출은 거부된다. API 키를 쓰는 Claude Code 실행은 아래 절을 따른다.
 Explicit Pi extension은 같은 현재 경로를 사용한다.
 
 ```json
@@ -87,7 +90,7 @@ Explicit Pi extension은 같은 현재 경로를 사용한다.
   "resources": {
     "workload_timeout_ms": 120000,
     "termination_grace_ms": 1000,
-    "stdout_bytes": 1048576,
+    "stdout_bytes": 67108864,
     "stderr_bytes": 1048576
   },
   "rollout_budget": {
@@ -102,6 +105,64 @@ Explicit Pi extension은 같은 현재 경로를 사용한다.
 ```sh
 goppi baseline prepare --spec .goppi/authoring/baseline-plan.json --run first-baseline --human
 ```
+
+### 토큰 가격과 추론 수준
+
+Pi는 OpenAI 호환 엔드포인트에 있는 모델의 가격을 모른다. 그래서 사용자가 계획의
+`runner.declared_model`에 토큰 가격을 적는다. `--token-prices`는 이 칸을 채운다.
+
+```json
+{
+  "declared_model": {
+    "schema": "goppi.pi_declared_model.v1",
+    "token_prices_usd_per_million": {
+      "input": 0.6,
+      "output": 2.2,
+      "cache_read": 0.6,
+      "cache_write": 0.6
+    },
+    "reasoning_request_field": "reasoning_effort"
+  },
+  "thinking_level": "high"
+}
+```
+
+가격은 다음 순서로 적는다.
+
+1. 공급자의 가격표를 연다. Goppi에는 가격표가 없다. Goppi는 적은 값이 맞는지 확인하지 않는다.
+2. 토큰 100만 개의 가격을 미국 달러로 적는다. 네 값을 모두 적는다.
+3. 캐시 가격이 따로 없으면 `cache_read`와 `cache_write`에 입력 가격을 적는다.
+4. 프롬프트 길이나 시간대에 따라 가격이 다르면 가장 높은 가격을 적는다.
+5. 직접 돌리는 모델이라 비용이 없으면 네 값에 모두 0을 적는다. 주소는 이때도 `llm.example.com`처럼
+   온전한 DNS 이름이 있는 `https`여야 한다. `http`, `localhost`, IP 주소, 점이 없는 이름, `.local`이나
+   `.internal`로 끝나는 이름은 거부한다.
+
+`openrouter.ai` 주소에는 가격을 적지 않는다. OpenRouter는 응답마다 비용을 알린다. Goppi는 그 비용을
+쓴다. 응답에 청구한 비용이 없으면 Goppi는 비용을 "모름"으로 적는다.
+
+추론 수준은 다음 조건에서만 요청에 들어간다. 공급자의 문서가 이 모델의 `reasoning_effort` 요청 칸을
+설명해야 한다. 계획에는 `reasoning_request_field`와 `thinking_level`을 함께 적는다. 수준은 `low`,
+`high`, `max` 가운데 하나다. Goppi는 고른 값을 바꾸지 않고 보낸다. 다른 이름의 칸은 지원하지 않는다.
+수준을 적지 않은 계획은 추론 수준을 보내지 않는다. 결과는 `not_sent`로 기록한다.
+
+Goppi는 사례의 출력 한도(`max_tokens`)를 `max_tokens` 칸에 담아 보낸다. 모델이 `max_completion_tokens`만
+받으면 `declared_model`에 `"output_limit_request_field": "max_completion_tokens"`를 적는다. 명령에서는
+`--output-limit-field max_completion_tokens`를 쓴다. Goppi는 모델의 문맥 길이를 모르고, 입력이 길어도 출력
+한도를 줄이지 않는다. 입력과 출력 한도의 합이 문맥보다 길면 보통 공급자가 요청을 거부한다. 로컬 서버는
+알리지 않고 입력의 일부를 지울 수 있고, Goppi는 그것을 볼 수 없다.
+
+Goppi는 다음 계획을 grant를 쓰기 전에 거부한다. 모델도 호출하지 않는다.
+
+| 오류 코드 | 이유 | 고칠 방법 |
+| --- | --- | --- |
+| `TOKEN_PRICES_REQUIRED` | 가격이 없어 비용 상한을 지킬 수 없다. | 네 가격을 적는다. 직접 돌리는 무료 모델에는 0을 적는다. |
+| `TOKEN_PRICES_NOT_ACCEPTED` | OpenRouter 주소에 가격을 적었다. | 가격을 지운다. |
+| `REASONING_FIELD_REQUIRED` | 추론 수준은 있지만 요청 칸이 없다. | `reasoning_request_field`를 적거나 `thinking_level`을 지운다. |
+| `CASE_COST_LIMIT_REQUIRED` | 계획에 0이 아닌 가격을 적었는데 사례의 `max_cost_usd`가 0이다. | 0보다 큰 한도로 평가셋을 다시 만들고 승인한다. |
+
+이전 버전으로 만든 계획에 가격이 없으면 실행만 거부한다. 그 계획과 결과는 계속 읽을 수 있다.
+
+### 준비
 
 준비는 하네스와 정확한 explore 사례를 고정하고 `input_binding_digest`와 grant 양식을
 출력한다. 모델을 호출하지 않고 grant를 자동 생성하지 않는다. 신뢰된 로컬 운영자가 정확한 digest,
@@ -135,6 +196,8 @@ goppi baseline inspect-activity --run first-baseline --suite verifier-review-1 -
 수정하지 않는다. 실행 중인 same-host owner는 확인서로 우회할 수 없다.
 
 prepare 출력의 `plan_execution_limits`는 plan에 봉인된 숫자 상한을 다시 보여 준다.
+plan의 `workload_timeout_ms`보다 긴 `timeout_ms`를 가진 explore 사례가 있으면 `shorter_plan_time_limit`에 두 값과
+사례 수를 적는다. 실제로는 더 짧은 값이 적용된다.
 `authorization_template.max_fresh_runner_attempts`는 선택된 explore 사례 수로 채워지며 plan 상한을
 넘지 않는다. `authorization_template.max_reported_cost_usd`는 의도적으로 문자열 자리표시자이므로,
 운영자가 `plan_execution_limits.max_reported_cost_usd` 이하의 실제 숫자를 선택해야 한다.
@@ -164,6 +227,46 @@ scan으로 확인해 digest와 보존 상태만 보여 준다. 답 본문을 노
 scan이 불완전하면 빈 목록과 이유를 반환해 부재를 추정하지 않는다.
 로컬 경로와 key 결속은 일반적인 다른 경로 복사를 거부하지만, 동일 경로와 비밀 key까지 복제한
 다른 host 사이의 전역 중복 실행을 막는 분산 잠금 장치는 아니다.
+
+비용은 다음 규칙으로 읽는다.
+
+- `cost_source`가 `user_declared_token_prices`이면 비용은 사용자가 적은 가격으로 계산한 추정이다.
+  `provider_reported`이면 공급자가 응답에 적은 비용이다. 두 값 모두 청구서가 아니다.
+- 응답에 사용량이 없으면 토큰과 비용은 "모름"이다. Goppi는 그 뒤에 새 시도를 시작하지 않는다.
+  `runner_reported_cost_usd`는 `null`이다. 앞선 시도의 비용을 알면 그 합을 적고
+  `cost_is_lower_bound`를 `true`로 적는다. 추론 토큰 수가 출력 토큰 수보다 크면 공급자가 둘을 따로
+  센 것이므로, 그 응답의 사용량도 "모름"이다.
+- 단계 한도나 시간 한도로 Goppi가 끝낸 시도, 공급자가 도중에 끝낸 시도에는 사용량 없이 청구된 요청이
+  있을 수 있다. 이때도 `cost_is_lower_bound`는 `true`이고 실행은 이어진다. Goppi가 끝낸 시도에 다
+  받은 답이 하나도 없으면 그 비용은 "모름"이고, Goppi는 새 시도를 시작하지 않는다. 답을 다 받기 전에 실패한
+  요청의 비용은 "모름"이며, 그런 시도가 기본값으로 3번 이어지거나 모두 8번이 되면 실행을
+  멈춘다. 이 멈춤은 Pi 실행에만 있다. Claude Code 실행은 429, 500, 529 뒤에도 남은 사례를 모두 시작하고,
+  실패한 요청의 비용은 CLI가 보고한 값으로 적는다.
+- `thinking_level_sent`는 요청에 들어간 추론 수준이다. 보내지 않았으면 `not_sent`다. 하네스의 Pi
+  확장은 요청의 모델과 추론 수준을 바꿀 수 있다. Goppi는 그 변화를 보지 못하고, 기록에는 계획의 값이
+  남는다.
+- `response_model`은 공급자가 응답에 적은 모델 이름이 계획의 이름과 다른지 보여 준다. 다른 이름이 오면
+  `baseline inspect --human`에도 한 줄이 나온다. 이름은 어떤 모델이 답했는지 증명하지 않는다. 이 칸이
+  없으면 Goppi가 이름을 확인하지 않은 것이다. Claude Code 실행은 예외이다. 이 칸이 없지만, 이름이 계획과
+  다르면 `CLAUDE_MODEL_CHANGED`로 멈춘다. 칸의 뜻은
+  [응답의 모델 이름](REPORT_SCHEMA.md#response-model-names)에 있다. 내보낸 파일에는 이 이름이 없다.
+  `run export-baseline`은 명령 결과의 `response_model`로 알린다.
+- `baseline inspect`의 `runner_reading`은 저장된 결과를 계획과 함께 다시 읽은 값이다. 0.0.5까지의
+  OpenAI 호환 실행은 보내지 않은 추론 수준을 저장했다. OpenRouter가 아니면 비용도 0으로 저장했다. 그 비용은 "모름"으로, 추론 수준은 `not_sent`로
+  읽는다. 저장된 결과 파일은 바꾸지 않는다. 0.0.5까지의 기록에서 시도가 단계 한도나 시간 한도로 끝났으면
+  `runner_reading`은 비용이 하한임을 표시하지 않지만, 내보낸 파일은 하한으로 적는다.
+- `limit_stops`는 실행기가 계획의 시간 제한(`resources.workload_timeout_ms`)이나 출력 크기
+  한도(`stdout_bytes`, `stderr_bytes`)에 닿아 goppi가 멈춘 시도의 수다. 이런 시도는 더 두면 맞을 수
+  있어도 실패로 센다. 하나도 없으면 이 칸도 없다. 읽을 때마다 영수증에서 세므로 0.0.5의 결과에도 나온다.
+- `cut_answers`는 공급자가 자른 답의 수다. 잘린 답도 그대로 채점한다. 단계 한도까지
+  도구 호출이 잘려 답이 없는 시도도 잘린 답으로 센다. 잘린 응답이 있으면 `Cases:` 줄 아래에 수가
+  나온다. Claude Code 실행의 답은 모두 `not_checked`이다. 잘린 답이 없었다는 뜻이 아니다. 답이 모델의 출력
+  한도에서 계속 잘려 답이 없는 사례는 `runner_reports`에 `max_output_tokens`로 남는다. 칸의 뜻은
+  [잘린 답](REPORT_SCHEMA.md#cut-answers)에 있다.
+- `provider_errors`는 공급자 오류로 끝난 runner 시도를 종류와 HTTP 상태 코드마다 센 값이다. 칸의 뜻은
+  [공급자 오류](OPERATIONS_RUNBOOK.md#provider-errors-in-stored-records)에 있다. Pi 실행에서 칸이 없으면
+  저장된 오류가 없다. Claude Code 실행의 오류는 이 칸에 없고 `runner_reports`에 사례마다 있다. 0.0.5까지의
+  결과에는 이 칸이 없으므로, 오류가 없었다는 뜻이 아니다.
 
 결과에서는 planned/observed/missing 사례 수, true/false, 비용 출처와 lower-bound 여부,
 observation 참조를 먼저 확인한다. `missing`을 실패나 0으로 바꾸지 않는다. false 사례는 후보
@@ -204,6 +307,54 @@ receipt로 보여 준다. 답 본문을
 남을 수 있으며 자동 삭제하거나 덮어쓰지 않는다. 내보내기를 다시 하는 것은 저장된 결과를
 읽는 작업이므로 모델을 다시 실행하지 않는다.
 
+### 비용을 모를 때
+
+각 행의 `usage.status`가 토큰과 비용을 아는지 알려 준다. 모르는 값은 `null`이며 0이 아니다.
+
+| `usage.status` | 토큰 | 비용 |
+| --- | --- | --- |
+| `observed` | 안다 | 안다 |
+| `partial` | 일부만 안다 | 일부만 안다 |
+| `cost_unknown` | 안다 | 모른다 |
+| `unknown` | 모른다 | 모른다 |
+| `not_stored_per_case` | 행에 저장하지 않았다 | 행에 저장하지 않았다 |
+
+답이 하나도 없이 시간 한도에서 끝난 시도도 `not_stored_per_case`이다. 이때 토큰과 비용은 모른다.
+
+`partial`은 공급자 오류, 단계 한도, 시간 한도로 도중에 끝났거나, 일부 응답에 사용량이나 비용이 없던 시도이다.
+적힌 값은 하한이다. `cost_unknown` 행의 `lower_bound`가 `true`이면 시도가 도중에 끝났고, 토큰도 그때까지의
+값이다.
+
+계획에 가격을 0으로 적은 모델의 비용 0은 아는 비용이다. 가격 없이 기록된 0은 다르다.
+0.0.5 이하는 `openai_compatible` 공급자에 가격을 넣지 않았다. 그래서 OpenRouter가 아니면 Pi가 비용을 0으로 보고했다.
+이 0은 관측한 값이 아니다. 지금 버전은 그런 기록을 `cost_unknown`으로 내보낸다. 토큰도 0이면
+응답에 사용량이 없던 것이므로 `unknown`으로 내보낸다.
+
+0.0.5 이하가 이미 내보낸 파일에는 0이 그대로 있다. 이 형식에는 공급자 칸이 없으므로, 받는 쪽은 그
+0을 구별할 수 없다. 저장한 실행을 지금 버전으로 다시 내보낸다.
+
+`export.json`의 `aggregate_cost`는 비용을 아는 행만 더한다. 비용을 모르는 행이 하나라도 있으면
+`lower_bound`가 `true`이다. 아는 행이 없으면 `status`는 `unknown`이고 `value`는 `null`이다.
+결과 없이 끝난 시도의 비용은 행에 없으므로 `aggregate_cost`에도 없다. 화면의 `Reported cost` 줄은 그
+비용도 더하므로 내보낸 합계보다 클 수 있다. 이때 `lower_bound`는 `true`이다.
+
+`usage.source`와 `aggregate_cost.source`는 비용의 출처이다.
+
+| 출처 | 뜻 |
+| --- | --- |
+| `user_declared_token_prices` | 사용자가 적은 토큰 가격으로 계산한 추정 |
+| `provider_reported` | 공급자가 응답에 적은 비용 |
+
+한 실행에 두 출처가 섞이면 더하지 않는다. 이때 `aggregate_cost.source`는 `mixed_cost_sources`이고
+`value`는 `null`이다.
+
+0.0.5 이하의 Pi 기록에는 이 출처가 없다. 그 비용의 `usage.source`는 `pi_reported_runner_usage`이다.
+
+이 표현이 든 파일의 `schema.json`은 확장 스키마이다. 다른 파일은 지금까지와 같은 기본 스키마를 쓴다.
+0.0.5용 분석기는 확장 스키마가 붙은 파일을 거부할 수 있다.
+
+잘린 답의 수와 공급자 오류는 내보낸 파일에 없다. `goppi baseline inspect`에서 읽는다.
+
 이 export는 기준선 한 arm만 담는다. 분석기가 candidate를 `not_started`로 표시하는 것은 정직한
 결측 표현이며 paired 효과가 아니다. 저장·export 계약은
 [Observation storage](OBSERVATION_STORAGE.md)를 참고한다.
@@ -213,32 +364,217 @@ receipt로 보여 준다. 답 본문을
 `claude_code_2_1_283_preview`로 저장한 완료 기록은 기존 읽기·export 계약으로 확인할 수 있다.
 새 `baseline execute`는 이 profile의 모델 호출을 자격 증명 판독과 grant 소비 전에 거부한다.
 기존 에이전트 세션에서 작성한 결과는 별도의 CLI 입력 경로로 제출한다.
-새 Goppi 모델 호출에는 OpenAI 호환 Pi plan 또는 별도 Claude 계정 profile을 사용한다.
+새 Goppi 모델 호출에는 OpenAI 호환 Pi plan 또는 API 키를 쓰는 Claude Code profile(`claude-account`)을 사용한다.
 
 ## Claude native execution
 
-Claude Code `2.1.341`을 설치하고 사용자 계정으로 로그인한다. Goppi는 로그인하거나 계정을
-전환하지 않는다. 설치한 실행 파일과 기존 설정 디렉터리의 절대 경로를 확인한다.
+이 경로는 설치된 Claude Code를 API 키로 실행한다. `claude.ai` 로그인은
+[아직 지원하지 않는다](#claudeai-로그인).
+
+### 준비
+
+1. Goppi가 시험한 [Claude Code 버전](SUPPORT_MATRIX.md#claude-code-versions)을 새 폴더에 설치한다.
+   평소 쓰는 Claude Code는 바뀌지 않는다. 실행 파일은 그 폴더의 `node_modules/.bin/claude`이다.
+   Goppi를 배포한 뒤에 나온 새 버전은 `CLAUDE_VERSION_UNSUPPORTED`로 거부된다. 그때도 아래 명령처럼
+   목록에 있는 버전을 적어서 설치한다.
+
+   ```sh
+   npm install --prefix /absolute/path/to/new/folder @anthropic-ai/claude-code@2.1.356
+   node /absolute/path/to/new/folder/node_modules/@anthropic-ai/claude-code/install.cjs
+   ```
+
+   npm 12는 설치 스크립트를 자동으로 실행하지 않는다. 둘째 줄이 그 스크립트를 실행한다. npm 11에서도 두 줄을
+   모두 써도 된다.
+
+2. Claude Console에서 API 키를 만든다. 작업 공간(workspace) 하나로 한정한 키를 쓴다. 조직 전체 범위의
+   키는 요청마다 작업 공간 이름이 필요하다. Goppi는 작업 공간을 고르지 않으므로 그 키로는 멈춘다.
+3. 이 평가에만 쓸 변수 이름을 정한다. 이 문서는 `OWN_EVAL_CLAUDE_KEY`를 쓴다. 키를 프로젝트의
+   비공개 `.env` 파일(mode `0600`)에 넣거나, 실행하는 명령에만 환경 변수로 준다.
+
+셸 전체에 `ANTHROPIC_API_KEY`를 두지 않는다. 셸 전체에 두면 평소 구독으로 쓰던 Claude Code도 API
+요금으로 바뀔 수 있다.
+
+### 계획과 실행
 
 ```sh
-goppi config plan profile --agent claude-account --executable /absolute/path/to/claude --config-dir /absolute/path/to/existing/claude-config --model <selected-model-id> --json
+goppi config plan profile --agent claude-account --executable /absolute/path/to/new/folder/node_modules/.bin/claude --credential-env OWN_EVAL_CLAUDE_KEY --model <selected-model-id> --json
 ```
 
-이 명령은 실행 파일의 내용 digest와 설정 디렉터리 경로만 읽는다. 명령은 모델을 호출하지
-않는다. 반환된 `runner` 객체를 `goppi.baseline_discovery_plan_authoring.v2` spec에 넣는다.
-승인 평가셋, native 검증기, 자원 한도, 비용 한도와 보존 설정을 검토한다. `baseline prepare`는
-선택한 CLI의 버전과 `claude.ai` 로그인 상태를 확인한다. `baseline execute`는 grant 소비 전에
-같은 확인을 다시 한다. CLI만 계정 설정을 연다. Goppi는 토큰을 읽거나 복사하지 않는다.
+이 명령은 실행 파일의 내용 digest와 버전을 읽는다. 키를 읽지 않고 모델을 호출하지 않는다.
+`--model`에는 공급자가 답에 적는 전체 모델 ID를 쓴다. `haiku` 같은 짧은 이름을 쓰면 공급자가 답에 다른
+이름을 적을 수 있다. 그러면 Goppi는 첫 사례에서 `CLAUDE_MODEL_CHANGED`로 멈추고 답에 적힌 이름을 보여
+준다. 그 모델을 쓰려던 것이면 그 이름으로 `goppi config plan profile`을 다시 실행하고, 새 `runner` 객체를 새
+계획에 넣는다. 이름은 어느 모델이 답했는지 증명하지 않는다.
+반환된 `runner` 객체에는 변수 이름만 있다. 이 객체를
+`goppi.baseline_discovery_plan_authoring.v2` spec에 넣는다. 승인 평가셋, native 검증기, 자원 한도,
+비용 한도와 보존 설정을 검토한다. `verifier` 객체는 `goppi try`가 만든
+`.goppi/examples/local/better/native-plan-authoring.json`에서 복사하고, `argv`의 코드를 자기 검증기의 코드로
+바꾼다. 평가셋의 `max_steps`는 3으로 적는다. 까닭은
+[답의 수와 사례의 한도](#답의-수와-사례의-한도)에 있다. `max_cost_usd`는 0보다 큰 값으로 적는다. 예제의 0이면
+Goppi가 실행을 거부한다. `baseline prepare`는 실행 파일의 digest와 버전을 확인한다.
+`baseline execute`는 grant를 쓰기 전에 같은 확인을 다시 하고 키를 읽는다. 키가 없으면 grant를 쓰지
+않고 멈춘다.
 
 paired 실행에는 같은 `runner` 객체를 `goppi.local_native_cycle_plan_authoring.v1` spec에
-넣는다. 승인 평가셋과 제안, 검증기, 반복 수와 예산을 봉인한다. `goppi cycle --plan`을
-명시적으로 실행한다. paired 실행도 모델 시작 전에 버전과 로그인 상태를 확인한다.
+넣는다. `goppi config plan draft`는 Claude Code 기준선을 받지 않는다(`PAIRED_PLAN_DRAFT_SOURCE_INVALID`).
+`goppi propose import`가 이 명령을 보여 주어도 쓰지 않는다. 위의 예제 파일을 복사하고 `plan_id`,
+`approved_draft`, `proposal`, `runner`, `verifier`, `resources`를 자기 값으로 바꾼다.
+
+`fixed_horizon.minimum_pairs`의 12도 예제의 값이다. explore 사례가 이보다 적으면 비교는 좋아졌다는 결론을 낼 수
+없고, `goppi config plan seal`은 이것을 알리지 않는다.
+
+`resources.stdout_bytes`에는 `67108864`를 적는다. 예제의 `65536`은 모델이 없는 예제의 값이라, 답이 20 kB쯤만
+되어도 한도를 넘는다. 출력 한도나 시간 제한에 닿은 시도는 실패로 센다. 그 시도의 비용은 알 수 없으므로 Goppi는
+새 시도를 시작하지 않고, 비교는 보통 `incomplete`로 끝난다. 결과에는 `Stopped by the`로 시작하는 줄이 나온다.
+
+승인 평가셋과 제안, 검증기, 반복 수와 예산을 봉인한다. `goppi cycle --plan`을
+명시적으로 실행한다. paired 실행도 모델 시작 전에 버전과 키를 확인한다.
 
 두 경로는 `system_prompt`와 `memory`만 받는다. 환경 도구와 Docker는 지원하지 않는다.
 Claude CLI의 도구와 MCP를 차단한다. 승인 대기 요청은 자동 승인하지 않는다. 모델 ID,
-시도 수와 CLI 보고 비용을 계획 및 결과에 결속한다. CLI 보고 비용은 공급자 청구 확인이
-아니다. macOS의 격리된 가짜 공급자 시험은 통과했다. 실제 공급자 인증, 청구와 답 품질은
-검증하지 않았다. 기존 Claude Code 세션에서 Goppi CLI나 MCP를 쓰는 경로는 별개다.
+시도 수와 CLI 보고 비용을 계획 및 결과에 결속한다. CLI 보고 비용은 공급자 청구 확인이 아니다.
+
+### 답의 수와 사례의 한도
+
+`max_steps`는 모델이 준 답의 수를 센다. 답 하나에 생각, 글, 도구 호출이 함께 있어도 한 번이다. 이 한도는
+Claude Code가 `--max-turns`로 지키고, Goppi는 Claude Code가 알린 끝을 읽는다. 답이 모델의 출력 한도에서 잘리면
+Claude Code가 스스로 세 번 더 묻는다. 그래서 `max_steps`가 1이어도 사례 하나가 유료 요청을 보통 네 개까지 보낼 수 있다.
+
+글만 먼저 쓰고 다음 답에서 도구를 부르는 모델은 `max_steps`가 1이면 실패로 세어진다. 합성 예제의 값은 1이다.
+예제를 Claude Code로 돌릴 때는 `evalset-authoring.json`에서 `max_steps`를 3으로, `max_cost_usd`를 0보다 큰 값으로 올린다.
+`claude-haiku-5-5`에게 글을 먼저 쓰게 한 하네스로 실제 키를 써서 돌렸을 때, `max_steps`가 1인 답 여덟 개
+가운데 세 개가 이 한도에서 끝났다.
+
+아래처럼 끝난 사례는 어느 쪽에서나 에이전트의 실패로 센다.
+
+| Claude Code가 알린 끝 | 기록하는 까닭 |
+| --- | --- |
+| 답의 수가 한도에 닿았다(`error_max_turns`). | `agent_budget` |
+| 사례의 비용 한도를 넘었다(`error_max_budget_usd`). | `agent_budget` |
+| 출력 도구가 받는 답을 여러 번 만들지 못했다(`error_max_structured_output_retries`). | `agent_answer`(`no_answer`) |
+| 답이 모델의 출력 한도에서 계속 잘렸다(`max_output_tokens`). | `agent_answer`(`no_answer`) |
+| 출력 도구가 받은 답 없이 끝났다(`success`). | `agent_answer`(`no_answer`) |
+
+같은 사례에 공급자의 오류가 있거나 출력 토큰이 0개이면 실패로 세지 않고 결측으로 둔다. 비용 한도를 넘은 사례는
+예외이다. 이때 Claude Code는 모델이 답했어도 출력 토큰을 0개로 알리므로, 모델의 답이 있으면 실패로 센다.
+공급자의 오류 없이 위처럼 끝났는데 사용량이 없거나 Claude Code가 스스로 쓴 메시지만 있으면, Goppi는
+`CLAUDE_OUTPUT_CHANGED`로 실행 전체를 멈춘다.
+모델의 거절로 끝난 사례도 결측이다. Goppi는 거절 뒤에 다른 모델로 바꾸는 기능을 끈다(`CLAUDE_CODE_NO_MODEL_FALLBACK=1`).
+모델이 오래 생각하면 Claude Code가 진행 표시 줄을 많이 내보낸다. Goppi는 이 줄을 저장하지 않고, 출력 한도에도 넣지 않는다.
+중단된 실행을 재개하면 이미 끝난 이런 사례도 결측이 된다. 재개는 저장한 프로세스 영수증만 읽기 때문이다.
+Ctrl-C로 멈춘 비교는 새 실행 이름으로 처음부터 다시 돌리는 편이 낫다. 같은 이름으로 재개하면 멈춘 단계에서 이미
+끝난 답이 결측이 된다. 그래서 유료 요청을 더 보내고도 `incomplete`로 끝날 수 있다.
+
+### 공급자의 오류
+
+Goppi는 Claude Code의 재시도를 끈다(`CLAUDE_CODE_MAX_RETRIES=0`). 과부하(HTTP 529)나 요청 한도(HTTP 429) 같은
+오류가 오면 그 사례는 바로 끝나고 결측이 된다. 에이전트의 실패로 세지 않으며, 화면에 오류의 종류와 HTTP 상태
+코드가 나온다. Goppi는 그 사례를 다시 시작하지 않고 다음 사례를 시작한다. 오류가 이미 시작한 답 안에서 오면
+Claude Code가 요청을 한 번 더 보낼 수 있다. 공급자가 오류도 답도 보내지 않으면 사례는 시간 제한에서 끝나고
+실패로 센다.
+
+### 멈추는 조건
+
+Goppi는 아래 조건에서 `ERROR:` 이유 한 줄과 고칠 방법을 보여 준다. 종료 코드는 0이 아니다.
+
+| 코드 | 뜻 | 실행 승인(grant)과 실행 이름(alias) |
+| --- | --- | --- |
+| `CLAUDE_VERSION_UNSUPPORTED` | Goppi가 시험하지 않은 버전이다. | 쓰지 않음 |
+| `CLAUDE_VERSION_CHANGED` | 계획을 만든 뒤 실행 파일이나 버전이 바뀌었다. | 쓰지 않음 |
+| `CLAUDE_ACCOUNT_PROBE_FAILED` | 버전 확인이 끝나지 않았다. 예를 들어 npm이 설치 스크립트를 실행하지 않았다. | 쓰지 않음 |
+| `RUN_DIRECTORY_UNAVAILABLE` | 프로젝트 밖에 실행 폴더나 실행 파일의 복사본을 둘 곳이 없다. `TMPDIR`을 자리가 있고 경로가 짧고 실행이 허용되는 폴더로 정한다. | 쓰지 않음 |
+| `EXECUTABLE_TOO_LARGE` | 실행 파일이 상한보다 크다. 오류가 두 크기를 함께 보여 준다. | 쓰지 않음 |
+| `CLAUDE_API_KEY_MISSING` | 계획이 정한 변수에 키가 없다. 저장된 로그인으로 대신하지 않는다. | 쓰지 않음 |
+| `CLAUDE_LOGIN_UNSUPPORTED` | `0.0.5`의 로그인 계획으로 새 실행을 시작했다. | 쓰지 않음 |
+| `CLAUDE_API_KEY_REFUSED` | 공급자가 키를 거부했다. | 씀 |
+| `CLAUDE_WORKSPACE_REQUIRED` | 키가 작업 공간 하나로 한정되지 않았다. | 씀 |
+| `CLAUDE_CLI_VERSION_CHANGED` | 실행 중에 CLI가 다른 버전을 보고했다. | 씀 |
+| `CLAUDE_AUTHENTICATION_CHANGED` | CLI가 API 키가 아닌 인증 방식을 보고했다. | 씀 |
+| `CLAUDE_TOOLS_CHANGED` | CLI의 도구 목록이 기대와 다르다. | 씀 |
+| `CLAUDE_MODEL_CHANGED` | 답에 적힌 모델 이름이 계획의 모델 이름과 다르거나, 답에 모델 이름이 없다. 오류와 기록에 답의 이름을 남긴다. 안전한 식별자가 아닌 이름은 보여 주지 않는다. | 씀 |
+| `CLAUDE_OUTPUT_CHANGED` | Goppi가 CLI의 출력을 읽을 수 없다. CLI가 잘 끝났다고 했는데 답을 읽지 못한 때도 같다. | 씀 |
+| `CLAUDE_CLI_FAILED` | CLI가 결과를 내기 전에 오류로 끝났다. 오류가 종료 코드나 시그널 이름을 보여 준다. | 씀 |
+| `CREDENTIAL_LEAK_DETECTED` | 사례의 출력에 공급자 키가 있다. Goppi는 그 출력을 저장하지 않는다. Pi와 Docker 실행에도 적용한다. | 씀 |
+| `CREDENTIAL_SCAN_FAILED` | 사례의 출력에서 키를 끝까지 찾지 못했다. Goppi는 그 출력을 저장하지 않는다. Pi와 Docker 실행에도 적용한다. | 씀 |
+| `RUN_MEASURED_NOTHING` | 결과가 나온 사례가 하나도 없다. 짝 비교에서는 두 쪽 모두 결과가 나온 사례가 하나도 없다. Claude Code 실행만이 아니라 Pi, Docker, 모델 없는 예제 실행(`goppi try`)에도 적용한다. | 씀 |
+
+"씀"인 실행은 첫 오류 뒤에 남은 사례를 시작하지 않는다. `RUN_MEASURED_NOTHING`은 예외이며, 모든
+사례를 마친 뒤나 예산에서 멈춘 뒤에 나온다. 예산에서 멈춘 실행도 결과가 하나도 없으면 이 코드로 끝난다.
+다시 실행하려면 새 alias로 준비하고 새 grant를 승인한다. 공급자 요청이
+한 번도 없었던 실행도 같다.
+
+`baseline execute`나 `cycle`로 저장된 결과를 다시 불러올 때도 같은 규칙을 쓴다. 그래서 `0.0.5`까지 저장한
+실행도 결과가 하나도 없으면 이제 0이 아니라 3으로 끝난다. 기록 파일은 바뀌지 않는다.
+
+### 기록에 남는 것
+
+- CLI가 보고한 Claude Code 버전과 인증 방식이 시도마다 남는다. 두 버전이 섞인 비교는 거부한다.
+- 실패한 시도에는 정해진 오류 종류와 HTTP 상태 코드가 남는다. 공급자의 오류 문구는 남기지 않는다.
+  기준 실행은 `goppi baseline inspect --run <alias> --json`의 `data.result.runner_reports`에서, 짝 비교는
+  `.goppi/runs/<run id>/local-result.json`의 `observations`마다 있는 `runner_report`에서 읽는다.
+- 계획과 기록에는 키를 넣은 변수의 이름만 남는다. Goppi는 저장할 출력에 키가 있으면 저장하기 전에
+  멈춘다.
+
+### claude.ai 로그인
+
+`claude.ai` 로그인으로 실행하는 기능은 아직 지원하지 않는다. Goppi는 로그인 정보를 읽거나, 복사하거나,
+연결하지 않는다. 다음 두 방법 중 하나를 쓴다.
+
+- API 키로 이 경로를 실행한다.
+- 구독만 있으면 자기 Claude Code 세션에서 기준선과 후보의 답을 만든다. 그 답을
+  [외부 제출 방식](EXTERNAL_PAIRED_ASSESSMENT.md)으로 채점한다. 답 하나만 채점하려면
+  [`goppi assessment`](OPERATOR_ANSWER_ASSESSMENT.md)를 쓴다.
+
+`0.0.5`에서 로그인으로 만든 계획과 기록은 계속 읽을 수 있다. 그 계획으로 새 실행을 시작하지는 못한다.
+
+### 한계
+
+- macOS arm64와 Linux x64에서 실제 CLI와 가짜 로컬 공급자로 확인했다. 실제 API 키로는 작게만 확인했다.
+  2026-12-22에 macOS arm64에서 `claude-haiku-5-5`로 사례 12개를 돌렸고, Claude Code는 `2.1.341`과
+  `2.1.355`였다. Linux의 실제 키, 다른 모델, 공급자의 청구와 답 품질은 검증하지 않았다.
+- 실패한 요청을 다시 보내지 않는다. 공급자가 한 번이라도 과부하(HTTP 529)나 요청 한도(HTTP 429)로 답하면 그
+  사례에는 결과가 없다. 짝 비교의 첫 번째 반복에서 한 사례라도 빠지면 비교 결과가 `not available`이다. 그때는
+  비교 전체를 새 실행 이름으로 다시 돌린다. 두 번째 반복에서만 빠지면 비교 결과가 나온다.
+- Goppi는 `HTTPS_PROXY`와 `ANTHROPIC_BASE_URL`을 Claude Code에 전달하지 않는다. 프록시로만 밖에 나가는
+  컴퓨터에서는 요청이 공급자에 닿지 못한다. 관리자 설정(`managed-settings.json`)의 `env`에 적은
+  `HTTPS_PROXY`는 적용된다. Linux에서 `2.1.341`과 `2.1.355`로 확인했다.
+- 공급자에 닿지 못하면 Claude Code는 길면 19초쯤 뒤에 끝난다. 오류의 종류는 `server_error`이고 HTTP 상태 코드가 없다.
+  상태 코드 없는 `server_error`가 나오면 네트워크와 프록시를 확인한다. 사례의 시간 제한이 20초쯤보다 짧으면
+  시간 제한에 먼저 걸려 실패로 센다. 기본값은 120초이다.
+- macOS에서 Claude Code는 API 키를 받아도 키체인에서 저장된 로그인을 찾는다. Goppi가 주는 빈 HOME에서는 찾지
+  못했다(`2.1.341`, `2.1.354`). 이것은 키체인을 막는 장치가 아니다.
+- 버전은 실행 파일이 스스로 말한 값이다. Goppi는 그 파일이 Anthropic의 정품인지 확인하지 않는다. 계획은 파일의
+  digest에 묶인다.
+- Goppi는 실행 파일의 비공개 복사본을 프로젝트 밖의 `goppi-<사용자 ID>-executables`에 둔다. 사용자의 모든
+  프로젝트가 버전마다 복사본 하나를 함께 쓴다. Claude Code `2.1.356`의 복사본은 macOS arm64에서 약 340MB이다.
+  자리와 지우는 방법은 저장소의 `docs/EXECUTION_BOUNDARIES.ko.md`에 있는 "실행 파일의 사본"을 확인한다.
+  사례를 시작할 때마다 원본과 복사본을 한 번씩 끝까지 읽어 확인하므로 사례마다 1초쯤 더 걸린다. macOS에서는 새 복사본의
+  첫 실행이 3초쯤 더 걸린다.
+- Goppi는 `--bare`와 `--safe-mode`로 사용자 설정을 뺀다. 관리자가 컴퓨터에 설치한 설정, 플러그인, 훅은
+  이때도 적용된다.
+- Claude Code는 조직이 공급자의 서버에 정해 둔 설정도 적용한다. 이 설정은 훅을 시작하고, 추론 강도나 재시도
+  횟수를 바꿀 수 있다. Goppi는 이것을 볼 수 없다.
+- Claude Code는 모델 요청 말고도 `/api/claude_code/settings`와 `/api/claude_code/policy_limits`를 읽을
+  수 있다.
+- native 실행에는 파일시스템과 네트워크 격리가 없다. macOS에서는 Goppi가
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`을 넣어 하위 프로세스의 환경에서 키를 지우게 한다. 이 설정만으로 키를
+  지킬 수 있다고 보지 않는다.
+- Linux에서는 관리자나 조직이 정한 훅이 API 키를 받는다. Linux의 Claude Code는 bubblewrap이 없으면 위 설정으로
+  시작하지 못하므로, Goppi는 Linux에서 이 설정을 넣지 않는다.
+
+기존 Claude Code 세션에서 Goppi CLI나 MCP를 쓰는 경로는 별개다.
+
+## 실행 위치와 남는 한계
+
+기준선 실행의 runner와 verifier는 native 프로세스다. Goppi는 각 프로세스를 프로젝트 밖의 새 실행
+폴더에서 시작한다. 작업 폴더, `HOME`, 임시 폴더와 하네스 사본이 그 폴더에 있다. 인자와 환경 변수의
+하네스 경로는 사본을 가리킨다.
+
+이 조치는 읽기를 막지 않는다. 프로세스는 절대 경로로 프로젝트를 열 수 있다. Pi 실행에서는 모델이
+`read`와 `bash` 도구로 같은 일을 할 수 있다. 그러면 모델이 `.goppi/` 아래의 비공개 평가 자료와
+서명 키를 읽을 수 있다. 기준선 실행에는 native 경로만 있다. 평가 실행의 Docker 경로에서는 모델이
+숨긴 답과 서명 키를 열 수 없다. 막는 것과 남는 것은
+[native 프로세스가 도는 곳](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.ko.md#native-프로세스가-도는-곳)에 있다.
 
 ## 저장과 보존
 

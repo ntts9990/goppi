@@ -2,11 +2,16 @@ import { z } from "zod"
 
 import { DigestSchema, HarnessManifestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { PiCostSourceSchema } from "../../contracts/pi-declared-model.js"
 import { ProviderCredentialEnvNameSchema } from "../../contracts/pi-provider.js"
+import { ProviderErrorCountsSchema } from "../../contracts/provider-error.js"
+import { BaselineResponseModelSchema } from "../../contracts/response-model.js"
+import { RunnerReportSchema, usesOneCliVersion } from "../../runner/runner-report.js"
 import {
   NativeHarnessSnapshotBindSchema,
   NativeHarnessSnapshotBindV2Schema,
 } from "../../runtime/native-contracts.js"
+import { CutAnswerCountsSchema } from "../live-execution/answer-stop.js"
 import {
   ClaudeAccountProfileMaterialSchema,
   ClaudeAccountRunnerSchema,
@@ -22,6 +27,8 @@ import {
   NativeResourcesSchema,
   NativeVerifierSchema,
 } from "../live-execution/native-plan-profiles.js"
+import { SentThinkingLevelSchema } from "../live-execution/pi-declared-model.js"
+import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../live-execution/pi-profile-descriptor.js"
 import {
   checkNativeAaContent,
   nativeAaDigest,
@@ -446,10 +453,41 @@ const resultPayloadV2Schema = z
     observed_false: z.number().int().nonnegative(),
     missing: z.number().int().nonnegative(),
     fresh_runner_attempts_started: z.number().int().nonnegative(),
-    runner_reported_cost_usd: z.number().finite().nonnegative(),
+    /** `null` means that the cost is unknown and that not even a part of it was reported. */
+    runner_reported_cost_usd: z.number().finite().nonnegative().nullable(),
     cost_is_lower_bound: z.boolean(),
     provider_authentication_verified: z.literal(false),
     provider_billing_verified: z.literal(false),
+    /**
+     * What Claude Code said about itself, one entry for each attempt that reported. Missing cases
+     * keep no observation, so this is also where the cause of a stop stays. Optional and never
+     * defaulted: results sealed before it existed omit the key.
+     */
+    runner_reports: z
+      .array(
+        RunnerReportSchema.unwrap()
+          .extend({ case_id: z.string().min(1) })
+          .strict()
+          .readonly(),
+      )
+      .min(1)
+      .readonly()
+      .optional(),
+    /**
+     * Where the cost comes from, and which reasoning level the requests carried. Both are optional
+     * and never defaulted: Goppi 0.0.5 and earlier recorded neither (`readBaselineRunner`).
+     */
+    cost_source: PiCostSourceSchema.optional(),
+    thinking_level_sent: SentThinkingLevelSchema.optional(),
+    /**
+     * The cut answers and the provider errors of the runner attempts. An attempt without a score
+     * can have no stored receipt, so the result keeps the counts. Both are optional and never
+     * defaulted: a result without them does not say that there were none.
+     */
+    cut_answers: CutAnswerCountsSchema.optional(),
+    provider_errors: ProviderErrorCountsSchema.optional(),
+    /** Absent when the names were not checked, as in each result of Goppi 0.0.5 and earlier. */
+    response_model: BaselineResponseModelSchema.optional(),
     baseline_evidence: z.json().optional(),
     observation_refs: z
       .array(
@@ -473,6 +511,9 @@ export const BaselineDiscoveryResultV2Schema = resultPayloadV2Schema
   .superRefine((value, context) => {
     checkNativeAaContent(value, "baseline-discovery-result-v2", context)
     checkResultCounts(value, context)
+    checkRunnerReports(value, context)
+    checkPiRunnerFacts(value, context)
+    checkRunnerAttemptCounts(value, context)
   })
 
 export const AnyBaselineDiscoveryResultSchema = z
@@ -587,6 +628,68 @@ export function calculateBaselineGrantDigest(input: unknown): string {
 
 function isSchema(input: unknown, schema: string): boolean {
   return typeof input === "object" && input !== null && Reflect.get(input, "schema") === schema
+}
+
+function checkRunnerReports(
+  value: Pick<
+    z.output<typeof resultPayloadV2Schema>,
+    "fresh_runner_attempts_started" | "runner_profile" | "runner_reports"
+  >,
+  context: z.RefinementCtx,
+) {
+  const reports = value.runner_reports
+  if (reports === undefined) return
+  if (
+    value.runner_profile !== "claude_code_2_1_341_native" ||
+    reports.length > value.fresh_runner_attempts_started ||
+    new Set(reports.map((report) => report.case_id)).size !== reports.length
+  )
+    context.addIssue({ code: "custom", message: "baseline discovery runner report mismatch" })
+  if (!usesOneCliVersion(reports))
+    context.addIssue({
+      code: "custom",
+      message: "every case of a baseline must use one Claude Code version",
+    })
+}
+
+function checkPiRunnerFacts(
+  value: Pick<
+    z.output<typeof resultPayloadV2Schema>,
+    | "cost_is_lower_bound"
+    | "cost_source"
+    | "runner_profile"
+    | "runner_reported_cost_usd"
+    | "thinking_level_sent"
+  >,
+  context: z.RefinementCtx,
+) {
+  if (value.runner_reported_cost_usd === null && !value.cost_is_lower_bound)
+    context.addIssue({ code: "custom", message: "an unknown cost must be marked as incomplete" })
+  if (
+    value.runner_profile !== PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile &&
+    (value.cost_source !== undefined || value.thinking_level_sent !== undefined)
+  )
+    context.addIssue({ code: "custom", message: "baseline discovery Pi runner fact mismatch" })
+}
+
+function checkRunnerAttemptCounts(
+  value: Pick<
+    z.output<typeof resultPayloadV2Schema>,
+    "cut_answers" | "fresh_runner_attempts_started" | "planned_cases" | "provider_errors"
+  >,
+  context: z.RefinementCtx,
+) {
+  const { cut_answers: cut, provider_errors: errors = [] } = value
+  if (
+    cut !== undefined &&
+    cut.checked + cut.stopped_before_answer + cut.not_checked !== value.planned_cases
+  )
+    context.addIssue({ code: "custom", message: "baseline discovery cut answer mismatch" })
+  if (
+    errors.reduce((total, { attempts }) => total + attempts, 0) >
+    value.fresh_runner_attempts_started
+  )
+    context.addIssue({ code: "custom", message: "baseline discovery provider error mismatch" })
 }
 
 function checkResultCounts(

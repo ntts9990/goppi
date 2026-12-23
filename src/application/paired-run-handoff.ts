@@ -12,6 +12,7 @@ import {
   SALTED_COMMITMENT_SALT_BYTES,
 } from "../content-addressing/salted-commitment.js"
 import { DigestSchema } from "../contracts/common.js"
+import { type RunResponseModel, RunResponseModelSchema } from "../contracts/response-model.js"
 import { SplitSaltViewSchema, splitSaltView } from "../evalset/split-salt.js"
 import type { ApprovedEvalsetBundle } from "../evalset/storage.js"
 import {
@@ -29,7 +30,9 @@ import {
   StableDirectoryReadError,
   sameStableDirectory,
 } from "../project/stable-directory-reader.js"
+import type { AuthenticatedNativePairedRun } from "./live-execution/paired-run-projection.js"
 import { loadPairedTrajectoryForRun } from "./live-execution/paired-trajectory-source.js"
+import { projectRunResponseModel } from "./live-execution/run-response-model.js"
 import type { PackageMeasurement } from "./package-measurement.js"
 import {
   PAIRED_ALL_FILES,
@@ -42,6 +45,7 @@ import {
   PairedRunExportError,
   preparePairedRunExport,
   preparePairedRunExportV2,
+  preparePairedRunExportV3,
 } from "./paired-run-export.js"
 import { PairedRunVerifyError, readPairedRunExchange } from "./paired-run-verify.js"
 import {
@@ -56,17 +60,24 @@ import {
   trajectoryFileMaxBytes,
   validateTrajectoryExchange,
 } from "./paired-trajectory-exchange.js"
+import { responseModelExportRemediation } from "./response-model-text.js"
 
 export { PairedRunExportError, PairedRunVerifyError }
 
 const MAX_READ_MS = 30_000
 const MAX_HANDOFF_BYTES = PAIRED_MAX_OUTPUT_BYTES + TRAJECTORY_MAX_BYTES
-const ExchangeFormatSchema = z.enum(["v1", "v2"])
+const ExchangeFormatSchema = z.enum(["v1", "v2", "v3"])
+/** The trajectory companion's own format: v3 adds only the analysis plan and reuses v2's. */
+const TrajectoryFormatSchema = z.enum(["v1", "v2"])
+type ExchangeFormat = z.infer<typeof ExchangeFormatSchema>
+function companionFormat(format: ExchangeFormat): z.infer<typeof TrajectoryFormatSchema> {
+  return format === "v1" ? "v1" : "v2"
+}
 const TrajectoryPresentSchema = z
   .object({
     status: z.enum(["exported", "valid"]),
     output: z.string().min(1),
-    format: ExchangeFormatSchema,
+    format: TrajectoryFormatSchema,
     manifest_digest: DigestSchema,
     availability_counts: TrajectoryAvailabilityCountsSchema,
     capture_profile: PairedTrajectoryCaptureProfileSchema,
@@ -107,6 +118,8 @@ const ExportResultV1Schema = z
     independent_provenance_established: z.literal(false),
     /** Where the evaluation set's split salt came from; the exchange carries only its digest. */
     split_salt: SplitSaltViewSchema,
+    /** Other model names that the provider reported; the exchange itself has no field for them. */
+    response_model: RunResponseModelSchema.optional(),
   })
   .strict()
 /** v2 adds only the committed assignment and where its salt went; the salt never enters a result. */
@@ -124,9 +137,15 @@ const ExportResultV2Schema = ExportResultV1Schema.extend({
     .readonly(),
   assignment_salt: z.literal("written_outside_exchange"),
 }).strict()
+/** v3 adds the digest of the analysis plan that the source cycle plan sealed. */
+const ExportResultV3Schema = ExportResultV2Schema.extend({
+  format: z.literal("v3"),
+  analysis_plan_digest: DigestSchema,
+}).strict()
 export const PairedRunExportResultSchema = z.union([
   ExportResultV1Schema.readonly(),
   ExportResultV2Schema.readonly(),
+  ExportResultV3Schema.readonly(),
 ])
 
 export const PairedRunVerificationResultSchema = z
@@ -166,7 +185,8 @@ export const PairedRunVerificationResultSchema = z
   .superRefine((result, context) => {
     if (
       (result.layout === "bare_paired") !== (result.trajectory.status === "not_supplied") ||
-      (result.trajectory.format !== null && result.trajectory.format !== result.format)
+      (result.trajectory.format !== null &&
+        result.trajectory.format !== companionFormat(result.format))
     )
       context.addIssue({ code: "custom", message: "handoff result layout mismatch" })
   })
@@ -175,8 +195,8 @@ type PairedExportInput = Parameters<typeof preparePairedRunExport>[0] &
   Readonly<{ outputRoot: string }> &
   (
     | Readonly<{ exchangeFormat?: "v1"; assignmentSaltOutput?: undefined }>
-    /** v2 is selected explicitly and always writes its assignment salt outside the exchange. */
-    | Readonly<{ exchangeFormat: "v2"; assignmentSaltOutput: string }>
+    /** v2 and v3 are selected explicitly and write their assignment salt outside the exchange. */
+    | Readonly<{ exchangeFormat: "v2" | "v3"; assignmentSaltOutput: string }>
   )
 type PairedExportHooks = Readonly<{
   beforeWrite?: (name: string) => void | Promise<void>
@@ -188,8 +208,10 @@ type PairedExportHooks = Readonly<{
 export async function exportPairedRun(input: PairedExportInput, injected: PairedExportHooks = {}) {
   try {
     const deadline = performance.now() + boundedLimit(input.limits?.maxReadMs, MAX_READ_MS)
-    if (input.exchangeFormat === "v2") return await exportPairedRunV2(input, deadline, injected)
+    if (input.exchangeFormat === "v2" || input.exchangeFormat === "v3")
+      return await exportSaltedPairedRun(input, deadline, injected)
     const paired = await preparePairedRunExport(input)
+    const responseModel = exportableResponseModel(paired.source, input.alias)
     const units = await loadPairedTrajectoryForRun({
       projectRoot: input.projectRoot,
       source: paired.source,
@@ -225,6 +247,7 @@ export async function exportPairedRun(input: PairedExportInput, injected: Paired
       portable_checks: { content_closure: "valid" },
       independent_provenance_established: false,
       split_salt: splitSalt,
+      ...(responseModel === undefined ? {} : { response_model: responseModel }),
     })
   } catch (cause) {
     if (cause instanceof PairedRunExportError) throw cause
@@ -239,17 +262,20 @@ export async function exportPairedRun(input: PairedExportInput, injected: Paired
  * Follows the reviewed answer export: one fresh CSPRNG salt per export, both destinations checked
  * before either is written, the salt published and read back first, then the exchange.
  */
-async function exportPairedRunV2(
-  input: Extract<PairedExportInput, { exchangeFormat: "v2" }>,
+async function exportSaltedPairedRun(
+  input: Extract<PairedExportInput, { exchangeFormat: "v2" | "v3" }>,
   deadline: number,
   injected: PairedExportHooks,
 ) {
   const salt = randomBytes(SALTED_COMMITMENT_SALT_BYTES)
-  const paired = await preparePairedRunExportV2(input, salt, {
+  const prepare =
+    input.exchangeFormat === "v3" ? preparePairedRunExportV3 : preparePairedRunExportV2
+  const paired = await prepare(input, salt, {
     ...(injected.packageMeasurement === undefined
       ? {}
       : { packageMeasurement: injected.packageMeasurement }),
   })
+  const responseModel = exportableResponseModel(paired.source, input.alias)
   const units = await loadPairedTrajectoryForRun({
     projectRoot: input.projectRoot,
     source: paired.source,
@@ -288,7 +314,7 @@ async function exportPairedRunV2(
   return PairedRunExportResultSchema.parse({
     schema: "goppi.paired_run_export_result.v2",
     layout: "paired_trajectory_handoff",
-    format: "v2",
+    format: input.exchangeFormat,
     output,
     paired_output: join(output, "paired"),
     row_count: paired.rows.length,
@@ -308,11 +334,15 @@ async function exportPairedRunV2(
     portable_checks: { content_closure: "valid" },
     independent_provenance_established: false,
     split_salt: splitSalt,
+    ...(responseModel === undefined ? {} : { response_model: responseModel }),
     assignment_binding: {
       commitment_profile: SALTED_COMMITMENT_PROFILE,
       assignment_commitment: assignmentCommitment,
     },
     assignment_salt: "written_outside_exchange",
+    ...("analysis_plan_digest" in paired.execution.source
+      ? { analysis_plan_digest: paired.execution.source.analysis_plan_digest }
+      : {}),
   })
 }
 
@@ -420,7 +450,7 @@ export async function verifyPairedRunExchange(
       trajectory = {
         status: "valid",
         output: trajectoryRoot,
-        format: paired.format,
+        format: companionFormat(paired.format),
         manifest_digest: manifest.content_digest,
         availability_counts: document.availability_counts,
         capture_profile: document.profile,
@@ -533,6 +563,25 @@ function approvedSplitSalt(source: Readonly<{ approved: ApprovedEvalsetBundle }>
     classification: source.approved.evalset.classification,
     split_salt_origin: source.approved.receipt.split_salt_origin,
   })
+}
+
+/**
+ * Refuses a run whose two arms certainly had different model names, or in which an arm certainly
+ * had more than one, before anything is published. With more than one name, the names can differ in
+ * each pair although the two arms had the same set. The exchange cannot carry the names, so its
+ * reader could not see that the models may differ.
+ */
+function exportableResponseModel(
+  source: Pick<AuthenticatedNativePairedRun, "plan" | "result">,
+  alias: string,
+): RunResponseModel | undefined {
+  const model = projectRunResponseModel(source.result, source.plan.runner)
+  if (model !== undefined && (model.name_sets === "different" || model.names_mixed))
+    throw new PairedRunExportError("PAIRED_EXPORT_RESPONSE_MODELS_DIFFER", undefined, {
+      response_model: model,
+      remediation: responseModelExportRemediation(alias),
+    })
+  return model
 }
 
 function boundedLimit(value: number | undefined, maximum: number): number {

@@ -1,0 +1,8 @@
+{
+  "schema": "goppi_eosa.exchange_contract_acceptance.v1",
+  "repository": "https://github.com/ntts9990/eosa",
+  "commit": "f828d9cbfa69c6760befd8aede5d300aae57f9f4",
+  "path": "fixtures/conformance/goppi-exchange-contract/exchange-contract/contract.json",
+  "contract_version": "1.1.0",
+  "contract_sha256": "sha256:6741720bedcd0352a23a4d1a5f5b38ab383c863f67aadccb5b5bd870e10f6efa"
+}

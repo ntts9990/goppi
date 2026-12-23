@@ -11,10 +11,17 @@ import {
   ProviderCredentialEnvNameSchema,
 } from "../../contracts/pi-provider.js"
 import { readProjectFile } from "../../project/artifacts.js"
+import { NATIVE_STREAM_LIMIT_MAX_BYTES } from "../../runtime/native-contracts.js"
 import { readNativeBaselineProfileInfo } from "../live-execution/native-profile-info.js"
+import { type PiModelOptions, parsePiModelOptions } from "../live-execution/pi-model-options.js"
 import { BaselineDiscoveryPlanAuthoringV2Schema } from "./contracts.js"
 
 export const BASELINE_PLAN_INLINE_VERIFIER_BYTE_LIMIT = 65_536
+/**
+ * The highest value that a plan can have. Pi prints about 330 bytes for each piece of a response, and
+ * a provider can send one token in each, so long reasoning needs many times the size of its text.
+ */
+export const BASELINE_PLAN_STDOUT_BYTES = NATIVE_STREAM_LIMIT_MAX_BYTES
 
 const DraftReferenceSchema = z.union([DigestSchema, LocalAliasSchema])
 const AttemptsInputSchema = z.string().regex(/^[1-9][0-9]*$/)
@@ -39,6 +46,7 @@ export type NativeBaselinePlanDraftInput = Readonly<{
   verifierPath: string
   maxFreshRunnerAttempts: string
   maxReportedCostUsd: string
+  modelOptions?: PiModelOptions
 }>
 
 /**
@@ -67,6 +75,8 @@ export async function draftNativeBaselinePlan(
     model: parsed.model,
     credentialEnvName: parsed.credentialEnvName,
     ...(parsed.endpoint === undefined ? {} : { endpoint: parsed.endpoint }),
+    thinkingLevel: parsed.modelFacts.thinking_level,
+    declaredModel: parsed.modelFacts.declared_model,
   })
   const verifierDigest = `sha256:${createHash("sha256").update(verifierSource, "utf8").digest("hex")}`
   return BaselineDiscoveryPlanAuthoringV2Schema.parse({
@@ -84,7 +94,7 @@ export async function draftNativeBaselinePlan(
     resources: {
       workload_timeout_ms: 120_000,
       termination_grace_ms: 1_000,
-      stdout_bytes: 1_048_576,
+      stdout_bytes: BASELINE_PLAN_STDOUT_BYTES,
       stderr_bytes: 1_048_576,
     },
     rollout_budget: {
@@ -105,6 +115,7 @@ function parseInput(input: NativeBaselinePlanDraftInput): Readonly<{
   endpoint?: string
   maxFreshRunnerAttempts: number
   maxReportedCostUsd: number
+  modelFacts: NonNullable<ReturnType<typeof parsePiModelOptions>>
 }> {
   const planId = LocalAliasSchema.safeParse(input.planId)
   const approvedDraft = DraftReferenceSchema.safeParse(input.approvedDraft)
@@ -115,6 +126,7 @@ function parseInput(input: NativeBaselinePlanDraftInput): Readonly<{
     input.endpoint === undefined
       ? { success: true as const, data: undefined }
       : OpenAiCompatibleEndpointSchema.safeParse(input.endpoint)
+  const modelFacts = parsePiModelOptions(input.modelOptions ?? {})
   const attemptsText = AttemptsInputSchema.safeParse(input.maxFreshRunnerAttempts)
   const costText = PositiveDecimalInputSchema.safeParse(input.maxReportedCostUsd)
   const attempts = attemptsText.success ? Number(attemptsText.data) : Number.NaN
@@ -126,6 +138,7 @@ function parseInput(input: NativeBaselinePlanDraftInput): Readonly<{
     !model.success ||
     !credentialEnvName.success ||
     !endpoint.success ||
+    modelFacts === undefined ||
     (provider.data === OPENAI_COMPATIBLE_PROVIDER && endpoint.data === undefined) ||
     !attemptsText.success ||
     !Number.isSafeInteger(attempts) ||
@@ -146,5 +159,6 @@ function parseInput(input: NativeBaselinePlanDraftInput): Readonly<{
     ...(endpoint.data === undefined ? {} : { endpoint: endpoint.data }),
     maxFreshRunnerAttempts: attempts,
     maxReportedCostUsd: cost,
+    modelFacts,
   }
 }

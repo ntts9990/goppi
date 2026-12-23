@@ -15,7 +15,7 @@ function capture(text: string): CapturedStream {
   return CapturedStream.of(new TextEncoder().encode(text))
 }
 
-describe("classifyDockerCreateRefusal (#365)", () => {
+describe("classifyDockerCreateRefusal", () => {
   it.each([
     [
       'Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /home/user/.goppi/attempts/a/workspace\n',

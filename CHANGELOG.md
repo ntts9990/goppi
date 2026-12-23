@@ -7,6 +7,553 @@ All notable changes to this project are recorded here. The format follows
 Entries describe what was verified. Capabilities that were not measured are written as
 limitations rather than omitted.
 
+## [0.0.6] - 2026-12-24
+
+### Added
+
+- `goppi assessment paired-seal`, `paired-submit`, and `paired-grade` accept external final answers
+  or patch text. The sealed plan fixes cases, repeats, and both commits. Submissions have no verdict.
+  The private report separates missing slots, format errors, and verifier failures.
+  It exports input files for eosa `pair-binary` and `statistics-paired`. The result has
+  `evidence_grade: "external_submission"` and `grader_isolation: "prompt_only"`.
+  Human review is required. The current CLI cannot verify a stronger isolation level.
+  The sealed plan records the isolation level. `paired-show` checks both retained eosa input
+  files against the signed report. Eosa direct input does not authenticate this local binding.
+- `goppi assessment paired-submit` also accepts `goppi.external_paired_submission.v2`. This draft
+  format names the case, the arm, and the repeat. It holds a final answer, a patch, or a `repo_head`
+  artifact: a commit SHA, a bundle hash, and a build script path. It also holds the tool name and
+  version, and optional agent count, agent hours, cost, and times. These values are
+  `operator_declared_unverified`. The report keeps them and counts submitted slots with no cost in
+  `cost_declarations`. No verdict and no eosa input uses them. The format has no verdict or score
+  field, and an unknown field is a format error. This release does not grade `repo_head`:
+  `paired-submit` refuses it and keeps the slot open. The npm package includes the JSON Schema.
+- `goppi.external_paired_submission.v2` has an optional field `tool.model` for the name of the model.
+  You declare this name, and Goppi does not check it. `paired-grade` and `paired-show` compare the
+  tool name, version, and model of the baseline and the candidate. The report field `tool_comparison`
+  and the `--human` output show if they are different, mixed in one arm, or not comparable. A model
+  that is not declared is unknown. The comparison does not change a verdict, the exit code, or an eosa
+  input file.
+- `paired-submit` accepts a submission file of 1 MiB or less.
+- `paired-grade` closes the submissions before it grades and makes every empty slot final as missing.
+  They stay closed if the grading stops. If a stored submission changes while the verifiers run, the
+  grading ends without a report.
+- A native plan can seal an optional analysis plan (`goppi.analysis_plan.v1`) before a stage runs.
+  It holds the shape-only Eosa `statistics_selection_input.v1` declaration, test families with the
+  Holm adjustment, one primary specification and robustness options. Sealing applies the Eosa
+  declaration's ranges and cross-field checks. The counts in the declaration are planned values.
+  The plan digest covers the analysis plan.
+  A plan without it keeps its earlier digest. Gates and their results do not change.
+- `goppi run export-paired --exchange-format v3` adds the sealed analysis plan and its digest to
+  the v2 execution document. v1 stays the default. The v1 and v2 bytes do not change. A run whose
+  plan has no analysis plan is refused with `PAIRED_EXPORT_UNSUPPORTED_SOURCE`.
+  `verify-paired` and `statistics-paired` read v3. Eosa does not read v3 yet.
+- The release gate has an `agent-run` check. The manual Linux workflow runs the installed Claude Code
+  CLI on the commit that the gate judges, with no network and a fake provider. `result.json` keeps
+  the schema `goppi.release_gate_result.v1` and has a new field, `agent_run`. The field records the
+  tested commit, the result and the run link. A candidate now needs the Linux run: a macOS run alone
+  ends as `incomplete`.
+- goppi and eosa have one [exchange contract](docs/EXCHANGE_CONTRACT.md), version `1.1.0`. It
+  records the schemas, examples and SHA-256 of seven formats that goppi and eosa both handle.
+  eosa imports the same files by their digest. The goppi quick gate makes new exports with synthetic
+  local runs and compares them with the contract. It fails if a format changes and eosa has not
+  accepted the new contract. The contract does not contain paired v3 or the external submission
+  formats.
+- Two examples in `examples/external-submission` run a sealed plan with your Codex CLI or your Claude
+  Code CLI and submit each answer or patch. They need an API key in a variable, a run limit, and a
+  cost or token limit. `--saved-sign-in` selects the saved sign-in of the CLI. A ledger keeps the
+  limits of a plan across starts. The CLI gets a new environment without the project path. Do not use
+  the results as evidence for hidden tests. Automatic tests use fake CLIs. On macOS (arm64), each real
+  CLI also completed a plan of eight runs with an API key. Linux, `--artifact patch`, and
+  `--saved-sign-in` were not tested with a real account.
+- The two examples declare the model in `tool.model` and keep it in the ledger. The name is the one that
+  the CLI reports, or the one of `--model` if the CLI reports none. If Claude Code reports many, a
+  `Stop` hook shows the main one. If the name cannot be used, the example files the result without it.
+  All runs of a plan must have the same `--model` and `--artifact`. If they change after the first run,
+  or if an older ledger does not have them, no run starts. On Linux, the Codex example examines the
+  sandbox of Codex before the first run. If the sandbox cannot run a command, no run starts.
+- The public Release workflow installs goppi with eosa from PyPI and checks that they work together,
+  before the npm approval and again after publication. `0.0.6` has four same-series patch pairs and
+  the exact three-package candidate. npm publication needs every pair to pass. The check refuses a
+  yanked eosa release, a wheel that differs from the hash PyPI lists, and a goppi tarball that
+  differs from npm's recorded integrity or the tag's SHA-256.
+- A release tag's message must have a line `eosa commit: <40 lowercase hex digits>` beside the
+  tarball SHA-256. The check reads the eosa commit there, because that commit records the goppi
+  commit and so cannot be named inside it. A version without a pair list, a prerelease included, is
+  refused when its tag is read.
+- A synthetic Korean verdict regression set covers 37 deterministic verifier cases and 36 English
+  pairs. The Hangul script property case has no equivalent English pair. The full quality gate
+  includes the regression test.
+- The baseline v2 export can say that the tokens are known and the cost is unknown
+  (`usage.status: "cost_unknown"`). The export also writes the source of a known cost of an
+  `openai_compatible` run: `user_declared_token_prices` or `provider_reported`. Only a file with one
+  of the new values has the new extended schema. A response of such a run that reported 0 tokens now
+  has an unknown usage, not 0, with the schema as before. All other files keep their bytes.
+- `experiments/aa-rate/` holds the pre-registration document, the file formats and the commands
+  of the A/A rate study. The study measures how often the pass rule of goppi gives an improvement
+  signal when it compares one configuration with a second copy of itself. This version has no
+  runner and no measurement result. The goppi commands and their outputs do not change.
+- The release gate has an `eosa-acceptance` check. The eosa commit that accepted the exchange
+  contract must be in the history of eosa `main` and of the eosa commit given with `--eosa-ref`. The
+  release workflow makes two comparisons with the tag of the pinned eosa version before publication.
+  It stops if the tag does not contain that commit, or if the tag does not contain the eosa commit
+  that the release gate tested.
+- A contract for the gate of a self-improvement loop: `docs/RSI_GATE_CONTRACT.md`, the schema
+  `goppi.rsi_gate_result.v1` and an example with synthetic inputs in `examples/rsi-gate/`. The gate
+  rejects a candidate or sends it to a person. It never approves. The registration fixes the harm
+  margin, the stage and the policy file of the independent check. The gate rejects a check that used
+  other values. When the evidence is valid, the result shows the registered values and the used
+  values. It also tells when the cost and time limit of Eosa was not checked. Only a better result
+  of Goppi that the independent check passed goes to a person. These are repository files: the npm
+  package does not include them, and no command is added.
+- A Pi plan for an OpenAI-compatible endpoint has a new object, `runner.declared_model`
+  (`goppi.pi_declared_model.v1`). It holds the token prices of the model in US dollars for one
+  million tokens. It also states whether the model accepts the `reasoning_effort` request field.
+  `goppi config baseline-plan draft` and
+  `goppi config plan profile --context baseline-no-extensions` have the new options
+  `--token-prices`, `--reasoning-field` and `--thinking-level`.
+- A baseline result has the new fields `cost_source` and `thinking_level_sent`. The paired report
+  and its JSON have the same facts. `cost_source` is `user_declared_token_prices` or
+  `provider_reported`. Neither cost is a bill.
+- `goppi run show --include-attempts` has the optional field `provider_errors` in
+  `goppi.run_attempt_diagnostics.v1`. It gives the number of runner attempts for each kind of
+  provider error and HTTP status code. It counts attempts, not cases. If the field is absent, no
+  retained attempt has a stored provider error. This does not show that the provider returned no
+  error.
+- `AGENT_USAGE.md` is a one-page guide for an agent that uses Goppi for a user. It tells the agent
+  what to install, which command to use for each task, how to read the result, and what not to say.
+  Both READMEs tell an agent to read it first. The npm package does not include it.
+- Goppi now records each model name that the provider reported and that is not the requested name.
+  `goppi baseline inspect` and `goppi report` show these names. `goppi cycle` shows them if the two
+  arms had different names or if one arm had more than one name. A name does not prove which model
+  answered.
+- When the verifier gave no verdict for some answers, `goppi cycle` and `goppi baseline execute`
+  show the number and how to check the verifier without a model call.
+- The result of a run now shows how many answers the provider cut, and why. If a comparison has cut
+  answers and an observed change of `better`, `worse` or `unchanged`, Goppi adds a caution, also
+  when both arms have the same number. `goppi cycle`, `goppi report`, `goppi gate`, `goppi run show`
+  and `goppi baseline` show the same lines, and their JSON has `cut_answers`. A cut answer is still
+  scored as it is. An attempt that has no answer because the provider cut its tool calls until the
+  step limit also counts as a cut answer. For a Claude Code run, Goppi does not check this.
+- `runner.declared_model` has the new optional field `output_limit_request_field`, and
+  `goppi config baseline-plan draft` and `goppi config plan profile` have the new option
+  `--output-limit-field`. Use it for a model that accepts only `max_completion_tokens`.
+- The result of a baseline run shows the provider errors by kind and status code
+  (`provider_errors`). After a status code 400, Goppi names the usual causes and the options that
+  can help.
+- Goppi stops an attempt that prints more than the plan allows or that reaches the time limit, and
+  counts it as failed, although the agent could solve the case. The result of a run now says how
+  many attempts of each arm each limit stopped, and names the setting and its value. `goppi cycle`,
+  `goppi gate`, `goppi report`, `goppi run show`, `goppi baseline execute` and
+  `goppi baseline inspect` show the lines, and their JSON has `limit_stops`. To check a comparison
+  that Goppi 0.0.5 already finished, use `goppi run show --run <run-name> --human` in this version.
+  An attempt that a limit of the plan stopped does not also count as a cut answer: `cut_answers` has
+  it in `stopped_before_answer`.
+- `goppi baseline prepare` now says when a case has a longer time limit than the plan. Goppi uses
+  the lower limit.
+- Both READMEs have a short text that you can copy and send to your agent. It has the address of
+  `AGENT_USAGE.md` and one request. If a user asks only "Can I adopt this?", the guide tells the
+  agent to find and read the stored runs of that user first.
+- Native Claude runs accept Claude Code `2.1.341` and `2.1.345` to `2.1.356`. `0.0.5` accepted only
+  `2.1.341`. Goppi keeps a list of tested versions. The real CLI of each version completed a
+  baseline and a paired comparison on macOS arm64 and Linux x64 with a fake local provider.
+  `docs/CLAUDE_CODE_VERSIONS.md` explains how to add a version without a real account.
+- Records of native Claude runs keep the CLI version, the sign-in that the CLI reported and, for a
+  failed attempt, a fixed error kind and the HTTP status, or the exit code or signal of a crash.
+  When a run stops at another model name, the record and the error show that name. Goppi does not
+  keep the error text of the provider in these fields. A comparison whose two sides ran different
+  versions is refused.
+- `docs/REPORT_GUIDE.md` tells how to write a report from measurement results. The package includes it.
+- The Markdown report shows the planned and complete pairs of each stage and the missing slots by
+  reason. It marks the counts that goppi does not measure as `not measured`.
+- goppi records the execution time of each stage in the optional field `execution_time` of
+  `goppi.cycle_stage_artifact.v1`. In `goppi.review_report.v1`, `time` can now be `measured`, in
+  microseconds. It stays `not_measured` if a stage has no valid direct time, for example in an older
+  record. goppi 0.0.5 and earlier refuse a stage artifact that has the new field.
+- If Docker gives no finish time, the receipt has `observed_finished_at: null`, `duration_ms: null`
+  and `duration_unavailable_reason: docker_finish_time_missing`. goppi does not use its own clock
+  instead.
+- goppi shows a `Limitation:` line when the number of case pairs makes a wrong pass more likely than
+  the target, and when there are too many pairs for this calculation. This applies only to a plan
+  that declares its own criteria (policy v2). The line does not change a result or an exit code.
+
+### Changed
+
+- The Ubuntu installer installs eosa 0.0.6 beside goppi, with `uv tool install`. `--only goppi`
+  installs goppi alone, as before. `--only eosa` installs eosa alone and installs no Node.js. The
+  installer uses your uv when it is 0.4.0 or newer. Otherwise it downloads a pinned uv, checks its
+  SHA-256 and does not put it on your PATH. eosa runs on a Python 3.12 or newer that uv finds. Only
+  when uv finds none, the installer installs Ubuntu's `python3` with `apt-get`, which needs
+  administrator rights. Without them, it stops and prints the command to run. It does not replace an
+  eosa that you installed, and says how to replace it. The new exit codes are 9 when uv or Python
+  could not be installed, 10 when eosa could not be installed or another eosa was left as it is, and
+  11 when eosa's first check failed. Exit codes 0 to 8 keep their meaning.
+- Node.js 26 is supported from 26.15.1. That version fixes
+  [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)
+  in `JSON.parse()`, which does not affect Node.js 24. `package.json` engines are `^24.0.0 || ^26.15.1`, matching the
+  runtime gate. `goppi try`, `init`, `init example` and `doctor` refuse an older 26.x with
+  `NODE_VERSION_UNSUPPORTED`, and the message names the releases to use. Other commands do not check
+  the Node.js version, as before. Building from source also needs 26.15.1 or later on Node.js 26.
+  Node.js 24 support does not change: any 24.x release, and 24.11.0 or later to build.
+  The installed package completed `goppi try` with Homebrew Node 26.15.1 on macOS arm64.
+- Newly authored JSON compare cases apply NFC to string keys and values before comparison. They
+  refuse keys that become duplicates after NFC. Existing sealed v1 and v2 plans keep their original
+  program bytes and comparison results. JSON answer refusals keep their machine reason. With a
+  Korean locale, task test errors include a Korean message and a correction in CLI error v2.
+- Goppi no longer installs Pi or an AI provider SDK. An install adds only
+  `@modelcontextprotocol/server`, `@modelcontextprotocol/core` and `zod`. To evaluate with Pi,
+  install it yourself: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.8.0`.
+  Goppi uses the `pi` command in the new `GOPPI_PI_EXECUTABLE` variable, a Pi beside Goppi, or the
+  `pi` command on `PATH`, in this order. If the variable is set, Goppi looks nowhere else. It
+  supports only Pi `1.8.0`. `goppi try`, stored records, Claude Code runs, Docker runs and the Pi
+  extension work as before. See [Install Pi](docs/QUICKSTART.en.md#install-pi).
+- The quick gate now checks the dependencies of the package. It fails if `src` imports an external
+  package that `dependencies` does not have. A type-only import is permitted. It also fails if a
+  dependency is not an exact version, for example a tarball or git address.
+- A native Pi command that finds no usable Pi ends with exit code 3 and one of three new codes:
+  `NATIVE_PI_NOT_FOUND`, `NATIVE_PI_VERSION_UNSUPPORTED` or `NATIVE_PI_INSTALLATION_INVALID`. Standard
+  error starts with `ERROR: <code>`, and the next line tells how to correct the problem. With
+  `--json`, standard error has the same code and remediation as `goppi.cli_error.v2`, and standard
+  output keeps the command result.
+- The MCP tools `goppi_validate_plan` and `goppi_evaluate_plan` end in the same three codes, with the
+  status `blocked` and the new next action `install_pi`, which a person does. They do not tell the
+  agent to change the plan. The `goppi.validate_plan_result.v1` data has two additions: the check
+  `pi_installation` and the optional field `remediation`.
+- The Pi launcher changed, so the Pi profile identity changed. A native Pi plan that an earlier Goppi
+  sealed is refused with `NATIVE_PI_PROFILE_IDENTITY_MISMATCH`, and the message tells how to replace it:
+  run `goppi config plan profile`, then seal a new plan with the new identity. The two MCP tools give
+  the same code and message. Stored records stay readable.
+- If you made a paired plan with `goppi config plan draft` from a baseline of an earlier Goppi, run the
+  baseline again with this version, then draft and seal a new plan. `goppi config plan seal` refuses a
+  plan from the old baseline. A local check with a 0.0.5 baseline and a fake provider confirmed this.
+- In the development repository, the **Release gate** workflow requires the `eosa_version` input.
+- The local run view has a new classification, `improvement_observed`: improvement observed, not
+  confirmed. It applies when the sealed cycle is `indeterminate`, the evidence is complete, the
+  held-in stage passed its screen, its sealed claim met the improvement rule, and the last evaluated
+  stage shows a positive paired difference. `goppi gate` exits with the new code 4 for it. The
+  built-in `goppi try` example now has this classification, and `goppi gate` exits with 4 for it;
+  before, they were `indeterminate` and 2. A script that reads exit code 2 as the expected end of
+  that example must also expect 4. Exit code 4 is not a pass: a person must read the report. A
+  stored run of an earlier version can also change from `indeterminate` and exit code 2 to this
+  classification and exit code 4, because the view is computed again when it is read. No other
+  classification changes. The sealed cycle classification, the sealed result bytes and the report
+  digest do not change. Human review stays required and nothing is authorized.
+- The local run view schema is now `goppi.local_run_view.v6`. It adds `comparison_result` (`better`,
+  `unchanged`, `worse` or `not_available`), `comparison_result_reason` and `hard_failures`. One
+  improvement rule decides `better` and `worse`. `better` means that the held-in stage passed its
+  screen and met the rule, and that the last evaluated stage shows a positive difference. `worse`
+  means that the held-in stage or the last evaluated stage meets the rule with the two arms
+  exchanged. `unchanged` is not proof of no difference. A sealed `rejected` is not `worse`. An
+  unchanged run and a worse run do not have one classification, because the sealed gate policy
+  decides it. To tell these runs apart, read `comparison_result`. A hard failure is a separate fact,
+  and the human output shows it in a `Required conditions:` line. This version reads v5 and v6
+  views. An earlier version does not read a v6 view.
+- `run list`, `run show`, `run diagnose`, the execution state (`goppi.execution_state.v1`) and the
+  agent result (`goppi.agent_result.v1`) can now carry `improvement_observed` as a classification or
+  decision value. The two schema names did not change. A reader that has a closed list of these
+  values must add the new value.
+- `goppi gate` now exits with 3 when it cannot read the local run view, and shows the cause. Before,
+  it exited with 0. The exit code of the help text and of the fixture pilot does not change.
+- The human output of a run that has the comparison result `worse` and quality exit code 0, such as
+  a paused run, now shows a `Decision:` line. The comparison result is not the decision.
+- The next action of a rejected run now names the gate reasons in the report. Before, it named
+  regression evidence, also when no decline was found.
+- The run screen now shows why a difference is 0. For each measured stage, a line gives the complete
+  pairs and their four outcomes: `Both failed`, `Both passed`, `Fail to pass` and `Pass to fail`.
+  The v6 view carries them in `accounting.pair_outcomes`, and `goppi report` adds them to its
+  recorded paired binary counts. This includes the totals of held-out, but no case result or case
+  ID. A pair with a missing arm is in none of the four. A stage without a complete pair has no line.
+  The stored result, the report digest, the classification and the exit code do not change.
+- Goppi refuses a plan for an OpenAI-compatible endpoint without token prices
+  (`TOKEN_PRICES_REQUIRED`). It refuses the plan before it uses a grant or calls a model. For a
+  model that you run yourself and that costs nothing, declare each price as 0. An endpoint at
+  `openrouter.ai` needs no prices, because OpenRouter reports the cost of each response.
+- Goppi also refuses a plan that sets `thinking_level` but does not declare the request field
+  (`REASONING_FIELD_REQUIRED`). It refuses a case cost limit of 0 when the plan declares a price
+  above 0 (`CASE_COST_LIMIT_REQUIRED`).
+- The Release workflow now waits up to 20 minutes, not 5, for npm to serve a new version. It stops
+  waiting when the version appears. Before eosa is published on PyPI, the release guide now checks
+  every pair that has a new package, from wheels built at the eosa commit that the release gate
+  tested. The eosa tag goes only on that commit, which eosa `main` must contain and whose changelog
+  must have a section for the version, and the guide checks the tag before the PyPI approval. The
+  guide pushes the goppi tag only after the same tag check, the `eosa-tag` check and the installed
+  pair check pass. The guide also has a block that prepares the Python and uv that these checks
+  need.
+- `goppi run export-paired` refuses a run if the two arms had different names or if one arm had more
+  than one name, because the exchange files cannot carry this fact.
+- A native process starts in a run directory outside the project. Before, its working directory,
+  `HOME` and temporary directory were below `.goppi/native-attempts/` in the project. A process that
+  looked at the parent directories found the private evaluation data and the signing keys. The run
+  directory is `goppi-<user ID>/<16 hexadecimal digits>` below `TMPDIR`, `/tmp` or `/var/tmp`. It
+  holds a copy of the harness files. Goppi removes it after the run.
+- The arguments and environment of a native process name the copy of the harness files. Goppi
+  removes each directory that is in the project from `PATH`. Stored requests, receipts, sealed plans
+  and their digests keep their formats. Records and interrupted runs from 0.0.5 stay readable.
+- **A harness that uses a package from the `node_modules` of the project stops before the run.** In
+  0.0.5 such a harness worked. The new code is `HARNESS_IMPORT_OUTSIDE`. A relative path that leaves
+  the harness fails in the run, as before. Put the package in the harness, seal a new plan, and use
+  a new run alias. See [When a harness needs files of the
+  project](docs/EXECUTION_BOUNDARIES.md#when-a-harness-needs-files-of-the-project).
+- Native execution keeps its executable copies in `goppi-<user ID>-executables` below `TMPDIR` when
+  it is set, then `/var/tmp`, then `/tmp`. Before, they were in `.goppi/native-runtime/` in the
+  project. All projects of the user share a copy. Goppi writes a copy again after the system removed
+  its files. You can remove `.goppi/native-runtime/`.
+- Native execution returns the new code `RUN_DIRECTORY_UNAVAILABLE` when no directory outside the
+  project is usable. It then reserves no attempt. It also does not use a directory that has a
+  `node_modules` above it. Set `TMPDIR` to a short directory outside the project, on a file system
+  that permits execution (not mounted `noexec`).
+- A verifier that uses a package or a relative path of the project worked in 0.0.5. A native run now
+  starts the verifier outside the project, so Goppi refuses such a verifier with
+  `VERIFIER_IMPORT_OUTSIDE` before it calls a model. To correct it, put all code in the one verifier
+  file, or use an absolute path in the code, for example
+  `require("/absolute/path/of/your/project/node_modules/lodash")`, or make Node the executable and
+  give the script as an absolute path. Then make a new plan and use a new run alias. See [When a
+  verifier needs files of the
+  project](docs/EXECUTION_BOUNDARIES.md#when-a-verifier-needs-files-of-the-project).
+- `goppi config baseline-plan draft` now sets `resources.stdout_bytes` to 64 MiB. Before, it was 1
+  MiB. Pi prints about 330 bytes for each piece of a response, so a model that reasoned for about
+  3,000 tokens could pass the limit, and Goppi counted its correct answer as failed. A plan that has
+  a lower value keeps it.
+- Native Claude runs use an API key and no longer use a `claude.ai` login.
+  `goppi config plan profile --agent claude-account` takes `--credential-env <ENV_NAME>` in place of
+  `--config-dir`. The plan keeps the name of the variable, not the key. When the key is missing,
+  Goppi stops before it uses the grant. A `claude.ai` login is not supported yet. Plans and records
+  of `0.0.5` stay readable, but a login plan starts no new run.
+- `goppi baseline execute` now exits with 3 and an `ERROR:` message when no case has an outcome.
+  `goppi cycle` does the same when no case has an outcome on both sides. Before, they exited with 0.
+  `goppi try` also exits with 3 then, and tells you how to run the example again. This applies to
+  Claude, Pi and Docker runs, and to a stored result that the same command reads again. A run that
+  stops at its budget exits with 3 only if no case has an outcome. The record does not change.
+- A native Claude run stops at the first case when the provider refuses the key, when the key is not
+  limited to one workspace, when the CLI ends with an error before a result, or when the CLI reports
+  another version, sign-in, tool list, model or output format. It starts no later case.
+- When a provider key appears in the output of a run, the message now says so. It tells you not to
+  run the same command again, what to check, and when to replace the key. When Goppi cannot finish
+  the search for the key, the message says that instead.
+- When the provider answers a native Claude case with an error, that case is missing. It is not a
+  failure of the agent. Claude Code does not repeat a refused request (`CLAUDE_CODE_MAX_RETRIES=0`).
+  If an answer breaks off after it started, it can send one more request. When every case ends so,
+  the run exits with 3.
+- When an attempt of Claude Code reaches `max_steps`, the cost limit of the case or the output limit
+  of the model, or ends without an answer, it counts as a failure, and the screen shows the reason.
+  `max_steps` counts the answers of the model: set it to 3 for Claude Code. One case can usually
+  send up to four paid requests, also with `max_steps` 1. A case that ends with a refusal of the
+  model has no result.
+- An unsupported Claude Code version, a changed executable and a missing key now give a one-line
+  `ERROR:` message with the accepted versions or the fix.
+- Goppi no longer holds a whole executable in memory. It computes the digest while it reads or
+  copies the file. A copy that stops early no longer blocks later runs.
+- With `--human`, `goppi task run`, `goppi task evaluate` and `goppi task check` print a short result.
+  A failure starts with `ERROR:` and the reason. The full record goes to a private file with mode
+  0600, and the output gives its path. The record keeps the long text in `full_text`. If goppi cannot
+  save the record, the output says so. A script that reads the old `--human` text must change to the
+  JSON output or to the record. The default JSON output does not change.
+- `goppi report` now says "Native call duration" where it said "Native-observed duration".
+
+### Fixed
+
+- Goppi no longer refuses a private directory because it holds 4,096 or more ordinary files. After
+  approximately 1,000 baseline sessions in one project, `goppi baseline execute` stopped after a
+  model answer, which can have a cost. Goppi could also not read or export earlier baselines. After
+  many more runs, `goppi cycle` stopped in the same way at a different directory. The same project
+  now opens, and you do not move or delete files. Goppi still refuses leftover temporary files that
+  are not safe, symbolic links, incorrect permissions and incorrect owners. The limit of 256
+  temporary files and the 30-second limit do not change. See
+  [Private observation storage](docs/OBSERVATION_STORAGE.md#number-of-files-in-one-directory).
+- The paired v2 and v3 exports no longer claim a thinking level that goppi did not send. goppi 0.0.5
+  sent no level to an `openai_compatible` provider, but its export wrote `max` with
+  `runner_default`, or the level of the plan. If no level was sent, the export now writes
+  `thinking_level: null` with `thinking_level_source: "not_sent"`. This does not mean that the model
+  did no reasoning: a Pi extension in the harness can add a level that goppi does not know. Only
+  these exports have the new extended schema. eosa 0.0.5 refuses them. An export from goppi 0.0.5 or
+  earlier keeps the wrong value, so export such a run again.
+- A native Pi command no longer stops when another project installs the same Pi package at the same
+  time and only a hard link changes. Goppi reads the file again and continues if the content is the
+  same. It still refuses a changed content, type, mode, owner, path or modification time. For the
+  mode and the owner, it compares only what `stat` shows. It now also accepts a changed access control
+  list, extended attribute or file flag, and a mode, owner or name that was changed and set back: they
+  look the same as a hard link. See [Local native evaluation](docs/LOCAL_NATIVE_EVALUATION.md).
+- `goppi config plan profile` now shows why it refuses Pi files that changed while it read them:
+  `NATIVE_PI_RUNTIME_CHANGED`, the file and how to prevent it. Before, it showed
+  `LOCAL_COMMAND_FAILED`, or `LOCAL_COMMAND_INPUT_INVALID` with `--context`. A link, a special file or
+  too much data in the Pi installation is now `NATIVE_PI_INSTALLATION_INVALID`.
+- A missing or empty first-party Pi file that Goppi can recognize as damage, or a `package.json` that
+  is not JSON, is now `NATIVE_PI_INSTALLATION_INVALID` with the path and how to install Pi again. If
+  Pi files differ from the plan, `NATIVE_PI_PROFILE_IDENTITY_MISMATCH` now tells you to install Pi
+  again before you seal a new plan.
+- `goppi assessment paired-submit`, `paired-grade`, and `paired-show` now tell you what you can do
+  after each `EXTERNAL_PAIRED_*` refusal. Before, the output said "then retry" also when the slot
+  could not take a file again. A format error names the incorrect fields in `invalid_fields`. It
+  does not show a value or an unknown field name from the file. The refusal codes, the exit codes,
+  and the stored records do not change.
+- The cost cap now stops a Pi run at an OpenAI-compatible endpoint. Before, Goppi recorded a cost of
+  0 for each response, so the run stopped only at the attempt limit. Goppi now calculates the cost
+  from the declared token prices. This applies to baseline runs, native paired runs and Docker
+  paired runs. OpenRouter runs still use the cost that OpenRouter reports.
+- An answer that the provider ended itself, for example by its content filter, now counts toward the
+  cap when it reports token usage. A rounding error no longer lets one more attempt start when the
+  cost is equal to the cap.
+- A response without token usage is now recorded as unknown, not as 0. Goppi then starts no other
+  attempt. The same applies when a response reports more reasoning tokens than output tokens. If the
+  tokens are known and only the cost is unknown, the baseline exchange v2 keeps the tokens.
+- The cost of an attempt that ended at a step or time limit, or in a provider outage, is now marked
+  as a lower bound. If Goppi ended the attempt before it had a complete answer, the cost is unknown,
+  and Goppi starts no other attempt. `goppi run export-baseline` no longer refuses a run that had a
+  provider outage. The exported `aggregate_cost` is always the sum of the rows. The cost of an
+  attempt without a row is not in it, so the `Reported cost` line on the screen can show more.
+- The text output and the report now show a cost without floating-point noise, for example `$0.3`
+  and not `$0.30000000000000004`. The numbers in JSON and in stored records do not change.
+- The reasoning level of the plan now goes into the request of a model that is declared to accept
+  it. Before, Pi removed the level, and the record still showed it. A plan without a level is
+  recorded as `not_sent`.
+- Goppi no longer shows the recorded cost of 0 of an OpenAI-compatible run of 0.0.5 or earlier as a
+  cost, and it shows the reasoning level of that run as not sent. The JSON then has `not_measured`
+  in `cost.status`, not `measured`, and no `pi_reported_estimate_usd`. The stored files do not
+  change.
+- `goppi cycle` now says why it cannot continue a run that another plan, another Goppi version or
+  other inputs started (`LOCAL_RUN_IDENTITY_CONFLICT`), and what to do. Before, it showed only
+  `LOCAL_COMMAND_FAILED`.
+- `goppi try` now gives its full result if the computer stops for about 12 seconds during the run.
+  Before, a stop while a judge process ran ended the example as `incomplete` with
+  `11 paired / 1 missing`, and a stop while a runner process ran could count a correct answer as
+  wrong. The example now gives each process and each Docker CLI call 20 seconds, not 10 and 5. A
+  judge that never ends still makes the run `incomplete`. If no judge ever ends, the wait is about 8
+  minutes, not 4. The digests of the generated example change.
+- `goppi try` still runs in a directory that 0.0.3, 0.0.4 or 0.0.5 made. It keeps the example there
+  with its earlier limits. To get the new limits, use a new directory with `--dir`. goppi 0.0.5
+  refuses a directory that this version made, with `EXAMPLE_TEMPLATE_CHANGED`.
+- The operations runbook said that Git ignores `.goppi/`. Goppi does not write this rule. Add the
+  line `.goppi/` to the `.gitignore` of your project. If a commit already contains `.goppi/`, copy
+  the folder to a private place first, because Git can delete or replace the files when you remove
+  it. Then follow [the steps in the runbook](docs/OPERATIONS_RUNBOOK.md#what-is-stored-and-what-each-part-is-for).
+  If other people can read the commit, treat the keys and the private cases as known to them. Goppi
+  has no command that replaces a key. For new keys, start a new project in an empty directory.
+- The operations runbook said that a restore into a project with its own key fails. The restore
+  replaces the key without an error, and Goppi can then no longer verify the records of that
+  project. Restore into an empty directory.
+- A native start that fails before a process exists now ends with complete cleanup. Examples are
+  `E2BIG` and `ENOEXEC`. Before, its cleanup stayed `pending`, and its directories stayed.
+- The next run removes the directory that a killed Goppi process left. In 0.0.5 it stayed in the
+  project.
+- On macOS, the directory of a finished native run could stay on the disk.
+- A long input no longer makes Pi lower the output limit of a request to an OpenAI-compatible
+  endpoint. Before, the limit could go down to 1 token, and the cut answer was scored as a failure.
+- `goppi cycle` also says why it cannot continue a Docker run that goppi 0.0.5 or earlier started
+  with OpenRouter (`LOCAL_RUN_IDENTITY_CONFLICT`).
+- The human output of `goppi cycle`, `goppi gate` and `goppi run show` now gives the observed effect
+  of a comparison with complete evidence. Before, it said `not measured`. If the evidence is
+  incomplete or if a stage closed before its evaluation, the line says so and gives no number. The
+  JSON does not change.
+- Goppi now runs the real Claude Code file. `0.0.5` refused it: `goppi config plan profile` ended
+  with `EXECUTABLE_IDENTITY_MISMATCH` and exit code 3, because the limit was 256 MiB and the files
+  have 294 MB to 351 MB. The limit for Claude Code is now 512 MiB. The limit for Node.js, Pi and
+  verifiers stays at 256 MiB. A larger file is refused with `EXECUTABLE_TOO_LARGE`, which shows the
+  file size and the limit.
+
+### Security
+
+- Goppi no longer keeps the error text of a provider in the records of `goppi cycle` and
+  `goppi baseline`. A record now has only a fixed kind, for example `authentication`, and the HTTP
+  status code. Goppi still stops a run when an output contains the complete key.
+- Goppi reads the records of 0.0.5 and earlier and shows only the kind and the status code. It does
+  not change these files. The folder `.goppi` of a project from 0.0.5 or earlier can still have the
+  error text, and so can the record of each `goppi task run`. This text can contain a part of your
+  provider key. Do not share the folder `.goppi`, which also has signing keys and hidden answers, or
+  an archive of a run. Share an export in its place (`goppi run export-paired` or
+  `goppi run export-baseline`). The part "Provider errors in stored records" of
+  `docs/OPERATIONS_RUNBOOK.md` names the files.
+
+### Known limitations
+
+- `goppi cycle` runs all baseline cases before all candidate cases in each stage and repeat. A
+  change over time, for example in the provider, can look like an effect of the candidate. The
+  size of this effect was not measured. The native and Docker evaluation guides now give the
+  direction and the checks that a person can make.
+- An agent failure (time limit, budget, no accepted answer) counts as 0 in either arm. One failed
+  baseline unit can change `rejected` to `screened`. This was calculated with the measurement and
+  gate functions for the values of the `policy-better` example; no complete `goppi cycle` run with
+  a real time limit was made. The guides say what to do when the report shows a baseline count
+  above 0 in `endpoint failures`.
+- For measurement policy v1, the output does not show `alpha` or the minimum number of pairs. A
+  policy with a large `alpha` and a small minimum can give `improvement_observed` from very few
+  pairs. Read the sealed plan.
+- The example gate keeps no state and trusts the values that the gate runner writes. It does not
+  count the calls and it cannot tell that a run is of the candidate. The contract lists these
+  values.
+- The contract has a table from the output of Eosa to the result of the independent check. It has no
+  code that reads that output. Eosa 0.0.5 does not have the command `eosa statistics-ledger`, which
+  gives the necessary values.
+- Goppi 0.0.5 and earlier refuse records that have `cost_source` or `thinking_level_sent`.
+- A request that is open when Goppi or the provider ends an attempt can be billed without a usage
+  report. The recorded cost is then a lower bound, so the real cost can pass the cap by more than
+  one attempt.
+- Goppi does not check the token prices that the user declares.
+- An unfinished Docker run that goppi 0.0.5 or earlier started with OpenRouter and without a
+  reasoning level cannot be resumed. Read its earlier charges with
+  `goppi run state --run <alias> --human`, then start again with a new run alias.
+- The gate does not judge the size of the registered harm margin: the reviewer must look at it. The
+  registration does not have the cost and time limit of Eosa.
+- Goppi 0.0.5 and earlier refuse records that have `provider_error`, and a strict reader of an
+  earlier version refuses diagnostics that have `provider_errors`.
+- Goppi does not store the kind of a provider error for a Claude Code run or for a failed baseline
+  attempt.
+- On Linux, a hook that an administrator or your organization set for Claude Code gets the API key of
+  a native Claude run. On macOS, Goppi sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, so Claude Code
+  removes the key from the environment of its subprocesses. On Linux, Claude Code does not start with
+  this setting if bubblewrap is not installed, so Goppi does not set it there. The Claude Code example
+  in `examples/external-submission` sets it on both systems, so on Linux it needs bubblewrap.
+- If a provider sends an error in the body of a successful response, the text of the provider
+  decides the kind and the status code. They can be wrong.
+- `goppi evalset generate` is not ready for use since 0.0.4, the first version that has it. Goppi
+  gives the model a wrong description of the verifier response and then refuses the verifier. Each
+  try is a paid model call. Write the draft in
+  [your current agent session](docs/FIRST_OWN_EVALUATION.md#draft-in-your-current-agent-session).
+- If Goppi recorded no other model name, it cannot tell if the provider sent the requested name or no
+  name. Goppi does not check the names for `goppi task` and for providers whose API in Pi does not
+  report another name, for example the built-in `openai` provider.
+- Goppi 0.0.5 and earlier cannot read runs that have recorded model names. For older runs, Goppi
+  0.0.6 shows no names.
+- If the harness itself selects another model, Goppi does not see it.
+- A native process can still read the private evaluation data and the signing keys of the project.
+  It has the permissions of the user, so it can open the project by its absolute path. A Pi run
+  gives the model the `read` and `bash` tools. The run directory only keeps the process from meeting
+  these files by accident. See [Where a native process
+  runs](docs/EXECUTION_BOUNDARIES.md#where-a-native-process-runs).
+- Goppi does not find a project file that a harness opens by a computed name or from a shell script.
+  The run then fails, and the failure counts against the harness.
+- Goppi does not remove executable copies. Each new version of a tool adds one.
+- If Goppi and its supervisor process are killed together, the next run can remove the run directory
+  of a program that still runs.
+- Native execution does not start when each usable directory is mounted `noexec`.
+- With an OpenAI key, Goppi cannot run GPT-5.5 or later models yet. They accept tools only with the
+  reasoning off or only in the Responses API, and Goppi supports neither.
+- With Pi, Goppi does not send pictures to a model, and the result does not show this.
+- The exchange files for eosa do not show which answers were cut. Read `cut_answers` in the project
+  that ran the comparison.
+- `goppi task` sends the output limit only as `max_tokens`, and its screen does not show which
+  answers were cut.
+- Goppi does not know the context length of a model. If an input and the output limit do not fit
+  together, the provider refuses the request or cuts the answer. A local server can also remove a
+  part of the input without a message.
+- Goppi 0.0.5 and earlier cannot read a record that has `answer_stop` or a plan that has
+  `output_limit_request_field`.
+- Native Claude runs had one small check with a real API key: 12 cases on macOS arm64 with
+  `claude-haiku-5-5`, on Claude Code `2.1.341` and `2.1.355`. A real key on Linux, other models, the
+  bill of the provider and the quality of the answers were not checked.
+- Use the full model ID that the provider writes in its answers. With a short name, a run can stop
+  at its first case with `CLAUDE_MODEL_CHANGED`. The error shows the name that the provider wrote.
+- If the provider answers one request with HTTP 429 or 529, that case has no result. If this occurs
+  in the first repeat, a paired comparison has no comparison result, and you run all of it again
+  with a new alias.
+- Goppi does not give `HTTPS_PROXY` or `ANTHROPIC_BASE_URL` to Claude Code. On a computer that needs
+  a proxy, set `HTTPS_PROXY` in the `env` of the administrator file `managed-settings.json`.
+- `goppi config plan draft` does not accept a baseline that ran with Claude Code. Write the
+  comparison plan as `docs/BASELINE_DISCOVERY.md` describes.
+- `goppi config plan seal` accepts a plan whose `minimum_pairs` is higher than its number of explore
+  cases. Such a comparison costs model calls and can never show an improvement.
+- Goppi 0.0.5 and 0.0.6 refuse a paired export that Goppi 0.0.3 or 0.0.4 wrote
+  (`PAIRED_VERIFY_EXCHANGE_INVALID`). Export the run again from the original project with the new
+  version.
+
 ## [0.0.5] - 2026-12-18
 
 This is the target release date. This entry does not confirm publication.
@@ -68,6 +615,10 @@ The candidate contains changes after `0.0.4`.
 - An unsettled Docker create now returns `EVALUATION_RECOVERY_REQUIRED` through MCP.
   After other commands finish, the same plan and alias can recover it without another start.
   `goppi try` gives the same wait and retry instruction.
+- After Goppi sends a start, an acceptance run that Docker proved never started is now recorded as
+  never started. This also applies when Docker reports no start error. The next evaluation can then
+  run it again. Before, the record was `unknown` without a reported start error. The record stays
+  `unknown` if Goppi cannot inspect the container before its removal.
 
 ### Verification
 

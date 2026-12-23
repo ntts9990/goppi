@@ -12,6 +12,8 @@ import {
 import { calculateTraceDigest } from "../binding/trace-digest.js"
 import { CanonicalJsonError, canonicalJson } from "../content-addressing/canonical-json.js"
 import { exactUtf8 } from "../content-addressing/exact-utf8.js"
+import type { ProviderError } from "../contracts/provider-error.js"
+import type { ResponseModelRecord } from "../contracts/response-model.js"
 import {
   type RunnerVerificationObservationV1,
   RunnerVerificationObservationV1Schema,
@@ -19,10 +21,14 @@ import {
 import type { EvalTrace } from "../contracts/trace.js"
 import {
   AGENT_RUNNER_STREAM_END_REJECTIONS,
+  type AgentRunnerAnswerEnd,
   type AgentRunnerOutputRejection,
+  type AgentRunnerUsage,
   outputRejectionField,
 } from "./agent-runner.js"
 import { createRunnerArtifacts } from "./artifacts.js"
+import { classifyPiErrorText } from "./pi-provider-error.js"
+import { recordPiResponseModel } from "./pi-response-model.js"
 import type { RedactedRunLog, RunnerReceipt } from "./types.js"
 
 const JsonEventSchema = z.object({ type: z.string().min(1) }).passthrough()
@@ -36,8 +42,8 @@ const TerminalAssistantMessageSchema = z
     stopReason: z.string().min(1),
   })
   .passthrough()
-/** Stop reasons whose `message_end` reports a zero usage block that is not a real total. */
-const UNBILLED_STOP_REASONS: ReadonlySet<string> = new Set(["error", "aborted"])
+/** Stop reasons whose `message_end` can carry a zero usage block that is not a real total. */
+const INTERRUPTED_STOP_REASONS: ReadonlySet<string> = new Set(["error", "aborted"])
 /**
  * The stop reasons a model turn ends with on its own. Pi 0.84.4 maps every other provider finish
  * reason (content filter, network error, anything unknown) to `error`, and `toolUse` means the
@@ -60,6 +66,7 @@ const ThinkingContentSchema = z
     redacted: z.boolean().optional(),
   })
   .strict()
+const ToolCallContentSchema = z.object({ type: z.literal("toolCall") })
 const FinalContentSchema = z.discriminatedUnion("type", [TextContentSchema, ThinkingContentSchema])
 
 export const DEFAULT_PI_ASSISTANT_OUTPUT_LIMIT_BYTES = 1_048_576
@@ -92,13 +99,8 @@ export type PiLiveFailureDisposition =
  * different failure and still stops the run fail-closed.
  */
 export type PiTransportFailure = Readonly<{
-  /**
-   * Pi's own `errorMessage` from the terminal `message_end`, whitespace-collapsed and
-   * truncated. It is provider diagnostic text such as "Connection error.", never model
-   * output: the failed message carries empty content. Callers persist it only after the
-   * credential leak scan has cleared the raw streams it came from.
-   */
-  readonly errorMessage: string
+  /** The kind and the status code of Pi's own error. Its text stays here: it is the provider's. */
+  readonly providerError: ProviderError
   /** Always zero; the attempt is a transport failure precisely because nothing completed. */
   readonly completedAssistantMessages: 0
 }>
@@ -110,12 +112,11 @@ export type PiTransportFailure = Readonly<{
  * were billed, and the attempt's cost is observed rather than bounded. What it shares with a
  * transport failure is the cause -- the connection to the provider went away -- and that is
  * the part the run has to act on, because the next attempt is about to be started into the
- * same network. Carrying the provider's own text keeps the reason in the record instead of
+ * same network. Carrying the kind of the error keeps the reason in the record instead of
  * leaving a bare `infra` a later reader cannot explain.
  */
 export type PiProviderOutage = Readonly<{
-  /** Pi's own `errorMessage`, collapsed and bounded the same way a transport failure's is. */
-  readonly errorMessage: string
+  readonly providerError: ProviderError
   /** At least one; that is what makes this an outage mid-rollout rather than a failed request. */
   readonly completedAssistantMessages: number
 }>
@@ -514,10 +515,6 @@ function extractFinalAssistant(
 
 class PiLiveParseError extends Error {}
 
-/** Longest transport error text kept on an attempt record, including the truncation mark. */
-export const PI_TRANSPORT_ERROR_MESSAGE_LIMIT = 200
-const UNREPORTED_TRANSPORT_ERROR = "Pi reported a provider error with no message."
-
 /**
  * Splits Pi's terminal `stopReason: "error"` into the two cases that need opposite handling.
  *
@@ -534,38 +531,17 @@ function classifyTerminalError(
   controllerCause: PiLiveControllerCause | undefined,
 ): PiLiveParseResult {
   if (controllerCause !== undefined) return { disposition: "infra" }
+  const providerError = classifyPiErrorText(Reflect.get(message, "errorMessage"))
   const completed = countCompletedAssistantMessages(captures)
   if (completed > 0)
     return {
       disposition: "infra",
-      outage: {
-        errorMessage: transportErrorMessage(message),
-        completedAssistantMessages: completed,
-      },
+      outage: { providerError, completedAssistantMessages: completed },
     }
   return {
     disposition: "agent_transport",
-    transport: {
-      errorMessage: transportErrorMessage(message),
-      completedAssistantMessages: 0,
-    },
+    transport: { providerError, completedAssistantMessages: 0 },
   }
-}
-
-/**
- * Pi's error text, reduced to a single line and bounded. The schema passes the field through
- * untyped, so a missing or non-string value falls back to a fixed sentence rather than
- * inventing a cause. Control characters are collapsed so the text cannot reshape any record
- * it is written into.
- */
-function transportErrorMessage(message: z.infer<typeof TerminalAssistantMessageSchema>): string {
-  const reported = Reflect.get(message, "errorMessage")
-  if (typeof reported !== "string") return UNREPORTED_TRANSPORT_ERROR
-  const collapsed = reported.replace(/[\p{C}\s]+/gu, " ").trim()
-  if (collapsed.length === 0) return UNREPORTED_TRANSPORT_ERROR
-  return collapsed.length > PI_TRANSPORT_ERROR_MESSAGE_LIMIT
-    ? `${collapsed.slice(0, PI_TRANSPORT_ERROR_MESSAGE_LIMIT - 1)}\u2026`
-    : collapsed
 }
 
 function aggregateAssistantUsage(captures: readonly PiCaptureEnvelope[]): PiUsage {
@@ -593,31 +569,97 @@ function aggregateAssistantUsage(captures: readonly PiCaptureEnvelope[]): PiUsag
  * is the fact that separates an outage mid-rollout from a request that never landed.
  */
 export function countCompletedAssistantMessages(captures: readonly PiCaptureEnvelope[]): number {
-  return completedAssistantUsages(captures).length
+  return completedAssistantMessages(captures).length
 }
 
 /**
- * A message that ended in a provider error or an abort carries a zero usage block that says
+ * A message that ended in a provider error or an abort usually carries a zero usage block that says
  * nothing about what the request cost; the provider still bills the input and any partial
  * output. Counting one as observed would report a confident zero for an attempt whose cost is
  * unknown, so such a message contributes neither usage nor evidence.
+ *
+ * Pi also reports `error` for an answer that the provider ended itself, for example with the finish
+ * reason `content_filter`. That answer can carry its real usage. It was billed, so it counts.
  */
-function completedAssistantUsages(captures: readonly PiCaptureEnvelope[]): readonly PiUsage[] {
-  const usages: PiUsage[] = []
+function completedAssistantMessages(
+  captures: readonly PiCaptureEnvelope[],
+): readonly z.infer<typeof TerminalAssistantMessageSchema>[] {
+  const messages: z.infer<typeof TerminalAssistantMessageSchema>[] = []
   for (const capture of captures) {
     if (capture.event.type !== "message_end") continue
     const parsed = TerminalAssistantMessageSchema.safeParse(Reflect.get(capture.event, "message"))
-    if (parsed.success && !UNBILLED_STOP_REASONS.has(parsed.data.stopReason)) {
-      usages.push(parsed.data.usage)
-    }
+    if (!parsed.success) continue
+    const { stopReason, usage } = parsed.data
+    if (INTERRUPTED_STOP_REASONS.has(stopReason) && usage.totalTokens === 0) continue
+    messages.push(parsed.data)
   }
-  return usages
+  return messages
+}
+
+/**
+ * What the completed assistant messages say about their own usage. Pi writes a usage block of
+ * zeros when the provider sent none, so a prompt of 0 tokens, or an answer of 0 tokens with
+ * content, is a report that is missing and not a measured 0. Pi prices only `output`, which must
+ * include the reasoning tokens. More reasoning than output means that the provider counts them
+ * apart, so `output` is not all that it bills.
+ */
+function reportsTokens({
+  usage,
+  content,
+}: z.infer<typeof TerminalAssistantMessageSchema>): boolean {
+  return (
+    usage.input + usage.cacheRead + usage.cacheWrite > 0 &&
+    (usage.output > 0 || content.length === 0) &&
+    (usage.reasoning ?? 0) <= usage.output
+  )
+}
+
+/**
+ * How the last completed message ended, and how many messages the provider cut. Pi runs no tool call
+ * of a cut message and asks the model again, so an attempt can end at its step limit without an answer.
+ */
+function answerEnd(
+  messages: readonly z.infer<typeof TerminalAssistantMessageSchema>[],
+): AgentRunnerAnswerEnd | undefined {
+  const last = messages.at(-1)
+  if (last === undefined) return undefined
+  const answered =
+    SETTLED_STOP_REASONS.has(last.stopReason) &&
+    !last.content.some((block) => ToolCallContentSchema.safeParse(block).success)
+  return {
+    last: last.stopReason === "length" ? "cut" : answered ? "answer" : "other",
+    outputTokens: reportsTokens(last) ? last.usage.output : null,
+    cutResponses: messages.filter(({ stopReason }) => stopReason === "length").length,
+  }
+}
+
+export function completedAssistantReporting(
+  captures: readonly PiCaptureEnvelope[],
+): Pick<
+  AgentRunnerUsage,
+  "completedMessages" | "tokensReported" | "costFromProvider" | "answerEnd"
+> {
+  const messages = completedAssistantMessages(captures)
+  const end = answerEnd(messages)
+  return {
+    completedMessages: messages.length,
+    tokensReported: messages.every(reportsTokens),
+    costFromProvider: messages.every(({ usage }) => usage.cost.totalFromProvider === true),
+    ...(end === undefined ? {} : { answerEnd: end }),
+  }
+}
+
+/** The other model names in the messages that `countCompletedAssistantMessages` counts. */
+export function completedResponseModel(
+  captures: readonly PiCaptureEnvelope[],
+): ResponseModelRecord | undefined {
+  return recordPiResponseModel(completedAssistantMessages(captures))
 }
 
 export function estimateCompletedAssistantUsage(
   captures: readonly PiCaptureEnvelope[],
 ): PiUsage | undefined {
-  const usages = completedAssistantUsages(captures)
+  const usages = completedAssistantMessages(captures).map((message) => message.usage)
   if (usages.length === 0) return undefined
   const cacheWrite1h = usages.reduce((sum, usage) => sum + (usage.cacheWrite1h ?? 0), 0)
   const reasoning = usages.reduce((sum, usage) => sum + (usage.reasoning ?? 0), 0)

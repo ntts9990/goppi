@@ -754,13 +754,63 @@ describe("attempt accounting contract compatibility", () => {
     if (outageWithoutUsage.success) throw new Error("expected unmeasured outage to be rejected")
     expect(outageWithoutUsage.error.issues).toContainEqual({
       code: "custom",
-      message: "a provider outage must accompany the observed usage it interrupted",
+      message: "a provider outage must accompany the billed attempt it interrupted",
       path: ["provider_outage"],
     })
 
     expect(
       schema.parse({ ...observation, usage: OBSERVED_USAGE, provider_outage: PROVIDER_OUTAGE }),
     ).toEqual({ ...observation, usage: OBSERVED_USAGE, provider_outage: PROVIDER_OUTAGE })
+
+    // Only a runner has a model answer. A record without the field stays without it: not checked.
+    const answer_stop = { final: "output_limit", other_cut_responses: 0 }
+    expect(schema.parse({ ...observation, answer_stop })).toEqual({ ...observation, answer_stop })
+    expect(schema.parse(observation)).toEqual(observation)
+    const verifier = schema.safeParse({ ...observation, operation: "verifier", answer_stop })
+    expect(verifier.error?.issues).toContainEqual({
+      code: "custom",
+      message: "only a runner attempt has a model answer",
+      path: ["answer_stop"],
+    })
+
+    // An attempt that got an answer without usage was billed too. A transport failure was not.
+    const unreported = {
+      ...observation,
+      unknown_cost: {
+        kind: "usage_not_reported",
+        completed_assistant_messages: 1,
+        lower_bound: {
+          input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: 0,
+          pi_reported_cost_usd: 0,
+        },
+      },
+      provider_outage: PROVIDER_OUTAGE,
+    }
+    expect(schema.parse(unreported)).toEqual(unreported)
+    expect(schema.safeParse({ ...unreported, unknown_cost: UNKNOWN_ATTEMPT_COST }).success).toBe(
+      false,
+    )
+
+    // Model names come from completed messages, so they need the same fact.
+    const named = {
+      ...observation,
+      response_model: {
+        completed_messages: 1,
+        other_name_messages: 1,
+        other_name_count: 1,
+        other_names: ["served-model-a"],
+      },
+    }
+    const accepted = { ...named, usage: OBSERVED_USAGE }
+    expect(schema.parse(accepted)).toEqual(accepted)
+    for (const wrong of [
+      named,
+      { ...named, unknown_cost: UNKNOWN_ATTEMPT_COST },
+      { ...accepted, operation: "verifier" },
+    ])
+      expect(schema.safeParse(wrong).success).toBe(false)
   })
 })
 

@@ -1,5 +1,13 @@
 import type { ExternalVerifierOutcome } from "../../binding/types.js"
 import { plannedDisposition, verifierReasonOutcome } from "../../measurement/planned-disposition.js"
+import { mayHideUsage } from "../live-execution/cost-coverage.js"
+import { compareCostWithLimit } from "../live-execution/paired-transport-policy.js"
+import {
+  type PiModelRunner,
+  type PiObservedUsage,
+  type PiUsageReading,
+  readPiUsage,
+} from "../live-execution/pi-declared-model.js"
 import { BaselineCaseExchangeError } from "./errors.js"
 
 type ProjectableReceipt = Readonly<{
@@ -88,6 +96,101 @@ export function projectBaselineAttempt(receipt: ProjectableReceipt | undefined) 
     duration_ms: receipt.runner.duration_ms,
     local_receipt_content_digest_checked: true,
   }
+}
+
+/**
+ * The usage values of one row, from the one reading that every other surface uses. A price of 0 that
+ * the user declared is a known cost of 0. A cost of 0 without a price is unknown.
+ */
+export function projectBaselinePiUsage(
+  runner: PiModelRunner,
+  receipt:
+    | Readonly<{
+        runner_usage?: PiObservedUsage | undefined
+        runner_unknown_cost?:
+          | Readonly<{ kind: string; lower_bound: NonNullable<PiUsageReading["lower_bound"]> }>
+          | undefined
+        runner_provider_outage?: unknown
+        runner?: Readonly<{ termination_reason: string; exit_code: number | null }>
+      }>
+    | undefined,
+) {
+  const reading = readPiUsage(runner, {
+    usage: receipt?.runner_usage,
+    unknown_cost: receipt?.runner_unknown_cost,
+  })
+  const atLeast = reading.lower_bound
+  const values =
+    reading.cost !== null
+      ? { ...reading.tokens, pi_reported_cost_usd: reading.cost }
+      : atLeast !== null && atLeast.pi_reported_cost_usd > 0
+        ? atLeast
+        : undefined
+  const interrupted =
+    receipt?.runner_provider_outage !== undefined ||
+    (receipt?.runner !== undefined &&
+      mayHideUsage({
+        terminationReason: receipt.runner.termination_reason,
+        exitCode: receipt.runner.exit_code,
+      }))
+  const cache = {
+    cache_read_tokens: receipt?.runner_usage?.cache_tokens?.read ?? null,
+    cache_write_tokens: receipt?.runner_usage?.cache_tokens?.write ?? null,
+  }
+  if (values !== undefined) {
+    const { pi_reported_cost_usd: reportedCost, ...tokens } = values
+    const lowerBound = atLeast !== null || interrupted
+    return {
+      status: lowerBound ? ("partial" as const) : ("observed" as const),
+      input_tokens: tokens.input_tokens ?? null,
+      output_tokens: tokens.output_tokens ?? null,
+      total_tokens: tokens.total_tokens ?? null,
+      ...cache,
+      reported_cost: reportedCost,
+      source: reading.cost_source ?? ("pi_reported_runner_usage" as const),
+      lower_bound: lowerBound,
+    }
+  }
+  if (reading.tokens !== null)
+    return {
+      status: "cost_unknown" as const,
+      ...reading.tokens,
+      ...cache,
+      reported_cost: null,
+      source: "runner_unknown_cost" as const,
+      lower_bound: interrupted,
+    }
+  const recorded = receipt?.runner_usage !== undefined || atLeast !== null
+  return {
+    status: recorded ? ("unknown" as const) : ("not_stored_per_case" as const),
+    input_tokens: null,
+    output_tokens: null,
+    total_tokens: null,
+    cache_read_tokens: null,
+    cache_write_tokens: null,
+    reported_cost: null,
+    source: recorded
+      ? ("runner_unknown_cost" as const)
+      : ("product_result_stores_aggregate_only" as const),
+    lower_bound: recorded,
+  }
+}
+
+/**
+ * The sum of the rows, checked against the cost in the stored result. A reader adds up the rows and
+ * compares exactly, so the total is always their sum, also when the result differs in the last digit.
+ * An attempt that ended without an outcome has no row of its own, so its cost is only in the stored
+ * result and not in the total. The rows can add up to less than the result, never to more.
+ */
+export function reconcileBaselineCost(
+  rowsUsd: number,
+  resultUsd: number,
+  everyAttemptHasRow: boolean,
+): number {
+  const comparison = compareCostWithLimit(rowsUsd, resultUsd)
+  if (comparison === "above" || (comparison === "below" && everyAttemptHasRow))
+    throw new BaselineCaseExchangeError("BASELINE_EXCHANGE_SOURCE_INVALID")
+  return rowsUsd
 }
 
 export function projectBaselineAnswer(

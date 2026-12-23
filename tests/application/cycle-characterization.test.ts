@@ -1,15 +1,13 @@
 import { createHash } from "node:crypto"
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import { expect, it, vi } from "vitest"
 import { runManualCycle } from "../../src/application/cycle/service.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { createFixture, stoppedStage } from "./cycle-fixtures.js"
 
 it("preserves the sealed cycle bytes and stage identity across pause and resume", async () => {
-  const root = await mkdtemp(join(tmpdir(), "goppi-cycle-characterization-"))
+  const root = await temporaryDirectory("goppi-cycle-characterization-")
   const fixture = createFixture(root)
   const paused = await runManualCycle(
     { ...fixture.input, pause_after_stage: "same_batch" },
@@ -57,7 +55,7 @@ it("preserves the sealed cycle bytes and stage identity across pause and resume"
 })
 
 it("preserves closed stop evidence without redispatch on replay", async () => {
-  const root = await mkdtemp(join(tmpdir(), "goppi-cycle-stop-characterization-"))
+  const root = await temporaryDirectory("goppi-cycle-stop-characterization-")
   const fixture = createFixture(root)
   const executeStage = vi.fn(async (request: Parameters<typeof stoppedStage>[0]) =>
     stoppedStage(request, "partial", []),

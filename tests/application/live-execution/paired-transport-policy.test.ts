@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  compareCostWithLimit,
   maxConsecutiveTransportFailures,
   maxTransportFailures,
   reserveRollout,
@@ -115,6 +116,36 @@ describe("paired transport policy", () => {
         runner: piRunner(),
       }),
     ).toBe("budget")
+  })
+
+  it("stops at the cost cap when the sum of the attempts is rounded below it", () => {
+    const refusal = (attempts: number) =>
+      rolloutRefusal({
+        budget: { maxRunnerAttempts: 99, maxCostUsd: 0.8 },
+        budgetLedger: ledger({
+          attempts,
+          piReportedCostUsd: Array.from({ length: attempts }, () => 0.1).reduce(
+            (sum, cost) => sum + cost,
+            0,
+          ),
+        }),
+        runner: piRunner(),
+      })
+
+    expect(refusal(7)).toBeUndefined()
+    expect(refusal(8)).toBe("budget")
+  })
+
+  it.each([
+    [0.1 + 0.1 + 0.1, 0.3, "equal"],
+    [0.7999999999999999, 0.8, "equal"],
+    [0, 0, "equal"],
+    [0.000001, 0, "above"],
+    [0.2999, 0.3, "below"],
+    [0.300001, 0.3, "above"],
+    [0.000009, 0.00001, "below"],
+  ] as const)("compares a cost of %d with a limit of %d as %s", (cost, limit, expected) => {
+    expect(compareCostWithLimit(cost, limit)).toBe(expected)
   })
 
   it("reserves a fresh admitted attempt exactly once", () => {

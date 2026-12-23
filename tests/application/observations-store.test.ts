@@ -177,6 +177,14 @@ describe("private baseline observation storage", () => {
     ).rejects.toMatchObject({ code: "OBSERVATION_ARTIFACT_TOO_LARGE" })
   })
 
+  it("keeps the longest answer that Goppi scores, also when JSON writes each byte with six", async () => {
+    const root = await temporaryRoot("longest-answer")
+    const input = { ...observationInput("audit_private"), answer: "\u0001".repeat(1_048_576) }
+    const { observation_id: id } = await saveBaselineObservation(root, input)
+    const stored = await readBaselineObservation(root, id)
+    expect(stored?.artifacts.answer === input.answer).toBe(true)
+  })
+
   it("rejects a non-trace manifest that smuggles only one stream reference", () => {
     const input = observationInput("verdict_only")
     const observationId = calculateBaselineObservationId(input.identity)

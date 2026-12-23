@@ -3,6 +3,12 @@ import type { CapturedOutput } from "./captured-stream.js"
 import type { NativeDurableAttemptReference } from "./native-supervisor-witness.js"
 import type { ProcessResult } from "./process-executor.js"
 
+/**
+ * The exit code of a supervisor that ended before it received its configuration, and that no other
+ * end of it gives. Such a supervisor started no process and can start none.
+ */
+export const SUPERVISOR_NOT_CONFIGURED_EXIT_CODE = 125
+
 export type NativeKernelRequest = Readonly<{
   executable: string
   argv: readonly string[]
@@ -18,6 +24,16 @@ export type NativeKernelRequest = Readonly<{
   }>
   signal?: AbortSignal
   onStdoutChunk?: (chunk: Uint8Array, observedAtUnixNano: string) => void
+  /**
+   * Lines of stdout that are no output of the workload, such as a progress display. They do not
+   * count against the limit, and neither the caller nor the receipt gets them.
+   */
+  dropStdoutLine?: (line: string) => boolean
+  /**
+   * Called when the supervisor ends without a start of the process after the observation was given
+   * with `cleanup: "pending"`. Nothing uses the working directory from then on.
+   */
+  onLateNoStart?: () => void
 }>
 export type NativeStreamObservation = Readonly<{
   bytes: number

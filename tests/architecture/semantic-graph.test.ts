@@ -462,6 +462,33 @@ describe("semantic module graph", () => {
     expect(first.edges).toHaveLength(1)
   })
 
+  test("knows a computed import only as the launcher's import of the declared Pi SDK", async () => {
+    const load = (type: string) =>
+      `const sdk${type} = await import(process.argv[3] ?? "")\nexport const version = sdk\n`
+    const pi = ': typeof import("@earendil-works/pi-coding-agent")'
+    const launcher = "runtime/native-pi-launcher-v3.ts"
+
+    const known = await buildModuleGraph(await createFixture({ [launcher]: load(pi) }))
+    expect(known.unsupported).toEqual([])
+    expect(known.edges).toContainEqual(
+      expect.objectContaining({
+        source: launcher,
+        specifier: "@earendil-works/pi-coding-agent",
+        kind: "dynamic",
+        typeOnly: false,
+      }),
+    )
+
+    for (const [source, type] of [
+      ["runtime/other.ts", pi],
+      [launcher, ""],
+      [launcher, ': typeof import("node:fs")'],
+    ] as const) {
+      const graph = await buildModuleGraph(await createFixture({ [source]: load(type) }))
+      expect(graph.unsupported).toEqual([{ source, kind: "computed_import", line: 1 }])
+    }
+  })
+
   test("records dynamic access to a Node builtin module", async () => {
     const root = await createFixture({
       "consumer.ts": 'const files = process.getBuiltinModule("node:fs")\n',

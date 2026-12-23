@@ -1,3 +1,5 @@
+import type { z } from "zod"
+
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
 import { partitionForDevelopmentStage } from "../evalset/stage-partition.js"
@@ -15,6 +17,7 @@ import { ProjectConfigSchema } from "../project/contracts.js"
 import { ProjectError } from "../project/errors.js"
 import { isMissing } from "../project/private-filesystem.js"
 import { loadStoredProposal } from "../proposals/load.js"
+import { PiInstallationError } from "../runtime/pi-installation.js"
 import { type ApplicationCommandResult, sealApplicationCommandResult } from "./command-contracts.js"
 import { projectExecutionState } from "./execution-state.js"
 import { projectRunAttemptDiagnostics } from "./live-execution/attempt-diagnostics.js"
@@ -29,6 +32,7 @@ import {
   verifyLocalRunInventoryPresence,
 } from "./live-execution/inventory-presence.js"
 import { loadLocalCyclePlan } from "./live-execution/local-plan.js"
+import { NativePiIdentityError } from "./live-execution/native-pi-identity.js"
 import {
   calculateLocalNativeRequiredRuns,
   validateLocalNativePlanResources,
@@ -162,13 +166,13 @@ async function inspectProject(root: string, budget: ReadProjectByteBudget) {
   })
 }
 
+type PlanCheckResult = z.infer<typeof ValidatePlanResultDataSchema>["checks"][number]
+type PlanCheck = { -readonly [Key in keyof PlanCheckResult]: PlanCheckResult[Key] }
+
 async function validatePlan(root: string, requestedPlan: string, budget: ReadProjectByteBudget) {
   let digest: string | undefined
   let backend: "native" | "docker" = "docker"
-  const checks: Array<{
-    code: "plan" | "approved_evalset" | "proposal" | "rollout_budget" | "harness_resources"
-    status: "pass" | "advisory" | "fail"
-  }> = []
+  const checks: PlanCheck[] = []
   let reason: UsabilityReasonCode = "plan_valid"
   try {
     const reference = await resolveLocalPlanReference(root, requestedPlan, {
@@ -284,6 +288,12 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
       }
       checks.push({ code: "harness_resources", status: "pass" })
     } catch (cause) {
+      // The user's Pi says nothing about the plan: a person installs Pi, or the check runs again
+      // after another installation ends, and the plan stays as it is.
+      if (cause instanceof PiInstallationError) {
+        checks.push({ code: "pi_installation", status: "fail" })
+        return planValidationData(requestedPlan, digest, false, cause.code, checks, backend, cause)
+      }
       checks.push({ code: "harness_resources", status: "fail" })
       return planValidationData(
         requestedPlan,
@@ -292,6 +302,7 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
         readFailureReason(cause, "plan_resource_invalid"),
         checks,
         backend,
+        cause instanceof NativePiIdentityError ? cause : undefined,
       )
     }
     return planValidationData(requestedPlan, digest, true, "plan_valid", checks, backend)
@@ -307,12 +318,12 @@ function planValidationData(
   digest: string | undefined,
   valid: boolean,
   reason: UsabilityReasonCode,
-  checks: readonly {
-    code: "plan" | "approved_evalset" | "proposal" | "rollout_budget" | "harness_resources"
-    status: "pass" | "advisory" | "fail"
-  }[],
+  checks: readonly PlanCheck[],
   backend: "native" | "docker" = "docker",
+  refusal?: PiInstallationError | NativePiIdentityError,
 ) {
+  const piUnusable = refusal instanceof PiInstallationError
+  const installPi = piUnusable && refusal.code !== "NATIVE_PI_RUNTIME_CHANGED"
   const nextActions = valid
     ? [
         {
@@ -323,28 +334,35 @@ function planValidationData(
           },
         },
       ]
-    : [{ action: "edit_input" as const, arguments: { field: "plan" as const } }]
+    : piUnusable
+      ? [
+          installPi
+            ? { action: "install_pi" as const, arguments: {} }
+            : { action: "validate_plan" as const, arguments: { plan: requestedPlan } },
+        ]
+      : [{ action: "edit_input" as const, arguments: { field: "plan" as const } }]
   return ValidatePlanResultDataSchema.parse({
     schema: "goppi.validate_plan_result.v1",
     action: "validate_plan",
     assessment_status: valid
       ? "complete"
-      : reason === "plan_unavailable"
+      : piUnusable || reason === "plan_unavailable"
         ? "unavailable"
         : "rejected",
-    reason_codes: [reason],
+    reason_codes: sortedUnique(refusal === undefined ? [reason] : [reason, refusal.code]),
     evidence_refs:
       digest === undefined
         ? []
         : [`.goppi/${backend}-plans/${digest.slice("sha256:".length)}.json`],
     next_actions: nextActions,
     required_fields: [],
-    requires_user_decision: valid,
+    requires_user_decision: valid || installPi,
     requested_plan: requestedPlan,
     ...(digest === undefined ? {} : { resolved_plan_digest: digest }),
     valid,
-    execution_readiness: "unknown",
+    execution_readiness: piUnusable ? "not_ready" : "unknown",
     checks,
+    ...(refusal === undefined ? {} : { remediation: refusal.context.remediation }),
   })
 }
 

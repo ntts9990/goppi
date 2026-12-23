@@ -1,31 +1,46 @@
-import { createHash, randomUUID } from "node:crypto"
-import { constants } from "node:fs"
-import { link, lstat, open, realpath, unlink } from "node:fs/promises"
-import { hostname } from "node:os"
+import { randomUUID } from "node:crypto"
+import { constants, type Dirent } from "node:fs"
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+} from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
-import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../contracts/common.js"
-import {
-  ensurePrivateProjectDirectory,
-  readProjectFile,
-  resolveProjectArtifactPath,
-} from "../project/artifacts.js"
 import { openNonBlockingNoFollow } from "../project/file-descriptors.js"
-import { writeImmutableProjectJson } from "../project/immutable-artifacts.js"
 import {
-  canonicalProjectRoot,
+  isExisting,
   isMissing,
-  publishPrivateFileNoReplace,
-  syncDirectory,
+  PRIVATE_DIRECTORY_MODE,
   verifyPrivateDirectory,
 } from "../project/private-filesystem.js"
 import {
   calculateNativeExecutableClosureDigest,
+  digestOpenFile,
   type NativeExecutableMaterial,
+  type NativeFileMaterial,
+  type NativeLibraryMaterial,
   NativeMaterialError,
 } from "./native-material.js"
+import {
+  filesReadFromAbove,
+  locateNativeRunRoot,
+  NativeRunDirectoryError,
+  permitsExecution,
+  prepareUnlistedDirectory,
+  READ_ABOVE_AN_EXECUTABLE,
+  standsOutsideProject,
+  verifyUnlistedDirectory,
+} from "./native-run-directory.js"
 
 /**
  * The name a snapshot runs under, which multi-call executables read to pick their function: one
@@ -45,18 +60,6 @@ const executableNameSchema = z
       !name.includes("/") &&
       !name.includes("\0"),
   )
-const manifestV2Schema = z
-  .object({
-    schema: z.literal("goppi.native_executable_snapshot.v2"),
-    digest: DigestSchema,
-    name: executableNameSchema,
-    size_bytes: z
-      .number()
-      .int()
-      .positive()
-      .max(256 * 1024 * 1024),
-  })
-  .strict()
 const librarySchema = z
   .object({
     path: z.string().regex(/^(?:bin|lib)\/[A-Za-z0-9._/+@-]+$/),
@@ -71,37 +74,128 @@ const librarySchema = z
   .refine((value) =>
     value.path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
   )
-const manifestSchema = z.union([
-  manifestV2Schema,
-  manifestV2Schema
-    .extend({
-      schema: z.literal("goppi.native_executable_snapshot.v3"),
-      libraries: z.array(librarySchema).max(256),
-    })
-    .strict(),
-])
-const reservationSchema = z
-  .object({
-    schema: z.literal("goppi.native_executable_publication.v2"),
-    digest: DigestSchema,
-    name: executableNameSchema,
-    owner_pid: z.number().int().positive(),
-    owner_hostname: z.string(),
-    instance_id: z.string().uuid(),
-  })
-  .strict()
-  .readonly()
-/** Returns a private snapshot of the bytes whose last path component is the requested name. */
-export async function cacheNativeExecutable(
+/**
+ * The most copies of one snapshot that are examined. A new copy is needed only while an older one
+ * has lost some of its files and still holds the others, which lasts until the system removes the
+ * others too.
+ */
+const SNAPSHOT_COPIES = 8
+
+/**
+ * Where the directory of the user's snapshots may stand, best first. A `TMPDIR` of the caller is
+ * their choice. `/var/tmp` keeps its files over a restart (FHS 3.0, 5.15), so it is on a disk
+ * where `/tmp` can be held in memory: one copy of a CLI can have several hundred megabytes.
+ */
+export function nativeExecutableBases(): readonly string[] {
+  const chosen = ["TMPDIR", "TMP", "TEMP"].some((name) => (process.env[name] ?? "") !== "")
+  return [...(chosen ? [tmpdir()] : []), "/var/tmp", "/tmp"]
+}
+
+/** Below the directory of the snapshots: those that can hold grading code. It cannot be listed. */
+const UNLISTED_SNAPSHOTS = "verifiers"
+
+/**
+ * Returns the path of a snapshot of the executable in the first base that can hold and run it:
+ * `<base>/goppi-<uid>-executables`. The next base is used when one is in the project, is not
+ * writable, is full, does not permit execution, or has an entry of that name that is not a private
+ * directory of the user. A snapshot that is there with other bytes is refused, not avoided.
+ *
+ * A snapshot stays after its run, and a process can climb from its own executable and list what it
+ * passes. So an executable that can hold grading code, such as a verifier script, is `unlisted`: it
+ * stands in a directory whose names cannot be listed, below a name that only its bytes give.
+ */
+export async function placeNativeExecutable(
   projectRoot: string,
-  input: Readonly<{ digest: string; name: string; material: NativeExecutableMaterial }>,
+  input: NativeExecutableSnapshotInput & Readonly<{ unlisted?: boolean }>,
+  bases: readonly string[] = nativeExecutableBases(),
+): Promise<string> {
+  const readFromAbove = new Set<string>()
+  for (const base of bases) {
+    try {
+      const root = await usableSnapshotRoot(projectRoot, base)
+      if (root === undefined) continue
+      let place = root
+      if (input.unlisted === true) {
+        place = join(root, UNLISTED_SNAPSHOTS)
+        await prepareUnlistedDirectory(place)
+      }
+      // An executable can be a script. The look before the copy saves a copy that is not used; an
+      // evaluated process can also have written beside an executable that is already there.
+      let found = await filesReadFromAbove(place, READ_ABOVE_AN_EXECUTABLE)
+      if (found.length === 0) {
+        const executable = await cacheNativeExecutable(place, input)
+        found = await filesReadFromAbove(dirname(executable), READ_ABOVE_AN_EXECUTABLE)
+        if (found.length === 0) return executable
+      }
+      for (const path of found) readFromAbove.add(path)
+    } catch (cause) {
+      if (cause instanceof NativeMaterialError || !(cause instanceof Error)) throw cause
+    }
+  }
+  throw new NativeRunDirectoryError([...readFromAbove])
+}
+
+/**
+ * Refuses with `RUN_DIRECTORY_UNAVAILABLE` when no native process can start now. A command that
+ * uses up a grant or an intent before its first process asks this first, so that the same command
+ * works after the user made a place. It does not know how large a copy will be.
+ */
+export async function assertNativeRunPlaces(
+  projectRoot: string,
+  bases: readonly string[] = nativeExecutableBases(),
+): Promise<void> {
+  await locateNativeRunRoot(projectRoot)
+  const readFromAbove = new Set<string>()
+  for (const base of bases) {
+    try {
+      const root = await usableSnapshotRoot(projectRoot, base)
+      if (root === undefined) continue
+      const found = await filesReadFromAbove(root, READ_ABOVE_AN_EXECUTABLE)
+      if (found.length === 0) return
+      for (const path of found) readFromAbove.add(path)
+    } catch (cause) {
+      if (!(cause instanceof Error)) throw cause
+    }
+  }
+  throw new NativeRunDirectoryError([...readFromAbove])
+}
+
+async function usableSnapshotRoot(projectRoot: string, base: string): Promise<string | undefined> {
+  const root = join(await realpath(base), `goppi-${process.geteuid?.()}-executables`)
+  if (!(await standsOutsideProject(projectRoot, dirname(root)))) return undefined
+  await ensurePrivateDirectory(root)
+  return (await permitsExecution(root)) ? root : undefined
+}
+
+type NativeExecutableSnapshotInput = Readonly<{
+  digest: string
+  name: string
+  material: NativeExecutableMaterial
+}>
+
+/**
+ * Returns a private snapshot of the bytes whose last path component is the requested name.
+ *
+ * The snapshot stands below `directory`, a private directory of the user outside every project,
+ * so the path the process runs from does not name a project. Every run of the user that names the
+ * same bytes and name uses the same files: macOS examines each new executable file once before it
+ * runs, which takes seconds for a large file.
+ *
+ * A snapshot appears whole, by one rename(2) of a directory, and is never changed afterwards.
+ * `directory` can be a temporary directory, from which the system removes old files. A snapshot
+ * that lost a file is not run and not repaired: the next copy is used. A file that is present but
+ * differs from the expected bytes, owner, mode or link count is refused.
+ */
+export async function cacheNativeExecutable(
+  directory: string,
+  input: NativeExecutableSnapshotInput,
 ): Promise<string> {
   const digest = DigestSchema.parse(input.digest)
   const parsedName = executableNameSchema.safeParse(input.name)
   if (!parsedName.success) throw new NativeMaterialError("INVALID_REQUEST")
   const name = parsedName.data
-  const libraries = input.material.libraries ?? []
-  if (libraries.reduce((size, library) => size + library.bytes.byteLength, 0) > 512 * 1024 * 1024)
+  const { file, libraries } = input.material
+  if (libraries.reduce((size, library) => size + library.sizeBytes, 0) > 512 * 1024 * 1024)
     throw new NativeMaterialError("INVALID_REQUEST")
   if (
     libraries.some(
@@ -109,7 +203,7 @@ export async function cacheNativeExecutable(
         !librarySchema.safeParse({
           path: library.path,
           digest: library.digest,
-          size_bytes: library.bytes.byteLength,
+          size_bytes: library.sizeBytes,
         }).success ||
         (index > 0 && library.path <= (libraries[index - 1]?.path ?? "")) ||
         library.path === `bin/${name}`,
@@ -117,171 +211,155 @@ export async function cacheNativeExecutable(
   )
     throw new NativeMaterialError("INVALID_REQUEST")
   if (
-    calculateNativeExecutableClosureDigest(hash(input.material.bytes), libraries) !== digest ||
-    (input.material.contentDigest !== undefined && input.material.contentDigest !== digest) ||
-    libraries.some((library) => hash(library.bytes) !== library.digest)
+    calculateNativeExecutableClosureDigest(file.digest, libraries) !== digest ||
+    input.material.contentDigest !== digest
   )
     throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-  const root = await canonicalProjectRoot(projectRoot)
-  // One entry per (digest, name) under a fixed-length key. The snapshot is the only entry of its
-  // own directory, so no name can meet the entry's manifest, publication or staging files.
-  const key = calculateLengthPrefixedSha256([
-    libraries.length === 0
-      ? "goppi:native-executable-snapshot-path:v1"
-      : "goppi:native-executable-snapshot-path:v2",
-    digest,
-    name,
-  ])
-  const relative = `.goppi/native-runtime/executables/${key.slice(7)}`
-  const snapshotDirectory = await ensurePrivateProjectDirectory(root, `${relative}/bin`)
-  const directory = await resolveProjectArtifactPath(root, relative)
-  const executable = join(snapshotDirectory, name)
-  const manifestPath = `${relative}/manifest.json`
-  const validate = async (): Promise<string> => {
-    const manifest = manifestSchema.parse(await optionalJson(root, manifestPath))
-    if (
-      manifest.digest !== digest ||
-      manifest.name !== name ||
-      manifest.size_bytes !== input.material.bytes.byteLength ||
-      (manifest.schema === "goppi.native_executable_snapshot.v3"
-        ? JSON.stringify(manifest.libraries) !==
-          JSON.stringify(
-            libraries.map((library) => ({
-              path: library.path,
-              digest: library.digest,
-              size_bytes: library.bytes.byteLength,
-            })),
-          )
-        : libraries.length !== 0)
-    )
-      throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    await validateCachedBytes({
-      directory: snapshotDirectory,
-      executable,
-      digest: hash(input.material.bytes),
-      size: manifest.size_bytes,
-    })
-    for (const library of libraries) {
-      const target = join(directory, library.path)
-      await validateCachedBytes({
-        directory: dirname(target),
-        executable: target,
-        digest: library.digest,
-        size: library.bytes.byteLength,
-      })
+  // The executable is the only entry of `bin` unless a library is pinned there, and each copy has
+  // its own directory, so no requested name can meet a file that this cache keeps for itself.
+  const files: readonly NativeLibraryMaterial[] = [{ ...file, path: `bin/${name}` }, ...libraries]
+  // One fixed-length key per (digest, name). The digest covers the pinned libraries.
+  const key = calculateLengthPrefixedSha256(["goppi:native-executable-snapshot:v1", digest, name])
+  const parent = await realpath(directory)
+  await verifyUnlistedDirectory(parent)
+  const snapshots = join(parent, key.slice("sha256:".length))
+  await ensurePrivateDirectory(snapshots)
+  for (let copy = 0; copy < SNAPSHOT_COPIES; copy += 1) {
+    const snapshot = join(snapshots, String(copy))
+    let state = await inspectSnapshot(snapshot, files)
+    if (state === "incomplete") {
+      // Only empty directories are removed. A file that is left stays for the system to remove.
+      await removeEmptyDirectories(snapshot)
+      state = (await isAbsent(snapshot)) ? "absent" : "incomplete"
     }
-    return executable
-  }
-  if ((await optionalJson(root, manifestPath)) !== null) return validate()
-  const reservationPath = `${relative}/publication.json`
-  const publication = {
-    schema: "goppi.native_executable_publication.v2",
-    digest,
-    name,
-    owner_pid: process.pid,
-    owner_hostname: hostname(),
-    instance_id: randomUUID(),
-  }
-  const reserved = await publishPrivateFileNoReplace({
-    target: await resolveProjectArtifactPath(root, reservationPath),
-    artifact: "publication.json",
-    content: `${canonicalJson(publication)}\n`,
-  })
-  if (reserved === "created") {
-    await publishBinary(directory, executable, input.material.bytes)
-    for (const library of libraries) {
-      const target = join(directory, library.path)
-      await ensurePrivateProjectDirectory(root, `${relative}/${dirname(library.path)}`)
-      await publishBinary(directory, target, library.bytes)
+    if (state === "absent") {
+      await publishSnapshot(snapshots, snapshot, files)
+      state = await inspectSnapshot(snapshot, files)
     }
-    await writeImmutableProjectJson(root, manifestPath, {
-      schema:
-        libraries.length === 0
-          ? "goppi.native_executable_snapshot.v2"
-          : "goppi.native_executable_snapshot.v3",
-      digest,
-      name,
-      size_bytes: input.material.bytes.byteLength,
-      ...(libraries.length === 0
-        ? {}
-        : {
-            libraries: libraries.map((library) => ({
-              path: library.path,
-              digest: library.digest,
-              size_bytes: library.bytes.byteLength,
-            })),
-          }),
-    })
-    return validate()
-  }
-  const owner = reservationSchema.parse(await optionalJson(root, reservationPath))
-  if (owner.digest !== digest || owner.name !== name || owner.owner_hostname !== hostname())
-    throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-  // A competing live publication is bounded. An interrupted cache never becomes an executable.
-  const deadline = performance.now() + 10_000
-  while (performance.now() < deadline) {
-    if ((await optionalJson(root, manifestPath)) !== null) return validate()
-    try {
-      process.kill(owner.owner_pid, 0)
-    } catch (cause) {
-      if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ESRCH")
-        throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-      throw cause
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 10))
+    if (state === "complete") return join(snapshot, "bin", name)
   }
   throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
 }
-/** Stages the bytes in the entry directory and links them as the target, alone in its directory. */
-async function publishBinary(directory: string, target: string, bytes: Uint8Array): Promise<void> {
-  const snapshotDirectory = dirname(target)
-  await verifyPrivateDirectory(directory, "native-executable-cache")
-  const temporary = join(directory, `staging-${randomUUID()}`)
-  const handle = await open(
-    temporary,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o700,
-  )
-  const identity = await handle.stat()
-  let unlinked = false
+
+async function ensurePrivateDirectory(path: string): Promise<void> {
   try {
-    await handle.writeFile(bytes)
-    await handle.chmod(0o500)
-    await handle.sync()
-    await verifyPrivateDirectory(directory, "native-executable-cache")
-    await verifyPrivateDirectory(snapshotDirectory, "native-executable-cache")
-    const current = await lstat(temporary)
-    if (
-      current.dev !== identity.dev ||
-      current.ino !== identity.ino ||
-      current.nlink !== 1 ||
-      current.size !== bytes.byteLength
-    )
-      throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    await link(temporary, target)
-    const published = await lstat(target)
-    const retained = await handle.stat()
-    if (
-      published.dev !== identity.dev ||
-      published.ino !== identity.ino ||
-      published.nlink !== 2 ||
-      retained.nlink !== 2
-    )
-      throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    await unlink(temporary)
-    unlinked = true
-    if ((await handle.stat()).nlink !== 1)
-      throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    await syncDirectory(snapshotDirectory)
-    await syncDirectory(directory)
-  } finally {
-    try {
-      if (!unlinked) await removeOwnedStaging({ temporary, dev: identity.dev, ino: identity.ino })
-    } finally {
-      await handle.close()
+    await mkdir(path, { mode: PRIVATE_DIRECTORY_MODE })
+  } catch (cause) {
+    if (!isExisting(cause)) throw cause
+  }
+  await verifyPrivateDirectory(path, "native-executable-cache")
+}
+
+/**
+ * Whether the directory holds every file of the snapshot. A directory with a file that is not the
+ * expected one is an error, not a state: nothing here replaces or removes such a file.
+ */
+async function inspectSnapshot(
+  snapshot: string,
+  files: readonly NativeLibraryMaterial[],
+): Promise<"absent" | "incomplete" | "complete"> {
+  if (await isAbsent(snapshot)) return "absent"
+  await verifyPrivateDirectory(snapshot, "native-executable-cache")
+  for (const file of files) if (await isAbsent(join(snapshot, file.path))) return "incomplete"
+  for (const file of files) {
+    const target = join(snapshot, file.path)
+    await validateCachedBytes({
+      directory: dirname(target),
+      executable: target,
+      digest: file.digest,
+      size: file.sizeBytes,
+    })
+  }
+  return "complete"
+}
+
+/**
+ * Writes the files in a directory of a new name and gives it the name of the snapshot. A snapshot
+ * that another caller published first stays: rename(2) does not replace a directory with entries.
+ */
+async function publishSnapshot(
+  snapshots: string,
+  snapshot: string,
+  files: readonly NativeLibraryMaterial[],
+): Promise<void> {
+  const staging = join(snapshots, `new-${randomUUID()}`)
+  await mkdir(staging, { mode: PRIVATE_DIRECTORY_MODE })
+  try {
+    for (const file of files) {
+      const target = join(staging, file.path)
+      await mkdir(dirname(target), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+      const handle = await open(
+        target,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        0o700,
+      )
+      try {
+        await copyVerifiedFile(file, handle)
+        await handle.chmod(0o500)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
     }
+    await rename(staging, snapshot)
+  } catch (cause) {
+    await rm(staging, { recursive: true, force: true })
+    if (!isNotEmpty(cause)) throw cause
   }
 }
+
+/**
+ * Hashes the bytes that it copies, so a source that changed after the first check is refused. The
+ * same holds for a source that cannot be read any more. An error of the target is thrown as it is:
+ * it means that this place cannot hold the copy, and another one may.
+ */
+async function copyVerifiedFile(file: NativeFileMaterial, target: FileHandle): Promise<void> {
+  let targetError: unknown
+  const digest = await digestOfSource(file, async (chunk) => {
+    try {
+      await target.appendFile(chunk)
+    } catch (cause) {
+      targetError = cause
+      throw cause
+    }
+  }).catch((cause: unknown) => {
+    if (cause === targetError || !(cause instanceof Error)) throw cause
+    return undefined
+  })
+  if (digest !== file.digest) throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+}
+
+async function digestOfSource(
+  file: NativeFileMaterial,
+  onChunk: (chunk: Uint8Array) => Promise<void>,
+): Promise<string | undefined> {
+  const source = await openNonBlockingNoFollow(file.sourcePath)
+  try {
+    if (!(await source.stat()).isFile()) return undefined
+    return await digestOpenFile(source, file.sizeBytes, onChunk)
+  } finally {
+    await source.close()
+  }
+}
+
+/** Removes the directories of a tree that hold nothing. Each rmdir(2) fails on a directory in use. */
+async function removeEmptyDirectories(directory: string): Promise<void> {
+  let entries: Dirent[]
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch (cause) {
+    if (isMissing(cause)) return
+    throw cause
+  }
+  for (const entry of entries)
+    if (entry.isDirectory()) await removeEmptyDirectories(join(directory, entry.name))
+  try {
+    await rmdir(directory)
+  } catch (cause) {
+    if (!isMissing(cause) && !isNotEmpty(cause)) throw cause
+  }
+}
+
 async function validateCachedBytes(
   input: Readonly<{ directory: string; executable: string; digest: string; size: number }>,
 ): Promise<void> {
@@ -300,27 +378,13 @@ async function validateCachedBytes(
       before.size !== BigInt(input.size)
     )
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    const digest = createHash("sha256")
-    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, input.size + 1))
-    let bytesRead = 0
-    while (bytesRead <= input.size) {
-      const read = await handle.read(
-        chunk,
-        0,
-        Math.min(chunk.length, input.size + 1 - bytesRead),
-        bytesRead,
-      )
-      if (read.bytesRead === 0) break
-      digest.update(chunk.subarray(0, read.bytesRead))
-      bytesRead += read.bytesRead
-    }
+    const digest = await digestOpenFile(handle, input.size)
     const [after, current] = await Promise.all([
       handle.stat({ bigint: true }),
       lstat(input.executable, { bigint: true }),
     ])
     if (
-      bytesRead !== input.size ||
-      `sha256:${digest.digest("hex")}` !== input.digest ||
+      digest !== input.digest ||
       before.dev !== after.dev ||
       before.ino !== after.ino ||
       before.size !== after.size ||
@@ -338,32 +402,22 @@ async function validateCachedBytes(
     await handle.close()
   }
 }
-async function optionalJson(root: string, path: string): Promise<unknown | null> {
+
+async function isAbsent(path: string): Promise<boolean> {
   try {
-    const text = await readProjectFile(root, path, { maxBytes: 64 * 1024 })
-    const value: unknown = JSON.parse(text)
-    if (text !== `${canonicalJson(value)}\n`)
-      throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    return value
+    await lstat(path)
+    return false
   } catch (cause) {
-    if (isMissing(cause)) return null
+    if (isMissing(cause)) return true
     throw cause
   }
 }
-function hash(bytes: Uint8Array): string {
-  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`
-}
 
-async function removeOwnedStaging(
-  input: Readonly<{ temporary: string; dev: number; ino: number }>,
-): Promise<void> {
-  const current = await lstat(input.temporary)
-  if (
-    current.dev !== input.dev ||
-    current.ino !== input.ino ||
-    !current.isFile() ||
-    current.nlink > 2
+/** rename(2) and rmdir(2) report a directory that has entries as ENOTEMPTY or as EEXIST. */
+function isNotEmpty(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    "code" in cause &&
+    (cause.code === "ENOTEMPTY" || cause.code === "EEXIST")
   )
-    throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-  await unlink(input.temporary)
 }

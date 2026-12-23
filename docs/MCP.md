@@ -11,7 +11,7 @@ at that date; the later world-check and task read tools were not in that check.
 The check used temporary client settings and started no model turn. It does not
 establish model-driven tool selection, invocation, or evaluated-runner support. From a
 repository checkout with both clients installed, repeat the opt-in check with
-`pnpm run test:e2e:agent-clients` under Node 24 or 26 after building.
+`pnpm run test:e2e:agent-clients` under a supported Node (24.x, or 26.15.1 and later 26.x) after building.
 
 On 2026-12-15, the installed `0.0.4` candidate connected through Claude Code 2.1.341 with isolated
 local settings. An independent stdio client listed eight default tools. It called
@@ -97,7 +97,12 @@ is that command result and whose `--json` still prints the command result itself
 longer accept `--json-envelope`. Malformed flags stay usage errors. `aa --json-envelope` has its own
 `goppi.local_aa_command_result.v1` schema; the `try` composite accepts
 `--json` instead. A completed application command exits 0, incomplete setup
-exits 2, and a refused command or usage error exits 3. Interrupted local
+exits 2, and a refused command or usage error exits 3. `goppi cycle` and
+`goppi baseline execute` also exit 3 with the status `refused` after a run that
+is finished and stored, for example with `RUN_MEASURED_NOTHING` or
+`CLAUDE_API_KEY_REFUSED`. That run can have cost money, and its alias is used.
+Read `data.failure_code` and `data.remediation` before you start another run.
+Interrupted local
 execution may exit 130 (SIGINT) or 143 (SIGTERM). The command result's
 `exit_code` matches the process status, except `gate` may use its quality exit
 code. Parse the result even on a nonzero exit and inspect `status`, `code`, and
@@ -126,7 +131,7 @@ sealed record digest.
 
 ## Connect an AI client
 
-Use Node 24 or 26 and a client that supports MCP **2025-06-18**, **2025-11-25**, or
+Use Node 24.x, or 26.15.1 and later 26.x, and a client that supports MCP **2025-06-18**, **2025-11-25**, or
 **2026-07-28**. Start one server for one project:
 
 ```sh
@@ -187,6 +192,12 @@ Credentials belong in the private project environment, never in tool arguments
 or the client configuration. Startup execution permission does not authorize
 merging, reverting, or approving an evaluation set.
 
+A native Pi plan needs a Pi that [you install](QUICKSTART.en.md#install-pi). The server looks for it
+with its own `PATH` and `GOPPI_PI_EXECUTABLE`. A client can start the server with a different `PATH`
+than your terminal has. If the server does not find your Pi, set `GOPPI_PI_EXECUTABLE` to the
+absolute path of the `pi` command in the client's environment settings for this server. Then restart
+the server.
+
 The read-only default and `--allow-execution` limit only the tools exposed by this Goppi
 server. They do not remove a client's separate terminal, Bash, filesystem, or other MCP
 permissions. A sealed plan and client permission prompt are not a sandbox or independent
@@ -214,7 +225,7 @@ Goppi's runtime support or establish isolation inside the server.
 | `goppi_get_task` | `task_id`, optional `check_workspace`, optional `paths_offset` | The verdict, limits, next action and the task result, its changed paths paged: a file review is an unverified operator declaration and an accept stays local and unverified. A verdict is not merge approval. |
 | `goppi_validate_plan` | `plan` | Valid or invalid for the checks performed and the next actions; evaluating needs an explicit user decision and startup execution permission, else the action names its CLI command. |
 | `goppi_list_runs` | optional `limit`, optional `cursor` | A bounded page of aliases, storage states and classifications; the next action continues the list. |
-| `goppi_get_run` | `run_alias`, optional `include_attempts` | The classification (screened, confirmed, indeterminate, rejected or incomplete), limits and next actions; only subject.data.storage_state=complete includes a locally authenticated stored result, and subject.data.view.evidence_scope states per-stage source binding. A verdict is not merge approval. |
+| `goppi_get_run` | `run_alias`, optional `include_attempts` | The classification (screened, confirmed, improvement_observed, indeterminate, rejected or incomplete), limits and next actions; only subject.data.storage_state=complete includes a locally authenticated stored result, and subject.data.view.evidence_scope states per-stage source binding. A verdict is not merge approval. |
 | `goppi_get_execution_state` | `run_alias` | The record state, decision, resume_possible and may_have_charged; the limits keep activity, cleanup and billing unknown. |
 | `goppi_evaluate_plan` | `plan`, `run_alias` | The run's classification, or a failure code with next actions; reuse the run_alias to recover. Never approves a merge or an evaluation set. (execution profile only) |
 <!-- goppi:mcp-tools:end -->
@@ -282,6 +293,22 @@ same arguments, followed by a newline, refusals of those arguments included.
   command still using the run ends. The recovery removes a late container without starting it,
   and it never creates another container. Any other failure is
   `COMMAND_FAILED`. Other input, isolation or trust refusals keep their command code.
+  If a native Pi plan finds no Pi that Goppi can use, `goppi_validate_plan` and
+  `goppi_evaluate_plan` end in `NATIVE_PI_NOT_FOUND`, `NATIVE_PI_VERSION_UNSUPPORTED` or
+  `NATIVE_PI_INSTALLATION_INVALID`, with status `blocked`. This result is not a verdict on the plan.
+  The next action is `install_pi`, which a person does, and `subject.data.remediation` has the
+  install command. Do not change the plan.
+  If a Pi file changed while Goppi read it, both tools end in `NATIVE_PI_RUNTIME_CHANGED`, also with
+  status `blocked` and no verdict. The error is `after_wait`, and the next action is the same call.
+  Wait until other package installations are complete, then make the call again.
+  If the plan has a different Pi profile identity, `goppi_evaluate_plan` ends in
+  `NATIVE_PI_PROFILE_IDENTITY_MISMATCH`, and `goppi_validate_plan` gives the verdict `invalid` with that
+  reason code. `subject.data.remediation` tells how
+  to install Pi again first, because damaged Pi files also change the identity, and how to make a new
+  plan if the result stays the same.
+  If the run alias belongs to a run that another plan, Goppi version or input started,
+  `goppi_evaluate_plan` ends in `LOCAL_RUN_IDENTITY_CONFLICT`. Its next actions are the run's
+  execution state and then a new run alias.
   The failure code stays in the summary and the subject.
   Every error names at least one next action.
 - `summary` is the first line `--human` prints for the same result, and `subject` is the read
@@ -642,5 +669,5 @@ additional execution authority.
 quality decision. Neither completion nor the projection establishes process liveness,
 cleanup, billing settlement, or deployment. Resuming an unfinished alias requires
 separate execution validation and may spend budget. Historical four-tool client checks
-predate this additive tool; the current six-tool check supersedes them
+predate this additive tool; the current check of the eight default tools supersedes them
 for connection and discovery evidence only.

@@ -7,6 +7,10 @@ export type LocalProcessExecutionOptions = Readonly<{
     | Readonly<Record<string, string>>
     | Promise<Readonly<Record<string, string>>>
   onStdoutChunk?: (chunk: Uint8Array, observedAtUnixNano: string) => void
+  /** For a native process: lines of stdout that are no output (`NativeKernelRequest`). */
+  dropStdoutLine?: (line: string) => boolean
+  /** For a native executable that is larger than goppi takes by default. */
+  maxExecutableBytes?: number
 }>
 export type LocalProcessCleanupState = "complete" | "pending"
 /**

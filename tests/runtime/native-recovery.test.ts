@@ -1,10 +1,12 @@
 import { execFile, spawn } from "node:child_process"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { lstat, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { describe, expect, it, vi } from "vitest"
 import { createLocalNativeExecutor } from "../../src/runtime/native-executor.js"
+import { locateNativeRunRoot } from "../../src/runtime/native-run-directory.js"
+import { createNativeAttemptStore } from "../../src/runtime/native-store.js"
 
 const exec = promisify(execFile)
 const digest = `sha256:${"a".repeat(64)}`
@@ -105,6 +107,12 @@ describe("native restart recovery", () => {
         async () => expect((await readFile(marker, "utf8")).trim().split("\n")).toHaveLength(2),
         { timeout: 12000 },
       )
+      const store = await createNativeAttemptStore(root)
+      const runDirectory = join(
+        await locateNativeRunRoot(store.root),
+        store.runDirectoryName("witness"),
+      )
+      expect((await lstat(runDirectory)).isDirectory()).toBe(true)
       // When
       controller.kill("SIGKILL")
       const executor = createLocalNativeExecutor({
@@ -126,6 +134,8 @@ describe("native restart recovery", () => {
         },
         { timeout: 7000 },
       )
+      // The supervisor removed the run directory outside the project before it recorded cleanup.
+      await expect(lstat(runDirectory)).rejects.toMatchObject({ code: "ENOENT" })
       expect((await readFile(marker, "utf8")).trim().split("\n")).toHaveLength(2)
     } finally {
       controller.kill("SIGKILL")

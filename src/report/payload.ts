@@ -68,10 +68,7 @@ export function buildPayload(request: ReportRenderRequest): ReportPayload {
     effects: effects(signals),
     reliability: reliability(signals),
     cost: { status: cost > 0 ? "measured" : "not_measured", provider_units: cost },
-    time: {
-      status: "not_measured",
-      limitation: "execution duration is not present in sealed stage evidence",
-    },
+    time: stageExecutionTime(artifacts),
     hard_failures: [...new Set(hardFailures)].sort(compareText),
     limitations: uniqueRedactedText(sourceLimitations.map(redactedText).sort(compareRedactedText)),
     claim_reads: signals.map(claimRead).sort(compareClaimReads),
@@ -93,6 +90,41 @@ export function buildPayload(request: ReportRenderRequest): ReportPayload {
       "Review the canonical JSON and each referenced sealed artifact before deciding on a patch.",
       "goppi did not merge, apply, revert, or authorize a repository change.",
     ],
+  }
+}
+
+function stageExecutionTime(artifacts: readonly StageArtifact[]): ReportPayload["time"] {
+  if (
+    artifacts.length === 0 ||
+    artifacts.some((artifact) => artifact.status !== "evaluated") ||
+    artifacts.some((artifact) => artifact.execution_time === undefined)
+  ) {
+    return {
+      status: "not_measured",
+      limitation: "execution duration is not present in sealed stage evidence",
+    }
+  }
+  const entries = artifacts
+    .map((artifact) => {
+      const time = artifact.execution_time
+      if (time === undefined) throw new TypeError("missing sealed stage execution time")
+      return { stage: artifact.stage, elapsed_us: time.elapsed_us }
+    })
+    .sort((left, right) => compareText(left.stage, right.stage))
+  const total = entries.reduce((sum, entry) => sum + entry.elapsed_us, 0)
+  if (!Number.isSafeInteger(total)) {
+    return {
+      status: "not_measured",
+      limitation: "execution duration is not present in sealed stage evidence",
+    }
+  }
+  return {
+    status: "measured",
+    source: "local_monotonic_clock",
+    boundary: "execute_stage_call",
+    unit: "microseconds",
+    elapsed_us: total,
+    entries,
   }
 }
 

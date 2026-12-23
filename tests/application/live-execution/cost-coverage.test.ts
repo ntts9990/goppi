@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { summarizeCostCoverage } from "../../../src/application/live-execution/cost-coverage.js"
+import {
+  costText,
+  summarizeCostCoverage,
+} from "../../../src/application/live-execution/cost-coverage.js"
 
 describe("reported cost coverage", () => {
   it("does not treat an unbilled verifier as missing when no verifier reports usage", () => {
@@ -29,6 +32,20 @@ describe("reported cost coverage", () => {
     })
   })
 
+  it("flags usage that a provider outage cut short, although Pi itself completed", () => {
+    const attempt = {
+      operation: "runner",
+      hasUsage: true,
+      terminationReason: "completed",
+      exitCode: 0,
+    }
+    expect(summarizeCostCoverage([attempt])).toMatchObject({ lowerBound: false })
+    expect(summarizeCostCoverage([{ ...attempt, providerOutage: true }])).toMatchObject({
+      lowerBound: true,
+      partialUsageAttempts: 1,
+    })
+  })
+
   it("flags one billed verifier among unbilled verifiers even when runners are covered", () => {
     expect(
       summarizeCostCoverage([
@@ -52,5 +69,31 @@ describe("reported cost coverage", () => {
       partialUsageAttempts: 1,
       lowerBound: true,
     })
+  })
+})
+
+describe("a cost in human text", () => {
+  it.each([
+    [0.1 + 0.2, "$0.3"],
+    [0.1 * 3 + 0.7 - 0.2, "$0.8"],
+    [0.0000004, "$0.0000004"],
+    [0.00225, "$0.00225"],
+    [0, "$0"],
+    [12_345_678.9, "$12345678.9"],
+    [10_007_199_254_740_990, "$10007199254740990"],
+    // More digits than the noise limit are real, so none of them is lost.
+    [0.1234567890123456, "$0.1234567890123456"],
+    [1.0000000000005, "$1.0000000000005"],
+  ])("shows %d as %s", (usd, text) => {
+    expect(costText(usd)).toBe(text)
+  })
+
+  it("removes the noise of a long sum and never shows a paid cost as 0", () => {
+    const sum = Array.from({ length: 500 }, () => 0.0123).reduce((total, cost) => total + cost, 0)
+    expect(String(sum)).not.toBe("6.15")
+    expect(costText(sum)).toBe("$6.15")
+    for (const usd of [Number.MIN_VALUE, 1e-99, 4e-7]) {
+      expect(Number(costText(usd).slice(1))).toBe(usd)
+    }
   })
 })

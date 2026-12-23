@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:eosa:contract:goppi_eosa.paired_binary_common_result.v1",
+  "title": "goppi_eosa.paired_binary_common_result.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "method", "state", "reason", "stage", "split", "primary_repeat_index", "counts", "transitions", "unavailable_by_reason", "effect", "direction", "interval", "test", "human_review", "merge_authorized", "execution_authorized"],
+  "properties": {
+    "schema": {"const": "goppi_eosa.paired_binary_common_result.v1"},
+    "method": {"const": "paired_case_mean_percentile_sign_flip.v1"},
+    "state": {"enum": ["measured", "not_measured"]},
+    "reason": {"enum": [null, "insufficient_cases", "primary_unavailable", "independent_units_unasserted", "sign_flip_invariance_unasserted", "fixed_sample_unasserted", "pre_outcome_uniform_sampling_unasserted"]},
+    "stage": {"enum": ["same_batch", "held_in", "held_out"]},
+    "split": {"enum": ["explore", "confirm"]},
+    "primary_repeat_index": {"const": 0},
+    "counts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["planned_cases", "complete_cases", "missing_cases", "planned_slots", "observed_zero_slots", "observed_one_slots", "endpoint_failure_slots", "missing_slots", "additional_repeat_slots_excluded"],
+      "properties": {
+        "planned_cases": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "complete_cases": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "missing_cases": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "planned_slots": {"type": "integer", "minimum": 2, "maximum": 20000},
+        "observed_zero_slots": {"type": "integer", "minimum": 0, "maximum": 20000},
+        "observed_one_slots": {"type": "integer", "minimum": 0, "maximum": 20000},
+        "endpoint_failure_slots": {"type": "integer", "minimum": 0, "maximum": 20000},
+        "missing_slots": {"type": "integer", "minimum": 0, "maximum": 20000},
+        "additional_repeat_slots_excluded": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      }
+    },
+    "transitions": {
+      "type": "object", "additionalProperties": false,
+      "required": ["fail_fail", "fail_pass", "pass_fail", "pass_pass"],
+      "properties": {
+        "fail_fail": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "fail_pass": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "pass_fail": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "pass_pass": {"type": "integer", "minimum": 0, "maximum": 10000}
+      }
+    },
+    "unavailable_by_reason": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["source_status", "reason", "count"],
+        "properties": {
+          "source_status": {"enum": ["missing", "endpoint_failure"]},
+          "reason": {"enum": ["infra", "verifier_infra", "exhausted_retries", "not_started", "verifier", "unknown", "abstained", "agent_timeout", "agent_budget", "agent_answer"]},
+          "count": {"type": "integer", "minimum": 1, "maximum": 20000}
+        }
+      }
+    },
+    "effect": {"oneOf": [{"type": "null"}, {"type": "number", "minimum": -1, "maximum": 1}]},
+    "direction": {"enum": [null, "positive", "zero", "negative"]},
+    "interval": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["method", "level", "low", "high", "replicates"],
+          "properties": {
+            "method": {"const": "percentile_linear_v1"},
+            "level": {"type": "number", "exclusiveMinimum": 0.5, "exclusiveMaximum": 1},
+            "low": {"type": "number", "minimum": -1, "maximum": 1},
+            "high": {"type": "number", "minimum": -1, "maximum": 1},
+            "replicates": {"type": "integer", "minimum": 64, "maximum": 10000}
+          }
+        }
+      ]
+    },
+    "test": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["method", "alternative", "mode", "extreme", "total", "p_value", "test_decision"],
+          "properties": {
+            "method": {"const": "sign_flip_abs_sum_v1"},
+            "alternative": {"const": "two_sided"},
+            "mode": {"enum": ["exact", "supplied_monte_carlo"]},
+            "extreme": {"type": "integer", "minimum": 0, "maximum": 10000},
+            "total": {"type": "integer", "minimum": 1, "maximum": 10000},
+            "p_value": {"type": "number", "minimum": 0, "maximum": 1},
+            "test_decision": {"enum": ["reject_null", "retain_null"]}
+          }
+        }
+      ]
+    },
+    "human_review": {"const": "required"},
+    "merge_authorized": {"const": false},
+    "execution_authorized": {"const": false}
+  },
+  "allOf": [
+    {"if": {"properties": {"state": {"const": "measured"}}}, "then": {"properties": {"reason": {"type": "null"}, "effect": {"type": "number"}, "direction": {"type": "string"}, "interval": {"type": "object"}, "test": {"type": "object"}}}},
+    {"if": {"properties": {"state": {"const": "not_measured"}}}, "then": {"properties": {"reason": {"type": "string"}, "effect": {"type": "null"}, "direction": {"type": "null"}, "interval": {"type": "null"}, "test": {"type": "null"}}}}
+  ]
+}

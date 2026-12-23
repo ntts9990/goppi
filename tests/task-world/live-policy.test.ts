@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { CliErrorV2Schema } from "../../src/application/command-presentation.js"
 import {
@@ -71,6 +71,7 @@ import {
   EXAMPLE_ENDPOINT,
   EXAMPLE_MODEL,
 } from "../support/provider-selection.js"
+import { ownTemporaryRoot } from "../support/temporary-directory.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
@@ -86,6 +87,7 @@ const EUID = process.geteuid?.() ?? 0
 const DAEMON = { context_name: "desktop-linux", engine_id: "engine-a" }
 const describePosix = process.platform === "win32" ? describe.skip : describe
 
+beforeEach(ownTemporaryRoot)
 afterEach(cleanupExecutionFixtures)
 afterAll(disposeExecutionSnapshot)
 
@@ -898,9 +900,22 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
     // Every view of the live attempt says the same thing about cost as task run does.
     for (const command of ["show", "check", "result"]) {
       const view = (await cli([command, ...base, "--human"], live)).stdout
-      expect(view).toContain(
-        "An HTTP response alone is no model success, and this attempt measures no cost.",
-      )
+      if (command === "check") {
+        expect(view).toContain("CHECK: readiness blocked")
+        const recordPath = view.match(/^Record: (.+)$/mu)?.[1] ?? ""
+        const record = JSON.parse(await readFile(recordPath, "utf8"))
+        expect(JSON.parse(record.stdout)).toMatchObject({
+          readiness: "blocked",
+        })
+        expect(record.full_text).toContain(
+          "An HTTP response alone is no model success, and this attempt measures no cost.",
+        )
+        expect(record.full_text).not.toContain("reported cost")
+      } else {
+        expect(view).toContain(
+          "An HTTP response alone is no model success, and this attempt measures no cost.",
+        )
+      }
       expect(view).not.toContain("reported cost")
     }
     // The machine-read result names the policy's declaration, never the grant's own: its JSON and

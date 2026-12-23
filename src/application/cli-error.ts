@@ -3,6 +3,35 @@ import { z } from "zod"
 import { TaskWorldLiveProviderContactSchema } from "../contracts/task-world-live-attempt.js"
 import { printableJson } from "../project/display-text.js"
 
+type KoreanGuidance = Readonly<{ message: string; remediation: string }>
+
+/** Korean guidance is selected by the operator's locale; default output stays unchanged. */
+export function koreanCliGuidance(code: string, nextAction?: string): KoreanGuidance | null {
+  const locale = process.env["LC_ALL"] || process.env["LC_MESSAGES"] || process.env["LANG"] || ""
+  if (!/^ko(?:[_\-.]|$)/iu.test(locale)) return null
+  switch (code) {
+    case "task_test_usage_invalid":
+      return {
+        message: "시험 명령의 입력이 올바르지 않습니다.",
+        remediation: "goppi task test --help를 실행하세요. 필수 옵션을 확인하세요.",
+      }
+    case "test_input_invalid":
+      return {
+        message: "시험 입력 파일의 형식이 올바르지 않습니다.",
+        remediation:
+          "비공개 JSON 파일의 필수 항목을 확인하세요. goppi task test --help를 실행하세요.",
+      }
+    default:
+      return nextAction === "inspect_test_evidence"
+        ? {
+            message: "시험 명령을 완료하지 못했습니다.",
+            remediation:
+              "오류 코드를 확인하세요. 비공개 프로젝트 기록을 보존하고 시험 입력을 확인하세요.",
+          }
+        : null
+  }
+}
+
 export const CLI_ERROR_SCHEMA = "goppi.cli_error.v2" as const
 
 export const CliErrorV2Schema = z
@@ -52,6 +81,13 @@ export const CliErrorV2Schema = z
 export function guidedCliError<T extends { error: { code: string; next_action?: string } }>(
   value: T,
 ): string {
+  const korean = koreanCliGuidance(value.error.code, value.error.next_action)
+  if (korean !== null) {
+    return cliErrorText(
+      { ...value, error: { ...value.error, message: korean.message } },
+      korean.remediation,
+    )
+  }
   return cliErrorText(value, refusalGuidance(value.error.code, value.error.next_action))
 }
 

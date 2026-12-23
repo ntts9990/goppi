@@ -113,6 +113,7 @@ export function aaExecutionBackend(input: {
         execute: createLocalNativeExecutor({
           projectRoot: input.root,
           snapshotValidator: validateNativeHarnessSnapshot,
+          refuseWithoutPlace: true,
         }),
       }
     }

@@ -1,12 +1,22 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
 import { installConsumerDependencies } from "./consumer-install.mjs"
 import { assertPackedMcpReads } from "./mcp-client.mjs"
+import { assertReviewedInstall, npmInstalledPackages } from "./package-dependencies.mjs"
 import { releaseTarballIn } from "./release-tarball.mjs"
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
@@ -116,8 +126,47 @@ try {
     !(await readdir(consumerDirectory)).includes(".goppi"),
     "MCP reads must not initialize a project",
   )
+  await assertInstallWithoutPi(packageTarball)
 } finally {
   await rm(temporaryRoot, { force: true, recursive: true })
+}
+
+/** The npm install that a user runs, in an empty folder on a machine without Pi. */
+async function assertInstallWithoutPi(packageTarball) {
+  const consumer = join(temporaryRoot, "npm-consumer")
+  await mkdir(consumer)
+  execFileSync(
+    "npm",
+    ["install", "--no-audit", "--no-fund", "--ignore-scripts", join("..", packageTarball)],
+    { cwd: consumer, stdio: "pipe", timeout: 300_000 },
+  )
+  assertReviewedInstall(await npmInstalledPackages(consumer, "@ntts9990/goppi"))
+
+  const path = join(temporaryRoot, "path-without-pi")
+  await mkdir(path)
+  await symlink(process.execPath, join(path, "node"))
+  const profile = (format) =>
+    spawnSync(join(consumer, "node_modules/.bin/goppi"), ["config", "plan", "profile", format], {
+      cwd: consumer,
+      encoding: "utf8",
+      env: { HOME: temporaryRoot, PATH: path },
+    })
+  const human = profile("--human")
+  assert.equal(human.status, 3)
+  assert.equal(human.stdout, "")
+  assert.match(
+    human.stderr,
+    /^ERROR: NATIVE_PI_NOT_FOUND\nRemediation: [^\n]+ Run npm install -g [^\n]+\n$/u,
+  )
+  const json = profile("--json")
+  assert.equal(json.status, 3)
+  const { schema, error } = JSON.parse(json.stderr)
+  assert.equal(schema, "goppi.cli_error.v2")
+  assert.equal(error.code, "NATIVE_PI_NOT_FOUND")
+  assert.deepEqual(JSON.parse(json.stdout), {
+    failure_code: error.code,
+    remediation: error.remediation,
+  })
 }
 
 function machineResult(processResult, expectedStatus) {

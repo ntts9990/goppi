@@ -24,7 +24,12 @@ import {
   sealBaselineActivityReconciliationResult,
 } from "../../src/application/baseline-discovery/baseline-activity-contracts.js"
 import { createBaselineActivityStore } from "../../src/application/baseline-discovery/baseline-activity-store.js"
-import { sealBaselineResult } from "../../src/application/baseline-discovery/contracts.js"
+import { createBaselineExecuteOutput } from "../../src/application/baseline-discovery/command-output.js"
+import {
+  BaselineDiscoveryResultV2Schema,
+  sealBaselineResult,
+} from "../../src/application/baseline-discovery/contracts.js"
+import { renderBaselineDiscovery } from "../../src/application/baseline-discovery/presentation.js"
 import {
   executeBaselineDiscovery,
   inspectBaselineDiscovery,
@@ -35,8 +40,13 @@ import {
 } from "../../src/application/baseline-discovery/service.js"
 import { createBaselineDiscoveryStore } from "../../src/application/baseline-discovery/store.js"
 import { createLocalCommandPort } from "../../src/application/live-execution/command.js"
+import { resolveLocalProviderCredential } from "../../src/application/live-execution/credentials.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
-import { createClaudeAccountRunner } from "../../src/application/live-execution/native-claude-account.js"
+import * as nativeClaudeAccount from "../../src/application/live-execution/native-claude-account.js"
+import {
+  ClaudeAccountRunnerSchema,
+  createClaudeAccountRunner,
+} from "../../src/application/live-execution/native-claude-account.js"
 import {
   createClaudePreviewProviderPolicy,
   createClaudePreviewRunner,
@@ -51,6 +61,7 @@ import {
 } from "../../src/application/observations/store.js"
 import { createApplicationCommandService } from "../../src/application/orchestration/command-service.js"
 import { VerifierEvidenceBundleSchema } from "../../src/binding/types.js"
+import { runCli } from "../../src/cli/run.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
 import {
@@ -60,9 +71,43 @@ import {
 } from "../../src/runtime/native-contracts.js"
 import * as nativeExecutor from "../../src/runtime/native-executor.js"
 import { capturedOutput } from "../runtime/captured-output.js"
-import { EXAMPLE_MODEL } from "../support/provider-selection.js"
-import { createClaudeLoopbackProvider } from "./fixtures/claude-loopback-provider.js"
+import { EXAMPLE_MODEL, exampleDeclaredModel } from "../support/provider-selection.js"
+import {
+  filesWithProviderText,
+  providerTextIn,
+  QUOTED_KEY_ERROR,
+} from "../support/provider-text-scan.js"
+import {
+  CLAUDE_LOOPBACK_ISOLATED,
+  createClaudeLoopbackProvider,
+  REAL_CLAUDE_CASE_TIMEOUT_MS,
+} from "./fixtures/claude-loopback-provider.js"
+import {
+  claudeLoginRunner,
+  FAKE_CLAUDE_BEHAVIOR_FILE,
+  FAKE_CLAUDE_ENVIRONMENT_FILE,
+  FAKE_CLAUDE_KEY,
+  FAKE_CLAUDE_KEY_VARIABLE,
+  FAKE_CLAUDE_PROMPTS_FILE,
+  OTHER_MODEL_ANSWERS,
+  PASSING_PROVIDER_ERRORS,
+  setFakeClaudeBehavior,
+  writeFakeClaudeAccount,
+  writeRealSizeFakeClaudeAccount,
+} from "./fixtures/fake-claude-account.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
+
+const claudeEnvironment = vi.hoisted((): Record<string, string> => ({}))
+
+// The same values, in an object to which a loopback test can add the address of its provider.
+vi.mock("../../src/application/live-execution/native-claude-account.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../src/application/live-execution/native-claude-account.js")
+    >()
+  Object.assign(claudeEnvironment, actual.CLAUDE_NATIVE_ENVIRONMENT)
+  return { ...actual, CLAUDE_NATIVE_ENVIRONMENT: claudeEnvironment }
+})
 
 const roots: string[] = []
 
@@ -75,7 +120,7 @@ async function setup(
   alias = "baseline-one",
   retentionProfile: "verdict_only" | "audit_private" = "verdict_only",
 ) {
-  const fixture = await createNativeAaFixture()
+  const fixture = await createNativeAaFixture({ maxCostUsd: 1 })
   roots.push(fixture.root)
   const plan = {
     schema: "goppi.baseline_discovery_plan_authoring.v1" as const,
@@ -112,52 +157,44 @@ async function setup(
   return { ...fixture, alias, plan, preparation, grant }
 }
 
+/** A Pi plan whose model costs money at the declared prices. */
+async function pricedPiPlan(fixture: Awaited<ReturnType<typeof createNativeAaFixture>>) {
+  const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
+  return {
+    schema: "goppi.baseline_discovery_plan_authoring.v2" as const,
+    plan_id: "missing-credential-plan",
+    approved_draft: fixture.authored.draft.content_digest,
+    backend: "native" as const,
+    runner: {
+      profile: "pi_1_8_0" as const,
+      executable: fixture.plan.runner.executable,
+      profile_identity_digest: identity.base_profile_identity_digest,
+      provider: "openai_compatible" as const,
+      endpoint: "https://models.example.com/v1",
+      model: "example-model-1" as const,
+      ordinary_environment_names: [],
+      credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as ["EXAMPLE_PROVIDER_API_KEY"],
+      pi_resources: { extension_entrypoints: [] },
+      declared_model: exampleDeclaredModel(),
+    },
+    verifier: fixture.plan.verifier,
+    resources: fixture.plan.resources,
+    rollout_budget: {
+      max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
+      max_reported_cost_usd: 0.1,
+      reported_cost_is_not_provider_billing_cap: true as const,
+    },
+    retention_profile: "audit_private" as const,
+  }
+}
+
 describe("product baseline discovery", () => {
-  it.skipIf(process.platform !== "darwin" && process.env["GOPPI_CLAUDE_LOOPBACK_ISOLATED"] !== "1")(
+  it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
     "runs the installed Claude CLI against a sandboxed loopback baseline provider",
     async () => {
-      const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
-      roots.push(fixture.root)
-      await prepareClaudeHarness(fixture.root, "CLAUDE_REAL_CLI_LOOPBACK")
-      const provider = await createClaudeLoopbackProvider(fixture.root)
-      roots.push(provider.configDirectory)
+      const { fixture, preparation, alias, provider } = await preparedLoopbackBaseline()
       try {
-        const runner = createClaudeAccountRunner({
-          model: "claude-sonnet-4-20250514",
-          executable: provider.executable,
-          configDirectory: provider.configDirectory,
-        })
-        const alias = "claude-loopback-baseline"
-        const preparation = await prepareBaselineDiscovery({
-          projectRoot: fixture.root,
-          alias,
-          plan: {
-            schema: "goppi.baseline_discovery_plan_authoring.v2",
-            plan_id: alias,
-            approved_draft: fixture.authored.draft.content_digest,
-            backend: "native",
-            runner,
-            verifier: fixture.plan.verifier,
-            resources: fixture.plan.resources,
-            rollout_budget: {
-              max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
-              max_reported_cost_usd: 1,
-              reported_cost_is_not_provider_billing_cap: true,
-            },
-            retention_profile: "verdict_only",
-          },
-        })
-        const result = await executeBaselineDiscovery({
-          projectRoot: fixture.root,
-          alias,
-          authorization: baselineGrant(
-            alias,
-            preparation.input_binding_digest,
-            preparation.approved.explore_case_ids.length,
-            1,
-          ),
-          now: new Date("2026-10-11T01:00:00.000Z"),
-        })
+        const result = await executeLoopbackBaseline(fixture.root, alias, preparation)
         if (result.status !== "complete")
           throw new Error(
             JSON.stringify({
@@ -166,6 +203,8 @@ describe("product baseline discovery", () => {
               planned_cases: result.planned_cases,
               observed_cases: result.observed_cases,
               missing: result.missing,
+              stop:
+                result.schema === "goppi.baseline_discovery_result.v2" ? result.runner_reports : [],
               request_count: provider.requests.length,
             }),
           )
@@ -176,6 +215,16 @@ describe("product baseline discovery", () => {
           provider_billing_verified: false,
           status: "complete",
         })
+        expect(
+          result.schema === "goppi.baseline_discovery_result.v2" ? result.runner_reports : [],
+        ).toEqual(
+          preparation.approved.explore_case_ids.map((case_id) => ({
+            case_id,
+            cli_version: provider.runner.cli_version,
+            authentication: "api_key",
+          })),
+        )
+        expect(await filesContaining(fixture.root, FAKE_CLAUDE_KEY)).toEqual([])
         expect(provider.requests.length).toBeGreaterThan(0)
         expect(provider.requests.every((request) => request.path.startsWith("/v1/messages"))).toBe(
           true,
@@ -184,50 +233,157 @@ describe("product baseline discovery", () => {
         await provider.close()
       }
     },
+    // Goppi copies the CLI, more than 300 MB, into the project before its first run.
+    300_000,
   )
-  it("runs a separate Claude account baseline and stores the existing result form", async () => {
-    const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
-    roots.push(fixture.root)
-    await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_COMMAND")
-    const configDirectory = await realpath(fixture.root)
-    const executablePath = join(fixture.root, "claude-account-fixture")
-    const executableBody = fakeClaudeAccountExecutable()
-    await writeFile(executablePath, executableBody, { mode: 0o700 })
-    await chmod(executablePath, 0o700)
-    const runner = createClaudeAccountRunner({
-      model: EXAMPLE_MODEL,
-      executable: {
-        path: executablePath,
-        content_digest: `sha256:${createHash("sha256").update(executableBody).digest("hex")}`,
-      },
-      configDirectory,
-    })
-    const alias = "claude-account-baseline"
-    const preparation = await prepareBaselineDiscovery({
-      projectRoot: fixture.root,
-      alias,
-      plan: {
-        ...claudeBaselinePlan(
-          fixture,
-          alias,
-          createClaudePreviewRunner({
-            model: EXAMPLE_MODEL,
-            executable: fixture.plan.runner.executable,
-            providerPolicy: createClaudePreviewProviderPolicy({
-              selectedBaseUrl: "http://127.0.0.1:43123",
-              allowedBaseUrls: ["http://127.0.0.1:43123"],
-              endpointClass: "loopback_conformance",
-            }),
-          }),
-        ),
-        runner,
-      },
-    })
-    const logoutMarker = join(configDirectory, "claude-logged-out")
-    await writeFile(logoutMarker, "")
-    const grantPath = join(fixture.root, "claude-account-grant.json")
+  it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
+    "stops the installed Claude CLI at the first refusal of its key",
+    async () => {
+      for (const [refusal, stop] of [
+        [
+          { status: 401, type: "authentication_error", message: "invalid x-api-key" },
+          "api_key_refused",
+        ],
+        [{ status: 403, type: "permission_error", message: "No permission." }, "api_key_refused"],
+        [
+          {
+            status: 400,
+            type: "invalid_request_error",
+            message:
+              "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header.",
+          },
+          "workspace_required",
+        ],
+      ] as const) {
+        const { fixture, preparation, alias, provider } = await preparedLoopbackBaseline(refusal)
+        try {
+          expect(preparation.approved.explore_case_ids.length).toBeGreaterThan(1)
+          const result = await executeLoopbackBaseline(fixture.root, alias, preparation)
+          expect(result).toMatchObject({
+            status: "partial",
+            observed_cases: 0,
+            fresh_runner_attempts_started: 1,
+            runner_reports: [
+              {
+                cli_version: provider.runner.cli_version,
+                authentication: "api_key",
+                http_status: refusal.status,
+                stop,
+              },
+            ],
+          })
+          // For HTTP 400, Claude Code tries other request forms before it gives up.
+          if (refusal.status !== 400) expect(provider.requests).toHaveLength(1)
+          expect(await filesContaining(join(fixture.root, ".goppi"), refusal.message)).toEqual([])
+          expect(await filesContaining(fixture.root, FAKE_CLAUDE_KEY)).toEqual([])
+        } finally {
+          await provider.close()
+          // Each project holds its own copy of the CLI.
+          await rm(fixture.root, { recursive: true, force: true })
+        }
+      }
+    },
+    300_000,
+  )
+  it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
+    "sends one request for each case when the installed Claude CLI gets HTTP 529",
+    async () => {
+      const { fixture, preparation, alias, provider } = await preparedLoopbackBaseline({
+        status: 529,
+        type: "overloaded_error",
+        message: "Overloaded",
+      })
+      try {
+        const planned = preparation.approved.explore_case_ids.length
+        expect(planned).toBeGreaterThan(1)
+        const result = await executeLoopbackBaseline(fixture.root, alias, preparation)
+        // With retries, the first case would end at its time limit and count as a failure.
+        expect(result).toMatchObject({
+          status: "partial",
+          observed_cases: 0,
+          missing: planned,
+          fresh_runner_attempts_started: planned,
+          runner_reports: preparation.approved.explore_case_ids.map((case_id) => ({
+            case_id,
+            http_status: 529,
+          })),
+        })
+        expect(provider.requests).toHaveLength(planned)
+      } finally {
+        await provider.close()
+      }
+    },
+    300_000,
+  )
+  it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
+    "leaves out only the case in which the model of the installed Claude CLI refuses",
+    async () => {
+      const { fixture, preparation, alias, provider } = await preparedLoopbackBaseline(
+        undefined,
+        (caseNumber) => (caseNumber === 1 ? "refuses" : "answers"),
+      )
+      try {
+        const planned = preparation.approved.explore_case_ids.length
+        expect(planned).toBeGreaterThan(1)
+        const result = await executeLoopbackBaseline(fixture.root, alias, preparation)
+        expect(result).toMatchObject({
+          status: "partial",
+          terminal_reason: "partial",
+          observed_cases: planned - 1,
+          missing: 1,
+          fresh_runner_attempts_started: planned,
+        })
+        const reports =
+          result.schema === "goppi.baseline_discovery_result.v2"
+            ? (result.runner_reports ?? [])
+            : []
+        expect(reports).toHaveLength(planned)
+        for (const report of reports) {
+          expect(report).not.toHaveProperty("stop")
+          expect(report).not.toHaveProperty("agent_failure")
+        }
+        expect(new Set(provider.requests.map((request) => request.model)).size).toBe(1)
+      } finally {
+        await provider.close()
+      }
+    },
+    300_000,
+  )
+  it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
+    "counts a case as failed when the installed Claude CLI says that its turns are used up",
+    async () => {
+      const { fixture, preparation, alias, provider } = await preparedLoopbackBaseline(
+        undefined,
+        () => "writes_only_text",
+      )
+      try {
+        const planned = preparation.approved.explore_case_ids.length
+        const result = await executeLoopbackBaseline(fixture.root, alias, preparation)
+        expect(result).toMatchObject({
+          status: "complete",
+          observed_cases: planned,
+          observed_false: planned,
+          missing: 0,
+          runner_reports: preparation.approved.explore_case_ids.map((case_id) => ({
+            case_id,
+            error: "error_max_turns",
+            agent_failure: "agent_budget",
+          })),
+        })
+        // One turn for each case: the CLI keeps the limit that Goppi gives it.
+        expect(provider.requests).toHaveLength(planned)
+      } finally {
+        await provider.close()
+      }
+    },
+    300_000,
+  )
+  it("runs a Claude account baseline with a file of real size and stores the existing result form", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount(
+      writeRealSizeFakeClaudeAccount,
+    )
     await writeFile(
-      grantPath,
+      join(fixture.root, "claude-grant.json"),
       JSON.stringify({
         ...baselineGrant(
           alias,
@@ -240,30 +396,632 @@ describe("product baseline discovery", () => {
       }),
       { mode: 0o600 },
     )
-    const refused = await createLocalCommandPort({})({
-      schema: "goppi.command_request.v1",
-      command: "baseline",
-      args: ["execute", "--run", alias, "--authorization", "claude-account-grant.json"],
-      format: "json",
-      host: { kind: "cli", trusted: true, has_ui: false },
-      system: {
-        cwd: fixture.root,
-        env: {},
-        node_version: process.version,
-        platform: process.platform,
-      },
-    })
+    const execute = (env: Readonly<Record<string, string>>) =>
+      createLocalCommandPort({
+        resolveCredential: (input) =>
+          resolveLocalProviderCredential({ ...input, environment: env }),
+      })({
+        schema: "goppi.command_request.v1",
+        command: "baseline",
+        args: ["execute", "--run", alias, "--authorization", "claude-grant.json"],
+        format: "json",
+        host: { kind: "cli", trusted: true, has_ui: false },
+        system: {
+          cwd: fixture.root,
+          env,
+          node_version: process.version,
+          platform: process.platform,
+        },
+      })
+    // A key under the name Claude Code reads is not the one the plan names, so Goppi asks.
+    const refused = await execute({ ANTHROPIC_API_KEY: FAKE_CLAUDE_KEY })
     expect(refused).toMatchObject({
       status: "refused",
+      exit_code: 3,
       data: {
-        failure_code: "CLAUDE_ACCOUNT_NOT_SIGNED_IN",
-        remediation: expect.stringContaining("own account"),
+        failure_code: "CLAUDE_API_KEY_MISSING",
+        message: `The variable ${FAKE_CLAUDE_KEY_VARIABLE} that this plan names has no API key for Claude Code.`,
+        remediation: expect.stringContaining("goppi assessment"),
       },
     })
     await expect(
       stat(join(fixture.root, `.goppi/baseline-discoveries/${alias}/grant-consumption.json`)),
     ).rejects.toMatchObject({ code: "ENOENT" })
-    await rm(logoutMarker)
+    await expect(readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE))).rejects.toMatchObject({
+      code: "ENOENT",
+    })
+
+    const executed = await execute({ [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY })
+    const inspected = await inspectBaselineDiscovery({ projectRoot: fixture.root, alias })
+    if (inspected.state !== "complete") throw new Error(JSON.stringify([executed, inspected]))
+    expect(executed.status).toBe("success")
+    expect(inspected.result).toMatchObject({
+      schema: "goppi.baseline_discovery_result.v2",
+      runner_profile: "claude_code_2_1_341_native",
+      support_scope: "native_claude",
+      status: "complete",
+      runner_reports: preparation.approved.explore_case_ids.map((case_id) => ({
+        case_id,
+        cli_version: "2.1.341",
+        authentication: "api_key",
+      })),
+    })
+    const screen = renderBaselineDiscovery(executed.data)
+    expect(screen).toContain("Claude Code version: 2.1.341; signed in with an API key")
+    // Claude Code does not say whether an answer was cut. The screen must not read like "none".
+    expect(inspected.cut_answers).toMatchObject({
+      checked: 0,
+      not_checked: preparation.approved.explore_case_ids.length,
+      other_cut_responses: 0,
+    })
+    expect(screen).not.toMatch(/cut/iu)
+    expect(await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")).toContain(
+      "CLAUDE_HARNESS_SENTINEL_COMMAND",
+    )
+
+    // Only the model run gets the key, and only under the name Claude Code reads.
+    const starts = (await readFile(join(fixture.root, FAKE_CLAUDE_ENVIRONMENT_FILE), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => ({ kind: line.split(" ")[0], names: (line.split(" ")[1] ?? "").split(",") }))
+    for (const { kind, names } of starts) {
+      expect(names.includes("ANTHROPIC_API_KEY")).toBe(kind === "run")
+      expect(names).not.toContain(FAKE_CLAUDE_KEY_VARIABLE)
+      expect(names).not.toContain("CLAUDE_CONFIG_DIR")
+      // On Linux, the CLI does not start with this variable unless bubblewrap is installed.
+      expect(names.includes("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")).toBe(process.platform === "darwin")
+    }
+    expect(starts.filter(({ kind }) => kind === "run")).toHaveLength(
+      preparation.approved.explore_case_ids.length,
+    )
+    expect(JSON.stringify([refused, executed])).not.toContain(FAKE_CLAUDE_KEY)
+    expect(await filesContaining(fixture.root, FAKE_CLAUDE_KEY)).toEqual([])
+  }, 120_000)
+  it("reads a baseline that 0.0.5 prepared for a claude.ai login, but starts no run with it", async () => {
+    const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
+    roots.push(fixture.root)
+    await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_LOGIN")
+    const runner = ClaudeAccountRunnerSchema.parse(
+      claudeLoginRunner(await writeFakeClaudeAccount(fixture.root), await realpath(fixture.root)),
+    )
+    const alias = "claude-login-baseline"
+    const prepare = () =>
+      prepareBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        plan: { ...claudeBaselinePlan(fixture, alias, previewRunner(fixture)), runner },
+      })
+    const refusal = { code: "CLAUDE_LOGIN_UNSUPPORTED" }
+    await expect(prepare()).rejects.toMatchObject(refusal)
+    // Prepared as 0.0.5 did, which accepted the login.
+    const accepted = [
+      vi
+        .spyOn(nativeClaudeAccount, "requireClaudeApiKeyRunner")
+        .mockImplementation((value) => value as never),
+      vi.spyOn(nativeClaudeAccount, "verifyClaudeAccountPreflight").mockResolvedValue(),
+    ]
+    const preparation = await prepare()
+    for (const mock of accepted) mock.mockRestore()
+
+    expect(await inspectBaselineDiscovery({ projectRoot: fixture.root, alias })).toMatchObject({
+      state: "prepared",
+    })
+    await expect(
+      executeBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        authorization: baselineGrant(
+          alias,
+          preparation.input_binding_digest,
+          preparation.approved.explore_case_ids.length,
+          1,
+        ),
+        environment: { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY },
+        now: new Date("2026-10-11T01:00:00.000Z"),
+      }),
+    ).rejects.toMatchObject(refusal)
+    await expect(
+      stat(join(fixture.root, `.goppi/baseline-discoveries/${alias}/grant-consumption.json`)),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+  })
+  it.each([
+    ["other tools", { init: { tools: ["StructuredOutput", "Bash"] } }, "tools_changed"],
+    ["another output format", { result: { structured_output: null } }, "output_changed"],
+    [
+      "another answer in the result",
+      { result: { structured_output: { answer: "other" } } },
+      "output_changed",
+    ],
+    ["an answer of another model", { model: "claude-other-20260101" }, "model_changed"],
+    ["a crash of the CLI", { result: null, exitCode: 134 }, "cli_failed"],
+  ])(
+    "stops a Claude account baseline at the first case that shows %s",
+    async (_label, run, stop) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount()
+      const [first] = preparation.approved.explore_case_ids
+      expect(preparation.approved.explore_case_ids.length).toBeGreaterThan(1)
+      await setFakeClaudeBehavior(fixture.root, { run })
+      const result = await executeBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        authorization: baselineGrant(
+          alias,
+          preparation.input_binding_digest,
+          preparation.approved.explore_case_ids.length,
+          1,
+        ),
+        environment: { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY },
+        now: new Date("2026-10-11T01:00:00.000Z"),
+      })
+      expect(result).toMatchObject({
+        status: "partial",
+        observed_cases: 0,
+        fresh_runner_attempts_started: 1,
+        runner_reports: [
+          {
+            case_id: first,
+            cli_version: "2.1.341",
+            authentication: "api_key",
+            stop,
+            ...(stop === "cli_failed" ? { exit_code: 134 } : {}),
+            ...(stop === "model_changed" ? { answer_model: "claude-other-20260101" } : {}),
+          },
+        ],
+      })
+      const prompts = await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+      expect(prompts.match(/CLAUDE_HARNESS_SENTINEL_COMMAND/gu)).toHaveLength(1)
+      expect(renderBaselineDiscovery(createBaselineExecuteOutput(result, undefined))).toContain(
+        {
+          cli_failed: "before it printed a result (exit code 134); no later case started.",
+          model_changed:
+            "than the one this plan names (the answer has the name claude-other-20260101); no later case started.",
+        }[stop] ?? "(observed 2.1.341); no later case started.",
+      )
+    },
+  )
+  it.each([
+    [
+      "a refused key",
+      { kind: "authentication_failed", status: 401, retries: true },
+      {
+        failure_code: "CLAUDE_API_KEY_REFUSED",
+        message:
+          "The provider refused the API key that Goppi gave to Claude Code (authentication_failed, HTTP 401). Goppi started no later case.",
+      },
+      "api_key_refused",
+    ],
+    [
+      "a key without a workspace",
+      {
+        kind: "unknown",
+        status: 400,
+        text: "PROVIDER_ERROR_TEXT: send the anthropic-workspace-id header.",
+      },
+      {
+        failure_code: "CLAUDE_WORKSPACE_REQUIRED",
+        message:
+          "The provider refused the API key because the key is not limited to one workspace (unknown, HTTP 400). Goppi started no later case.",
+      },
+      "workspace_required",
+    ],
+    [
+      "a server error in every case",
+      { kind: "server_error", status: 500 },
+      {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message: "No case of this run has an outcome (server_error, HTTP 500).",
+      },
+      undefined,
+    ],
+    [
+      "a server error in the only attempt that the grant allows",
+      { kind: "server_error", status: 500 },
+      {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message:
+          "No case of this run has an outcome (server_error, HTTP 500; the run stopped at its budget).",
+      },
+      "budget",
+    ],
+  ])("fails a Claude account baseline for %s", async (_label, providerError, failure, end) => {
+    const stop = end === "budget" ? undefined : end
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    const planned = preparation.approved.explore_case_ids.length
+    expect(planned).toBeGreaterThan(1)
+    await setFakeClaudeBehavior(fixture.root, { run: { providerError } })
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts: end === "budget" ? 1 : planned,
+    })
+    const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+
+    const failed = await run([...execute, "--json"])
+    expect(failed.exitCode).toBe(3)
+    const starts = end === undefined ? planned : 1
+    expect(JSON.parse(failed.stdout)).toMatchObject({
+      status: "refused",
+      data: {
+        ...failure,
+        remediation: expect.stringContaining("approve a new grant"),
+        result: {
+          status: "partial",
+          terminal_reason: end === "budget" ? "budget" : "partial",
+          observed_cases: 0,
+          missing: planned,
+          fresh_runner_attempts_started: starts,
+          runner_reports: preparation.approved.explore_case_ids.slice(0, starts).map((case_id) => ({
+            case_id,
+            cli_version: "2.1.341",
+            authentication: "api_key",
+            error: providerError.kind,
+            http_status: providerError.status,
+            ...(stop === undefined ? {} : { stop }),
+          })),
+        },
+      },
+    })
+    expect(JSON.parse(failed.stderr)).toMatchObject({
+      schema: "goppi.cli_error.v2",
+      error: { code: failure.failure_code, message: failure.message },
+    })
+    const prompts = await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+    expect(prompts.match(/CLAUDE_HARNESS_SENTINEL_COMMAND/gu)).toHaveLength(starts)
+
+    // The record stays readable, and the same command reports the same failure without a new run.
+    const again = await run([...execute, "--human"])
+    expect(again.exitCode).toBe(3)
+    expect(again.stdout).toMatch(
+      new RegExp(`^ERROR: ${RegExp.escape(failure.message)}\nRemediation: `),
+    )
+    expect(again.stdout).toContain(`Baseline partial: ${alias}`)
+    expect((await run(["inspect", "--run", alias, "--json"])).exitCode).toBe(0)
+    expect(await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")).toBe(prompts)
+    expect(await filesContaining(fixture.root, FAKE_CLAUDE_KEY)).toEqual([])
+    // The kind and the status are kept, never the provider's sentence.
+    expect(await filesContaining(join(fixture.root, ".goppi"), "PROVIDER_ERROR_TEXT")).toEqual([])
+  })
+  it("fails a Claude account baseline whose budget ended it before a case had a verdict", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    expect(preparation.approved.explore_case_ids.length).toBeGreaterThan(1)
+    // The only attempt answers, and the run stops before a verifier judges the answer.
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts: 1,
+    })
+    const ended = await run([
+      "execute",
+      "--run",
+      alias,
+      "--authorization",
+      "claude-grant.json",
+      "--json",
+    ])
+    expect(JSON.parse(ended.stdout)).toMatchObject({
+      status: "refused",
+      data: {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message: "No case of this run has an outcome (the run stopped at its budget).",
+        remediation: expect.stringContaining("larger budget"),
+        result: { terminal_reason: "budget", observed_cases: 0, fresh_runner_attempts_started: 1 },
+      },
+    })
+    expect(ended.exitCode).toBe(3)
+  })
+  // The plan allows 0.5 dollars for a case. A verifier judges an answer only within the limits.
+  it.each([
+    ["at the limits", 0.5, 1, ["judged", "judged"]],
+    ["over the limit of a case", 0.6, 1, ["agent_budget", "agent_budget"]],
+    ["over the limit of the run", 0.4, 0.7, ["judged", "agent_budget"]],
+    ["over both limits at the first case", 0.8, 0.7, undefined],
+  ] as const)(
+    "holds the cost limits of a Claude account baseline %s",
+    async (_label, cost, runLimit, outcomes) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount()
+      expect(preparation.approved.explore_case_ids).toHaveLength(2)
+      await setFakeClaudeBehavior(fixture.root, { run: { result: { total_cost_usd: cost } } })
+      const result = await executeBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        authorization: baselineGrant(alias, preparation.input_binding_digest, 2, runLimit),
+        environment: { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY },
+        now: new Date("2026-10-11T01:00:00.000Z"),
+      })
+      const starts = outcomes === undefined ? 1 : 2
+      expect(result).toMatchObject({
+        ...(outcomes === undefined
+          ? { status: "partial", terminal_reason: "budget", observed_true: 0, missing: 1 }
+          : { status: "complete", missing: 0 }),
+        fresh_runner_attempts_started: starts,
+        runner_reported_cost_usd: cost * starts,
+      })
+      if (outcomes !== undefined)
+        expect(
+          VerifierEvidenceBundleSchema.parse(result.baseline_evidence).outcomes.map(
+            ({ outcome }) => (outcome.kind === "unknown" ? outcome.reason : "judged"),
+          ),
+        ).toEqual(outcomes)
+      const prompts = await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+      expect(prompts.match(/CLAUDE_HARNESS_SENTINEL_COMMAND/gu)).toHaveLength(starts)
+    },
+  )
+  it.each(PASSING_PROVIDER_ERRORS)(
+    "counts one Claude case with HTTP $status as missing, not as failed",
+    async ({ kind, status }) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount()
+      expect(preparation.approved.explore_case_ids).toHaveLength(2)
+      await setFakeClaudeBehavior(fixture.root, {
+        whenPrompt: "CLAUDE_HARNESS_SENTINEL_COMMAND",
+        whenRuns: [1],
+        run: { providerError: { kind, status } },
+      })
+      const run = await claudeBaselineCli(fixture.root, {
+        alias,
+        digest: preparation.input_binding_digest,
+        attempts: 2,
+      })
+      const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+      const human = await run([...execute, "--human"])
+      expect(human.stdout).toMatch(/Cases: 2 planned; 1 observed; . passed; . failed; 1 missing\./u)
+      expect(human.stdout).toContain(
+        `Claude Code reported an error in 1 attempt (${kind}, HTTP ${status}).`,
+      )
+      expect(human.stdout).toContain("Review missingness and execution causes")
+      expect(human.stdout).not.toContain("goppi propose draft")
+      const stored = await run([...execute, "--json"])
+      expect(JSON.parse(stored.stdout)).toMatchObject({
+        data: {
+          result: {
+            status: "partial",
+            terminal_reason: "partial",
+            missing: 1,
+            fresh_runner_attempts_started: 2,
+          },
+        },
+      })
+    },
+    90_000,
+  )
+  it("leaves out only the Claude case that the model refuses, and answers with no other model", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    await setFakeClaudeBehavior(fixture.root, {
+      whenPrompt: "CLAUDE_HARNESS_SENTINEL_COMMAND",
+      whenRuns: [1],
+      run: { refused: true },
+    })
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts: 2,
+    })
+    const human = await run([
+      "execute",
+      "--run",
+      alias,
+      "--authorization",
+      "claude-grant.json",
+      "--human",
+    ])
+    expect(human.stdout).toMatch(/Cases: 2 planned; 1 observed; . passed; . failed; 1 missing\./u)
+    expect(human.stdout).not.toContain("ERROR:")
+  })
+  it.each([
+    {
+      label: "an answer over the output limit",
+      behavior: { unanswered: { subtype: "max_output_tokens" } },
+      cases: "2 observed; 0 passed; 2 failed; 0 missing.",
+      line: "The model gave no answer that the output tool accepts in 2 attempts (max_output_tokens). Each one counts as a failure of the agent.",
+    },
+    {
+      label: "no output token",
+      behavior: {
+        unanswered: { subtype: "success" },
+        result: {
+          usage: {
+            input_tokens: 11,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+          },
+        },
+      },
+      cases: "0 observed; 0 passed; 0 failed; 2 missing.",
+      line: "Claude Code reported no output token in 2 attempts (output_tokens_missing), so it is not known whether a model answered. Such a case is missing. It is not a failure of the agent.",
+    },
+  ] as const)(
+    "shows why Claude cases with $label have no pass",
+    async ({ behavior, cases, line }) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount()
+      await setFakeClaudeBehavior(fixture.root, { run: behavior })
+      const run = await claudeBaselineCli(fixture.root, {
+        alias,
+        digest: preparation.input_binding_digest,
+        attempts: 2,
+      })
+      const human = await run([
+        "execute",
+        "--run",
+        alias,
+        "--authorization",
+        "claude-grant.json",
+        "--human",
+      ])
+      expect(human.stdout).toContain(cases)
+      expect(human.stdout).toContain(line)
+    },
+  )
+  it("does not count the progress of a long thinking as output of a Claude case", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    // More lines than Goppi reads as events, and more bytes than the output limit of the case.
+    await setFakeClaudeBehavior(fixture.root, { run: { progressLines: 12_000 } })
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts: 2,
+    })
+    const human = await run([
+      "execute",
+      "--run",
+      alias,
+      "--authorization",
+      "claude-grant.json",
+      "--human",
+    ])
+    expect(human.exitCode).toBe(0)
+    expect(human.stdout).toMatch(/Cases: 2 planned; 2 observed; . passed; . failed; 0 missing\./u)
+    expect(human.stdout).not.toContain("counts as a failure of the agent")
+  })
+  it.each([
+    ["time", { hang: true }, { workload_timeout_ms: 5_000 }, "(5000 ms)"],
+    ["stdout", { stdout: "x".repeat(100_000) }, { stdout_bytes: 65_536 }, "(65536 bytes)"],
+  ] as const)(
+    "names the %s limit that stopped a Claude case, and counts the case as failed",
+    async (name, behavior, resources, limit) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount(undefined, resources)
+      await setFakeClaudeBehavior(fixture.root, { run: behavior })
+      const run = await claudeBaselineCli(fixture.root, {
+        alias,
+        digest: preparation.input_binding_digest,
+        attempts: preparation.approved.explore_case_ids.length,
+      })
+      const grant = ["--authorization", "claude-grant.json"]
+      for (const args of [
+        ["execute", "--run", alias, ...grant],
+        ["inspect", "--run", alias],
+      ]) {
+        const { stdout } = await run([...args, "--human"])
+        // A stopped case has no known cost, so Goppi starts no other case.
+        expect(stdout).toContain("0 passed; 1 failed;")
+        expect(stdout).toContain(`\nStopped by the ${name} limit: 1 attempt. The limit is `)
+        expect(stdout).toContain(limit)
+      }
+    },
+    60_000,
+  )
+  it("counts a Claude case at the turn limit as failed, and tells which limit to increase", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    await setFakeClaudeBehavior(fixture.root, {
+      run: { unanswered: { subtype: "error_max_turns" } },
+    })
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts: 2,
+    })
+    const human = await run([
+      "execute",
+      "--run",
+      alias,
+      "--authorization",
+      "claude-grant.json",
+      "--human",
+    ])
+    expect(human.exitCode).toBe(0)
+    expect(human.stdout).toContain("Cases: 2 planned; 2 observed; 0 passed; 2 failed; 0 missing.")
+    expect(human.stdout).toContain(
+      "The model used up a limit of the case in 2 attempts (error_max_turns). Each one counts as a failure of the agent. If the model needs more answers, increase max_steps of the cases in a new evaluation set.",
+    )
+    expect(human.stdout).not.toContain("It is not a failure of the agent")
+  })
+  it.each(OTHER_MODEL_ANSWERS)(
+    "stops a Claude account baseline at an answer with $label",
+    async ({ model, report, message, fix }) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount()
+      await setFakeClaudeBehavior(fixture.root, { run: { model } })
+      const run = await claudeBaselineCli(fixture.root, {
+        alias,
+        digest: preparation.input_binding_digest,
+        attempts: 2,
+      })
+      const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+      const stopped = await run([...execute, "--json"])
+      expect(stopped.exitCode).toBe(3)
+      expect(JSON.parse(stopped.stdout)).toMatchObject({
+        data: {
+          failure_code: "CLAUDE_MODEL_CHANGED",
+          message,
+          remediation: expect.stringContaining(fix),
+          result: {
+            fresh_runner_attempts_started: 1,
+            runner_reports: [
+              {
+                case_id: preparation.approved.explore_case_ids[0],
+                cli_version: "2.1.341",
+                authentication: "api_key",
+                stop: "model_changed",
+                ...report,
+              },
+            ],
+          },
+        },
+      })
+      const [recorded] = JSON.parse(stopped.stdout).data.result.runner_reports
+      expect(Object.hasOwn(recorded, "answer_model")).toBe("answer_model" in report)
+      const human = await run([...execute, "--human"])
+      expect(human.stdout).toContain(`ERROR: ${message}`)
+      expect(JSON.stringify([stopped, human])).not.toContain("MODELCANARY")
+      await rm(join(fixture.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+      expect(await filesContaining(fixture.root, "MODELCANARY")).toEqual([])
+    },
+  )
+  it.each([
+    ["in the model name of its answer", { model: `claude-${FAKE_CLAUDE_KEY}` }],
+    ["in its output", { leakKey: "stdout" }],
+    ["on its error output", { leakKey: "stderr" }],
+    ["on its error output before a crash", { leakKey: "stderr", result: null, exitCode: 134 }],
+  ] as const)(
+    "stops a Claude account baseline when the CLI prints the key %s",
+    async (_label, behavior) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount()
+      const planned = preparation.approved.explore_case_ids.length
+      expect(planned).toBeGreaterThan(1)
+      await setFakeClaudeBehavior(fixture.root, { run: behavior })
+      const run = await claudeBaselineCli(fixture.root, {
+        alias,
+        digest: preparation.input_binding_digest,
+        attempts: planned,
+      })
+      const stopped = await run([
+        "execute",
+        "--run",
+        alias,
+        "--authorization",
+        "claude-grant.json",
+        "--json",
+      ])
+      expect(stopped.exitCode).toBe(3)
+      expect(JSON.parse(stopped.stdout)).toMatchObject({
+        status: "refused",
+        data: {
+          failure_code: "CREDENTIAL_LEAK_DETECTED",
+          message:
+            "The output of a case contained the provider key. Goppi stopped the run and did not store that output.",
+          remediation: expect.stringMatching(
+            /^Do not run the same command again: .*grant.*what printed the key.*replace it.*goppi baseline prepare.*new grant/u,
+          ),
+        },
+      })
+      expect(stopped.stderr).toContain("contained the provider key")
+      // The advice not to repeat the command is true: the grant is used.
+      const again = await run([
+        "execute",
+        "--run",
+        alias,
+        "--authorization",
+        "claude-grant.json",
+        "--json",
+      ])
+      expect(JSON.parse(again.stdout)).toMatchObject({ status: "refused" })
+      expect(JSON.stringify(stopped)).not.toContain(FAKE_CLAUDE_KEY)
+      const prompts = await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+      expect(prompts.match(/CLAUDE_HARNESS_SENTINEL_COMMAND/gu)).toHaveLength(1)
+      await rm(join(fixture.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+      expect(await filesContaining(fixture.root, FAKE_CLAUDE_KEY)).toEqual([])
+    },
+  )
+  it("reads a Claude baseline stored before runner reports and refuses mixed versions", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
     const result = await executeBaselineDiscovery({
       projectRoot: fixture.root,
       alias,
@@ -273,16 +1031,51 @@ describe("product baseline discovery", () => {
         preparation.approved.explore_case_ids.length,
         1,
       ),
+      environment: { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY },
       now: new Date("2026-10-11T01:00:00.000Z"),
     })
-    expect(result).toMatchObject({
-      schema: "goppi.baseline_discovery_result.v2",
-      runner_profile: "claude_code_2_1_341_native",
-      support_scope: "native_claude",
-      status: "complete",
+    if (result.schema !== "goppi.baseline_discovery_result.v2") throw new Error("expected v2")
+    const key = await loadLocalIntegrityKey(fixture.root, { create: false })
+    const { content_digest: _digest, authentication_tag: _tag, runner_reports, ...earlier } = result
+    const stored = sealBaselineResult(earlier, key)
+    expect(BaselineDiscoveryResultV2Schema.parse(stored)).not.toHaveProperty("runner_reports")
+    expect(() =>
+      sealBaselineResult(
+        {
+          ...earlier,
+          runner_reports: (runner_reports ?? []).map((report, index) =>
+            index === 0 ? { ...report, cli_version: "2.1.354" } : report,
+          ),
+        },
+        key,
+      ),
+    ).toThrow("every case of a baseline must use one Claude Code version")
+  })
+  it("keeps the text of a provider error out of every file of a Claude baseline", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    await setFakeClaudeBehavior(fixture.root, { run: { providerError: QUOTED_KEY_ERROR } })
+    const attempts = preparation.approved.explore_case_ids.length
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts,
     })
-    const inspected = await inspectBaselineDiscovery({ projectRoot: fixture.root, alias })
-    expect(inspected.state).toBe("complete")
+    const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+    const screens = [await run([...execute, "--json"]), await run([...execute, "--human"])]
+    expect(screens.map(({ exitCode }) => exitCode)).toEqual([3, 3])
+    expect(JSON.parse(screens[0]?.stdout ?? "")).toMatchObject({
+      data: {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message: "No case of this run has an outcome (rate_limit, HTTP 429).",
+        result: { status: "partial", observed_cases: 0, missing: attempts },
+      },
+    })
+    expect(providerTextIn(JSON.stringify(screens))).toEqual([])
+    // This file is the test's own. It holds the text that the fake CLI printed.
+    await rm(join(fixture.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+    const files = await filesWithProviderText(fixture.root)
+    expect(files.scanned).toBeGreaterThan(5)
+    expect(files.found).toEqual([])
   })
   it("keeps a prepared Claude preview readable but refuses a new model call", async () => {
     const fixture = await createNativeAaFixture({ maxCostUsd: 0.5 })
@@ -735,6 +1528,7 @@ describe("product baseline discovery", () => {
         ordinary_environment_names: [],
         credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
+        declared_model: exampleDeclaredModel(),
       },
       verifier: fixture.plan.verifier,
       resources: fixture.plan.resources,
@@ -1534,36 +2328,30 @@ describe("product baseline discovery", () => {
     ).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  it("does not consume a valid Pi grant when credentials are unavailable or malformed", async () => {
-    const fixture = await createNativeAaFixture()
+  it("refuses a case cost limit of 0 before it stores a run of a model that has a price", async () => {
+    const fixture = await createNativeAaFixture({ maxCostUsd: 0 })
     roots.push(fixture.root)
-    const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
+    await enrollProjectDataIdentity(fixture.root)
+    await expect(
+      prepareBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias: "case-limit",
+        plan: await pricedPiPlan(fixture),
+      }),
+    ).rejects.toMatchObject({
+      code: "CASE_COST_LIMIT_REQUIRED",
+      message: expect.stringContaining("discard every paid answer"),
+    })
+    await expect(
+      stat(join(fixture.root, ".goppi/baseline-discoveries/case-limit")),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("does not consume a valid Pi grant when credentials are unavailable or malformed", async () => {
+    const fixture = await createNativeAaFixture({ maxCostUsd: 1 })
+    roots.push(fixture.root)
     const alias = "missing-credential"
-    const plan = {
-      schema: "goppi.baseline_discovery_plan_authoring.v2" as const,
-      plan_id: "missing-credential-plan",
-      approved_draft: fixture.authored.draft.content_digest,
-      backend: "native" as const,
-      runner: {
-        profile: "pi_1_8_0" as const,
-        executable: fixture.plan.runner.executable,
-        profile_identity_digest: identity.base_profile_identity_digest,
-        provider: "openai_compatible" as const,
-        endpoint: "https://models.example.com/v1",
-        model: "example-model-1" as const,
-        ordinary_environment_names: [],
-        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as ["EXAMPLE_PROVIDER_API_KEY"],
-        pi_resources: { extension_entrypoints: [] },
-      },
-      verifier: fixture.plan.verifier,
-      resources: fixture.plan.resources,
-      rollout_budget: {
-        max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
-        max_reported_cost_usd: 0.1,
-        reported_cost_is_not_provider_billing_cap: true as const,
-      },
-      retention_profile: "audit_private" as const,
-    }
+    const plan = await pricedPiPlan(fixture)
     await enrollProjectDataIdentity(fixture.root)
     const preparation = await prepareBaselineDiscovery({
       projectRoot: fixture.root,
@@ -2153,16 +2941,6 @@ const events=[
 `
 }
 
-function fakeClaudeAccountExecutable(): string {
-  return fakeClaudeExecutable()
-    .replace("#!/usr/bin/env node", `#!${process.execPath}`)
-    .replace("2.1.283 (Claude Code)", "2.1.341 (Claude Code)")
-    .replace(
-      'if(process.env.ANTHROPIC_API_KEY!=="goppi-offline-canary-not-a-real-key"||process.env.ANTHROPIC_BASE_URL!=="http://127.0.0.1:43123")process.exit(9);',
-      'if(args[0]==="auth"&&args[1]==="status"){const loggedIn=!require("node:fs").existsSync(process.env.CLAUDE_CONFIG_DIR+"/claude-logged-out");process.stdout.write(JSON.stringify({loggedIn,authMethod:"claude.ai",configDirectory:process.env.CLAUDE_CONFIG_DIR})+"\\n");process.exit(0)}if(!process.env.CLAUDE_CONFIG_DIR||process.env.ANTHROPIC_API_KEY)process.exit(9);',
-    )
-}
-
 async function prepareClaudeHarness(root: string, sentinel: string) {
   await rm(join(root, "harness"), { recursive: true, force: true })
   await mkdir(join(root, "harness", "memory"), { recursive: true, mode: 0o700 })
@@ -2170,6 +2948,147 @@ async function prepareClaudeHarness(root: string, sentinel: string) {
   await writeFile(join(root, "harness", "memory", "context.md"), "memory context\n", {
     mode: 0o600,
   })
+}
+
+/** A prepared Claude baseline whose CLI is the fake one on a listed version. */
+async function preparedClaudeAccount(
+  writeExecutable = writeFakeClaudeAccount,
+  resources: Readonly<{ workload_timeout_ms?: number; stdout_bytes?: number }> = {},
+) {
+  const fixture = await createNativeAaFixture({
+    maxCostUsd: 0.5,
+    attemptTimeoutMs: REAL_CLAUDE_CASE_TIMEOUT_MS,
+  })
+  roots.push(fixture.root)
+  await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_COMMAND")
+  const runner = createClaudeAccountRunner({
+    model: EXAMPLE_MODEL,
+    executable: await writeExecutable(fixture.root),
+    cliVersion: "2.1.341",
+    credentialEnvName: FAKE_CLAUDE_KEY_VARIABLE,
+  })
+  const alias = "claude-account-baseline"
+  const preparation = await prepareBaselineDiscovery({
+    projectRoot: fixture.root,
+    alias,
+    plan: {
+      ...claudeBaselinePlan(fixture, alias, previewRunner(fixture)),
+      resources: { ...fixture.plan.resources, ...resources },
+      runner,
+    },
+  })
+  return { fixture, preparation, alias }
+}
+
+/** A baseline of the real CLI. Only the provider that its requests reach is not real. */
+async function preparedLoopbackBaseline(
+  refusal?: Parameters<typeof createClaudeLoopbackProvider>[1],
+  model?: Parameters<typeof createClaudeLoopbackProvider>[2],
+) {
+  const fixture = await createNativeAaFixture({
+    maxCostUsd: 0.5,
+    attemptTimeoutMs: REAL_CLAUDE_CASE_TIMEOUT_MS,
+  })
+  roots.push(fixture.root)
+  await prepareClaudeHarness(fixture.root, "CLAUDE_REAL_CLI_LOOPBACK")
+  const provider = await createClaudeLoopbackProvider(claudeEnvironment, refusal, model)
+  const alias = "claude-loopback-baseline"
+  const preparation = await prepareBaselineDiscovery({
+    projectRoot: fixture.root,
+    alias,
+    plan: {
+      ...claudeBaselinePlan(fixture, alias, previewRunner(fixture)),
+      runner: provider.runner,
+    },
+  })
+  return { fixture, preparation, alias, provider }
+}
+
+function executeLoopbackBaseline(
+  projectRoot: string,
+  alias: string,
+  preparation: Awaited<ReturnType<typeof prepareBaselineDiscovery>>,
+) {
+  return executeBaselineDiscovery({
+    projectRoot,
+    alias,
+    authorization: baselineGrant(
+      alias,
+      preparation.input_binding_digest,
+      preparation.approved.explore_case_ids.length,
+      1,
+    ),
+    environment: { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY },
+    now: new Date("2026-10-11T01:00:00.000Z"),
+  })
+}
+
+function previewRunner(fixture: Awaited<ReturnType<typeof createNativeAaFixture>>) {
+  return createClaudePreviewRunner({
+    model: EXAMPLE_MODEL,
+    executable: fixture.plan.runner.executable,
+    providerPolicy: createClaudePreviewProviderPolicy({
+      selectedBaseUrl: "http://127.0.0.1:43123",
+      allowedBaseUrls: ["http://127.0.0.1:43123"],
+      endpointClass: "loopback_conformance",
+    }),
+  })
+}
+
+/** Runs `goppi baseline` as a user does, with the test key in the variable that the plan names. */
+async function claudeBaselineCli(
+  root: string,
+  grant: Readonly<{ alias: string; digest: string; attempts: number }>,
+) {
+  await writeFile(
+    join(root, "claude-grant.json"),
+    JSON.stringify({
+      ...baselineGrant(grant.alias, grant.digest, grant.attempts, 1),
+      authorized_at: new Date(Date.now() - 60_000).toISOString(),
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    }),
+    { mode: 0o600 },
+  )
+  const environment = { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY }
+  const service = createApplicationCommandService({
+    executeLiveCommand: async () => {
+      throw new Error("a baseline is a local command")
+    },
+    executeLocalCommand: createLocalCommandPort({
+      resolveCredential: (input) => resolveLocalProviderCredential({ ...input, environment }),
+    }),
+  })
+  return async (args: readonly string[]) => {
+    const printed = { stdout: "", stderr: "" }
+    const context = {
+      cwd: root,
+      env: environment,
+      nodeVersion: process.version,
+      platform: process.platform,
+      stdout: (value: string) => {
+        printed.stdout += value
+      },
+      stderr: (value: string) => {
+        printed.stderr += value
+      },
+    }
+    return { exitCode: await runCli(["baseline", ...args], context, service), ...printed }
+  }
+}
+
+/** Project files, stored records included, that hold a text. */
+/** Leaves out Goppi's private copy of the CLI, which holds error texts of its own. */
+async function filesContaining(root: string, text: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true })
+  const found = await Promise.all(
+    entries
+      .filter((entry) => entry.isFile())
+      .map(async (entry) => {
+        const path = join(entry.parentPath, entry.name)
+        return (await readFile(path)).includes(text) ? [path] : []
+      }),
+  )
+  return found.flat()
 }
 
 function claudeBaselinePlan(

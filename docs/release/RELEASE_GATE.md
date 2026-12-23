@@ -29,12 +29,14 @@ The gate writes `result.json` (schema `goppi.release_gate_result.v1`: commit, ho
 commit and whether its checkout was clean, options including the snapshot manifest's path and
 committed blob, whether `--eosa-ref` was passed explicitly (`eosa_ref_explicit`), and the Node.js
 version used for each supported major, the eosa pin with the commit
-the run used, the tarball's name, SHA-256, pack command and npm version, and every check's status and reason), `result.md` (the same table it prints) and
+the run used, the tarball's name, SHA-256, pack command and npm version, the
+[agent run](#agent-run)'s record (`agent_run`), and every check's status and reason), `result.md` (the same table it prints) and
 one log per command, under `qa-evidence/release-gate/<UTC time>/` or `--out <new-dir>`. The gate
 refuses an output directory inside the candidate or its own checkout unless Git ignores it, since
 its files would otherwise make the candidate look modified. The gate removes `GH_TOKEN` and
 `GITHUB_TOKEN` from the environment of every command it starts except the GitHub API reads of
-the `quality` check. Those commands still run as the same user and could read the gate's own
+the `quality` check. It also removes the variables that bind Git to one repository, such as
+`GIT_DIR`, from the environment of every command. The commands still run as the same user and could read the gate's own
 environment, so give the gate only a read-only token. The Linux workflow gives it none: it runs
 with `--quality=skip`, and the macOS run supplies the `quality` check.
 
@@ -42,6 +44,7 @@ with `--quality=skip`, and the macOS run supplies the `quality` check.
 | --- | --- |
 | `--node <path>` | A Node.js executable for the install check of its major; repeat for each. Without one, the major of the running Node.js is checked and the other is NOT CHECKED. |
 | `--skip-docker` | Records the Docker check as NOT CHECKED. |
+| `--agent-run` | Runs the [agent run](#agent-run). It works only on a GitHub-hosted Linux x64 runner and is FAIL on any other host. Without the option, the check is NOT CHECKED. |
 | `--quality=ci` (default), `local`, `skip` | Where the full quality gate's result comes from; see the quality criterion. |
 | `--repo <checkout>` | Judges another clean checkout, such as a detached worktree at the integration head, with this gate. By default the gate judges its own checkout. The gate's own checkout must then also be committed and clean, and the result records its commit. |
 | `--eosa-ref <commit>` | The full eosa commit to check against instead of the default in `EOSA_PIN`; see [eosa pin](#eosa-pin). The result records it. |
@@ -52,10 +55,11 @@ with `--quality=skip`, and the macOS run supplies the `quality` check.
 
 Docker runs on one maintainer Mac, one Docker gate at a time, while Linux has its own runner.
 The manual **Release gate** workflow in the development repository runs the gate on a
-GitHub-hosted Linux runner with Node.js 24 and 26, `--skip-docker --partial` and the required
-`eosa_ref` input as `--eosa-ref`, and uploads
+GitHub-hosted Linux runner with Node.js 24 and 26, `--agent-run --skip-docker --partial` and the
+required `eosa_ref` input as `--eosa-ref`, and uploads
 the result as the `release-gate-linux` artifact. It can be dispatched once the workflow is on the
-default branch. On the Mac, run the gate with Docker, then combine the results of the same commit:
+default branch. Select the candidate's branch for the run: the gate judges the commit at the head of
+that branch. Do not edit the workflow for a new candidate. On the Mac, run the gate with Docker, then combine the results of the same commit:
 
 ```sh
 pnpm run release:gate --node /absolute/path/to/node24/bin/node --eosa-ref <eosa commit> --out /absolute/path/mac
@@ -70,8 +74,9 @@ snapshot or public repository run (no snapshot manifest) with a development repo
 from different or modified gate checkouts, with different eosa pins (including the eosa commit),
 without an explicit `--eosa-ref` (`options.eosa_ref_explicit` must be `true`), of different
 tarballs or judged with different snapshot manifests, and results that hold a check this gate does
-not know. It runs only in a clean checkout at the gate commit that produced the results. The merged
-result keeps the gate commit, eosa pin, tarball and warnings.
+not know. It also refuses a result whose `agent-run` check passed when `agent_run` names another
+commit, has no run link or is not a pass. It runs only in a clean checkout at the gate commit that produced the results. The merged
+result keeps the gate commit, eosa pin, tarball, agent run record and warnings.
 
 #### Which repository each run belongs to
 
@@ -98,13 +103,48 @@ in `ntts9990/goppi` may still be run on the public commit for its own check (`pu
 NOT CHECKED there), without merging it with a development-repository run.
 
 Merging a Linux and a macOS result needs both runs to pack the same bytes with the same command
-and npm version; if their SHA-256 differ, `merge` refuses them, and the macOS run alone decides. `merge` cannot tell whether a
+and npm version; if their SHA-256 differ, `merge` refuses them, and the candidate has no passing verdict. `merge` cannot tell whether a
 run was left out, so give it every run of the commit, including failed or `--only` runs; picking
 only the runs that passed hides a flaky check.
 
-A Linux run is not required. A single macOS run with Docker can pass on its own: Linux product
-behavior is checked by the CI full run that the `quality` check requires, and the Linux gate run
-adds the packed install and eosa checks on Linux.
+A Linux run is required. Only the Linux workflow can do the `agent-run` check, so a macOS run alone
+ends as `incomplete`. The Linux run also adds the packed install and eosa checks on Linux. The CI
+full run that the `quality` check requires covers the other Linux product behavior.
+
+### Agent run
+
+The `agent-run` check runs the installed Claude Code CLI through goppi's baseline and paired cycle.
+A fake provider on the loopback interface answers the CLI. The check calls no real provider and uses
+no account or API key.
+
+**The commit.** The check tests the commit that the gate judges. It makes a `git archive` of that
+commit, and the container runs the files of that archive. The tested SHA in the record comes from
+the archive itself. In a workflow run, `GITHUB_SHA` must also be that commit. No commit or branch is
+written in the workflow, so a new candidate needs no change to a file. The Claude Code version, its
+SHA-256 and the Node.js images are pinned in `AGENT_RUN` in `scripts/release-gate.mjs`. If `.nvmrc`
+names a Node.js version without a pinned image, the check fails. Add the image in that case.
+
+**The isolation.** The container has no network, no capabilities and a read-only image. It mounts only
+the copy of the candidate, the pinned CLI and the result directory. Its home directory is temporary.
+The tests also refuse to start if they can reach an external address. The check changes no sysctl or
+AppArmor setting.
+
+**The host.** The check refuses every host that is not a GitHub-hosted runner, before it starts a
+command. GitHub discards that runner after the job. Thus the candidate's code in this check cannot
+reach a self-hosted runner, its Docker daemon, a login or a shared `PATH`.
+
+**The record.** `agent_run` in `result.json` holds `status`, `commit` (the tested SHA), `run_url`,
+`node`, `claude_code`, `image` and the test counts in `tests`. `result.md` shows the status, the SHA
+and the link. The `agent-run/` directory of the result holds the Vitest report and the observed
+versions. A run that stops early leaves `status: failed`, and `commit` is `null` if no archive was
+made.
+
+### Ubuntu installation check
+
+This check runs only in the development repository.
+For the checkout and tags from `v0.0.5` onward, `--expect-refusal` defaults to `yes`.
+The check fails if it cannot detect refusal of unpatched Node.js 26.
+Earlier tags have no default. An explicit `yes` or `no` overrides the default.
 
 ## Criteria
 
@@ -112,18 +152,83 @@ adds the packed install and eosa checks on Linux.
 | --- | --- | --- | --- |
 | `candidate` | The candidate is one commit | `git rev-parse HEAD`, `git status --porcelain --untracked-files=all`, `git config --bool core.sparseCheckout`, `git ls-files -v`, `git status --porcelain --ignored=matching`, at the start and again after the last check | No uncommitted or untracked file; no ignored file other than `node_modules/`, `dist/` and `qa-evidence/`, since ignored files still reach the build, pack and tests (the gate's own build, Docker and quality steps write only under these three and the system temporary directory, so the final recheck sees nothing of theirs); no file hidden from `git status` by the assume-unchanged or skip-worktree bit, the checkout is not sparse, and HEAD and the tree are unchanged when the run ends. With `--repo`, the gate's own checkout must meet the same conditions at both points, except the ignored-file rule: only its tracked code runs. Whether `node_modules/` matches the lockfile is not checked. The result records the commit. |
 | `toolchain` | The pinned tools ran the gate | `process.version`, `pnpm --version` | Node.js equals `.nvmrc` and pnpm equals `packageManager`. |
-| `docs` | Documents agree with the package | Reads `package.json`, both READMEs, `CHANGELOG.md` and the supported Node.js majors | Both READMEs pair this version with eosa's pinned version in the compatibility table, their Node.js badge and requirement sentence show the supported majors (24 and 26) (other text that names another major is not checked), `engines.node` is exactly `^24.0.0 \|\| ^26.0.0`, and the CHANGELOG has an entry for the version. |
+| `docs` | Documents agree with the package | Reads `package.json`, both READMEs, `CHANGELOG.md` and the lowest supported Node.js releases | Both READMEs pair this version with eosa's pinned version in the compatibility table, their Node.js badge shows the supported majors (24 and 26), their requirement sentence and support table state the lowest releases (24.x, or 26.15.1 and later 26.x) (other text that names a version is not checked), `engines.node` is exactly `^24.0.0 \|\| ^26.15.1`, and the CHANGELOG has an entry for the version. |
 | `public-tree` | The public tree carries no internal or secret material | `node scripts/public-snapshot.mjs build --commit <commit> --manifest <manifest> --out <temp>`, where the manifest is the one committed `release/<dir>/manifest.json` with schema `goppi.public_snapshot_manifest.v1` | Exactly one such manifest exists (a second one fails the check), and the build exits 0 with zero findings. Its marker check searches every public path and text for the markers the manifest lists, and only those: the internal stage codes it names (not every short code such as a letter and a digit), internal agent and role names and the decision sources named after them, orchestration identifiers (`task_`, `ctx_`, `msg_`, `item_`, `dispatch_` or `term_` with twelve hex digits), private network names, local home paths, host names, private repository names, a withdrawn product name, e-mail addresses, links into development history and the secret formats it names (Anthropic, OpenAI-style, GitHub, npm, AWS access key IDs, Slack, Google API, Hugging Face, GitLab and Stripe live keys, JSON Web Tokens and private key blocks; not every secret format). Each allowance is an exact reviewed synthetic value. The same build also checks references to excluded paths, package scripts and workflow permissions. |
 | `install-node-24`, `install-node-26` | The packed package installs and its Quickstart runs on each supported Node.js major | `node scripts/pack-release.mjs` once (see [The tarball](#the-tarball)); then per major, in a new temporary home and project: `npm init --yes`, `npm install --ignore-scripts --no-audit --no-fund <tarball>`, `goppi --version`, `goppi --help`, `goppi try --human`, `goppi report --run try-1 --human` | Every command exits 0; `--version` prints `@ntts9990/goppi <version>`; `--help` lists the commands including `try`; `try --human` prints the README's two Quickstart result lines exactly. The result records the tarball's SHA-256, its pack command, the npm version and each Node.js version. |
 | `eosa` | eosa at the pinned commit pins this tarball, reads goppi's exports and accepts goppi's own verifier report on them | Fetches the pinned eosa commit with Git. Reads `fixtures/conformance/goppi-execution-v2/pins.json` (see [eosa pin](#eosa-pin)). Compares the release version, source commit and tarball SHA-256 with the candidate. Older 0.0.3 and 0.0.4 pins without `release` use `goppi_tarball_sha256`. Then installs `eosa-core` and `eosa` at the pinned commit into a new Python 3.12+ virtual environment with pip, checks `pip freeze` to confirm both were installed from the pinned repository and commit, then exports the Quickstart run with `goppi run export-paired` in format v1 and in format v2, and runs `eosa audit-trajectory --exchange <export> --goppi-executable <installed goppi> --json` on each | `pip freeze` reports both `eosa-core` and `eosa` at the pinned commit; `eosa --version` prints the pinned version; each audit exits 0 with `goppi_trajectory_review.v3` (v1) or `.v4` (v2), `state: analyzed`, `verifier_report_state: report_accepted`, `content_closure: verifier_reported_valid`, `verifier_source: operator_configured_executable` and at least one paired row. These mean that eosa ran the installed goppi's `run verify-paired` and accepted its report and selected fields; eosa does not establish the verifier's identity. The result records the pin and `pip freeze`; the dependencies are not pinned by hash. |
-| `homebrew-node` | Homebrew Node.js behavior matches the CHANGELOG | On macOS with Homebrew's `node` installed: the installed CLI's `try --json` run with that `node` in an empty directory | While the version's CHANGELOG known limitations list it (as in 0.0.2 and 0.0.3), `try` exits 3 with `NODE_EXECUTABLE_LOCATION_DEPENDENT` and writes nothing; once a version lifts it and stops listing it, `try` must exit 0 with that `node`; an abort or any other failure fails the check. A mismatch either way fails. Without Homebrew's `node`, or off macOS, it is NOT CHECKED, so a passing verdict needs a Mac with Homebrew's `node` installed. |
+| `eosa-acceptance` | The eosa commit that accepted the exchange contract is in the history of eosa `main` and of the eosa commit under test | Reads the commit from `fixtures/exchange-contract/eosa-acceptance.json`. Fetches the history of eosa `main` and of the pinned eosa commit with Git, without file contents. | Both histories contain the commit. A missing or malformed file, a file for another contract, a commit that is not in both histories, or a pinned commit that eosa does not have is FAIL. If the gate cannot read the eosa repository, the check is NOT CHECKED. |
+| `homebrew-node` | Homebrew Node.js behavior matches the CHANGELOG | On macOS with Homebrew's `node` installed: the installed CLI's `try --json` run with that `node` in an empty directory | While the version's CHANGELOG known limitations list it (as in 0.0.2 and 0.0.3), `try` exits 3 with `NODE_EXECUTABLE_LOCATION_DEPENDENT` and writes nothing; once a version lifts it and stops listing it, `try` must exit 0 with that `node`; an abort or any other failure fails the check. A mismatch either way fails. Without Homebrew's `node`, or off macOS, it is NOT CHECKED, so a passing verdict needs a Mac with Homebrew's `node` installed. A Homebrew Node.js 26 must be 26.15.1 or later: run `brew upgrade node` on that Mac before the gate. With an older 26.x, `try` refuses with `NODE_VERSION_UNSUPPORTED` and the check fails. |
 | `docker` | The real Docker gate | `docker ps`, then `sh docker/pi-1.8.0/build-and-inspect.sh`, `pnpm run test:docker`, `pnpm run test:e2e:docker`, `pnpm run test:e2e:task-run:docker`; the last two install the gate's tarball through `GOPPI_ACCEPTANCE_TARBALL` | Every command exits 0. It is NOT CHECKED when skipped, when the daemon is unreachable, or when a container labelled `dev.goppi.*` or with a goppi image is already running. |
+| `agent-run` | Installed Claude Code runs on this commit, offline with a fake provider | With `--agent-run`: `git archive <commit>`, a copy of `node_modules/`, the pinned Claude Code CLI, then Vitest on `tests/application/baseline-discovery.test.ts` and `tests/application/live-execution/native-cycle.test.ts` in the pinned Node.js image with `--network none`; see [Agent run](#agent-run) | The archive's commit ID equals the candidate, each of the two installed-CLI tests ran once and passed, and every other test in the two files passed. A missing, skipped, todo or failed test is FAIL. A different commit, host, CLI checksum or version is FAIL. Without `--agent-run` it is NOT CHECKED, which is not a pass. |
 | `quality` | The full quality gate passed on this commit | `--quality=ci`: reads the GitHub Actions runs of this commit through `gh api`. `--quality=local`: `pnpm run quality:full`. | `ci`: every `CI` workflow run of this exact commit, manual or automatic, is read with its latest attempt's jobs, every page of each listing. A listing that cannot be read whole is NOT CHECKED. Any run still in progress makes the check NOT CHECKED, and any failed, timed-out or unstarted job in any run makes it FAIL, whatever other runs show. Otherwise it passes when one finished run ran the full or acceptance profile: its product-test shards ran and succeeded, and the merged product-test job (`Product tests / Linux`, or `Full / Linux` in the public repository) and `Quality / Linux` succeeded. A quick run is not evidence of the full gate, and a cancelled run is not evidence. A pull-request run tests the merge with its base rather than exactly this commit, so its failures count but it is not full evidence. A job that failed, timed out (`timed_out`) or was cancelled (`cancelled`, which GitHub also records when a job hits its time limit) in an earlier attempt of a run that was then rerun is listed as a warning: the latest attempt decides the status, and the warning keeps a flaky or timed-out job visible. No full run or an unreadable API is NOT CHECKED. `local`: the command exits 0. |
+
+The product test stage includes `tests/verifier/korean-verdict-regression.test.ts`. It runs 37
+synthetic Korean cases and 36 English pairs. The Hangul script property case has no equivalent
+English pair. The `quality` criterion cannot pass if this test fails.
+
+### Installed pair check
+
+The public `release.yml` calls `.github/workflows/published-pairs.yml` twice for a release tag, with
+read-only repository permission:
+
+- **Before npm.** `candidate-pairs` checks the tarball that the verify job packed. The publish job
+  needs every pair to pass, so nobody is asked to approve and npm gets nothing while a pair fails.
+- **After publication.** `published-pairs` checks the same pairs with the tarball npm serves.
+
+Both run `node scripts/check-published-pair.mjs release`. `RELEASE_PAIRS` in
+`scripts/release-workflow.mjs` lists the pairs of each version. A version without a list is refused
+when its tag is read. For `0.0.6` the default pairs are `0.0.6/0.0.6`, `0.0.5/0.0.6`,
+`0.0.6/0.0.5` and `0.0.4/0.0.5` (goppi/eosa), and the candidate pair is `0.0.6` for all three
+packages.
+
+Each pair is installed in its own temporary directory. A pair fails unless all of these hold:
+
+- The goppi tarball of the release has the SHA-256 in the tag. A goppi tarball read from npm matches
+  the `integrity` that npm records for it.
+- PyPI serves eosa and eosa-core at the exact versions, has not yanked them, and the wheels have the
+  SHA-256 that PyPI lists.
+- The installed packages share major.minor, and eosa accepts goppi's verifier report on the pinned
+  synthetic exchange.
+- For the candidate, all three versions are equal, and eosa's own installed-pair checker passes. The
+  check takes `release`, `candidate_verification` and the candidate fixture from one eosa commit.
+  They must name this version and this tarball.
+
+eosa's own checker installs the wheels with `uv`, which the runner image does not have, so the
+workflow installs `uv 0.13.13` first. To check the candidate pair by hand, install the same version.
+
+#### Where the eosa commit comes from
+
+The eosa commit is the `eosa commit:` line of the release tag's message
+([tag message](../RELEASING.md#tag-message)). It is not in a workflow file. The eosa commit records
+the goppi commit in `release.source_commit`, and the gate requires that value to be the candidate
+commit. A goppi commit that also named the eosa commit would need two hashes that contain each
+other. The order is therefore: goppi commit, then eosa commit, then tag. The tag is annotated and
+its ruleset blocks updates and deletion, so the value cannot change after the push. Use the merged
+gate result's `eosa_pin.commit`: the gate has compared that commit with the goppi commit.
+
+An eosa commit that still pins an older release fails the candidate pair, before npm.
+
+The eosa commit for `0.0.6` also needs the fixture directory
+`fixtures/conformance/goppi-execution-v2-candidate-006`, and its
+`scripts/check_goppi_installed_pair.py` must read that directory. In eosa `0.0.5` the script names
+`candidate-005`.
+
+#### What it does not show
+
+The check reports the tarball SHA-256 and the eosa commit. It does not establish the provenance of
+the fixture or the verifier. The `release` command has no `0.0.6` result until the `0.0.6` tarball,
+the eosa commit that records it and eosa `0.0.6` on PyPI exist. To check one pair of unpublished packages, run the
+script without `release` and give `--goppi-tarball`, `--eosa-wheel` and `--eosa-core-wheel`. The
+release guide does this [before eosa is published](../RELEASING.md#check-the-pairs-before-eosa-is-published).
+
+A default pair shows only that eosa reads one fixed v1 exchange and accepts the report of the
+installed goppi verifier on it. It does not run `goppi run export-paired`, so it does not show that
+an older eosa reads the files that a newer goppi exports.
 
 ### eosa pin
 
-eosa `0.0.3` is the published baseline. For the `0.0.4`
-candidate, `EOSA_PIN` in `scripts/release-gate.mjs` expects eosa version `0.0.4` in
+eosa `0.0.5` is the published baseline. For the `0.0.6`
+candidate, `EOSA_PIN` in `scripts/release-gate.mjs` expects eosa version `0.0.6` in
 [`ntts9990/eosa`](https://github.com/ntts9990/eosa). Its default commit stays at the recorded
 `0.0.2` baseline `b4557d79b9ab92331a17b34253f763ba0e0ffad7`. The `docs` check holds both
 READMEs to `EOSA_PIN.version`.
@@ -136,14 +241,17 @@ The top-level `goppi_tarball_sha256` records fixture provenance and can differ.
 If `release` is malformed or mismatched, the check fails. It never uses the fixture hash instead.
 Older supported 0.0.3 and 0.0.4 pins without `release` still use the top-level hash.
 Starting with 0.0.5, a missing `release` fails (maintainer decision (2026-12-17)).
-Pass the confirmed eosa `0.0.4`
-commit with `--eosa-ref <commit>` rather than editing `EOSA_PIN.commit`, so neither source has to
-pin the other first; omitting `--eosa-ref` on a `0.0.4` candidate fails closed against the `0.0.2`
-baseline commit. The result records the pin and whether `--eosa-ref` was explicit
-(`options.eosa_ref_explicit`), and `merge` refuses runs checked against different eosa commits or
-without an explicit `--eosa-ref`. Use the same `--eosa-ref` for the Linux and macOS runs of one
-candidate. The final runs of a candidate always name the eosa commit with `--eosa-ref` explicitly,
-so the command itself shows which eosa commit judged the tarball (maintainer decision (2026-12-10)).
+Pass the confirmed eosa `0.0.6`
+commit with `--eosa-ref <commit>`.
+Keep `EOSA_PIN.commit` unchanged. Then neither repository needs to pin the other commit first.
+By default, omitting `--eosa-ref` on a `0.0.6` candidate selects the `0.0.2` baseline commit.
+The check then fails.
+The result records the commit. It also records whether you specified `--eosa-ref` (`options.eosa_ref_explicit`).
+If the runs use different eosa commits, `merge` rejects them.
+If either run omits `--eosa-ref`, `merge` rejects it.
+Use the same `--eosa-ref` for the Linux and macOS runs of one candidate.
+For each final run, specify the eosa commit with `--eosa-ref`.
+This identifies the commit used to check the tarball (maintainer decision (2026-12-10)).
 The `0.0.2` baseline commit pins the `0.0.2` tarball
 `4be9ced74fa640273e2d0a1a7f5bb6b4aa80af3cceee61ae54a66c6ba25ff499`.
 
@@ -156,7 +264,7 @@ The check does not compare a public snapshot tree digest. The eosa commit's `pin
 release tree digest field. The candidate development commit and packed tarball SHA-256 bind the
 release source and bytes. A public snapshot has a separate commit.
 
-For a 0.0.5 candidate, use this order:
+For a candidate from 0.0.5 on, use this order:
 
 1. Pack the candidate from its development commit. Keep the tarball outside the checkout.
 2. Set the Eosa package version to match Goppi.
@@ -164,9 +272,10 @@ For a 0.0.5 candidate, use this order:
 4. Run the Goppi gate with the full Eosa commit as `--eosa-ref`. Use the same ref on each host.
 5. Merge the gate results. Compare `result.json` `commit` and `package.sha256` with the candidate commit and retained tarball.
 6. Run Eosa's candidate check on the retained tarball. Require `status: match` and exit code 0.
+7. From 0.0.6 on, first check the pairs that have the new Goppi or the new Eosa [with the built wheels](../RELEASING.md#check-the-pairs-before-eosa-is-published). Then publish Eosa on PyPI.
+8. Create the Goppi tag. Its message names the tarball SHA-256 and the Eosa commit. One command in [Releasing](../RELEASING.md#releasing) checks the [installed pairs](#installed-pair-check) with the retained tarball and the Eosa commit, and pushes the tag only if they all pass.
 
 A selected `--only eosa` run remains `partial`. It does not establish a full release verdict.
-The 0.0.5 candidate and its Eosa release pin have not yet been prepared or judged by this change.
 
 ### The tarball
 
@@ -204,10 +313,17 @@ failed run.
 
 ## What the gate does not establish
 
+- The agent run uses a fake provider. It does not check provider authentication, billing or the
+  quality of an answer.
 - It starts no model and makes no paid call, so it does not check a model-backed baseline
   export or a reviewed operator-answer exchange with eosa; those need a real run or reviewed
   answers.
 - The `quality` check trusts the GitHub Actions result for the commit; it does not rerun those
   tests. Docker on GitHub's Linux runners stays in the separate manual `CI` jobs.
+- The gate runs before the eosa release, so it does not read the new eosa tag. The verify job of the
+  release workflow checks that the tag contains the commit that `eosa-acceptance` looks for, and
+  that it contains the eosa commit that the gate tested.
+- These checks read only the Git history of eosa. They do not show that a later eosa commit still has
+  the same exchange contract.
 - Synthetic runs show that the workflow works, not that a real agent, model or harness improved.
   Windows is not checked.

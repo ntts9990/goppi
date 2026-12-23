@@ -5,10 +5,13 @@
  * authorized — and its `exit_code` is the process's.
  */
 
-import type { z } from "zod"
+import { z } from "zod"
 import type { ApplicationCommandResult } from "../application/command-contracts.js"
 import { HumanLocalRunViewSchema } from "../application/command-presentation.js"
-import { isDisruptedRunLimitation } from "../application/live-execution/run-view.js"
+import {
+  isDisruptedRunLimitation,
+  missingResultCauses,
+} from "../application/live-execution/run-view.js"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
 import type { CommandRecord } from "./synthetic-example.js"
 import { TRY_APPROVAL, TRY_DEFAULTS, type TryOptions } from "./try-options.js"
@@ -41,8 +44,9 @@ const AUTHORITY = {
 } as const
 
 /**
- * A completed run exits 0 whatever it found, as `goppi cycle` does; only `goppi gate` maps a
- * run's classification onto the exit code. A stored run that is not a clean completed run is
+ * A run with at least one complete pair exits 0 whatever it found; only `goppi gate` maps a run's
+ * classification onto the exit code. A run without one does not get here: `goppi cycle` exits 3, and
+ * so does goppi try, with `measuredNothingAdvice`. A stored run that is not a clean completed run is
  * still reported as one, but never silently: the result says so and how to start a fresh one.
  */
 export function renderTrySuccess(
@@ -71,6 +75,26 @@ export function renderTrySuccess(
     followup,
   )
   return `${[...lines, ...(lockLeft === undefined ? [] : [`Warning: ${printable(lockLeft)}`])].join("\n")}\n`
+}
+
+const FinishedCycleSchema = z.object({
+  data: z.object({ limitations: z.array(z.string()), next_action: z.string() }),
+})
+
+/**
+ * What to do when the cycle finished without any complete pair. The run is stored, so the same goppi
+ * try shows it again. This replaces the advice of `goppi cycle`, whose command works only inside the
+ * directory.
+ */
+export function measuredNothingAdvice(options: TryOptions, cycle: unknown): string {
+  const fresh = tryCommand({ ...options, alias: nextAlias(options.alias) })
+  const run = FinishedCycleSchema.safeParse(cycle).data?.data
+  return [
+    "No finished stage of the example has a case with an outcome on both sides, so goppi try counts the example as not finished.",
+    ...(run === undefined ? [] : missingResultCauses(run)),
+    `To run it again, use a new alias: ${fresh}. If the computer was busy, let the other work finish first. The same goppi try only shows the run stored as ${options.alias} again.`,
+    `To see the cause: cd ${shellWord(options.directory)} && goppi run show --run ${options.alias} --include-attempts --human`,
+  ].join(" ")
 }
 
 export function renderTryRefusal(
@@ -204,7 +228,7 @@ function closingLines(
     `Next, from inside ${printable(directory)}:`,
     `  cd ${shellWord(directory)}`,
     ...followupCommands(options, followup).map((command) => `  ${command}`),
-    "Gate exit codes: 0 screened/confirmed; 2 indeterminate/incomplete; 3 rejected.",
+    "Gate exit codes: 0 screened/confirmed; 2 indeterminate/incomplete; 3 rejected; 4 improvement_observed (not confirmed).",
     ...(warning === undefined
       ? []
       : [`A fresh run instead of the stored one: ${printable(warning.fresh_command)}`]),

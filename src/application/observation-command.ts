@@ -29,6 +29,7 @@ import {
 import { dryRunObservationRootsV2 } from "./observations/root-scan.js"
 import { ObservationStoreError } from "./observations/store.js"
 import { ObservationStoreArchiveError } from "./observations/store-archive.js"
+import type { PairedRunExportErrorDetails } from "./paired-run-export.js"
 import {
   exportPairedRun,
   PairedRunExportError,
@@ -86,14 +87,15 @@ export async function executeObservationCommand(
     })
   }
   if (action === "export-paired") {
-    // v1 is the default and can be named; v2 comes only with its private salt destination.
+    // v1 is the default and can be named; v2 and v3 come only with their private salt destination.
     const formatAt = args.indexOf("--exchange-format")
     const format = formatAt === -1 ? undefined : args[formatAt + 1]
+    const salted = format === "v2" || format === "v3"
     const options = parseRequiredOptions(
       args,
       format === undefined
         ? ["--run", "--output"]
-        : format === "v2"
+        : salted
           ? ["--run", "--output", "--exchange-format", "--assignment-salt-output"]
           : ["--run", "--output", "--exchange-format"],
       "run",
@@ -108,9 +110,9 @@ export async function executeObservationCommand(
     if (format === undefined) return exportPairedRun(base)
     if (format === "v1") return exportPairedRun({ ...base, exchangeFormat: "v1" })
     const assignmentSaltOutput = options.get("--assignment-salt-output")
-    if (format !== "v2" || assignmentSaltOutput === undefined || !isAbsolute(assignmentSaltOutput))
+    if (!salted || assignmentSaltOutput === undefined || !isAbsolute(assignmentSaltOutput))
       throw usage()
-    return exportPairedRun({ ...base, exchangeFormat: "v2", assignmentSaltOutput })
+    return exportPairedRun({ ...base, exchangeFormat: format, assignmentSaltOutput })
   }
   if (action === "verify-paired") {
     const options = parseRequiredOptions(args, ["--input"], "run")
@@ -168,6 +170,11 @@ export async function executeObservationCommand(
 
 function usage() {
   return new ApplicationError("CLI_USAGE_INVALID", { command: "run" })
+}
+
+/** What a refusal says beside its code. It has only checked model names and fixed text. */
+export function observationFailureDetails(cause: unknown): PairedRunExportErrorDetails | undefined {
+  return cause instanceof PairedRunExportError ? cause.details : undefined
 }
 
 /** Only enumerated application errors cross this boundary, never filesystem/provider text. */

@@ -29,6 +29,7 @@ import {
   LocalEvalsetApprovalSpecSchema,
 } from "../../../src/evalset/local-authoring.js"
 import { generateEvolveBlockEdit } from "../../../src/proposals/diff.js"
+import { temporaryDirectory } from "../../support/temporary-directory.js"
 
 describe("local deterministic example", () => {
   it.each(["22.19.0", "25.2.0", "27.0.0", "24.invalid"])(
@@ -50,7 +51,7 @@ describe("local deterministic example", () => {
   )
 
   it("opts into declared synthetic criteria without changing the original examples", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-policy-example-"))
+    const root = await temporaryDirectory("goppi-policy-example-")
     const result = await initLocalExample(root, { scenario: "policy-better" })
     const plan = LocalDockerCyclePlanAuthoringSchema.parse(
       JSON.parse(await readFile(join(root, result.paths.docker_plan_authoring), "utf8")),
@@ -78,7 +79,7 @@ describe("local deterministic example", () => {
   it.each(["better", "worse", "unchanged", "incomplete"] as const)(
     "writes a complete editable %s scaffold without creating authority",
     async (scenario) => {
-      const root = await mkdtemp(join(tmpdir(), `goppi-local-example-${scenario}-`))
+      const root = await temporaryDirectory(`goppi-local-example-${scenario}-`)
       const result = await initLocalExample(root, { scenario })
       const evalsetSpec = JSON.parse(
         await readFile(join(root, result.paths.evalset_authoring), "utf8"),
@@ -228,7 +229,7 @@ describe("local deterministic example", () => {
   })
 
   it("preserves operator edits and refuses a conflicting scenario", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-example-preserve-"))
+    const root = await temporaryDirectory("goppi-local-example-preserve-")
     const first = await initLocalExample(root, { scenario: "better" })
     const edited = "// operator-owned edit\n"
     await writeFile(join(root, first.paths.task_runner), edited, "utf8")
@@ -243,7 +244,7 @@ describe("local deterministic example", () => {
   })
 
   it("keeps a task runner truncated after it was generated as an outside edit", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-example-truncated-"))
+    const root = await temporaryDirectory("goppi-local-example-truncated-")
     const first = await initLocalExample(root, { scenario: "better" })
     const runner = join(root, first.paths.task_runner)
     const generated = await readFile(runner, "utf8")
@@ -265,7 +266,7 @@ describe("local deterministic example", () => {
   })
 
   it("fills only the generated approval template, once, for the named caller", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-example-approval-"))
+    const root = await temporaryDirectory("goppi-local-example-approval-")
     const example = await initLocalExample(root, { scenario: "better" })
     const approval = { reviewer_id: "example-driver", decided_at: "2026-09-10T02:00:00Z" }
 
@@ -292,7 +293,7 @@ describe("local deterministic example", () => {
   })
 
   it("refuses to approve an evalset that is not the generated one", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-example-approval-edited-"))
+    const root = await temporaryDirectory("goppi-local-example-approval-edited-")
     const example = await initLocalExample(root, { scenario: "worse" })
     const approvalPath = join(root, example.paths.evalset_approval)
     const template = await readFile(approvalPath, "utf8")
@@ -319,7 +320,7 @@ describe("local deterministic example", () => {
   })
 
   it("accepts every generated file unchanged, with the approval template or its own fill", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-local-example-unchanged-"))
+    const root = await temporaryDirectory("goppi-local-example-unchanged-")
     const example = await initLocalExample(root, { scenario: "incomplete" })
     const approval = { reviewer_id: "example-driver", decided_at: "2026-09-10T02:00:00Z" }
 
@@ -365,7 +366,7 @@ describe("local deterministic example", () => {
 
   it("ships a source-free pinned Pi bootstrap with a checked shell entrypoint", async () => {
     const manifest = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8"))
-    const version = manifest.dependencies["@earendil-works/pi-coding-agent"]
+    const version = manifest.devDependencies["@earendil-works/pi-coding-agent"]
     const context = `docker/pi-${version}`
     expect(manifest.files).toContain(context)
     const root = join(process.cwd(), context)

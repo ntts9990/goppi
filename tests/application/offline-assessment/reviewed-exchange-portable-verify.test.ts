@@ -576,11 +576,12 @@ describe("portable reviewed-answer exchange verification", () => {
     ).rejects.toMatchObject({ code: "REVIEWED_ANSWER_VERIFY_INPUT_INVALID" })
 
     const normalized = await copyGoldenExchange()
-    const parent = normalized.split("/").slice(0, -1).join("/")
-    await mkdir(join(parent, `${normalized.split("/").at(-1)}-sibling`), { mode: 0o700 })
+    const sibling = `${normalized}-sibling`
+    await mkdir(sibling, { mode: 0o700 })
+    roots.add(sibling)
     await expect(
       verifyReviewedAnswerExchange({
-        inputRoot: `${normalized}-sibling/../${normalized.split("/").at(-1)}`,
+        inputRoot: `${sibling}/../${normalized.split("/").at(-1)}`,
       }),
     ).rejects.toMatchObject({ code: "REVIEWED_ANSWER_VERIFY_INPUT_INVALID" })
   })

@@ -17,7 +17,7 @@ describe("Tango design diagnostic process", () => {
     expect(second).toMatchObject({ code: 0, signal: null, stderr: "" })
     expect(first.stdout).toBe(second.stdout)
     expect(JSON.parse(first.stdout)).toMatchObject({
-      schema: "goppi.tango_design_diagnostics.v1",
+      schema: "goppi.tango_design_diagnostics.v2",
       scope: "policy_v2_tango_criteria_with_information_floor_only",
       authority: {
         confirmation_authorized: false,
@@ -61,7 +61,7 @@ describe("Tango design diagnostic process", () => {
 
     expect(result).toMatchObject({ code: 0, signal: null, stderr: "" })
     expect(JSON.parse(result.stdout)).toMatchObject({
-      schema: "goppi.tango_design_diagnostics.v1",
+      schema: "goppi.tango_design_diagnostics.v2",
       diagnostics: [{ design: { planned_cases: 40 } }],
     })
   })

@@ -40,6 +40,7 @@ import {
 import type { createLocalNativeExecutor } from "../../src/runtime/native-executor.js"
 import { createNativeAttemptStore } from "../../src/runtime/native-store.js"
 import { capturedOutput } from "../runtime/captured-output.js"
+import { exampleDeclaredModel } from "../support/provider-selection.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const PREPARATION = `sha256:${"a".repeat(64)}`
@@ -2219,7 +2220,7 @@ function acquire(context: Awaited<ReturnType<typeof activityContext>>, instanceI
 }
 
 async function preparedFixture(alias: string) {
-  const fixture = await createNativeAaFixture()
+  const fixture = await createNativeAaFixture({ maxCostUsd: 1 })
   roots.push(fixture.root)
   const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
   const preparation = await prepareBaselineDiscovery({
@@ -2240,6 +2241,7 @@ async function preparedFixture(alias: string) {
         ordinary_environment_names: [],
         credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: [] },
+        declared_model: exampleDeclaredModel(),
       },
       verifier: fixture.plan.verifier,
       resources: fixture.plan.resources,

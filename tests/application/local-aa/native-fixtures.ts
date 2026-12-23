@@ -39,14 +39,22 @@ export async function createNativeAaFixture(
   options: Readonly<{
     ownedExecutable?: boolean
     maxCostUsd?: number
+    maxSteps?: number
+    attemptTimeoutMs?: number
     splitSalt?: string
     generatedSplitSalt?: boolean
+    exploreCases?: number
   }> = {},
 ) {
   const value = await createAaServiceFixture({
     ...(options.maxCostUsd === undefined ? {} : { maxCostUsd: options.maxCostUsd }),
+    ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
+    ...(options.attemptTimeoutMs === undefined
+      ? {}
+      : { attemptTimeoutMs: options.attemptTimeoutMs }),
     ...(options.splitSalt === undefined ? {} : { splitSalt: options.splitSalt }),
     ...(options.generatedSplitSalt ? { generatedSplitSalt: true } : {}),
+    ...(options.exploreCases === undefined ? {} : { exploreCases: options.exploreCases }),
   })
   const executablePath = options.ownedExecutable
     ? join(value.root, "native-node")
@@ -77,7 +85,7 @@ export async function createNativeAaFixture(
       protocol: "json_stdio_v2",
     },
     resources: {
-      workload_timeout_ms: 20000,
+      workload_timeout_ms: options.attemptTimeoutMs ?? 20000,
       termination_grace_ms: 100,
       stdout_bytes: 65536,
       stderr_bytes: 65536,

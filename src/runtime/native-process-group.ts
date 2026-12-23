@@ -35,8 +35,10 @@ function processGroupProbe(pid: number): "present" | "absent" | "unknown" {
     process.kill(-pid, 0)
     return "present"
   } catch (cause) {
-    if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ESRCH")
-      return "absent"
+    const code = typeof cause === "object" && cause !== null && "code" in cause ? cause.code : null
+    if (code === "ESRCH") return "absent"
+    // The group is there. macOS gives this for one whose processes all ended and wait to be reaped.
+    if (code === "EPERM") return "present"
     return "unknown"
   }
 }

@@ -4,6 +4,7 @@
 // steps"), and every step can run again on the same tag without publishing anything twice.
 //
 //   node scripts/release-workflow.mjs tag --tag <vX.Y.Z> --notes <file>
+//   node scripts/release-workflow.mjs eosa-tag --eosa-commit <sha>
 //   node scripts/release-workflow.mjs pack --event <push|workflow_dispatch> --destination <dir> [--expected-sha256 <hex>]
 //   node scripts/release-workflow.mjs acceptance
 //   node scripts/release-workflow.mjs publish --tarball <file> --expected-sha256 <hex> [--tag <vX.Y.Z>] [--dry-run|--submit-only]
@@ -24,35 +25,125 @@ import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { acceptedEosaCommit } from "./exchange-contract.mjs"
 import { packRelease, tarEntries } from "./pack-release.mjs"
 import { getAcceptanceCiStages } from "./quality.mjs"
+import { EOSA_PIN } from "./release-gate.mjs"
 
 export const REGISTRY = "https://registry.npmjs.org"
 const QUALITY_SCRIPT = fileURLToPath(new URL("./quality.mjs", import.meta.url))
-/** The tag message line that names the tarball the release may publish. */
-export const SHA256_LINE = /^Tarball SHA-256: ([0-9a-f]{64})$/
-/** Any line that tries to name it, so a misspelled or misformatted one stops the release. */
-const SHA256_LABEL = /^\s*tarball\s*sha-?256\b/i
+/**
+ * The tag message lines the release reads. `line` is the exact form; `label` finds any line that
+ * tries to name the value, so a misspelled or misformatted one stops the release.
+ */
+const TARBALL_LINE = {
+  name: "the tarball SHA-256",
+  prefix: "Tarball SHA-256: ",
+  digits: 64,
+  line: /^Tarball SHA-256: ([0-9a-f]{64})$/,
+  label: /^\s*tarball\s*sha-?256\b/i,
+}
+/**
+ * The eosa commit whose release pins name this goppi release. It is in the tag message, not in a
+ * file of the tagged commit: the eosa commit records the goppi commit, so the goppi commit cannot
+ * also record the eosa commit.
+ */
+const EOSA_LINE = {
+  name: "the eosa commit",
+  prefix: "eosa commit: ",
+  digits: 40,
+  line: /^eosa commit: ([0-9a-f]{40})$/,
+  label: /^\s*eosa\s*commit\b/i,
+}
 const SHA256 = /^[0-9a-f]{64}$/
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
 /** The branch a release tag's commit must be on: what was reviewed and merged. */
 export const RELEASE_BRANCH = "main"
 // Trusted publishing needs npm 11.5.1 or newer (https://docs.npmjs.com/trusted-publishers/).
 const TRUSTED_PUBLISHING_NPM = [11, 5, 1]
+/**
+ * How long a release waits for npm to serve the new version: one read, then one every 10 seconds
+ * for 20 minutes. npm recorded 0.0.4 about 4 minutes, and 0.0.5 about 5 minutes, after the publish
+ * command ended. The wait ends when the version appears. The readback job's timeout-minutes in
+ * release.yml must be longer.
+ */
+export const READ_BACK_ATTEMPTS = 121
+export const READ_BACK_DELAY_MS = 10_000
+
+/**
+ * The goppi and eosa versions whose installed packages must work together before and after each
+ * release is published (scripts/check-published-pair.mjs). A version without a list is refused
+ * when its tag is read, so a release never goes out with its pairs unchecked.
+ */
+export const RELEASE_PAIRS = Object.freeze({
+  "0.0.6": [
+    { goppi: "0.0.6", eosa: "0.0.6", profile: "default" },
+    { goppi: "0.0.5", eosa: "0.0.6", profile: "default" },
+    { goppi: "0.0.6", eosa: "0.0.5", profile: "default" },
+    { goppi: "0.0.4", eosa: "0.0.5", profile: "default" },
+    { goppi: "0.0.6", eosa: "0.0.6", profile: "candidate" },
+  ],
+})
 
 export class ReleaseError extends Error {}
 
+/**
+ * The installed pairs of the release `tag`, such as v0.0.6. They must include the release itself
+ * with eosa of the same version, as a default and as the candidate pair.
+ */
+export function releasePairs(tag, lists = RELEASE_PAIRS) {
+  const version = /^v(.+)$/.exec(tag)?.[1]
+  if (version === undefined || !Object.hasOwn(lists, version))
+    throw new ReleaseError(
+      `RELEASE_PAIRS in scripts/release-workflow.mjs lists no installed pairs for ${tag}; a release needs them before its tag`,
+    )
+  const pairs = lists[version]
+  for (const profile of ["default", "candidate"])
+    if (
+      !pairs.some(
+        (pair) => pair.goppi === version && pair.eosa === version && pair.profile === profile,
+      )
+    )
+      throw new ReleaseError(
+        `RELEASE_PAIRS in scripts/release-workflow.mjs lists no ${profile} pair of goppi ${version} with eosa ${version}; a release needs it before its tag`,
+      )
+  return pairs
+}
+
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
 
+/** The value of the one line of a tag message that `field` describes. */
+function messageValue(lines, { name, prefix, digits, line, label }) {
+  const named = lines
+    .map((text, index) => ({ text, number: index + 1 }))
+    .filter(({ text }) => label.test(text))
+  if (named.length === 0)
+    throw new ReleaseError(
+      `the tag message has no \`${prefix}<${digits} lowercase hex digits>\` line`,
+    )
+  if (named.length > 1)
+    throw new ReleaseError(
+      `the tag message names ${name} on ${named.length} lines (${named.map(({ number }) => number).join(", ")}); write it once`,
+    )
+  const match = line.exec(named[0].text)
+  if (match === null)
+    throw new ReleaseError(
+      `line ${named[0].number} of the tag message is not \`${prefix}\` followed by ${digits} lowercase hex digits: ${JSON.stringify(named[0].text)}`,
+    )
+  return match[1]
+}
+
 /**
- * The release title, tarball SHA-256 and notes of an annotated tag's message. The format:
+ * The release title, tarball SHA-256, eosa commit and notes of an annotated tag's message. The
+ * format:
  *
- *   goppi 0.0.3                  first line: the GitHub Release title
+ *   goppi 0.0.6                  first line: the GitHub Release title
  *   <free text>                  the release notes; the whole message is the Release body
  *   Tarball SHA-256: <64 hex>    exactly once, on its own line, lowercase hex
+ *   eosa commit: <40 hex>        exactly once, on its own line, lowercase hex
  *
- * A trailing PGP or SSH signature is not part of the message. A message without that line, with
- * it more than once, or with a line that names the tarball SHA-256 in another form is refused.
+ * A trailing PGP or SSH signature is not part of the message. A message without one of those
+ * lines, with one more than once, or with a line that names the value in another form is refused.
  */
 export function parseTagMessage(message) {
   const signature = message.search(/^-----BEGIN (?:PGP|SSH) SIGNATURE-----$/m)
@@ -60,23 +151,12 @@ export function parseTagMessage(message) {
   const lines = text.split("\n")
   const title = lines[0].trim()
   if (title === "") throw new ReleaseError("the tag message has no title on its first line")
-  const named = lines
-    .map((line, index) => ({ line, number: index + 1 }))
-    .filter(({ line }) => SHA256_LABEL.test(line))
-  if (named.length === 0)
-    throw new ReleaseError(
-      "the tag message has no `Tarball SHA-256: <64 lowercase hex digits>` line",
-    )
-  if (named.length > 1)
-    throw new ReleaseError(
-      `the tag message names the tarball SHA-256 on ${named.length} lines (${named.map(({ number }) => number).join(", ")}); write it once`,
-    )
-  const match = SHA256_LINE.exec(named[0].line)
-  if (match === null)
-    throw new ReleaseError(
-      `line ${named[0].number} of the tag message is not \`Tarball SHA-256: \` followed by 64 lowercase hex digits: ${JSON.stringify(named[0].line)}`,
-    )
-  return { title, sha256: match[1], notes: `${text}\n` }
+  return {
+    title,
+    sha256: messageValue(lines, TARBALL_LINE),
+    eosaCommit: messageValue(lines, EOSA_LINE),
+    notes: `${text}\n`,
+  }
 }
 
 function run(argv, { cwd, env, input, capture = true } = {}) {
@@ -102,6 +182,18 @@ function ghCommand(args) {
   return run(["gh", ...args])
 }
 
+/** What each commit in the eosa tag did, for the messages of `checkEosaTag`. */
+const ACCEPTED_ROLE = "which accepted the exchange contract"
+const TESTED_ROLE = "which the release gate tested"
+
+/** GitHub's comparison `<base>...<head>`: its status, such as "ahead", "identical" or "behind". */
+function compareOnGitHub(repository, base, head, gh, query = ".status") {
+  const path = `repos/${repository}/compare/${base}...${head}`
+  const result = gh(["api", path, "--jq", query])
+  if (result.status !== 0) throw new ReleaseError(`gh api ${path} failed: ${result.stderr.trim()}`)
+  return result.stdout.trim()
+}
+
 /**
  * How GitHub compares `commit` with the release branch: "identical" or "behind" when the branch
  * contains it. The checkout is shallow, so GitHub answers rather than local history.
@@ -112,10 +204,56 @@ export function compareWithReleaseBranch(
 ) {
   if (!repository)
     throw new ReleaseError(`GITHUB_REPOSITORY is not set, so ${RELEASE_BRANCH} cannot be read`)
-  const path = `repos/${repository}/compare/${RELEASE_BRANCH}...${commit}`
-  const result = gh(["api", path, "--jq", ".status"])
-  if (result.status !== 0) throw new ReleaseError(`gh api ${path} failed: ${result.stderr.trim()}`)
-  return result.stdout.trim()
+  return compareOnGitHub(repository, RELEASE_BRANCH, commit, gh)
+}
+
+/**
+ * The released eosa must contain two commits: the one that accepted this tree's exchange contract,
+ * and `testedCommit`, the one the release gate tested. The gate runs before the eosa release, so
+ * only this check reads the eosa tag. The version is the gate's EOSA_PIN.version, which the gate's
+ * `docs` check compares with both READMEs. A malformed commit, a missing tag, a tag without a
+ * commit and a failed read all stop the release. The tag may be ahead of either commit; the result
+ * says by how many commits.
+ */
+export async function checkEosaTag(testedCommit, { cwd = process.cwd(), gh = ghCommand } = {}) {
+  if (!/^[0-9a-f]{40}$/.test(testedCommit ?? ""))
+    throw new ReleaseError(
+      `the eosa commit that the release gate tested is not 40 lowercase hex digits: ${JSON.stringify(testedCommit)}`,
+    )
+  const { commit, problem } = await acceptedEosaCommit(join(cwd, "fixtures"))
+  if (problem !== undefined) throw new ReleaseError(problem)
+  const tag = `v${EOSA_PIN.version}`
+  const repository = new URL(EOSA_PIN.repository).pathname.slice(1)
+  /** How many commits the tag is ahead of `base`, which it must contain. */
+  const aheadOf = (base, role) => {
+    let answer
+    try {
+      answer = compareOnGitHub(
+        repository,
+        base,
+        `refs/tags/${tag}`,
+        gh,
+        '"\\(.status) \\(.ahead_by)"',
+      )
+    } catch (error) {
+      throw new ReleaseError(
+        `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; the tag or the commit may not exist: ${error.message}`,
+      )
+    }
+    const ahead = /^(?:identical|ahead) (\d+)$/.exec(answer)?.[1]
+    if (ahead === undefined)
+      throw new ReleaseError(
+        `eosa tag ${tag} does not contain ${base}, ${role} (GitHub compares it as ${JSON.stringify(answer)})`,
+      )
+    return Number(ahead)
+  }
+  return {
+    eosa_tag: tag,
+    accepted_commit: commit,
+    accepted_ahead_by: aheadOf(commit, ACCEPTED_ROLE),
+    tested_commit: testedCommit,
+    tested_ahead_by: aheadOf(testedCommit, TESTED_ROLE),
+  }
 }
 
 /**
@@ -233,10 +371,11 @@ export function publicationAction(expectedSha256, registrySha256) {
 }
 
 /**
- * The SHA-256 of the tarball npm serves for `name@version`, or undefined when npm has no such
- * version. A version npm recorded and then removed can never be published again, so it stops.
+ * The tarball npm serves for `name@version` with the `integrity` npm recorded for it, or undefined
+ * when npm has no such version. A version npm recorded and then removed can never be published
+ * again, so it stops.
  */
-export async function registrySha256(
+export async function registryTarball(
   name,
   version,
   { fetch = globalThis.fetch, registry = REGISTRY } = {},
@@ -258,7 +397,13 @@ export async function registrySha256(
   }
   const tarball = await fetch(dist.tarball, { headers: { "cache-control": "no-cache" } })
   if (!tarball.ok) throw new ReleaseError(`GET ${dist.tarball} answered ${tarball.status}`)
-  return sha256(Buffer.from(await tarball.arrayBuffer()))
+  return { bytes: Buffer.from(await tarball.arrayBuffer()), integrity: dist.integrity }
+}
+
+/** The SHA-256 of the tarball npm serves for `name@version`, or undefined when npm has none. */
+export async function registrySha256(name, version, options) {
+  const published = await registryTarball(name, version, options)
+  return published === undefined ? undefined : sha256(published.bytes)
 }
 
 /** The name and version in a tarball's own package.json. */
@@ -303,8 +448,8 @@ export async function publish({
   npmVersion = () => run(["npm", "--version"], { env: npmEnvironment() }).stdout.trim(),
   readRegistry = registrySha256,
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
-  readBackAttempts = 30,
-  readBackDelayMs = 10_000,
+  readBackAttempts = READ_BACK_ATTEMPTS,
+  readBackDelayMs = READ_BACK_DELAY_MS,
 }) {
   const bytes = await verifiedTarball(tarball, expectedSha256)
   const { name, version } = tarballPackage(bytes)
@@ -345,8 +490,8 @@ export async function readBack({
   tag,
   readRegistry = registrySha256,
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
-  readBackAttempts = 30,
-  readBackDelayMs = 10_000,
+  readBackAttempts = READ_BACK_ATTEMPTS,
+  readBackDelayMs = READ_BACK_DELAY_MS,
 }) {
   const bytes = await verifiedTarball(tarball, expectedSha256)
   const { name, version } = tarballPackage(bytes)
@@ -655,6 +800,16 @@ export function jobSummaryLine({ job, status, steps, context }) {
 export function resultLine(command, result, context = runContext()) {
   if (command === "pack")
     return `- Packed ${code(result.package)} with SHA-256 ${code(result.sha256)}: ${result.expected ? "equals the expected SHA-256" : "no expected SHA-256 was given to compare"}.\n`
+  if (command === "eosa-tag")
+    return [
+      [result.accepted_commit, ACCEPTED_ROLE, result.accepted_ahead_by],
+      [result.tested_commit, TESTED_ROLE, result.tested_ahead_by],
+    ]
+      .map(
+        ([commit, role, ahead]) =>
+          `- eosa ${code(result.eosa_tag)} contains ${code(commit)}, ${role}. The tag is ${ahead} commits ahead of it.\n`,
+      )
+      .join("")
   if (command === "publish") {
     const id = code(`${result.name}@${result.version}`)
     if (result.dry_run)
@@ -707,6 +862,7 @@ export function parseArguments(args) {
     "job",
     "status",
     "steps",
+    "eosa-commit",
   ])
   for (let index = 0; index < rest.length; index += 1) {
     const key = /^--([\w-]+)$/.exec(rest[index])?.[1]
@@ -716,6 +872,7 @@ export function parseArguments(args) {
   }
   const required = {
     tag: ["tag", "notes"],
+    "eosa-tag": ["eosa-commit"],
     pack: ["event", "destination"],
     acceptance: [],
     summary: ["job", "status", "steps"],
@@ -749,7 +906,7 @@ async function writeOutputs(outputs) {
   await appendFile(file, lines.join(""))
 }
 
-async function appendSummary(text) {
+export async function appendSummary(text) {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, text)
 }
 
@@ -770,7 +927,7 @@ export async function main(args) {
   if (options.command === "tag") {
     // The header comes first even when the tag is refused, so the summary shows what was pushed.
     const commit = git(process.cwd(), ["rev-parse", "HEAD"]).trim()
-    const header = (expected) =>
+    const header = (expected, eosaCommit = expected) =>
       appendSummary(
         summaryHeader({
           title: `Release ${options.tag}`,
@@ -779,6 +936,7 @@ export async function main(args) {
             ["Tag", code(options.tag)],
             ["Commit", code(commit)],
             ["Expected tarball SHA-256 (tag message)", expected],
+            ["eosa commit (tag message)", eosaCommit],
           ],
           context,
         }),
@@ -786,14 +944,26 @@ export async function main(args) {
     let tag
     try {
       tag = await readReleaseTag(options.tag)
+      releasePairs(options.tag)
     } catch (error) {
       await header("not read: the tag was refused")
       throw error
     }
-    await header(code(tag.sha256))
+    await header(code(tag.sha256), code(tag.eosaCommit))
     await writeFile(options.notes, tag.notes)
-    await writeOutputs({ sha256: tag.sha256, title: tag.title })
-    return { tag: tag.tag, commit: tag.commit, title: tag.title, sha256: tag.sha256 }
+    await writeOutputs({ sha256: tag.sha256, eosa_commit: tag.eosaCommit, title: tag.title })
+    return {
+      tag: tag.tag,
+      commit: tag.commit,
+      title: tag.title,
+      sha256: tag.sha256,
+      eosa_commit: tag.eosaCommit,
+    }
+  }
+  if (options.command === "eosa-tag") {
+    const result = await checkEosaTag(options["eosa-commit"])
+    await appendSummary(resultLine("eosa-tag", result, context))
+    return result
   }
   if (options.command === "pack") {
     if (options.event === "workflow_dispatch")

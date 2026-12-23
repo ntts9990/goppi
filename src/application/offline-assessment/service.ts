@@ -16,10 +16,12 @@ import {
 } from "../../project/automation-policy.js"
 import { ProjectError } from "../../project/errors.js"
 import { readProjectDataIdentity } from "../../project/project-identity-store.js"
+import { assertNativeRunPlaces } from "../../runtime/native-cache.js"
 import {
   createLocalNativeExecutor,
   type NativeInvocationStart,
 } from "../../runtime/native-executor.js"
+import { NativeRunDirectoryError } from "../../runtime/native-run-directory.js"
 import { VerifierV2Error } from "../../verifier/docker-protocol.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
 import { validateAnyNativeHarnessSnapshot } from "../live-execution/native-snapshot-validation.js"
@@ -657,6 +659,7 @@ async function assessReviewed(input: {
   const loaded = loadReviewedSlots({ spec, inventory, answer, verifier, key })
   await input.testHooks?.beforeAdmission?.()
   await assertNativeAutomationAllowed(input.projectRoot)
+  await assertNativeRunPlaces(input.projectRoot)
   await store.claimAdmission()
   const intent = sealReviewedOfflineAssessmentIntent(
     {
@@ -1524,8 +1527,13 @@ async function loadOfflineAssessmentIntegrityKey(
 
 function mapFailure(
   cause: unknown,
-): OfflineAssessmentError | NativeAutomationPolicyError | CaseInventoryError {
+):
+  | OfflineAssessmentError
+  | NativeAutomationPolicyError
+  | CaseInventoryError
+  | NativeRunDirectoryError {
   if (cause instanceof NativeAutomationPolicyError) return cause
+  if (cause instanceof NativeRunDirectoryError) return cause
   if (cause instanceof OfflineAssessmentError) return cause
   if (
     cause instanceof CaseInventoryError &&

@@ -5,6 +5,8 @@ export type PiToolLifecycleOptions = Readonly<{
   finalText: string
   toolName?: string
   toolCallId?: string
+  /** What the two assistant messages say about the API and the model that answered. */
+  answeredBy?: Readonly<{ api: string; responseModel?: string }>
 }>
 
 /**
@@ -18,6 +20,7 @@ export function piToolLifecycleEvents(options: PiToolLifecycleOptions): readonly
   const toolCallId = options.toolCallId ?? "trajectory-call-1"
   const toolMessage = {
     ...assistantMessage("", "toolUse"),
+    ...options.answeredBy,
     content: [{ type: "toolCall", id: toolCallId, name: toolName, arguments: {} }],
   }
   const toolResult = {
@@ -27,7 +30,7 @@ export function piToolLifecycleEvents(options: PiToolLifecycleOptions): readonly
     content: [{ type: "text", text: "PRIVATE_TOOL_RESULT_CANARY" }],
     isError: options.isError,
   }
-  const finalMessage = assistantMessage(options.finalText, "stop")
+  const finalMessage = { ...assistantMessage(options.finalText, "stop"), ...options.answeredBy }
   return [
     { type: "session", version: 3, id: "trajectory-session", timestamp: "now", cwd: "/fixture" },
     { type: "agent_start" },

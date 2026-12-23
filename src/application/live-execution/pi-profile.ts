@@ -1,13 +1,23 @@
 import { createHash } from "node:crypto"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
+import type { PiDeclaredModel } from "../../contracts/pi-declared-model.js"
 import {
   OPENAI_COMPATIBLE_PROVIDER,
   OpenAiCompatibleEndpointSchema,
+  PI_UNKNOWN_CONTEXT_TOKENS,
   PiModelIdSchema,
   PiProviderIdSchema,
   ProviderCredentialEnvNameSchema,
 } from "../../contracts/pi-provider.js"
+import {
+  PI_NO_THINKING_LEVEL,
+  PI_THINKING_LEVELS,
+  type PiLaunchThinkingLevel,
+  type PiModelRunner,
+  type PiThinkingLevel,
+  piLaunchThinkingLevel,
+} from "./pi-declared-model.js"
 import {
   type KnownPiProfileDescriptor,
   matchesPiProfileDescriptor,
@@ -28,16 +38,11 @@ export const PI_AGENT_SCRATCH = "/tmp/pi-agent" as const
 
 export type PiProvider = string
 export type PiModel = string
-
-/**
- * Supported Pi thinking levels selectable in plans.
- * Omitting the field keeps the historical default `max` for compatibility with older sealed plans.
- */
-export const PI_THINKING_LEVELS = ["low", "high", "max"] as const
-export type PiThinkingLevel = (typeof PI_THINKING_LEVELS)[number]
-
-/** Kept for plans sealed without an explicit level so their runner_default marker stays consistent. */
-export const PI_DEFAULT_THINKING_LEVEL: PiThinkingLevel = "max"
+export {
+  PI_DEFAULT_THINKING_LEVEL,
+  PI_THINKING_LEVELS,
+  type PiThinkingLevel,
+} from "./pi-declared-model.js"
 
 /** A runner selection as a sealed plan may carry it: a plan sealed before providers were declared has none. */
 export type PiProviderSelection = Readonly<{
@@ -45,21 +50,19 @@ export type PiProviderSelection = Readonly<{
   readonly model: string
   readonly credentialEnvName: string
   readonly endpoint?: string | undefined
+  readonly thinkingLevel?: PiThinkingLevel | undefined
+  readonly declaredModel?: PiDeclaredModel | undefined
 }>
 
-export type PiProfileInput = Readonly<{
-  readonly provider?: string | undefined
-  readonly model: PiModel
-  readonly credentialEnvName: string
-  readonly endpoint?: string
-  readonly thinkingLevel?: PiThinkingLevel
-  readonly maxTokens: number
-  readonly systemPromptPaths: readonly string[]
-  readonly extensionPaths: readonly string[]
-  readonly skillPaths: readonly string[]
-  readonly controlId?: string
-  readonly unsupportedResources?: readonly Readonly<{ component: string; path: string }>[]
-}>
+export type PiProfileInput = PiProviderSelection &
+  Readonly<{
+    readonly maxTokens: number
+    readonly systemPromptPaths: readonly string[]
+    readonly extensionPaths: readonly string[]
+    readonly skillPaths: readonly string[]
+    readonly controlId?: string
+    readonly unsupportedResources?: readonly Readonly<{ component: string; path: string }>[]
+  }>
 
 export type PiProfileMaterializationForDescriptor<Descriptor extends KnownPiProfileDescriptor> =
   Readonly<{
@@ -105,13 +108,7 @@ function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescript
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1) {
     throw new PiProfileError("INVALID_MODEL_LIMIT", "Pi maxTokens must be a positive safe integer")
   }
-  const thinkingLevel = input.thinkingLevel ?? PI_DEFAULT_THINKING_LEVEL
-  if (!PI_THINKING_LEVELS.includes(thinkingLevel)) {
-    throw new PiProfileError(
-      "INVALID_THINKING_LEVEL",
-      `Pi thinking level must be one of ${PI_THINKING_LEVELS.join(", ")}`,
-    )
-  }
+  const thinkingLevel = selectedLaunchThinkingLevel(input)
   const unsupported = input.unsupportedResources?.[0]
   if (unsupported !== undefined) {
     throw new PiProfileError(
@@ -131,6 +128,7 @@ function materializePiProfileUnchecked<Descriptor extends KnownPiProfileDescript
         `${input.provider}:${input.model}:${input.credentialEnvName}:${input.endpoint ?? ""}:${input.maxTokens}`,
         "utf8",
       )
+      .update(input.declaredModel === undefined ? "" : modelsContent, "utf8")
       .digest("hex")
       .slice(0, 16)
   if (!/^[a-f0-9]{16,64}$/.test(controlId)) {
@@ -193,6 +191,7 @@ export function buildPiControlContents(
 ) {
   assertValidPiProviderSelection(input)
   const provider = input.provider
+  const prices = input.declaredModel?.token_prices_usd_per_million
   const providerConfig =
     provider === OPENAI_COMPATIBLE_PROVIDER || input.endpoint !== undefined
       ? {
@@ -203,12 +202,20 @@ export function buildPiControlContents(
             {
               id: input.model,
               name: input.model,
-              reasoning: false,
               input: ["text"],
-              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-              contextWindow: 128_000,
+              // Without declared prices the endpoint reports its own cost, or nothing runs.
+              cost: {
+                input: prices?.input ?? 0,
+                output: prices?.output ?? 0,
+                cacheRead: prices?.cache_read ?? 0,
+                cacheWrite: prices?.cache_write ?? 0,
+              },
+              contextWindow: PI_UNKNOWN_CONTEXT_TOKENS,
               maxTokens: input.maxTokens,
-              compat: { supportsStore: false, maxTokensField: "max_tokens" },
+              ...requestControl(
+                selectedLaunchThinkingLevel(input),
+                input.declaredModel?.output_limit_request_field,
+              ),
             },
           ],
         }
@@ -231,6 +238,65 @@ export function buildPiControlContents(
       compaction: { enabled: false },
     }),
   })
+}
+
+/**
+ * Pi lowers a level that its model does not list and guesses the request field from the address. The
+ * control therefore lists only the selected level and names the field, so Pi sends that level in
+ * `reasoning_effort` or nothing. Pi also guesses the field of the output limit, so the control names
+ * the field of the plan.
+ */
+function requestControl(
+  level: PiLaunchThinkingLevel,
+  outputLimitField: PiDeclaredModel["output_limit_request_field"],
+) {
+  const compat = { supportsStore: false, maxTokensField: outputLimitField ?? "max_tokens" }
+  if (level === PI_NO_THINKING_LEVEL) return { reasoning: false, compat }
+  return {
+    reasoning: true,
+    thinkingLevelMap: {
+      off: null,
+      minimal: null,
+      low: null,
+      medium: null,
+      high: null,
+      xhigh: null,
+      max: null,
+      [level]: level,
+    },
+    compat: { ...compat, supportsReasoningEffort: true, thinkingFormat: "openai" },
+  }
+}
+
+/** The level a launch asks Pi for, after a check of the level the plan names. */
+export function selectedLaunchThinkingLevel(
+  input: Pick<PiProviderSelection, "provider" | "thinkingLevel" | "declaredModel">,
+): PiLaunchThinkingLevel {
+  if (input.thinkingLevel !== undefined && !PI_THINKING_LEVELS.includes(input.thinkingLevel))
+    throw new PiProfileError(
+      "INVALID_THINKING_LEVEL",
+      `Pi thinking level must be one of ${PI_THINKING_LEVELS.join(", ")}`,
+    )
+  return piLaunchThinkingLevel({
+    provider: input.provider,
+    thinking_level: input.thinkingLevel,
+    declared_model: input.declaredModel,
+  })
+}
+
+/** The selection a sealed runner makes, for every path that launches Pi from a plan. */
+export function piRunnerSelection(
+  runner: PiModelRunner &
+    Readonly<{ model: string; credential_environment_names: readonly [string] }>,
+): PiProviderSelection {
+  return {
+    provider: runner.provider,
+    model: runner.model,
+    credentialEnvName: runner.credential_environment_names[0],
+    ...(runner.endpoint === undefined ? {} : { endpoint: runner.endpoint }),
+    ...(runner.thinking_level === undefined ? {} : { thinkingLevel: runner.thinking_level }),
+    ...(runner.declared_model === undefined ? {} : { declaredModel: runner.declared_model }),
+  }
 }
 
 /**

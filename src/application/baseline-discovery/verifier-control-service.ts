@@ -5,6 +5,7 @@ import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
 import { type ReadProjectByteBudget, readProjectFile } from "../../project/artifacts.js"
 import { assertNativeAutomationAllowed } from "../../project/automation-policy.js"
 import { ProjectError } from "../../project/errors.js"
+import { assertNativeRunPlaces } from "../../runtime/native-cache.js"
 import {
   calculateAnyNativeRequestDigest,
   type NativeProcessReceipt,
@@ -21,6 +22,7 @@ import { nativeRequestLimits } from "../live-execution/arm-requests.js"
 import { throwIfLocalExecutionCancelled } from "../live-execution/cancellation.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
 import { validateAnyNativeHarnessSnapshot } from "../live-execution/native-snapshot-validation.js"
+import { assertVerifierImportsInside } from "../live-execution/native-verifier-imports.js"
 import {
   type AttemptState,
   inspectBaselineActivity,
@@ -113,7 +115,7 @@ export async function checkPreparedBaselineVerifierControls(input: {
     controlStore.readSummary(spec.suite_id),
   ])
   if (existingSummary !== undefined) {
-    await readAuthenticatedBaselineDiscoveryControlRecords({
+    const records = await readAuthenticatedBaselineDiscoveryControlRecords({
       projectRoot: input.projectRoot,
       alias: input.alias,
       key,
@@ -122,6 +124,8 @@ export async function checkPreparedBaselineVerifierControls(input: {
     assertSuiteBinding(input.alias, specDigest, existingIntent, existingSummary)
     const pending = await closeSummaryAdmission(input, budget, key, existingSummary)
     if (pending !== undefined) return pending
+    // Goppi 0.0.5 ran the verifier in the project. Its result does not show that this one can run.
+    await assertPreparedVerifierImportsInside(input.projectRoot, records)
     return projectSummary(existingSummary)
   }
   if (existingIntent !== undefined) {
@@ -204,6 +208,7 @@ export async function checkPreparedBaselineVerifierControls(input: {
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_INPUT_INVALID")
 
   const planned = planControls(spec, prepared)
+  await assertPreparedVerifierImportsInside(input.projectRoot, prepared)
   const intent = sealBaselineVerifierControlIntent(
     {
       schema: "goppi.baseline_verifier_control_intent.v1",
@@ -301,6 +306,7 @@ export async function checkPreparedBaselineVerifierControls(input: {
     })
     throwIfLocalExecutionCancelled(input.signal)
     await assertNativeAutomationAllowed(input.projectRoot)
+    await assertNativeRunPlaces(input.projectRoot)
     throwIfLocalExecutionCancelled(input.signal)
   } catch (cause) {
     await activity.release({
@@ -797,6 +803,15 @@ export async function reconcileBaselineActivity(input: {
 type Prepared = Awaited<ReturnType<typeof loadAuthenticatedPreparedBaselineDiscoverySource>>
 type PlannedControl = ReturnType<typeof planControls>[number]
 type ExpectedOutcome = BaselineVerifierControlSuiteSpec["controls"][number]["expected_outcome"]
+
+function assertPreparedVerifierImportsInside(
+  projectRoot: string,
+  { plan, preparation }: Pick<Prepared, "plan" | "preparation">,
+): Promise<void> {
+  return assertVerifierImportsInside(projectRoot, plan.verifier, [
+    preparation.harness.reference.source_leaf_relative,
+  ])
+}
 
 function planControls(spec: BaselineVerifierControlSuiteSpec, prepared: Prepared) {
   const privateById = new Map(prepared.privateCases.map((item) => [item.case_id, item]))

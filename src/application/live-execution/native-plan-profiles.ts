@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path"
 import { z } from "zod"
 import { DigestSchema } from "../../contracts/common.js"
 import { HarnessPathSchema } from "../../contracts/harness-path.js"
+import { PiDeclaredModelSchema } from "../../contracts/pi-declared-model.js"
 import {
   OPENAI_COMPATIBLE_PROVIDER,
   OpenAiCompatibleEndpointSchema,
@@ -67,13 +68,31 @@ const nativePiRunnerFields = {
   transport_wait_total_seconds: z.number().int().min(0).max(604800).optional(),
 }
 
+/** Optional and never defaulted: a plan sealed before the user could declare a model has none. */
+const declaredModelField = { declared_model: PiDeclaredModelSchema.optional() }
+
 function validateNativePiProviderBinding(
   runner: Readonly<{
     provider?: string | undefined
     endpoint?: string | undefined
+    declared_model?: unknown
   }>,
   context: z.RefinementCtx,
 ): void {
+  if ("declared_model" in runner) {
+    if (runner.declared_model === undefined)
+      context.addIssue({
+        code: "custom",
+        message: "declared model must be omitted rather than set to undefined",
+        path: ["declared_model"],
+      })
+    else if (runner.provider !== OPENAI_COMPATIBLE_PROVIDER)
+      context.addIssue({
+        code: "custom",
+        message: "a model is declared only for openai_compatible; Pi knows its built-in models",
+        path: ["declared_model"],
+      })
+  }
   if ("endpoint" in runner && runner.endpoint === undefined) {
     context.addIssue({
       code: "custom",
@@ -125,6 +144,7 @@ export const NativePiRunnerSchema = z.union([
   z
     .object({
       ...nativePiRunnerFields,
+      ...declaredModelField,
       profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
     })
     .strict()
@@ -135,6 +155,7 @@ export const NativePiRunnerSchema = z.union([
 const NativeAuthoringPiRunnerObjectSchema = z
   .object({
     ...nativePiRunnerFields,
+    ...declaredModelField,
     profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
     provider: PiProviderIdSchema,
   })

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
+import { assertPackagedDocumentLinks, assertPackageLinks } from "./packaged-document-links.mjs"
 import { packReleaseTarball } from "./release-tarball.mjs"
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
@@ -21,6 +22,8 @@ const explicitPackageFiles = new Set([
   "docs/TASK_QUICKSTART.md",
   "docs/FIRST_OWN_EVALUATION.md",
   "docs/OPERATOR_ANSWER_ASSESSMENT.md",
+  "docs/EXTERNAL_PAIRED_ASSESSMENT.md",
+  "docs/EXTERNAL_SUBMISSION_FORMAT.md",
   "docs/OPERATOR_ANSWER_EXCHANGE_PROFILE.md",
   "docs/PREVIEW_EXAMPLE.md",
   "docs/EVALSET_INVENTORY.md",
@@ -35,11 +38,13 @@ const explicitPackageFiles = new Set([
   "docs/STATISTICS_COMMON_POLICY_V1.md",
   "docs/OBSERVATION_STORAGE.md",
   "docs/PRODUCT_CONTRACT.md",
+  "docs/REPORT_GUIDE.md",
   "docs/REPORT_SCHEMA.md",
   "docs/SUPPORT_MATRIX.md",
   "resources/codex/goppi-assessment/SKILL.md",
   "resources/operator-answer-exchange/evidence_result.v1.schema.json",
   "resources/cli-error/cli_error.v2.schema.json",
+  "resources/external-paired-submission/external_paired_submission.v2.schema.json",
   "THIRD_PARTY_NOTICES.md",
   "docker/pi-1.8.0/.dockerignore",
   "docker/pi-1.8.0/Dockerfile",
@@ -160,6 +165,15 @@ try {
         fixture({}),
       ),
     /SECURITY\.md must be included in the package/,
+  )
+  assert.throws(
+    () =>
+      assertPackage(
+        manifest,
+        listed.filter((path) => path !== "docs/REPORT_GUIDE.md"),
+        fixture({}),
+      ),
+    /docs\/REPORT_GUIDE\.md must be included in the package/,
   )
   assert.throws(
     () => check([], { "docs/MCP.md": "[gone](GONE.md)" }),
@@ -342,9 +356,7 @@ function assertPackage(manifest, packagePaths, readSource) {
   assertDeclaredEntries(manifest, shippedPaths)
   assertPackageContent(packagePaths, readSource)
   assertRequiredPackageFiles(packagePaths)
-  for (const document of packagePaths.filter((path) => /\.(?:md|html)$/iu.test(path))) {
-    assertPackagedDocumentLinks(document, readSource(document), shippedPaths)
-  }
+  assertPackageLinks(packagePaths, readSource)
 }
 
 /** Every path package.json declares for consumers or hosts ships, and in dist is a build entry. */
@@ -507,31 +519,4 @@ function assertRequiredPackageFiles(packagePaths) {
       `${requiredFile} must be included in the package`,
     )
   }
-}
-
-/** Controlled literal Markdown links and quoted HTML href/src/single-URL srcset in shipped docs. */
-function assertPackagedDocumentLinks(document, source, packagePaths) {
-  for (const match of source.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/gu)) {
-    assertLocalTarget(document, match[1], packagePaths)
-  }
-  for (const match of source.matchAll(/\s(?:href|src)\s*=\s*(["'])([\s\S]*?)\1/giu)) {
-    assertLocalTarget(document, match[2], packagePaths)
-  }
-  for (const match of source.matchAll(/\ssrcset\s*=\s*(["'])([\s\S]*?)\1/giu)) {
-    const candidate = match[2].trim()
-    assert.ok(!candidate.includes(","), `${document} has unsupported srcset`)
-    const [target] = candidate.split(/\s+/u)
-    assertLocalTarget(document, target, packagePaths)
-  }
-}
-
-function assertLocalTarget(document, rawTarget, packagePaths) {
-  const target = rawTarget.trim()
-  if (!target || target.startsWith("#") || target.startsWith("//")) return
-  if (/^[a-z][a-z0-9+.-]*:/iu.test(target)) return
-  const fileTarget = target.split(/[?#]/u)[0]
-  if (!fileTarget) return
-  assert.ok(!fileTarget.startsWith("/"), `${document} links outside the package: ${target}`)
-  const destination = posix.normalize(posix.join(posix.dirname(document), decodeURI(fileTarget)))
-  assert.ok(packagePaths.has(destination), `${document} links outside the package: ${target}`)
 }

@@ -13,7 +13,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-it("renders external error diagnostics as text, not HTML or Markdown links", async () => {
+it("shows the kind of a provider error and none of the text that an old record holds", async () => {
   const payload =
     "<img src=x onerror=alert(1)> [forged](https://example.invalid) **pass** `break` ~~failed~~"
   const project = await createRunProject({
@@ -34,8 +34,9 @@ it("renders external error diagnostics as text, not HTML or Markdown links", asy
   expect(markdown).not.toContain("[forged](https://example.invalid)")
   expect(markdown).not.toContain("**pass**")
   expect(markdown).not.toContain("~~failed~~")
-  expect(markdown).toContain("&lt;img")
-  expect(renderJson(table)).toContain(payload)
+  expect(markdown).not.toContain("img")
+  expect(markdown).toContain("unknown")
+  expect(renderJson(table)).not.toContain("example.invalid")
 })
 
 it("does not label overflowing finite observation sums as measured", async () => {

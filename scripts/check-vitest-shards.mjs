@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -8,6 +8,8 @@ const repositoryRoot = fileURLToPath(new URL("..", import.meta.url))
 const usage =
   "Usage: node scripts/check-vitest-shards.mjs <blob-report-directory> <merged-json-report>"
 const SHARD_REPORT = /^blob-([1-9][0-9]*)-([1-9][0-9]*)\.json$/u
+const MISSING_REPORT_ADVICE =
+  "a missing report may have expired or may not have been uploaded; in CI, re-run all jobs, not only the failed jobs"
 
 /**
  * The product test files: what `vitest list` collects from the arguments that `test:vitest` gives
@@ -44,33 +46,47 @@ export function productTestFiles(root = repositoryRoot) {
   }
 }
 
+/** The `i/N` in each shard report's name. */
+function shardsOf(reports) {
+  return reports.flatMap((name) => {
+    const shard = SHARD_REPORT.exec(name)
+    return shard === null ? [] : [{ index: Number(shard[1]), count: Number(shard[2]) }]
+  })
+}
+
+/** The shards of one `i/N` set that have no report, and what to do; empty if none is missing. */
+export function missingShardProblems(reports) {
+  const shards = shardsOf(reports)
+  const counts = new Set(shards.map((shard) => shard.count))
+  if (counts.size === 0) return ["no shard reports", MISSING_REPORT_ADVICE]
+  if (counts.size > 1) return []
+  const [count] = counts
+  const indexes = new Set(shards.map((shard) => shard.index))
+  const problems = []
+  for (let index = 1; index <= count; index++)
+    if (!indexes.has(index)) problems.push(`missing shard ${index}/${count}`)
+  return problems.length === 0 ? [] : [...problems, MISSING_REPORT_ADVICE]
+}
+
 /**
  * Everything wrong with one merged shard run: shard reports that do not form one complete `i/N`
  * set, an empty merged report, and product test files that did not run, ran more than once, or
- * are not product tests.
+ * are not product tests. A missing shard is the only problem reported then, because the merged
+ * report lacks that shard's files too.
  */
 export function shardRunProblems({ expected, reported, reports }) {
-  const problems = []
-  const counts = new Set()
-  const indexes = new Set()
-  for (const name of reports) {
-    const shard = SHARD_REPORT.exec(name)
-    if (shard === null) problems.push(`not a shard report: ${name}`)
-    else {
-      indexes.add(Number(shard[1]))
-      counts.add(Number(shard[2]))
-    }
-  }
-  if (counts.size === 0) problems.push("no shard reports")
+  const missing = missingShardProblems(reports)
+  if (missing.length > 0) return missing
+  const problems = reports
+    .filter((name) => !SHARD_REPORT.test(name))
+    .map((name) => `not a shard report: ${name}`)
+  const shards = shardsOf(reports)
+  const counts = new Set(shards.map((shard) => shard.count))
   if (counts.size > 1)
     problems.push(`shard reports disagree on N: ${[...counts].sort().join(", ")}`)
-  if (counts.size === 1) {
-    const [count] = counts
-    for (let index = 1; index <= count; index++)
-      if (!indexes.has(index)) problems.push(`missing shard ${index}/${count}`)
-    for (const index of indexes)
+  else
+    for (const { index, count } of shards)
       if (index > count) problems.push(`shard ${index}/${count} out of range`)
-  }
   // Vitest 4.1.11 merges shard reports into an empty report when it runs from another checkout
   // path than the shards did; listing every product test file as not run would hide that.
   if (reported.length === 0) {
@@ -102,21 +118,20 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     console.error(usage)
     process.exit(2)
   }
-  const expected = productTestFiles()
-  const reports = readdirSync(reportDirectory).sort()
-  const problems = shardRunProblems({
-    expected,
-    reported: JSON.parse(readFileSync(mergedReport, "utf8")).testResults.map((result) =>
+  // Without any report the download leaves no directory, and the merge writes no merged report.
+  const reports = existsSync(reportDirectory) ? readdirSync(reportDirectory).sort() : []
+  const problems = missingShardProblems(reports)
+  if (problems.length === 0) {
+    const expected = productTestFiles()
+    const reported = JSON.parse(readFileSync(mergedReport, "utf8")).testResults.map((result) =>
       repositoryPath(repositoryRoot, result.name),
-    ),
-    reports,
-  })
-  if (problems.length > 0) {
-    for (const problem of problems) console.error(`goppi: ${problem}`)
-    process.exitCode = 1
-  } else {
-    console.log(
-      `goppi: ${reports.length} shards ran each of the ${expected.length} product test files once`,
     )
+    problems.push(...shardRunProblems({ expected, reported, reports }))
+    if (problems.length === 0)
+      console.log(
+        `goppi: ${reports.length} shards ran each of the ${expected.length} product test files once`,
+      )
   }
+  for (const problem of problems) console.error(`goppi: ${problem}`)
+  if (problems.length > 0) process.exitCode = 1
 }

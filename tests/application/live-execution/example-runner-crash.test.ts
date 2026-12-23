@@ -1,15 +1,5 @@
 import { spawnSync } from "node:child_process"
-import {
-  link,
-  lstat,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  unlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { link, lstat, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -21,6 +11,7 @@ import {
   initLocalExample,
 } from "../../../src/application/live-execution/example.js"
 import { inventoryHarness } from "../../../src/application/live-execution/harness-snapshot.js"
+import { temporaryDirectory } from "../../support/temporary-directory.js"
 
 const RUNNER = "harness/tools/task-runner.mjs"
 const STAGING = ".goppi/examples"
@@ -77,7 +68,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 async function project(): Promise<string> {
-  return realpath(await mkdtemp(join(tmpdir(), "goppi-example-runner-crash-")))
+  return realpath(await temporaryDirectory("goppi-example-runner-crash-"))
 }
 
 async function exists(path: string): Promise<boolean> {

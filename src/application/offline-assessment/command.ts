@@ -10,6 +10,12 @@ import { parseRequiredOptions } from "../required-options.js"
 import { createOfflineAssessmentCommandOutput } from "./command-output.js"
 import { authorReviewedOfflineAssessmentFromComponents } from "./component-authoring.js"
 import {
+  gradeExternalPaired,
+  inspectExternalPaired,
+  sealExternalPaired,
+  submitExternalPaired,
+} from "./external-paired.js"
+import {
   createReviewedOfflineAssessmentCommandOutput,
   type ReviewedOfflineAssessmentOperationOutcome,
 } from "./reviewed-command-output.js"
@@ -266,6 +272,51 @@ export async function executeAssessmentCommand(
   options: AssessmentCommandOptions = {},
 ): Promise<LocalCommandOutcome> {
   switch (request.args[0]) {
+    case "paired-seal": {
+      if (request.host.kind !== "cli") return invalidInput("paired assessment host")
+      const options = assessmentOptions(request.args, "paired-seal", ["--spec"])
+      return success(
+        await sealExternalPaired(request.system.cwd, requiredOption(options, "--spec")),
+      )
+    }
+    case "paired-submit": {
+      if (request.host.kind !== "cli") return invalidInput("paired assessment host")
+      const options = assessmentOptions(request.args, "paired-submit", [
+        "--assessment",
+        "--case",
+        "--arm",
+        "--repeat",
+        "--input",
+      ])
+      const arm = requiredOption(options, "--arm")
+      if (arm !== "baseline" && arm !== "candidate") return invalidInput("--arm value")
+      const repeatText = requiredOption(options, "--repeat")
+      if (!/^(0|[1-9][0-9]*)$/u.test(repeatText)) return invalidInput("--repeat value")
+      return success(
+        await submitExternalPaired({
+          root: request.system.cwd,
+          planId: requiredOption(options, "--assessment"),
+          caseId: requiredOption(options, "--case"),
+          arm,
+          repeat: Number(repeatText),
+          inputPath: requiredOption(options, "--input"),
+        }),
+      )
+    }
+    case "paired-grade": {
+      if (request.host.kind !== "cli") return invalidInput("paired assessment host")
+      const options = assessmentOptions(request.args, "paired-grade", ["--assessment"])
+      return success(
+        await gradeExternalPaired(request.system.cwd, requiredOption(options, "--assessment")),
+      )
+    }
+    case "paired-show": {
+      if (request.host.kind !== "cli") return invalidInput("paired assessment host")
+      const options = assessmentOptions(request.args, "paired-show", ["--assessment"])
+      return success(
+        await inspectExternalPaired(request.system.cwd, requiredOption(options, "--assessment")),
+      )
+    }
     case "author":
       return authorCommand(request)
     case "prepare":

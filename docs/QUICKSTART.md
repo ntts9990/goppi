@@ -15,8 +15,9 @@ Goppi는 실제 실패를 찾거나 하네스 변경 전후를 같은 조건에�
 | 다른 AI 에이전트나 분석기에 결과 전달 | `goppi run export-baseline` | 승인 범위가 결속된 consumer-neutral 기준선 export |
 
 Pi 1.8.0은 명시한 OpenAI 호환 엔드포인트로 새 paired cycle과 기준선을 실행합니다.
-선택한 Claude Code 2.1.341도 native 기준선과 paired 실행에 사용할 수 있습니다.
-Claude 경로에는 기존 `claude.ai` 로그인이 필요합니다.
+Claude Code로도 native 기준선과 paired 실행을 할 수 있습니다. Claude 경로에는 Goppi가 시험한
+[Claude Code 버전](SUPPORT_MATRIX.md#claude-code-versions)과 API 키가 필요합니다.
+`claude.ai` 로그인은 아직 지원하지 않습니다.
 구 Claude preview의 과거 기록은 읽을 수 있습니다. 구 preview의 새 호출은 거부합니다.
 `0.0.3`이 호환성을 유지하는 최초 사양입니다. 이전 사양·기록과의 호환성 및 마이그레이션은 보장하지 않습니다.
 CLI와 MCP를 사용하는 다른 AI 클라이언트는 저장 근거를 읽을 수 있지만, 그 사실만으로 해당
@@ -24,12 +25,12 @@ CLI와 MCP를 사용하는 다른 AI 클라이언트는 저장 근거를 읽을 
 
 ## 가장 빠른 시작: goppi try
 
-npm에 게시된 `@ntts9990/goppi` `0.0.3`을 설치하고 합성 예제를 실행합니다. Node.js 24 또는 26이
-필요하며, 모델 키는 필요하지 않습니다. 설치할 Node.js 조건은 아래 [준비물](#사용할-패키지와-준비물)을
+npm에 게시된 `@ntts9990/goppi` `0.0.6`을 설치하고 합성 예제를 실행합니다. Node.js 24.x 또는
+26.15.1 이상의 26.x가 필요하며, 모델 키는 필요하지 않습니다. 설치할 Node.js 조건은 아래 [준비물](#사용할-패키지와-준비물)을
 확인하세요.
 
 ```sh
-npm install -g @ntts9990/goppi@0.0.3
+npm install -g @ntts9990/goppi@0.0.6
 goppi try --human
 ```
 
@@ -37,18 +38,20 @@ goppi try --human
 보여 줍니다. 전체 보고서는 완료 후 출력된 `goppi report` 명령으로 확인합니다.
 
 - 현재 디렉터리 아래의 새 `goppi-try/`에서 합성 예제를 만들고 실행합니다. 기존 파일과 심볼릭 링크는 거부합니다. `--dir`, `--scenario`, `--run`으로 대상과 실행 이름을 바꿀 수 있습니다.
-- Node 24 또는 26의 native 프로세스로 실행하며 모델 API 키 없이 사용할 수 있습니다. Pi 1.8.0은 패키지 의존성으로 포함되어 별도로 설치하지 않습니다.
+- Node 24.x 또는 26.15.1 이상의 26.x의 native 프로세스로 실행하며 모델 API 키 없이 사용할 수 있습니다. 이 예제에는 Pi가 필요하지 않습니다.
 - 방금 만든 합성 예제에 한해 기계적으로 승인합니다. 사람의 누출 검토나 실제 모델 개선 근거가 아닙니다. 템플릿을 변경하면 `EXAMPLE_TEMPLATE_CHANGED`로 거부합니다. 실제 평가셋은 아래 3단계에서 직접 검토하고 승인하세요.
 - 완료된 같은 alias는 저장 결과를 재사용합니다. 중단되거나 누락된 결과를 성공으로 채우지 않습니다. 새 실행은 `goppi try --run try-2 --human`을 사용합니다.
 - 실행 중 `SIGINT`/`SIGTERM`의 셸 종료 코드는 130/143입니다. 강제 종료 후에는 기록을 검증하고 모호한 시도를 다시 실행하지 않습니다. 임시 파일·잠금 오류는 안내된 복구 경로를 따르세요.
 - native는 사용자 권한의 호스트 파일·네트워크 접근을 허용합니다. 시간·출력 한도와 소유 프로세스 그룹 정리만 제공합니다. 메모리·CPU·PID·네트워크 격리가 필요하면 [Docker 경로](LOCAL_DOCKER_EVALUATION.md)를 선택합니다. 자세한 한계는 [native 실행 계약](LOCAL_NATIVE_EVALUATION.md)에 있습니다.
+- native 프로세스는 프로젝트 밖에서 시작합니다. 그래도 절대 경로로 프로젝트를 열 수 있습니다. 그러면 비공개 평가 자료와 서명 키를 읽을 수 있습니다. [native 프로세스가 도는 곳](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.ko.md#native-프로세스가-도는-곳)을 확인하세요.
+- Git 저장소 안에서 실행한다면 첫 커밋 전에 `.gitignore`에 `.goppi/` 줄을 추가하세요. 이 폴더에는 서명 키와 숨긴 사례가 있습니다. Goppi는 `.gitignore`를 만들지 않습니다.
 
 에이전트가 `goppi try --json`을 호출하면 결과의 `next_command_working_directory`에서
 `next_commands`를 실행하고, 절대경로 `documentation`을 열 수 있습니다. 후속 명령은
 방금 실행한 Node 진입점을 사용하므로 소스 빌드에도 전역 `goppi` 설치가 필요하지 않습니다.
 이 안내는 합성 결과 조회만을 위한 것이며 실제 평가나 모델 지출의 승인이 아닙니다.
 
-소스 체크아웃에서는 Node **26** 또는 Node 24의 **24.11.0 이상**(개발 기준 `.nvmrc`의 26.14.0)과
+소스 체크아웃에서는 Node 26의 **26.15.1 이상**(개발 기준은 `.nvmrc`의 26.15.1) 또는 Node 24의 **24.11.0 이상**과
 pnpm **9.15.9**로 먼저 빌드하고, 설치한 `goppi` 대신 빌드한 진입점을 실행합니다.
 
 ```sh
@@ -61,13 +64,13 @@ node dist/cli.mjs try --human
 
 ## 사용할 패키지와 준비물
 
-이 안내는 npm에 게시된 `@ntts9990/goppi` **`0.0.3`**을 기준으로 합니다. 다른 버전을 설치했다면
+이 안내는 npm에 게시된 `@ntts9990/goppi` **`0.0.6`**을 기준으로 합니다. 다른 버전을 설치했다면
 그 패키지에 포함된 문서를 따르세요.
 
-- macOS 또는 Linux, Node.js **24.x 또는 26.x**, npm. 설치본은 Node **26.14.0**, **24.20.0**과 지원 하한 **24.0.0**에서 확인했습니다. WSL2는 아직 검증하지 않은 호환 경로이며 native Windows는 지원하지 않습니다.
-- 0.0.5는 macOS Homebrew Node 26.15.0 지원을 추가합니다. Goppi는 상대 경로 엔진 라이브러리를 비공개 스냅샷에 복사합니다. `goppi doctor --human`으로 라이브러리 고정 가능 여부를 확인하세요. 0.0.4 기록에는 이 변경이 없습니다. 다른 Homebrew 빌드는 검사하지 않았습니다.
+- macOS 또는 Linux, Node.js **24.x 또는 26.15.1 이상의 26.x**, npm. 0.0.6부터 26.15.1보다 낮은 26.x는 `NODE_VERSION_UNSUPPORTED`로 거부합니다. 26.15.1은 `JSON.parse()`의 CVE-2026-143945를 고친 버전입니다. 설치본은 Node 24의 **24.20.0**과 하한 **24.0.0**에서 확인했습니다. 26.14.0에서 확인한 기록은 하한을 올리기 전의 것이며 지금은 지원하지 않습니다. WSL2는 아직 검증하지 않은 호환 경로이며 native Windows는 지원하지 않습니다.
+- 0.0.5는 macOS Homebrew Node 지원을 추가했습니다. Apple silicon Mac의 Homebrew Node 26.15.1에서 `goppi try`가 통과했습니다. 26.15.0에서 시험한 기록은 하한을 올리기 전의 것입니다. 지금은 Homebrew Node도 26.15.1 이상이어야 합니다. Goppi는 상대 경로 엔진 라이브러리를 비공개 스냅샷에 복사합니다. `goppi doctor --human`으로 라이브러리 고정 가능 여부를 확인하세요. 0.0.4 기록에는 이 변경이 없습니다. 다른 Homebrew 빌드는 검사하지 않았습니다.
 - 패키지 의존성 설치를 위한 인터넷 연결·디스크 여유.
-- 예제에는 별도 Pi 설치나 모델 API 키가 필요하지 않습니다.
+- 예제에는 Pi나 모델 API 키가 필요하지 않습니다. 직접 만든 평가를 Pi로 실행하려면 [Pi를 설치](#pi-설치)하세요.
 
 모델 API 호출 없이 로컬 프로세스로 24개 합성 사례를 실행합니다. runner 72회와 verifier 최대 72회를 사용하며 실행 시간은 장비에 따라 달라집니다.
 
@@ -75,7 +78,51 @@ node dist/cli.mjs try --human
 node --version
 ```
 
-Node의 major가 24 또는 26인지 확인하세요. 실제 프로젝트의 준비 상태는 `goppi doctor --human`과 [native 실행 안내](LOCAL_NATIVE_EVALUATION.md)를 참고하세요.
+Node가 24.x이거나 26.15.1 이상의 26.x인지 확인하세요. 실제 프로젝트의 준비 상태는 `goppi doctor --human`과 [native 실행 안내](LOCAL_NATIVE_EVALUATION.md)를 참고하세요.
+
+### Pi 설치
+
+`0.0.6`부터 Goppi 설치에는 Pi와 AI 공급자 SDK가 들어 있지 않습니다. native Pi 평가는 사용자가
+설치한 Pi를 사용합니다. Goppi는 Pi `1.8.0`만 지원합니다. 합성 예제, 저장된 기록 읽기, Claude Code
+평가와 Docker 평가에는 이 설치가 필요하지 않습니다.
+
+Pi를 설치하고 Goppi가 그 Pi를 찾는지 확인합니다. 두 번째 명령은 모델을 호출하지 않습니다.
+
+```sh
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.8.0
+goppi config plan profile --human
+```
+
+평소에 다른 버전의 Pi를 쓴다면 `1.8.0`을 별도 폴더에 설치하고 그 `pi` 명령을 지정합니다.
+평가할 프로젝트 밖의 폴더에서 다음 명령을 실행합니다.
+
+```sh
+npm install --prefix "$PWD/goppi-pi" --ignore-scripts @earendil-works/pi-coding-agent@1.8.0
+export GOPPI_PI_EXECUTABLE="$PWD/goppi-pi/node_modules/.bin/pi"
+goppi config plan profile --human
+```
+
+Goppi는 다음 순서로 Pi `1.8.0`을 찾습니다. 찾는 동안 Pi를 실행하지 않습니다.
+
+1. `GOPPI_PI_EXECUTABLE`이 가리키는 `pi` 명령. 이 값이 있으면 다른 곳에서 찾지 않습니다.
+2. Goppi와 같은 npm 폴더에 설치된 Pi.
+3. `PATH`에 있는 `pi` 명령.
+
+쓸 수 있는 Pi가 없으면 명령은 종료 코드 `3`으로 끝납니다. 표준 오류의 첫 줄은 `ERROR: <코드>`이고,
+다음 줄이 고칠 방법을 알려 줍니다. `--json`을 쓰면 표준 오류에 같은 코드와 방법을
+`goppi.cli_error.v2` 형식으로 씁니다.
+
+| 코드 | 뜻 |
+| --- | --- |
+| `NATIVE_PI_NOT_FOUND` | Pi를 찾지 못했습니다. |
+| `NATIVE_PI_VERSION_UNSUPPORTED` | 찾은 Pi의 버전이 `1.8.0`이 아닙니다. |
+| `NATIVE_PI_INSTALLATION_INVALID` | Pi `1.8.0` 설치에 필요한 패키지가 없거나, 버전이 다르거나, 파일이 없거나 손상되었거나, Goppi가 확인할 수 없는 파일이 있습니다. |
+| `NATIVE_PI_RUNTIME_CHANGED` | Goppi가 읽는 동안 Pi 파일이 바뀌었습니다. |
+
+pnpm은 두 프로젝트에 설치한 같은 Pi 패키지를 하드 링크로 연결할 수 있습니다. Goppi 명령이 Pi를 읽는 동안
+다른 프로젝트에 그 패키지를 설치하면, Goppi는 파일을 다시 읽고 내용이 같으면 계속합니다. 약 1초 안에 한
+번도 변경 없이 읽지 못하면 명령은 `NATIVE_PI_RUNTIME_CHANGED`로 멈춥니다. 설치가 끝난 뒤 명령을 다시
+실행하세요. 이 일을 막으려면 위 명령처럼 npm으로 Pi를 설치하세요. npm은 파일을 복사합니다.
 
 ## 1. 빈 디렉터리에 패키지 설치
 
@@ -86,7 +133,7 @@ mkdir goppi-preview-consumer
 cd goppi-preview-consumer
 pwd
 npm init -y
-npm install --ignore-scripts --no-audit --no-fund @ntts9990/goppi@0.0.3
+npm install --ignore-scripts --no-audit --no-fund @ntts9990/goppi@0.0.6
 export PATH="$PWD/node_modules/.bin:$PATH"
 mkdir example-project
 cd example-project
@@ -98,7 +145,7 @@ cd example-project
 `sha256sum`)으로 값을 대조한 뒤 패키지 이름 대신 그 tarball의 절대 경로로 설치합니다.
 
 설치한 패키지를 `goppi --version`으로 확인합니다. 이 안내의 예상 출력은
-`@ntts9990/goppi 0.0.3`입니다. 이 명령은 프로젝트 초기화나 Docker 실행을 하지 않습니다.
+`@ntts9990/goppi 0.0.6`입니다. 이 명령은 프로젝트 초기화나 Docker 실행을 하지 않습니다.
 
 ```sh
 goppi --version
@@ -165,21 +212,23 @@ goppi report --run preview-1 --human
 goppi gate --run preview-1 --human
 ```
 
-순서대로 한 명령씩 실행합니다. 마지막 `gate`는 이 예제에서 **종료 코드 2**가 예상됩니다.
+순서대로 한 명령씩 실행합니다. 마지막 `gate`는 이 예제에서 **종료 코드 4**가 예상됩니다.
 쉘에서 모든 명령을 `&&`로 연결하거나 모든 0이 아닌 종료를 설치 실패로 처리하지 마세요.
 
 | 보이는 값 | 읽는 법 |
 | --- | --- |
 | `observed_change: better` | 이번 합성 실행에서 후보 쪽 결과가 더 나았습니다. |
-| `classification: indeterminate` | 최종 판정을 확정할 근거가 충족되지 않았습니다. 이 예제는 confirmation을 끈 상태입니다. |
+| `classification: improvement_observed` | 개선 관찰됨, 미확정입니다. held-in 단계가 선별을 통과했고, 봉인된 held-in 주장이 개선 규칙을 충족했고, 마지막 평가 단계의 관측 차이도 양수입니다. 이 예제는 confirmation을 끈 상태라 확정은 아닙니다. |
+| `comparison_result: better` | 비교 결과이며 최종 판정이 아닙니다. held-in이 선별을 통과하고 개선 규칙을 넘었고 마지막 평가 단계의 차이도 양수이면 `better`, held-in이나 마지막 평가 단계가 두 팔을 바꿔 넣었을 때 같은 규칙을 넘으면 `worse`, 나머지는 `unchanged`입니다. 근거가 빠졌거나, 단계가 닫혔거나, `worse`가 아니면서 판정이 `screened`(중간에 멈춘 실행)나 `confirmed`이면 `not_available`입니다. `unchanged`는 차이가 없다는 증명이 아닙니다. |
 | 36 paired / 0 missing | 세 단계의 비교 쌍입니다. 고유 사례 36개가 아닙니다. |
+| `Both failed`, `Both passed`, `Fail to pass`, `Pass to fail` | 단계마다 끝난 쌍을 넷으로 나눈 수입니다. 차례로 둘 다 불합격, 둘 다 합격, 후보만 합격, 기준만 합격입니다. 차이가 0인 까닭을 알려 줍니다. |
 | `human_review: required` | 결과·한계와 변경을 사람이 검토해야 합니다. |
 | merge/revert authority `false` | 이 결과가 병합·되돌리기 권한을 발급하지 않습니다. |
 | 비용 `not_measured` | 계측 값이 없습니다. 일반적으로 비용 0이라는 뜻이 아닙니다. 이 합성 경로는 모델을 호출하지 않습니다. |
 
-`Next:` 안내에 따라 `goppi report --run preview-1 --human`의 게이트 사유, confirmation readiness,
-로컬 실행 한계를 검토합니다. 평가 설계를 바꿀 때는 새 입력과 계획을 봉인하고 새 run alias를
-사용합니다. 이미 봉인된 정책을 제자리에서 수정하거나 임의의 확인 근거를 추가해 판정을 바꾸는
+`Next:` 안내에 따라 `goppi report --run preview-1 --human`을 읽고, 관찰된 개선을 사람이 검토합니다.
+이 결과는 확정이 아니며 병합 권한을 발급하지 않습니다. 평가 설계를 바꿀 때는 새 입력과 계획을
+봉인하고 새 run alias를 사용합니다. 이미 봉인된 정책을 제자리에서 수정하거나 임의의 확인 근거를 추가해 판정을 바꾸는
 흐름은 아닙니다.
 
 [실제 합성 결과와 해설](PREVIEW_EXAMPLE.md)에서 관측·판정·다음 행동을 비교해 보세요.

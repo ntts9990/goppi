@@ -216,7 +216,7 @@ describe("Pi 0.84.4 profile", () => {
       maxTokens: 2048,
       compat: { supportsStore: false, maxTokensField: "max_tokens" },
     })
-    expect(profile.argv).toContain(`openai_compatible/${EXAMPLE_MODEL}:max`)
+    expect(profile.argv).toContain(`openai_compatible/${EXAMPLE_MODEL}:off`)
     expect(profile.environmentNames).toEqual([COMPAT_SELECTION.credentialEnvName])
   })
 

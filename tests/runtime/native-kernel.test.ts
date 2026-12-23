@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { describe, expect, it } from "vitest"
 import { runNativeProcess } from "../../src/runtime/native-kernel.js"
@@ -37,6 +38,49 @@ describe("native process kernel", () => {
     expect(chunks.length).toBeGreaterThan(0)
     expect(chunks.every((value) => /^\d+$/.test(value))).toBe(true)
     expect(result.pid).toBeGreaterThan(0)
+  })
+  it("does not count, store or hand on the dropped lines of stdout", async () => {
+    const run = (script: string) => {
+      const seen: Buffer[] = []
+      return runNativeProcess({
+        executable: process.execPath,
+        argv: ["-e", script],
+        cwd: tmpdir(),
+        environment: {},
+        stdin: "",
+        limits,
+        onStdoutChunk: (chunk) => seen.push(Buffer.from(chunk)),
+        dropStdoutLine: (line) => line.startsWith("progress"),
+      }).then((result) => ({ result, seen: Buffer.concat(seen).toString() }))
+    }
+    const kept = await run(
+      "console.log(('progress\\n').repeat(9000)+'a');process.stdout.write('b')",
+    )
+    expect(kept.result.process).toMatchObject({ kind: "completed", stdout: "a\nb" })
+    expect(kept.result.stdout).toEqual({
+      bytes: 3,
+      digest: `sha256:${createHash("sha256").update("a\nb").digest("hex")}`,
+      truncated: false,
+    })
+    expect(kept.result.output.stdout.exactText()).toBe("a\nb")
+    expect(kept.seen).toBe("a\nb")
+    // The limit still applies to the rest, also to a last line that never ends.
+    for (const script of [
+      "console.log('progress');process.stdout.write('x'.repeat(1025))",
+      "console.log('x'.repeat(2000))",
+    ]) {
+      const over = await run(script)
+      expect(over.result.process.kind).toBe("output_limit")
+      expect(over.result.stdout).toMatchObject({ bytes: 1024, truncated: true })
+      expect(over.seen).toBe("x".repeat(1024))
+    }
+    const stopped = await run(
+      "console.log('progress');process.stdout.write('part');setInterval(()=>{},1000)",
+    )
+    expect(stopped.result.process.kind).toBe("timeout")
+    // The time limit keeps the last line that the process did not finish.
+    expect(stopped.result.output.stdout.exactText()).toBe("part")
+    expect(stopped.seen).toBe("part")
   })
   it("truncates an overflowing stdout stream and stops execution", async () => {
     // Given

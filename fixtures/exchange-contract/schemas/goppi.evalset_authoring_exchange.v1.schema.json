@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "goppi evalset authoring exchange v1",
+  "$defs": {
+    "authoring-view": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "readOnly": true,
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "goppi.authoring_view.v1"
+        },
+        "evalset_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "split_policy_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "assignment_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "cases": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "readOnly": true,
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "instruction": {
+                "type": "string",
+                "minLength": 1
+              },
+              "verifier": {
+                "readOnly": true,
+                "type": "object",
+                "properties": {
+                  "verifier_id": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$"
+                  },
+                  "verifier_digest": {
+                    "readOnly": true,
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "binary",
+                      "scalar"
+                    ]
+                  },
+                  "deterministic": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "verifier_id",
+                  "verifier_digest",
+                  "outcome",
+                  "deterministic"
+                ],
+                "additionalProperties": false
+              },
+              "budget": {
+                "readOnly": true,
+                "type": "object",
+                "properties": {
+                  "max_steps": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "max_cost_usd": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "timeout_ms": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "max_steps",
+                  "max_tokens",
+                  "max_cost_usd",
+                  "timeout_ms"
+                ],
+                "additionalProperties": false
+              },
+              "source": {
+                "readOnly": true,
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "git_pr",
+                      "manual",
+                      "synthetic"
+                    ]
+                  },
+                  "reference": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "content_digest": {
+                    "readOnly": true,
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reference",
+                  "content_digest"
+                ],
+                "additionalProperties": false
+              },
+              "candidate_call_digest": {
+                "readOnly": true,
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              "content_digest": {
+                "readOnly": true,
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "case_id",
+              "family",
+              "instruction",
+              "verifier",
+              "budget",
+              "source",
+              "content_digest"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "evalset_digest",
+        "split_policy_digest",
+        "assignment_digest",
+        "cases"
+      ],
+      "additionalProperties": false
+    },
+    "draft-binding": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "goppi.evalset_authoring_public_draft.v1"
+        },
+        "draft_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "evalset_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "evalset_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "classification": {
+          "type": "string",
+          "enum": [
+            "synthetic_fixture",
+            "curated_development"
+          ]
+        },
+        "split_policy_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "assignment_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "split_salt_origin": {
+          "type": "string",
+          "enum": [
+            "csprng_generated",
+            "unmarked"
+          ]
+        },
+        "case_ids": {
+          "minItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "authoring_view_sha256": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "content_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "schema",
+        "draft_digest",
+        "evalset_digest",
+        "evalset_id",
+        "classification",
+        "split_policy_digest",
+        "assignment_digest",
+        "split_salt_origin",
+        "case_ids",
+        "authoring_view_sha256",
+        "content_digest"
+      ],
+      "additionalProperties": false
+    },
+    "evalset-approval": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "readOnly": true,
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "goppi.evalset_approval_receipt.v1"
+        },
+        "draft_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "evalset_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "decision": {
+          "type": "string",
+          "const": "approved"
+        },
+        "reviewer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "leakage_checklist": {
+          "readOnly": true,
+          "type": "object",
+          "properties": {
+            "no_solution_diffs": {
+              "type": "boolean",
+              "const": true
+            },
+            "no_hidden_verifier_in_authoring": {
+              "type": "boolean",
+              "const": true
+            },
+            "split_fixed_before_candidate_results": {
+              "type": "boolean",
+              "const": true
+            },
+            "private_confirm_separated": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "no_solution_diffs",
+            "no_hidden_verifier_in_authoring",
+            "split_fixed_before_candidate_results",
+            "private_confirm_separated"
+          ],
+          "additionalProperties": false
+        },
+        "case_ids": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "decided_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "assignment_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "split_salt_origin": {
+          "type": "string",
+          "const": "csprng_generated"
+        },
+        "content_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "schema",
+        "draft_digest",
+        "evalset_digest",
+        "decision",
+        "reviewer_id",
+        "leakage_checklist",
+        "case_ids",
+        "decided_at",
+        "assignment_digest",
+        "content_digest"
+      ],
+      "additionalProperties": false
+    },
+    "generation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "goppi.evalset_generation_export.v1"
+        },
+        "draft_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "generation_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "spec_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "response_sha256": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "schema",
+        "draft_digest",
+        "generation_digest",
+        "spec_digest",
+        "response_sha256",
+        "tool",
+        "model",
+        "content_digest"
+      ],
+      "additionalProperties": false
+    },
+    "manifest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "goppi.evalset_authoring_exchange.v1"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "draft_pending_review",
+            "evalset_approved"
+          ]
+        },
+        "draft_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "evalset_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "approval_receipt_digest": {
+          "anyOf": [
+            {
+              "readOnly": true,
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation_digest": {
+          "anyOf": [
+            {
+              "readOnly": true,
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "sha256": {
+                "readOnly": true,
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              "byte_length": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "sha256",
+              "byte_length"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "content_digest": {
+          "readOnly": true,
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "schema",
+        "state",
+        "draft_digest",
+        "evalset_digest",
+        "approval_receipt_digest",
+        "generation_digest",
+        "members",
+        "content_digest"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

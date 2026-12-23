@@ -1,18 +1,24 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { rmSync } from "node:fs"
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
 const head = run("git", ["rev-parse", "HEAD"], repositoryRoot).trim()
+const temporary = await mkdtemp(join(tmpdir(), "goppi-statistics-paired-"))
+// An exit handler also runs after a failed assertion. The script below works in this directory too.
+process.once("exit", () => rmSync(temporary, { recursive: true, force: true }))
 const reproduced = run(
   "sh",
   ["scripts/reproduce-statistics-installed-exchange.sh"],
   repositoryRoot,
   {
     GOPPI_STATISTICS_SOURCE_REF: "HEAD",
+    TMPDIR: temporary,
   },
 )
 const summary = JSON.parse(reproduced.trim().split("\n").at(-1))

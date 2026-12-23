@@ -64,6 +64,25 @@ function observation(
   } as LocalReceiptObservation
 }
 
+/** Completes an `unknown_cost` that names only its provider error. */
+function withTransportKind(item: LocalReceiptObservation): LocalReceiptObservation {
+  if (item.unknown_cost === undefined) return item
+  return {
+    ...item,
+    unknown_cost: {
+      ...item.unknown_cost,
+      kind: "transport_error",
+      completed_assistant_messages: 0,
+      lower_bound: {
+        input_tokens: 0,
+        output_tokens: 0,
+        total_tokens: 0,
+        pi_reported_cost_usd: 0,
+      },
+    },
+  }
+}
+
 function result(
   observations: readonly LocalReceiptObservation[] = [],
   stageArtifacts: readonly unknown[] = [],
@@ -226,11 +245,122 @@ describe("native run attempt diagnostics", () => {
           transport_marker_count: 2,
         },
       },
+      // Both records hold text of the provider, and neither text names a cause.
+      provider_errors: [{ kind: "unknown", status_code: null, attempts: 2 }],
     })
     expect(observations).toEqual(before)
     expect(JSON.stringify(projected)).not.toMatch(
       /secret|same-private-case|completed-one|4242|4343|sha256/u,
     )
+  })
+
+  it("counts provider errors by attempt, with one rule for old and new records", () => {
+    const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2, pi_reported_cost_usd: 0.1 }
+    const runner = (id: string, metadata: Readonly<Record<string, unknown>>) =>
+      observation("runner", receipt(id, "completed", 0), metadata)
+    const projected = projectRunAttemptDiagnostics(
+      result(
+        [
+          runner("new-timeout", {
+            unknown_cost: { provider_error: { kind: "timeout", status_code: null } },
+          }),
+          runner("old-transport", {
+            unknown_cost: { error_message: "401: secret-old-text-canary fake-key****cdef" },
+          }),
+          runner("old-outage", {
+            usage,
+            provider_outage: {
+              error_message: "OpenAI API error (401): secret-old-text-canary",
+              completed_assistant_messages: 1,
+            },
+          }),
+          runner("new-outage", {
+            usage,
+            provider_outage: {
+              provider_error: { kind: "authentication", status_code: 403 },
+              completed_assistant_messages: 1,
+            },
+          }),
+          runner("no-error", { usage }),
+        ].map(withTransportKind),
+      ),
+    )
+
+    expect(projected).toMatchObject({
+      operations: { runner: { recorded_receipt_count: 5, transport_marker_count: 4 } },
+      provider_errors: [
+        { kind: "authentication", status_code: 401, attempts: 2 },
+        { kind: "authentication", status_code: 403, attempts: 1 },
+        { kind: "timeout", status_code: null, attempts: 1 },
+      ],
+    })
+    expect(JSON.stringify(projected)).not.toMatch(/secret|fake-key/u)
+    expect(
+      RunAttemptDiagnosticsSchema.safeParse({
+        ...projected,
+        provider_errors: [{ kind: "authentication", status_code: 401, attempts: 1 }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it("does not count an answer without usage or cost as a provider error", () => {
+    const lower_bound = {
+      input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+      pi_reported_cost_usd: 0,
+    }
+    const unreported = (kind: "usage_not_reported" | "cost_not_reported") => ({
+      unknown_cost: { kind, completed_assistant_messages: 1, lower_bound },
+    })
+    const provider_error = { kind: "rate_limited", status_code: 429 }
+    const outage = { provider_error, completed_assistant_messages: 1 }
+    const projected = projectRunAttemptDiagnostics(
+      result([
+        observation(
+          "runner",
+          receipt("no-usage", "completed", 0),
+          unreported("usage_not_reported"),
+        ),
+        observation("runner", receipt("no-cost", "completed", 0), unreported("cost_not_reported")),
+        observation("runner", receipt("no-usage-then-refused", "completed", 0), {
+          ...unreported("usage_not_reported"),
+          provider_outage: outage,
+        }),
+        observation("runner", receipt("refused", "completed", 0), {
+          unknown_cost: {
+            kind: "transport_error",
+            provider_error,
+            completed_assistant_messages: 0,
+            lower_bound,
+          },
+        }),
+      ]),
+    )
+    expect(projected).toMatchObject({
+      operations: { runner: { recorded_receipt_count: 4, transport_marker_count: 2 } },
+      provider_errors: [{ ...provider_error, attempts: 2 }],
+    })
+  })
+
+  it("omits provider errors when no attempt record holds one, which does not deny one", () => {
+    // A timeout, and a refusal that a Claude run records as a plain exit, say nothing of a cause.
+    const projected = projectRunAttemptDiagnostics(
+      result([
+        observation("runner", receipt("timeout", "timeout", null)),
+        observation("runner", receipt("plain-exit", "completed", 1)),
+      ]),
+    )
+    expect(projected).not.toHaveProperty("provider_errors")
+    // An output of goppi 0.0.5 counts the marker and has no provider errors. It stays valid.
+    if (projected.status !== "available") throw new Error("expected native diagnostics")
+    const runner = { ...projected.operations.runner, transport_marker_count: 1 }
+    expect(
+      RunAttemptDiagnosticsSchema.safeParse({
+        ...projected,
+        operations: { ...projected.operations, runner },
+      }).success,
+    ).toBe(true)
   })
 
   it("counts repeated receipts rather than treating a repeated case as one independent unit", () => {

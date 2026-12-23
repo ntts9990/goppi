@@ -28,6 +28,7 @@ import {
   machOExecutable,
   OFFICIAL_NODE_COMMANDS,
 } from "../support/mach-o-fixture.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 const fixtureDirectory = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/cli")
 
@@ -82,8 +83,10 @@ describe("init and doctor CLI", () => {
   it.each([
     { version: "24.20.0", supported: true },
     { version: "24.0.0", supported: true },
-    { version: "26.14.0", supported: true },
-    { version: "26.0.0", supported: true },
+    { version: "26.15.1", supported: true },
+    { version: "26.16.0", supported: true },
+    { version: "26.15.0", supported: false },
+    { version: "26.0.0", supported: false },
     { version: "22.19.0", supported: false },
     { version: "25.2.0", supported: false },
     { version: "27.0.0", supported: false },
@@ -102,46 +105,51 @@ describe("init and doctor CLI", () => {
         expect.objectContaining({
           code: supported ? "NODE_VERSION_SUPPORTED" : "NODE_VERSION_UNSUPPORTED",
           status: supported ? "pass" : "fail",
-          ...(supported ? {} : { remediation_command: "use any 24.x or 26.x release of Node.js" }),
+          ...(supported
+            ? {}
+            : { remediation_command: "use Node.js 24.x or 26.x (26.15.1 or later)" }),
         }),
       ]),
     )
   })
 
-  it("refuses unsupported Node before initial config binds its executable", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-unsupported-init-"))
-    await mkdir(join(root, "harness"))
-    const original = Object.getOwnPropertyDescriptor(process.versions, "node")
-    try {
-      Object.defineProperty(process.versions, "node", { value: "25.2.0", configurable: true })
-      for (const format of ["--json-envelope", "--human"]) {
-        const output = outputCapture()
-        const exit = await runCli(["init", "--target", "harness", format], context(root, output))
-        expect(exit).toBe(3)
-        if (format === "--json-envelope") {
-          expect(JSON.parse(output.stdout)).toMatchObject({
-            status: "refused",
-            data: {
-              failure_code: "NODE_VERSION_UNSUPPORTED",
-              remediation: expect.stringContaining("Use Node.js 24 or 26"),
-            },
-          })
-        } else {
-          expect(output.stdout).toContain("NODE_VERSION_UNSUPPORTED")
-          expect(output.stdout).toContain("Use Node.js 24 or 26")
+  it.each(["25.2.0", "26.15.0"])(
+    "refuses Node %s before initial config binds its executable",
+    async (version) => {
+      const root = await mkdtemp(join(tmpdir(), "goppi-unsupported-init-"))
+      await mkdir(join(root, "harness"))
+      const original = Object.getOwnPropertyDescriptor(process.versions, "node")
+      try {
+        Object.defineProperty(process.versions, "node", { value: version, configurable: true })
+        for (const format of ["--json-envelope", "--human"]) {
+          const output = outputCapture()
+          const exit = await runCli(["init", "--target", "harness", format], context(root, output))
+          expect(exit).toBe(3)
+          if (format === "--json-envelope") {
+            expect(JSON.parse(output.stdout)).toMatchObject({
+              status: "refused",
+              data: {
+                failure_code: "NODE_VERSION_UNSUPPORTED",
+                remediation: expect.stringContaining("Use Node.js 24.x or 26.x (26.15.1 or later)"),
+              },
+            })
+          } else {
+            expect(output.stdout).toContain("NODE_VERSION_UNSUPPORTED")
+            expect(output.stdout).toContain("Use Node.js 24.x or 26.x (26.15.1 or later)")
+          }
+          expect(output.stdout).not.toContain(root)
+          expect(await readdir(root)).toEqual(["harness"])
         }
-        expect(output.stdout).not.toContain(root)
-        expect(await readdir(root)).toEqual(["harness"])
+      } finally {
+        if (original !== undefined) Object.defineProperty(process.versions, "node", original)
+        await rm(root, { recursive: true, force: true })
       }
-    } finally {
-      if (original !== undefined) Object.defineProperty(process.versions, "node", original)
-      await rm(root, { recursive: true, force: true })
-    }
-  })
+    },
+  )
 
   it("initializes native project without Docker", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-native-init-"))
+    const root = await temporaryDirectory("goppi-native-init-")
     await mkdir(join(root, "harness"))
     const initialized = outputCapture()
     await runCli(["init", "--target", "harness"], context(root, initialized))
@@ -166,7 +174,7 @@ describe("init and doctor CLI", () => {
 
   it("creates deterministic templates without overwriting authored files", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-init-"))
+    const root = await temporaryDirectory("goppi-init-")
     await mkdir(join(root, "harness"))
     const first = outputCapture()
     await runCli(["init", "--target", "./harness"], context(root, first))
@@ -866,7 +874,7 @@ describe("init and doctor CLI", () => {
 
   it("checks migration without rewriting the project config", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-migrate-"))
+    const root = await temporaryDirectory("goppi-migrate-")
     await mkdir(join(root, ".goppi"))
     const configPath = join(root, ".goppi/config.json")
     const original = '{"schema":"goppi.project_config.v0","project_id":"legacy"}\n'
@@ -997,7 +1005,7 @@ function context(
  * verifier executables against the host PATH, and host fixtures are installed for it to find.
  */
 async function readyProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "goppi-doctor-"))
+  const root = await temporaryDirectory("goppi-doctor-")
   await Promise.all([mkdir(join(root, "harness")), mkdir(join(root, "bin"))])
   const output = outputCapture()
   await runCli(["init", "--target", "./harness"], context(root, output))
@@ -1018,7 +1026,7 @@ async function readyProject(): Promise<string> {
  * inside the Docker executor's images and doctor must not check them against the host PATH.
  */
 async function dockerExecutorProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "goppi-doctor-docker-"))
+  const root = await temporaryDirectory("goppi-doctor-docker-")
   await mkdir(join(root, "harness"))
   const output = outputCapture()
   await runCli(["init", "--target", "./harness"], context(root, output))

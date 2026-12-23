@@ -1,15 +1,16 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { test } from "node:test"
 import { gzipSync } from "node:zlib"
-
+import { EOSA_PIN } from "../../scripts/release-gate.mjs"
 import {
   acceptance,
   channelOf,
+  checkEosaTag,
   compareWithReleaseBranch,
   expectedPackSha256,
   githubRelease,
@@ -21,24 +22,31 @@ import {
   parseTagMessage,
   publicationAction,
   publish,
+  READ_BACK_ATTEMPTS,
+  READ_BACK_DELAY_MS,
+  RELEASE_PAIRS,
   ReleaseError,
   readBack,
   readReleaseTag,
   registrySha256,
+  registryTarball,
   releaseActions,
+  releasePairs,
   resultLine,
   runContext,
   summaryHeader,
   supportsTrustedPublishing,
 } from "../../scripts/release-workflow.mjs"
-import { assertReleaseWorkflow, workflowJobs } from "./ci-workflow.mjs"
+import { assertPairWorkflow, assertReleaseWorkflow, workflowJobs } from "./ci-workflow.mjs"
 
 const read = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8")
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
 const A = "a".repeat(64)
 const B = "b".repeat(64)
+const E = "e".repeat(40)
 
-// The message of the v0.0.2 tag, the first release, which already named its tarball this way.
+// The message of the v0.0.2 tag, the first release, which already named its tarball this way, with
+// the eosa commit line that releases from 0.0.6 on also need.
 const RELEASED = `goppi 0.0.2
 
 Package: @ntts9990/goppi 0.0.2 (ntts9990-goppi-0.0.2.tgz)
@@ -46,12 +54,14 @@ Tarball SHA-256: 4be9ced74fa640273e2d0a1a7f5bb6b4aa80af3cceee61ae54a66c6ba25ff49
 Snapshot tree digest: sha256:076f4e7ca8994fa04cc4fd764aa6ee1446450599b11d26d9dfec906d327c9aec
 
 Companion release: eosa 0.0.2 and eosa-core 0.0.2 on PyPI.
+eosa commit: b4557d79b9ab92331a17b34253f763ba0e0ffad7
 `
 
-test("the tag message gives the Release title, the tarball SHA-256 and the notes", () => {
+test("the tag message gives the Release title, the tarball SHA-256, the eosa commit and the notes", () => {
   assert.deepEqual(parseTagMessage(RELEASED), {
     title: "goppi 0.0.2",
     sha256: "4be9ced74fa640273e2d0a1a7f5bb6b4aa80af3cceee61ae54a66c6ba25ff499",
+    eosaCommit: "b4557d79b9ab92331a17b34253f763ba0e0ffad7",
     notes: RELEASED,
   })
   // A signature after the message is not part of the notes; trailing blank lines are dropped.
@@ -79,6 +89,28 @@ for (const [name, message, reason] of [
     "a second, misspelled line",
     `goppi 0.0.3\nTarball SHA-256: ${A}\nTarball sha256 ${B}\n`,
     /on 2 lines/,
+  ],
+  ["no eosa commit line", `goppi 0.0.6\nTarball SHA-256: ${A}\n`, /has no `eosa commit: /],
+  [
+    "a short eosa commit",
+    `goppi 0.0.6\nTarball SHA-256: ${A}\neosa commit: ${E.slice(1)}\n`,
+    /line 3 .* is not `eosa commit: ` followed by 40 lowercase hex digits/,
+  ],
+  [
+    "text after the eosa commit",
+    `goppi 0.0.6\nTarball SHA-256: ${A}\neosa commit: ${E} (main)\n`,
+    /line 3 .* is not/,
+  ],
+  [
+    "a 41st digit in the eosa commit",
+    `goppi 0.0.6\nTarball SHA-256: ${A}\neosa commit: ${E}0\n`,
+    /line 3 .* is not/,
+  ],
+  ["an eosa branch", `goppi 0.0.6\nTarball SHA-256: ${A}\neosa commit: main\n`, /line 3 .* is not/],
+  [
+    "two eosa commits",
+    `goppi 0.0.6\nTarball SHA-256: ${A}\neosa commit: ${E}\nEosa commit: ${"f".repeat(40)}\n`,
+    /names the eosa commit on 2 lines \(3, 4\)/,
   ],
 ])
   test(`the tag message is refused with ${name}`, () => {
@@ -129,7 +161,7 @@ const onMain =
 test("the release tag must be annotated, match package.json and name the checked-out commit", async () => {
   await withDir(async (dir) => {
     const repo = await checkout(dir, "0.0.3")
-    repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}`)
+    repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}\neosa commit: ${E}`)
     const head = repo.git("rev-parse", "HEAD").toString().trim()
     const seen = []
     assert.deepEqual(await readReleaseTag("v0.0.3", dir, { compare: onMain("behind", seen) }), {
@@ -137,7 +169,8 @@ test("the release tag must be annotated, match package.json and name the checked
       commit: head,
       title: "goppi 0.0.3",
       sha256: A,
-      notes: `goppi 0.0.3\n\nTarball SHA-256: ${A}\n`,
+      eosaCommit: E,
+      notes: `goppi 0.0.3\n\nTarball SHA-256: ${A}\neosa commit: ${E}\n`,
     })
     assert.deepEqual(seen, [head])
     assert.equal(
@@ -209,6 +242,133 @@ test("GitHub compares main with the tagged commit", () => {
     () => compareWithReleaseBranch("c0ffee", { repository: "", gh: gh(0, "behind") }),
     /GITHUB_REPOSITORY is not set/,
   )
+})
+
+test("the pinned eosa version's tag must contain the accepting commit and the tested commit", async () => {
+  await withDir(async (dir) => {
+    const contract = join(dir, "fixtures", "exchange-contract")
+    await mkdir(contract, { recursive: true })
+    for (const name of ["contract.json", "eosa-acceptance.json"])
+      await writeFile(join(contract, name), await read(`fixtures/exchange-contract/${name}`))
+    const { commit } = JSON.parse(await read("fixtures/exchange-contract/eosa-acceptance.json"))
+    const tag = `v${EOSA_PIN.version}`
+    const roles = [
+      [commit, "which accepted the exchange contract"],
+      [E, "which the release gate tested"],
+    ]
+    const calls = []
+    const ahead = { status: 0, stdout: "ahead 3\n", stderr: "" }
+    /** `answers` gives GitHub's answer for a commit; the tag is ahead of any other. */
+    const check = (answers = {}, tested = E) =>
+      checkEosaTag(tested, {
+        cwd: dir,
+        gh: (args) => {
+          calls.push(args)
+          return answers[/compare\/([0-9a-f]+)\.\.\./.exec(args[1])[1]] ?? ahead
+        },
+      })
+    const result = {
+      eosa_tag: tag,
+      accepted_commit: commit,
+      accepted_ahead_by: 3,
+      tested_commit: E,
+      tested_ahead_by: 3,
+    }
+    assert.deepEqual(await check(), result)
+    assert.deepEqual(
+      calls,
+      roles.map(([base]) => [
+        "api",
+        `repos/ntts9990/eosa/compare/${base}...refs/tags/${tag}`,
+        "--jq",
+        '"\\(.status) \\(.ahead_by)"',
+      ]),
+    )
+    assert.deepEqual(await check({ [E]: { status: 0, stdout: "identical 0\n", stderr: "" } }), {
+      ...result,
+      tested_ahead_by: 0,
+    })
+    // Each comparison alone stops the release, whatever the other one found.
+    for (const [base, role] of roles) {
+      // The tag lacks the commit; an answer of no known form is not a pass either.
+      for (const answer of ["behind 0", "diverged 2", "ahead", "ahead null", ""])
+        await assert.rejects(check({ [base]: { status: 0, stdout: `${answer}\n`, stderr: "" } }), {
+          name: "Error",
+          message: `eosa tag ${tag} does not contain ${base}, ${role} (GitHub compares it as ${JSON.stringify(answer)})`,
+        })
+      // No such tag, and a tag that cannot be read.
+      for (const stderr of ["gh: Not Found (HTTP 404)", "error connecting to api.github.com"])
+        await assert.rejects(check({ [base]: { status: 1, stdout: "", stderr } }), (error) => {
+          assert.ok(error instanceof ReleaseError)
+          assert.ok(
+            error.message.startsWith(
+              `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; `,
+            ),
+            error.message,
+          )
+          assert.ok(error.message.endsWith(stderr), error.message)
+          return true
+        })
+    }
+    // Without a usable commit or record, GitHub is not asked.
+    calls.length = 0
+    for (const value of [null, "", "main", E.slice(1), E.toUpperCase(), `${E}\n`, `${E}/../x`])
+      await assert.rejects(check({}, value), /release gate tested is not 40 lowercase hex digits: /)
+    // eosa accepted another contract than the one of this tree.
+    const acceptancePath = join(contract, "eosa-acceptance.json")
+    const recorded = JSON.parse(await readFile(acceptancePath, "utf8"))
+    await writeFile(
+      acceptancePath,
+      JSON.stringify({ ...recorded, contract_sha256: "0".repeat(64) }),
+    )
+    await assert.rejects(check(), /eosa accepted contract 0{64}, not sha256:/)
+    await rm(acceptancePath)
+    await assert.rejects(check(), /cannot read fixtures\/exchange-contract\/eosa-acceptance\.json/)
+    assert.deepEqual(calls, [])
+  })
+})
+
+test("the eosa-tag command stops with the reason unless the tag contains both commits", async () => {
+  await withDir(async (dir) => {
+    const bin = join(dir, "bin")
+    await mkdir(bin)
+    // The answer for the tested commit; the tag is 3 commits ahead of any other.
+    await writeFile(
+      join(bin, "gh"),
+      `#!/bin/sh\ncase "$2" in *${E}*) echo "$FAKE_GH_ANSWER" ;; *) echo "ahead 3" ;; esac\n`,
+      { mode: 0o755 },
+    )
+    const summary = join(dir, "summary.md")
+    const root = new URL("../../", import.meta.url).pathname
+    const run = (answer, args = ["--eosa-commit", E]) =>
+      spawnSync(process.execPath, ["scripts/release-workflow.mjs", "eosa-tag", ...args], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH}`,
+          FAKE_GH_ANSWER: answer,
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      })
+    const tag = `v${EOSA_PIN.version}`
+    const passed = run("ahead 49")
+    assert.equal(passed.status, 0, passed.stderr)
+    const result = JSON.parse(passed.stdout)
+    assert.equal(result.eosa_tag, tag)
+    assert.equal(result.tested_ahead_by, 49)
+    assert.equal(await readFile(summary, "utf8"), resultLine("eosa-tag", result))
+    for (const [answer, args, reason] of [
+      ["behind 0", undefined, `eosa tag ${tag} does not contain ${E}, `],
+      ["ahead 49", ["--eosa-commit", ""], "is not 40 lowercase hex digits"],
+      ["ahead 49", [], "eosa-tag needs --eosa-commit"],
+    ]) {
+      const refused = run(answer, args)
+      assert.equal(refused.status, 1, refused.stderr)
+      assert.equal(refused.stdout, "")
+      assert.ok(refused.stderr.includes(reason), refused.stderr)
+    }
+  })
 })
 
 test("a tag push must name the SHA-256; a dry run may leave it empty", () => {
@@ -343,6 +503,15 @@ test("the registry is read for the version's tarball SHA-256", async () => {
   })
   assert.equal(await registrySha256("@scope/x", "1.0.0", present), sha256("bytes"))
   assert.deepEqual(present.asked, [url, tgz])
+  // The bytes come with the integrity npm recorded, for a caller that compares them.
+  const recorded = options({
+    [url]: { versions: { "1.0.0": { dist: { tarball: tgz, integrity: "sha512-x" } } } },
+    [tgz]: "bytes",
+  })
+  assert.deepEqual(await registryTarball("@scope/x", "1.0.0", recorded), {
+    bytes: Buffer.from("bytes"),
+    integrity: "sha512-x",
+  })
   await assert.rejects(
     registrySha256(
       "@scope/x",
@@ -495,6 +664,75 @@ test("the read-back command checks synthetic registry tarball bytes before succe
       assert.equal(asked.length, 4)
     } finally {
       globalThis.fetch = originalFetch
+    }
+  })
+})
+
+/**
+ * An npm that lists only 0.0.2 for `reads` reads and then answers `later`, on a clock that only
+ * sleep() moves. readBack() keeps its own limits, so these tests cover the real ones.
+ */
+function lateNpm({ reads, later }) {
+  const document = "https://registry.npmjs.org/@ntts9990%2fgoppi"
+  const clock = { reads: 0, ms: 0 }
+  const fetch = async (url) => {
+    if (url !== document) return new Response(later.bytes)
+    clock.reads += 1
+    const listed = ["0.0.2", ...(clock.reads > reads ? later.versions : [])]
+    const versions = listed.map((v) => [v, { dist: { tarball: `https://registry.example/${v}` } }])
+    return new Response(JSON.stringify({ versions: Object.fromEntries(versions) }))
+  }
+  return {
+    clock,
+    options: {
+      readRegistry: (name, version) => registrySha256(name, version, { fetch }),
+      sleep: async (ms) => {
+        clock.ms += ms
+      },
+    },
+  }
+}
+
+test("the read-back passes when npm serves the version later than the old limit of 30 reads", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    for (const reads of [30, READ_BACK_ATTEMPTS - 1]) {
+      const { clock, options } = lateNpm({ reads, later: { versions: ["0.0.3"], bytes } })
+      const result = await readBack({ tarball: file, expectedSha256: sha, ...options })
+      assert.equal(result.registry_sha256, sha)
+      // It stops at the first read that finds the version.
+      assert.deepEqual(clock, { reads: reads + 1, ms: reads * READ_BACK_DELAY_MS })
+    }
+  })
+})
+
+test("the read-back stops after 20 minutes when npm never serves the version", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    // Nothing new, or only another version, which is not the release.
+    for (const versions of [[], ["0.0.4"]]) {
+      const { clock, options } = lateNpm({ reads: 30, later: { versions } })
+      await assert.rejects(readBack({ tarball: file, expectedSha256: sha, ...options }), {
+        name: "Error",
+        message: `npm did not serve @ntts9990/goppi@0.0.3 after ${READ_BACK_ATTEMPTS} reads`,
+      })
+      assert.deepEqual(clock, { reads: READ_BACK_ATTEMPTS, ms: 20 * 60_000 })
+    }
+  })
+})
+
+test("the read-back refuses a late version with other bytes at once", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    // Another version's package under this version's name, and bytes that are not a package.
+    for (const other of [tarball("0.0.4"), Buffer.from("other bytes")]) {
+      const { clock, options } = lateNpm({
+        reads: 30,
+        later: { versions: ["0.0.3"], bytes: other },
+      })
+      await assert.rejects(
+        readBack({ tarball: file, expectedSha256: sha, ...options }),
+        new RegExp(`npm serves .* with SHA-256 ${sha256(other)}, not the verified ${sha}`),
+      )
+      assert.equal(clock.reads, 31)
     }
   })
 })
@@ -1307,8 +1545,8 @@ test("the command line names each command's required arguments", () => {
 
 test("the CLI prints one JSON line and writes step outputs", async () => {
   await withDir(async (dir) => {
-    const repo = await checkout(dir, "0.0.3")
-    repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}`)
+    const repo = await checkout(dir, "0.0.6")
+    repo.tag("v0.0.6", `goppi 0.0.6\n\nTarball SHA-256: ${A}\neosa commit: ${E}`)
     const output = join(dir, "..", `${dir.split("/").at(-1)}-output`)
     const notes = join(dir, "..", `${dir.split("/").at(-1)}-notes.md`)
     const summary = join(dir, "..", `${dir.split("/").at(-1)}-summary.md`)
@@ -1334,7 +1572,7 @@ test("the CLI prints one JSON line and writes step outputs", async () => {
       const script = new URL("../../scripts/release-workflow.mjs", import.meta.url).pathname
       const stdout = execFileSync(
         process.execPath,
-        [script, "tag", "--tag", "v0.0.3", "--notes", notes],
+        [script, "tag", "--tag", "v0.0.6", "--notes", notes],
         {
           cwd: dir,
           env: { ...process.env, ...github, GITHUB_OUTPUT: output },
@@ -1342,32 +1580,40 @@ test("the CLI prints one JSON line and writes step outputs", async () => {
         },
       )
       assert.equal(JSON.parse(stdout).sha256, A)
+      assert.equal(JSON.parse(stdout).eosa_commit, E)
       assert.equal(
         await readFile(github.FAKE_GH_ARGS, "utf8"),
         `api repos/owner/repo/compare/main...${head} --jq .status `,
       )
-      assert.equal(await readFile(output, "utf8"), `sha256=${A}\ntitle=goppi 0.0.3\n`)
-      assert.equal(await readFile(notes, "utf8"), `goppi 0.0.3\n\nTarball SHA-256: ${A}\n`)
+      assert.equal(
+        await readFile(output, "utf8"),
+        `sha256=${A}\neosa_commit=${E}\ntitle=goppi 0.0.6\n`,
+      )
+      assert.equal(
+        await readFile(notes, "utf8"),
+        `goppi 0.0.6\n\nTarball SHA-256: ${A}\neosa commit: ${E}\n`,
+      )
       // The run summary starts with what the maintainer who pushed the tag hands over.
-      const header = (expected) =>
+      const header = (expected, eosaCommit = expected) =>
         summaryHeader({
-          title: "Release v0.0.3",
+          title: "Release v0.0.6",
           rows: [
             ["Repository", "owner/repo"],
-            ["Tag", "`v0.0.3`"],
+            ["Tag", "`v0.0.6`"],
             ["Commit", `\`${head}\``],
             ["Expected tarball SHA-256 (tag message)", expected],
+            ["eosa commit (tag message)", eosaCommit],
           ],
           context: runContext(github),
         })
-      assert.equal(await readFile(summary, "utf8"), header(`\`${A}\``))
+      assert.equal(await readFile(summary, "utf8"), header(`\`${A}\``, `\`${E}\``))
       // A refused tag exits 1 with the reason, writes no outputs and says why in the summary.
       await rm(output)
       await rm(summary)
-      repo.tag("v0.0.3", "goppi 0.0.3", "--force")
+      repo.tag("v0.0.6", "goppi 0.0.6", "--force")
       assert.throws(
         () =>
-          execFileSync(process.execPath, [script, "tag", "--tag", "v0.0.3", "--notes", notes], {
+          execFileSync(process.execPath, [script, "tag", "--tag", "v0.0.6", "--notes", notes], {
             cwd: dir,
             env: { ...process.env, ...github, GITHUB_OUTPUT: output },
             stdio: "pipe",
@@ -1381,10 +1627,10 @@ test("the CLI prints one JSON line and writes step outputs", async () => {
       )
       // A well-formed tag on a commit main does not contain is refused the same way.
       await rm(summary)
-      repo.tag("v0.0.3", `goppi 0.0.3\n\nTarball SHA-256: ${A}`, "--force")
+      repo.tag("v0.0.6", `goppi 0.0.6\n\nTarball SHA-256: ${A}\neosa commit: ${E}`, "--force")
       assert.throws(
         () =>
-          execFileSync(process.execPath, [script, "tag", "--tag", "v0.0.3", "--notes", notes], {
+          execFileSync(process.execPath, [script, "tag", "--tag", "v0.0.6", "--notes", notes], {
             cwd: dir,
             env: { ...process.env, ...github, FAKE_GH_STATUS: "ahead", GITHUB_OUTPUT: output },
             stdio: "pipe",
@@ -1394,8 +1640,25 @@ test("the CLI prints one JSON line and writes step outputs", async () => {
       await assert.rejects(readFile(output), { code: "ENOENT" })
       assert.match(
         await readFile(summary, "utf8"),
-        /not read: the tag was refused [^\n]*\n[\s\S]*- \*\*Stopped:\*\* v0\.0\.3 names [0-9a-f]{40}, which main does not contain \(GitHub compares it as "ahead"\)/,
+        /not read: the tag was refused [^\n]*\n[\s\S]*- \*\*Stopped:\*\* v0\.0\.6 names [0-9a-f]{40}, which main does not contain \(GitHub compares it as "ahead"\)/,
       )
+      // So is a tag whose pair list lacks the release's own candidate pair.
+      const incomplete = join(bin, "incomplete-pairs.mjs")
+      const module = JSON.stringify(new URL("../../scripts/release-workflow.mjs", import.meta.url))
+      await writeFile(
+        incomplete,
+        `import { main, RELEASE_PAIRS } from ${module}\nRELEASE_PAIRS["0.0.6"].pop()\nawait main(process.argv.slice(2))\n`,
+      )
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [incomplete, "tag", "--tag", "v0.0.6", "--notes", notes], {
+            cwd: dir,
+            env: { ...process.env, ...github, GITHUB_OUTPUT: output },
+            stdio: "pipe",
+          }),
+        (error) => error.status === 1 && /lists no candidate pair of goppi/.test(error.stderr),
+      )
+      await assert.rejects(readFile(output), { code: "ENOENT" })
     } finally {
       await rm(output, { force: true })
       await rm(notes, { force: true })
@@ -1468,6 +1731,20 @@ test("each result has one summary line: the pack, npm, its read-back and the Git
   assert.equal(
     resultLine("pack", { package: "x-1.0.0.tgz", sha256: A, expected: true }, context),
     `- Packed \`x-1.0.0.tgz\` with SHA-256 \`${A}\`: equals the expected SHA-256.\n`,
+  )
+  assert.equal(
+    resultLine(
+      "eosa-tag",
+      {
+        eosa_tag: "v1.0.0",
+        accepted_commit: E,
+        accepted_ahead_by: 3,
+        tested_commit: "d".repeat(40),
+        tested_ahead_by: 0,
+      },
+      context,
+    ),
+    `- eosa \`v1.0.0\` contains \`${E}\`, which accepted the exchange contract. The tag is 3 commits ahead of it.\n- eosa \`v1.0.0\` contains \`${"d".repeat(40)}\`, which the release gate tested. The tag is 0 commits ahead of it.\n`,
   )
   assert.match(
     resultLine("pack", { package: "x", sha256: A, expected: false }, context),
@@ -1598,11 +1875,77 @@ test("the CI acceptance job and the release verify job install the uv the statis
   }
 })
 
+/** Fails unless every limit of the readback job is at least 10 minutes longer than the npm wait. */
+function assertReadBackFits(workflow, { attempts, delayMs }) {
+  const readback = workflowJobs(workflow).get("readback")
+  const limits = [...readback.matchAll(/^\s+timeout-minutes: (\S+)$/gm)].map(([, limit]) => +limit)
+  assert.ok(limits.length > 0, "the readback job has a timeout-minutes")
+  const wait = ((attempts - 1) * delayMs) / 60_000
+  for (const limit of limits)
+    assert.ok(
+      limit >= wait + 10,
+      `the readback job stops after ${limit} minutes, but its npm read-back can wait ${wait}; keep the timeout-minutes of release.yml at least 10 minutes above READ_BACK_ATTEMPTS and READ_BACK_DELAY_MS`,
+    )
+}
+
+test("the readback job outlasts the longest wait for npm", () => {
+  const wait = { attempts: READ_BACK_ATTEMPTS, delayMs: READ_BACK_DELAY_MS }
+  assertReadBackFits(releaseWorkflow, wait)
+  const job = /^( {2}readback:\n[\s\S]*?^ {4}timeout-minutes: )\d+\n/m
+  // One side changed without the other.
+  for (const [workflow, changed] of [
+    [releaseWorkflow.replace(job, "$120\n"), wait],
+    [releaseWorkflow, { ...wait, attempts: READ_BACK_ATTEMPTS * 2 }],
+    [releaseWorkflow, { ...wait, delayMs: READ_BACK_DELAY_MS * 2 }],
+  ])
+    assert.throws(() => assertReadBackFits(workflow, changed), assert.AssertionError)
+})
+
 const replaceIn = (from, to) => (workflow) => {
-  assert.ok(workflow.includes(from), `the release workflow contains ${JSON.stringify(from)}`)
+  assert.ok(workflow.includes(from), `the workflow contains ${JSON.stringify(from)}`)
   return workflow.replace(from, to)
 }
 const releaseMutations = [
+  [
+    "a publish job that does not wait for the installed pairs",
+    replaceIn("    needs: [verify, plan, candidate-pairs]\n", "    needs: [verify, plan]\n"),
+  ],
+  [
+    "a release without the pair check before npm",
+    (workflow) =>
+      workflow
+        .replace(/^ {2}candidate-pairs:\n(?: {4}.*\n)+\n/m, "")
+        .replace("[verify, plan, candidate-pairs]", "[verify, plan]"),
+  ],
+  [
+    "a pair check before npm that reads the published version",
+    replaceIn(["      package: $", "{{ needs.verify.outputs.package }}\n\n"].join(""), "\n"),
+  ],
+  [
+    "an eosa commit written in the workflow",
+    replaceIn(
+      ["      eosa_commit: $", "{{ needs.verify.outputs.eosa_commit }}\n"].join(""),
+      `      eosa_commit: ${E}\n`,
+    ),
+  ],
+  [
+    "a pair check after npm that skips readback",
+    replaceIn("    needs: [verify, readback]\n", "    needs: [verify, publish]\n"),
+  ],
+  [
+    "a pair check that can run during a dry run",
+    replaceIn(
+      "    if: github.event_name == 'push'\n    permissions:\n      contents: read\n",
+      "    if: github.event_name != ''\n    permissions:\n      contents: read\n",
+    ),
+  ],
+  [
+    "a pair check with write permission",
+    replaceIn(
+      "    permissions:\n      contents: read\n    uses:",
+      "    permissions:\n      contents: write\n    uses:",
+    ),
+  ],
   ["a pull request trigger", replaceIn("on:\n", "on:\n  pull_request:\n")],
   ["a required dispatch input", replaceIn("        required: false\n", "        required: true\n")],
   [
@@ -1633,7 +1976,10 @@ const releaseMutations = [
   ],
   [
     "a publish job that does not wait for the plan",
-    replaceIn("    needs: [verify, plan]\n", "    needs: verify\n"),
+    replaceIn(
+      "    needs: [verify, plan, candidate-pairs]\n",
+      "    needs: [verify, candidate-pairs]\n",
+    ),
   ],
   [
     "a tag read that cannot ask GitHub about main",
@@ -1689,6 +2035,24 @@ const releaseMutations = [
     },
   ],
   [
+    "no check of the released eosa tag",
+    (workflow) => workflow.replace(/^ {6}- name: Check the released eosa tag\n(?: {8}.*\n)+/m, ""),
+  ],
+  [
+    "an eosa tag check that never runs",
+    replaceIn(
+      "        id: eosa-tag\n        if: github.event_name == 'push'\n",
+      "        id: eosa-tag\n        if: github.event_name == 'none'\n",
+    ),
+  ],
+  [
+    "an eosa tag check without the tag message's eosa commit",
+    replaceIn(
+      "steps.tag.outputs.eosa_commit }}\n        run: node scripts/release-workflow.mjs eosa-tag",
+      "github.sha }}\n        run: node scripts/release-workflow.mjs eosa-tag",
+    ),
+  ],
+  [
     "a pack without the tag's SHA-256",
     replaceIn("steps.tag.outputs.sha256 || inputs.sha256", "inputs.sha256"),
   ],
@@ -1732,7 +2096,7 @@ const releaseMutations = [
     "a job without the summary step",
     (workflow) =>
       workflow.replace(
-        /\n {6}# Last, after a failure too[^\n]*\n {6}- name: Summarize the job\n(?: {8}.*\n)+(?=\n {2}publish:)/,
+        /\n {6}# Last, after a failure too[^\n]*\n {6}- name: Summarize the job\n(?: {8}.*\n)+(?=\n {2}# Before the approval)/,
         "\n",
       ),
   ],
@@ -1752,6 +2116,88 @@ for (const [name, mutate] of releaseMutations)
     assert.throws(() => assertReleaseWorkflow(mutated), assert.AssertionError)
   })
 
+test("a release version needs an installed pair list with its own default and candidate pairs", () => {
+  for (const [version, pairs] of Object.entries(RELEASE_PAIRS))
+    assert.equal(releasePairs(`v${version}`), pairs)
+  for (const tag of ["v9.9.9", "v0.0.6-rc.1", "0.0.6", "vtoString"])
+    assert.throws(() => releasePairs(tag), /lists no installed pairs/, tag)
+  const own = (profile) => ({ goppi: "0.0.6", eosa: "0.0.6", profile })
+  const older = { goppi: "0.0.5", eosa: "0.0.5" }
+  for (const [pairs, missing] of [
+    [[], "default"],
+    [[own("candidate"), { ...older, profile: "default" }], "default"],
+    [[own("default"), { ...older, profile: "candidate" }], "candidate"],
+  ])
+    assert.throws(
+      () => releasePairs("v0.0.6", { "0.0.6": pairs }),
+      new RegExp(`lists no ${missing} pair of goppi 0\\.0\\.6 with eosa 0\\.0\\.6`),
+    )
+})
+
+const pairWorkflow = await read(".github/workflows/published-pairs.yml")
+
+test("the pair workflow takes the eosa commit from its caller and pins none itself", () => {
+  // eosa's commit records the goppi commit, so a goppi file that also named the eosa commit could
+  // never be part of the commit eosa recorded.
+  assertPairWorkflow(pairWorkflow)
+  assert.match(pairWorkflow, /\non:\n {2}workflow_call:\n/)
+  assert.doesNotMatch(pairWorkflow, /eosa\S*: ["']?[0-9a-f]{40}/i)
+  assert.doesNotMatch(pairWorkflow, /\n {2}release:\n|refs\/heads\/main|ls-remote|: write\b/)
+})
+
+const packedCheck =
+  "      - name: Check the pairs with the packed tarball\n        if: inputs.package != ''\n"
+const publishedCheck =
+  "      - name: Check the pairs with the published tarball\n        if: inputs.package == ''\n"
+for (const [name, mutate] of [
+  [
+    "an environment for the whole workflow",
+    replaceIn("\njobs:\n", "\nenv:\n  NODE_OPTIONS: --import ./exit.mjs\n\njobs:\n"),
+  ],
+  [
+    "defaults for the whole workflow",
+    replaceIn("\njobs:\n", "\ndefaults:\n  run:\n    working-directory: docs\n\njobs:\n"),
+  ],
+  [
+    "a skipped job",
+    replaceIn(
+      "  installed-pairs:\n",
+      "  installed-pairs:\n    if: github.event_name == 'workflow_dispatch'\n",
+    ),
+  ],
+  [
+    "a job condition after the steps",
+    (workflow) => `${workflow}    if: github.event_name == 'workflow_dispatch'\n`,
+  ],
+  [
+    "a skipped check of the packed tarball",
+    replaceIn(packedCheck, packedCheck.replace("!= ''", "== 'none'")),
+  ],
+  [
+    "a skipped check of the published tarball",
+    replaceIn(publishedCheck, publishedCheck.replace("== ''", "== 'none'")),
+  ],
+  [
+    "every check skipped",
+    (workflow) => workflow.replace(/if: inputs\.package [!=]= ''/g, "if: inputs.package == 'none'"),
+  ],
+  [
+    "no check of the packed tarball",
+    (workflow) =>
+      workflow.replace(/( {6}- name: Check the pairs with the packed tarball\n)(?: {8}.*\n)+/, ""),
+  ],
+  ["a check without the tarball SHA-256", replaceIn(' --goppi-sha256 "$GOPPI_SHA256"', "")],
+])
+  test(`the pair workflow check refuses ${name}`, () => {
+    const mutated = mutate(pairWorkflow)
+    assert.notEqual(mutated, pairWorkflow)
+    // The message says what to check and what to update when the change is intended.
+    assert.throws(() => assertPairWorkflow(mutated), {
+      name: "AssertionError",
+      message: /check that every call still runs one .*, then update assertPairWorkflow in /,
+    })
+  })
+
 test("every release workflow command parses across verify, plan, submit and readback", () => {
   // Every script command in the workflow parses, with placeholder values for its variables.
   const commands = [...releaseWorkflow.matchAll(/node scripts\/release-workflow\.mjs (.*)$/gm)].map(
@@ -1760,7 +2206,7 @@ test("every release workflow command parses across verify, plan, submit and read
   assert.deepEqual(
     commands.map((args) => parseArguments(args).command),
     [
-      ...["tag", "pack", "acceptance", "summary"],
+      ...["tag", "eosa-tag", "pack", "acceptance", "summary"],
       ...["publish", "github-release", "summary"],
       ...["tag", "github-release", "publish", "summary"],
       ...["tag", "read-back", "github-release", "summary"],

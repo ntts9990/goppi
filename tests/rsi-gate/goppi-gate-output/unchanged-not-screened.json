@@ -1,0 +1,79 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "gate",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.local_run_view.v6",
+    "action": "gate",
+    "run_id": "sha256:29adcefa79581ef9ce9593ad745794e4e7bf679fbb96774a2bb03e9e7dadc053",
+    "run_alias": "split",
+    "command_completed": true,
+    "classification": "indeterminate",
+    "quality_exit_code": 2,
+    "profile": "synthetic_conformance",
+    "observed_change": "better",
+    "comparison_result": "unchanged",
+    "comparison_result_reason": "improvement_rule_met_not_screened",
+    "hard_failures": [],
+    "accounting": {
+      "paired": 8,
+      "missing": 0,
+      "effects": [],
+      "cost": { "status": "not_measured" },
+      "duration": { "status": "not_measured" },
+      "observed_effect": {
+        "status": "observed",
+        "stage": "held_in",
+        "complete_pairs": 4,
+        "estimate": 1
+      }
+    },
+    "evidence_scope": {
+      "schema": "goppi.local_evidence_scope.v1",
+      "subject": {
+        "run_id": "sha256:29adcefa79581ef9ce9593ad745794e4e7bf679fbb96774a2bb03e9e7dadc053",
+        "reservation_digest": "sha256:c37e0dd2a9720b81fecc8e3d5b0ff3146c4f901810d32cf77f7f5c11f831d686",
+        "cycle_digest": "sha256:1b65a30c5a64da4aff68a60f9bed16449c51d418ff21aa0e715eb9248aaae419",
+        "result_payload_digest": "sha256:acb45ab37d5bfe0eb26a86c20909c5fed99e5d1802c42a3460156941c2747690"
+      },
+      "result_authentication": "checked",
+      "stages": [
+        {
+          "stage": "same_batch",
+          "artifact_digest": "sha256:84d97ab7a679c73cf276d90274bb3b741f481e3f084270f14f89aec67a32a9d2",
+          "source_binding": "not_captured",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["historical_source_not_captured"]
+        },
+        {
+          "stage": "held_in",
+          "artifact_digest": "sha256:c7c7db54bc7f6507330889721b8844f53d7552383e97a9495ae88e0f621e6858",
+          "source_binding": "not_captured",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["historical_source_not_captured"]
+        }
+      ],
+      "producer_origin": "not_established",
+      "limits": {
+        "verifier_validity": "not_established",
+        "statistical_independence": "not_established",
+        "operator_independence": "not_established",
+        "container_identity_separation": "not_compared"
+      }
+    },
+    "limitations": [
+      "Synthetic conformance only; this is not model efficacy or customer ROI evidence.",
+      "Sealed classifications and matching content digests do not independently establish producer origin, verifier correctness, or scorer separation; review the approved evaluation method and local execution evidence.",
+      "Held-out confirmation evidence is disabled in this plan."
+    ],
+    "next_action": "Run goppi report --run split --human; review its gate reasons, confirmation readiness, and local execution limitations. If the evaluation design changes, seal new inputs and a new plan, then run under a new alias."
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "sha256:46a797865f48e70ad2f5bc6c324b07e7026c44be7ce37169769716f5e091731c"
+}

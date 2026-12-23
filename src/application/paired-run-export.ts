@@ -1,6 +1,7 @@
 import type { VerifierEvidenceBundle } from "../binding/types.js"
 import { SALTED_COMMITMENT_PROFILE } from "../content-addressing/salted-commitment.js"
 import type { ProducerBuild } from "../contracts/producer-build.js"
+import type { RunResponseModel } from "../contracts/response-model.js"
 import { splitSaltView } from "../evalset/split-salt.js"
 import { partitionForDevelopmentStage } from "../evalset/stage-partition.js"
 import { plannedDisposition } from "../measurement/planned-disposition.js"
@@ -10,12 +11,13 @@ import {
   loadAuthenticatedNativePairedRun,
   PairedRunProjectionError,
 } from "./live-execution/paired-run-projection.js"
-import { PI_DEFAULT_THINKING_LEVEL } from "./live-execution/pi-profile.js"
+import { piThinkingLevelRequest } from "./live-execution/pi-declared-model.js"
 import { type PackageMeasurement, processPackageMeasurement } from "./package-measurement.js"
 import {
   calculatePairedManifestDigest,
   PAIRED_EXECUTION_SCHEMA as EXECUTION_SCHEMA,
   PAIRED_EXECUTION_SCHEMA_V2 as EXECUTION_SCHEMA_V2,
+  PAIRED_EXECUTION_SCHEMA_V3 as EXECUTION_SCHEMA_V3,
   PAIRED_FORMAT_SCOPE as FORMAT_SCOPE,
   PAIRED_MANIFEST_SCHEMA as MANIFEST_SCHEMA,
   PAIRED_MAX_EXECUTION_BYTES as MAX_EXECUTION_BYTES,
@@ -29,6 +31,8 @@ import {
   PairedRunExchangeExecutionSchema,
   type PairedRunExchangeExecutionV2,
   PairedRunExchangeExecutionV2Schema,
+  type PairedRunExchangeExecutionV3,
+  PairedRunExchangeExecutionV3Schema,
   type PairedRunExchangeManifest,
   PairedRunExchangeManifestSchema,
   type PairedRunExchangeRow,
@@ -41,7 +45,7 @@ import {
   type PairedRunStageV2,
   pairedAssignmentCommitment,
   pairedExchangeSchemaBytes,
-  pairedExchangeSchemaBytesV2,
+  pairedExchangeSchemaBytesFor,
   pairedExecutionBytes,
   pairedFileClaim,
   pairedManifestBytes,
@@ -51,6 +55,7 @@ import {
   PAIRED_ROW_SCHEMA_V2 as ROW_SCHEMA_V2,
   validatePairedExchangeClosure,
   validatePairedExchangeClosureV2,
+  validatePairedExchangeClosureV3,
 } from "./paired-run-exchange.js"
 
 export {
@@ -58,6 +63,11 @@ export {
   PairedRunExchangeManifestSchema,
   PairedRunExchangeRowSchema,
 } from "./paired-run-exchange.js"
+
+export type PairedRunExportErrorDetails = Readonly<{
+  response_model: RunResponseModel
+  remediation: string
+}>
 
 export class PairedRunExportError extends Error {
   readonly name = "PairedRunExportError"
@@ -67,8 +77,11 @@ export class PairedRunExportError extends Error {
       | "PAIRED_EXPORT_SOURCE_INVALID"
       | "PAIRED_EXPORT_LIMIT_EXCEEDED"
       | "PAIRED_EXPORT_OUTPUT_INVALID"
-      | "PAIRED_EXPORT_SALT_OUTPUT_INVALID",
+      | "PAIRED_EXPORT_SALT_OUTPUT_INVALID"
+      | "PAIRED_EXPORT_RESPONSE_MODELS_DIFFER",
     options?: ErrorOptions,
+    /** What a person needs beside the code. Only the refusal for different model names has it. */
+    readonly details?: PairedRunExportErrorDetails,
   ) {
     super(code, options)
   }
@@ -149,6 +162,74 @@ export async function preparePairedRunExportV2(
   assignmentSalt: Uint8Array,
   options: Readonly<{ packageMeasurement?: PackageMeasurement }> = {},
 ) {
+  const prepared = await prepareSaltedProjection(input, assignmentSalt, options)
+  try {
+    return {
+      source: prepared.source,
+      plainAssignmentDigest: prepared.plainAssignmentDigest,
+      ...sealExchange({
+        source: prepared.source,
+        rows: prepared.rows,
+        execution: prepared.execution,
+        schemaBytes: pairedExchangeSchemaBytesFor(prepared.execution),
+        maxOutputBytes: prepared.maxOutputBytes,
+        validate: validatePairedExchangeClosureV2,
+      }),
+    }
+  } catch (cause) {
+    if (cause instanceof PairedRunExportError) throw cause
+    throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID", { cause })
+  }
+}
+
+/**
+ * The v2 projection with the analysis plan that the source cycle plan sealed before any stage ran.
+ * A source plan without an analysis plan is refused, because v3 exists only to carry one.
+ */
+export async function preparePairedRunExportV3(
+  input: Parameters<typeof preparePairedRunExport>[0],
+  assignmentSalt: Uint8Array,
+  options: Readonly<{ packageMeasurement?: PackageMeasurement }> = {},
+) {
+  const prepared = await prepareSaltedProjection(input, assignmentSalt, options)
+  const { analysis_plan: analysisPlan, analysis_plan_digest: analysisPlanDigest } =
+    prepared.source.plan
+  if (analysisPlan === undefined || analysisPlanDigest === undefined)
+    throw new PairedRunExportError("PAIRED_EXPORT_UNSUPPORTED_SOURCE")
+  try {
+    const execution: PairedRunExchangeExecutionV3 = PairedRunExchangeExecutionV3Schema.parse({
+      ...prepared.execution,
+      schema: EXECUTION_SCHEMA_V3,
+      source: {
+        ...prepared.execution.source,
+        analysis_plan: analysisPlan,
+        analysis_plan_digest: analysisPlanDigest,
+      },
+    })
+    return {
+      source: prepared.source,
+      plainAssignmentDigest: prepared.plainAssignmentDigest,
+      ...sealExchange({
+        source: prepared.source,
+        rows: prepared.rows,
+        execution,
+        schemaBytes: pairedExchangeSchemaBytesFor(execution),
+        maxOutputBytes: prepared.maxOutputBytes,
+        validate: validatePairedExchangeClosureV3,
+      }),
+    }
+  } catch (cause) {
+    if (cause instanceof PairedRunExportError) throw cause
+    throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID", { cause })
+  }
+}
+
+/** The salted rows and v2 execution document that v2 and v3 share. */
+async function prepareSaltedProjection(
+  input: Parameters<typeof preparePairedRunExport>[0],
+  assignmentSalt: Uint8Array,
+  options: Readonly<{ packageMeasurement?: PackageMeasurement }>,
+) {
   const maxOutputBytes = limit(input.limits?.maxOutputBytes, MAX_OUTPUT_BYTES)
   const packageMeasurement = options.packageMeasurement ?? processPackageMeasurement
   void packageMeasurement.start()
@@ -169,18 +250,7 @@ export async function preparePairedRunExportV2(
       }),
     )
     const execution = buildExecutionV2(v1.source, v1.execution, assignmentCommitment, exportBuild)
-    return {
-      source: v1.source,
-      plainAssignmentDigest,
-      ...sealExchange({
-        source: v1.source,
-        rows,
-        execution,
-        schemaBytes: pairedExchangeSchemaBytesV2(),
-        maxOutputBytes,
-        validate: validatePairedExchangeClosureV2,
-      }),
-    }
+    return { source: v1.source, plainAssignmentDigest, rows, execution, maxOutputBytes }
   } catch (cause) {
     if (cause instanceof PairedRunExportError) throw cause
     throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID", { cause })
@@ -190,7 +260,10 @@ export async function preparePairedRunExportV2(
 /** Serializes, bounds, manifests and closure-checks the prepared documents of either format. */
 function sealExchange<
   Row extends PairedRunExchangeRow | PairedRunExchangeRowV2,
-  Execution extends PairedRunExchangeExecution | PairedRunExchangeExecutionV2,
+  Execution extends
+    | PairedRunExchangeExecution
+    | PairedRunExchangeExecutionV2
+    | PairedRunExchangeExecutionV3,
 >(
   input: Readonly<{
     source: AuthenticatedNativePairedRun
@@ -530,9 +603,9 @@ function buildExecutionV2(
 
 /**
  * Copies the sealed plan's runner: the provider the plan declares (`undeclared` for a plan sealed
- * before a provider had to be declared), the model, and the thinking level defaulted for thinking
- * level only where older plans omitted it. It is a declaration, not an authenticated provider
- * identity.
+ * before a provider had to be declared), the model, and the thinking level that Goppi sent, or
+ * `not_sent`. For an OpenAI-compatible provider, Goppi sends the level of the plan only if the plan
+ * declares the request field for it. It is a declaration, not an authenticated provider identity.
  */
 function pairedRunnerDeclaration(runner: LocalNativeCyclePlan["runner"]): PairedRunnerDeclaration {
   if (runner.profile === "deterministic_node_conformance")
@@ -553,11 +626,13 @@ function pairedRunnerDeclaration(runner: LocalNativeCyclePlan["runner"]): Paired
       profile: runner.profile,
       identity_assurance: "declared",
     }
+  const request = piThinkingLevelRequest(runner)
   return {
     provider: runner.provider ?? "undeclared",
     model: runner.model,
-    thinking_level: runner.thinking_level ?? PI_DEFAULT_THINKING_LEVEL,
-    thinking_level_source: runner.thinking_level === undefined ? "runner_default" : "plan",
+    ...(request.sent
+      ? { thinking_level: request.level, thinking_level_source: request.source }
+      : { thinking_level: null, thinking_level_source: "not_sent" }),
     profile: runner.profile,
     identity_assurance: "declared",
   }

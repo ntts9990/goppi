@@ -5,9 +5,9 @@ import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
 import {
-  assertInstalledPi15Closure,
   copyHostDriver,
   installPackedPiConsumer,
+  installUserPi,
   preparePolicyProject,
 } from "./pi-host-fixture.mjs"
 
@@ -18,7 +18,7 @@ const hosts = new Set()
 let guard
 try {
   const consumer = await installPackedPiConsumer(repositoryRoot, root)
-  await assertInstalledPi15Closure(consumer.consumerRoot)
+  const { piPackageRoot } = await installUserPi(repositoryRoot, consumer.consumerRoot)
   await copyHostDriver(repositoryRoot, consumer.consumerRoot)
   const sdk = await import(pathToFileURL(join(consumer.consumerRoot, "pi-host-sdk.mjs")).href)
   guard = sdk.guardModelRuntimeAuth()
@@ -33,9 +33,7 @@ try {
     hosts.add(host)
     return host
   }
-  const piVersion = JSON.parse(
-    await readFile(join(consumer.piPackageRoot, "package.json"), "utf8"),
-  ).version
+  const piVersion = JSON.parse(await readFile(join(piPackageRoot, "package.json"), "utf8")).version
   assert.equal(piVersion, "1.8.0")
   // Given a packed native project and the actual selected Pi 1.8.0 extension host.
   const project = join(root, "evaluate")

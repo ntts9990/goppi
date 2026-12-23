@@ -8,8 +8,9 @@ import {
   type TaskWorldAttemptOutcome,
   TaskWorldAttemptOutcomeSchema,
 } from "../contracts/task-world-task.js"
-import { EvaluationClassificationSchema } from "../lifecycle/classification.js"
 import { printableJson } from "../project/display-text.js"
+import { PI_INSTALLATION_CODES } from "../runtime/pi-installation.js"
+import { LocalRunClassificationSchema } from "./local-run-classification.js"
 import { ReadReasonCodeSchema } from "./read-reasons.js"
 
 /**
@@ -70,7 +71,7 @@ const VERDICTS = {
     reasons: ReadReasonCodeSchema.options,
   },
   run_classification: {
-    values: [...EvaluationClassificationSchema.options, "incomplete", "unfinished"],
+    values: [...LocalRunClassificationSchema.options, "unfinished"],
     authorities: ["local_result_authenticated", "local_run_recorded", "not_established"],
     reasons: ["run_fixed_program_changed", "run_unfinished"],
   },
@@ -272,6 +273,8 @@ export const AGENT_ACTIONS = {
   inspect_attempt_result: agentReads("goppi_get_task", ["task_id"], taskCommand("result")),
   inspect_calibration: operatorRuns("read_only", false, testCommand),
   get_world_check: agentReads("goppi_get_world_check", ["attempt_id"], worldCommand("show-check")),
+  // Which Pi to install and where is the user's choice; the refusal's remediation has the commands.
+  install_pi: personDecides,
   inspect_partial_workspace: personDecides,
   inspect_project: agentReads("goppi_inspect_project", []),
   inspect_test_limit: personDecides,
@@ -427,6 +430,14 @@ export type AgentErrorTraits = Readonly<{
   sentence?: string
 }>
 
+/** The user's Pi cannot be used, so the plan was not judged and nothing started. */
+const PI_INSTALLATION_ERROR = {
+  category: "precondition_unmet",
+  retryable: "after_change",
+  status: "blocked",
+  actions: ["install_pi"],
+} as const satisfies AgentErrorTraits
+
 /** The one error code registry of the agent surface. */
 export const AGENT_ERRORS = {
   COMMAND_FAILED: {
@@ -468,7 +479,7 @@ export const AGENT_ERRORS = {
     status: "blocked",
     actions: ["run_doctor", "get_execution_state"],
   },
-  // A Docker create whose outcome stayed unknown (#356): the run has no terminal result and Docker
+  // A Docker create whose outcome stayed unknown: the run has no terminal result and Docker
   // may have started its container. A final evaluation runs only natively, so this run is never
   // one: after a wait, the same plan and alias recover it without creating or starting again.
   EVALUATION_RECOVERY_REQUIRED: {
@@ -496,6 +507,14 @@ export const AGENT_ERRORS = {
     retryable: "after_change",
     status: "blocked",
     actions: ["run_doctor"],
+  },
+  // The alias is reserved for a run that another plan, Goppi version or input started: its charges
+  // are read first, then the plan is evaluated under a new alias.
+  LOCAL_RUN_IDENTITY_CONFLICT: {
+    category: "input_invalid",
+    retryable: "after_change",
+    status: "refused",
+    actions: ["get_execution_state", "edit_input"],
   },
   MCP_EVALUATION_FAILED: {
     category: "internal",
@@ -544,6 +563,22 @@ export const AGENT_ERRORS = {
     sentence:
       "This server is handling its maximum number of calls; make the same call again later.",
   },
+  NATIVE_PI_INSTALLATION_INVALID: PI_INSTALLATION_ERROR,
+  NATIVE_PI_NOT_FOUND: PI_INSTALLATION_ERROR,
+  NATIVE_PI_PROFILE_IDENTITY_MISMATCH: {
+    category: "input_invalid",
+    retryable: "after_change",
+    status: "refused",
+    actions: ["edit_input"],
+  },
+  // Another installation changed a Pi file during the read: after it ends, the same call can pass.
+  NATIVE_PI_RUNTIME_CHANGED: {
+    category: "precondition_unmet",
+    retryable: "after_wait",
+    status: "blocked",
+    actions: ["same_call"],
+  },
+  NATIVE_PI_VERSION_UNSUPPORTED: PI_INSTALLATION_ERROR,
   PROJECT_UNTRUSTED: {
     category: "precondition_unmet",
     retryable: "no",
@@ -620,6 +655,7 @@ const CALL_ERRORS = [
 const OPERATION_ERRORS = {
   "plan.evaluate": [
     ...CALL_ERRORS,
+    ...PI_INSTALLATION_CODES,
     "COMMAND_FAILED",
     "COMMAND_INPUT_INVALID",
     "EVALUATION_BUDGET_EXCEEDED",
@@ -630,11 +666,13 @@ const OPERATION_ERRORS = {
     "EVALUATION_RUN_PROGRAM_CHANGED",
     "EVALUATION_TIME_LIMIT",
     "ISOLATED_EXECUTION_UNAVAILABLE",
+    "LOCAL_RUN_IDENTITY_CONFLICT",
     "MCP_EVALUATION_FAILED",
     "MCP_EVALUATION_IN_PROGRESS",
+    "NATIVE_PI_PROFILE_IDENTITY_MISMATCH",
     "PROJECT_UNTRUSTED",
   ],
-  "plan.validate": CALL_ERRORS,
+  "plan.validate": [...CALL_ERRORS, ...PI_INSTALLATION_CODES],
   "project.inspect": CALL_ERRORS,
   "run.get": [...CALL_ERRORS, "run_not_found", "run_read_failed"],
   "run.list": CALL_ERRORS,

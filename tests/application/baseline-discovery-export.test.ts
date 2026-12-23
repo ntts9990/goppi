@@ -22,6 +22,7 @@ import {
 } from "../../src/application/baseline-discovery/service.js"
 import { sealApplicationCommandResult } from "../../src/application/command-contracts.js"
 import { renderApplicationCommand } from "../../src/application/command-presentation.js"
+import { createLocalCommandPort } from "../../src/application/live-execution/command.js"
 import { readIdentityBearingObservationArchive } from "../../src/application/observations/identity-archive.js"
 import {
   createApplicationCommandService,
@@ -34,17 +35,19 @@ import {
   sealNativeProcessReceipt,
   validateNativeProcessRequest,
 } from "../../src/runtime/native-contracts.js"
+import { addOrdinaryPrivateFiles } from "../project/ordinary-private-files.js"
 import { capturedOutput } from "../runtime/captured-output.js"
 import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 import { canaryLocations, runCapturedCli } from "./split-salt-canary.js"
 
 const roots = new Set<string>()
 
+// Removing a project of over 4,096 files took more than the default 10 s on a busy host.
 afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })))
   roots.clear()
-})
+}, 60_000)
 
 describe("baseline case exchange", () => {
   it("uses the current scoped CLI export and rejects every retired format selector", async () => {
@@ -166,6 +169,56 @@ describe("baseline case exchange", () => {
       await expect(stat(retiredOutput)).rejects.toMatchObject({ code: "ENOENT" })
     }
   })
+
+  it("completes, inspects and exports a baseline whose object directory holds over 4,096 files", async () => {
+    const source = await preparedBaseline("many-objects", "audit_private")
+    const objects = await addOrdinaryPrivateFiles(
+      source.root,
+      ".goppi/observations/private/objects/sha256",
+    )
+    const before = await readdir(objects)
+
+    await executeBaselineDiscovery({
+      projectRoot: source.root,
+      alias: source.alias,
+      authorization: source.grant,
+      now: new Date("2026-10-11T01:00:00.000Z"),
+      createExecutor: fakeNativeExecutorFactory(),
+    })
+
+    const service = createApplicationCommandService({
+      executeLiveCommand: async () => {
+        throw new Error("a stored baseline is read without a live command")
+      },
+      executeLocalCommand: createLocalCommandPort({}),
+    })
+    const run = (command: "baseline" | "run", args: readonly string[]) =>
+      service({
+        schema: "goppi.command_request.v1",
+        command,
+        args,
+        format: "json",
+        host: { kind: "cli", trusted: true, has_ui: false },
+        system: {
+          cwd: source.root,
+          env: {},
+          node_version: process.version,
+          platform: process.platform,
+        },
+      })
+    expect(await run("baseline", ["inspect", "--run", source.alias])).toMatchObject({
+      status: "success",
+      data: { state: "complete", fresh_attempts_started_by_inspection: 0 },
+    })
+    const output = await freshOutput("many-objects")
+    expect(
+      await run("run", ["export-baseline", "--run", source.alias, "--output", output]),
+    ).toMatchObject({ status: "success" })
+    expect(await readRows(output)).toHaveLength(source.caseIds.length)
+    // The other files stay where they were.
+    const after = new Set(await readdir(objects))
+    expect(before.filter((name) => !after.has(name))).toEqual([])
+  }, 60_000)
 
   it("keeps the manifest contract pure and wires presentation to that owner", async () => {
     const contract = await readFile(

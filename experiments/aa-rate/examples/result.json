@@ -1,0 +1,1002 @@
+{
+  "schema": "goppi.aa_rate_result.v1",
+  "study_id": "aa-rate-example",
+  "preregistration_digest": "sha256:72b7623ebe076b3c526708f38aa441f7acccb78207104d5a594ab8d15e86792e",
+  "assignment_digest": "sha256:a4f6e70d6d716c9aa411be702088fad0842be5720ec99ffeb4ac9b21dce00bb4",
+  "pins_digest": "sha256:e5b4c722a5392d4c68fd40e2c2bb45a1d3d6fdc6e82e9d42e3dde441d3c856bb",
+  "evidence": "synthetic",
+  "runner": {
+    "name": "hand-written example",
+    "version": "0"
+  },
+  "limits": {
+    "campaign": {
+      "sessions": 36,
+      "turns": 1000,
+      "duration_ms": 172800000,
+      "bundle_reserve_ms": 1700000,
+      "cost": {
+        "amount": "5.00",
+        "currency": "USD"
+      }
+    },
+    "session": {
+      "turns": 30,
+      "duration_ms": 120000,
+      "cost": {
+        "amount": "0.50",
+        "currency": "USD"
+      },
+      "worst_case_cost": {
+        "amount": "0.50",
+        "currency": "USD"
+      },
+      "worst_case": "verified"
+    }
+  },
+  "totals": {
+    "sessions": 22,
+    "turns": 162,
+    "duration_ms": 86760140,
+    "cost": {
+      "amount": "2.329000",
+      "currency": "USD"
+    }
+  },
+  "stop": {
+    "reason": "operator_stop",
+    "detail": "The operator stopped the campaign."
+  },
+  "runs": [
+    {
+      "goppi": {
+        "version": "0.0.6",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "started_at": "2026-12-22T12:00:00Z",
+      "ended_at": "2026-12-22T12:05:46.500Z",
+      "duration_ms": 346500,
+      "stop_reason": "paused",
+      "detail": "The first night ended."
+    },
+    {
+      "goppi": {
+        "version": "0.0.6",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "started_at": "2026-12-23T12:00:00Z",
+      "ended_at": "2026-12-23T12:06:00.140Z",
+      "duration_ms": 360140,
+      "stop_reason": "operator_stop",
+      "detail": "The operator stopped the campaign."
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "b0001+a+task-01",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:00:00Z",
+      "cost": {
+        "amount": "0.031",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-a-baseline.json",
+        "sha256": "sha256:5325ce22df7cd8e80f40edba9d315ddcec6b714e46b33a35130f13b1af456016"
+      },
+      "ended_at": "2026-12-22T12:00:20.500Z",
+      "duration_ms": 20500,
+      "turns": 5,
+      "internal_requests": 7
+    },
+    {
+      "session_id": "b0001+a+task-02",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:00:21.500Z",
+      "cost": {
+        "amount": "0.032",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-a-baseline.json",
+        "sha256": "sha256:5325ce22df7cd8e80f40edba9d315ddcec6b714e46b33a35130f13b1af456016"
+      },
+      "ended_at": "2026-12-22T12:00:42.500Z",
+      "duration_ms": 21000,
+      "turns": 6,
+      "internal_requests": 8
+    },
+    {
+      "session_id": "b0001+a+task-03",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:00:43.500Z",
+      "cost": {
+        "amount": "0.033",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-a-baseline.json",
+        "sha256": "sha256:5325ce22df7cd8e80f40edba9d315ddcec6b714e46b33a35130f13b1af456016"
+      },
+      "ended_at": "2026-12-22T12:01:05Z",
+      "duration_ms": 21500,
+      "turns": 4,
+      "internal_requests": 9
+    },
+    {
+      "session_id": "b0001+a+task-04",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:01:06Z",
+      "cost": {
+        "amount": "0.034",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "end_reason": "session_turn_cap",
+      "classified_by": "runner",
+      "ended_at": "2026-12-22T12:01:28Z",
+      "duration_ms": 22000,
+      "turns": 5,
+      "internal_requests": 6,
+      "outcome": "failed"
+    },
+    {
+      "session_id": "b0001+a+task-05",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:01:29Z",
+      "cost": {
+        "amount": "0.035",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-a-baseline.json",
+        "sha256": "sha256:5325ce22df7cd8e80f40edba9d315ddcec6b714e46b33a35130f13b1af456016"
+      },
+      "ended_at": "2026-12-22T12:01:51.500Z",
+      "duration_ms": 22500,
+      "turns": 6,
+      "internal_requests": 7
+    },
+    {
+      "session_id": "b0001+a+task-06",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:01:52.500Z",
+      "cost": {
+        "amount": "unknown",
+        "currency": "USD",
+        "source": "none"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-a-baseline.json",
+        "sha256": "sha256:5325ce22df7cd8e80f40edba9d315ddcec6b714e46b33a35130f13b1af456016"
+      },
+      "ended_at": "2026-12-22T12:02:15.500Z",
+      "duration_ms": 23000,
+      "turns": 4,
+      "internal_requests": 8
+    },
+    {
+      "session_id": "b0001+b+task-01",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:02:16.500Z",
+      "cost": {
+        "amount": "0.037",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-b-baseline.json",
+        "sha256": "sha256:077496dd7e7a4aa4972a97262c3f76661c0a8d970e4da684018346ce18fb1673"
+      },
+      "ended_at": "2026-12-22T12:02:40Z",
+      "duration_ms": 23500,
+      "turns": 5,
+      "internal_requests": 9
+    },
+    {
+      "session_id": "b0001+b+task-02",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:02:41Z",
+      "cost": {
+        "amount": "0.038",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-b-baseline.json",
+        "sha256": "sha256:077496dd7e7a4aa4972a97262c3f76661c0a8d970e4da684018346ce18fb1673"
+      },
+      "ended_at": "2026-12-22T12:03:05Z",
+      "duration_ms": 24000,
+      "turns": 6,
+      "internal_requests": 6
+    },
+    {
+      "session_id": "b0001+b+task-03",
+      "preparations": 2,
+      "started_at": "2026-12-22T12:03:06Z",
+      "cost": {
+        "amount": "0.039",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-b-baseline.json",
+        "sha256": "sha256:077496dd7e7a4aa4972a97262c3f76661c0a8d970e4da684018346ce18fb1673"
+      },
+      "ended_at": "2026-12-22T12:03:30.500Z",
+      "duration_ms": 24500,
+      "turns": 4,
+      "internal_requests": 7,
+      "first_preparation_failure": "workspace_copy_failed"
+    },
+    {
+      "session_id": "b0001+b+task-04",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:03:31.500Z",
+      "cost": {
+        "amount": "0.040",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-b-baseline.json",
+        "sha256": "sha256:077496dd7e7a4aa4972a97262c3f76661c0a8d970e4da684018346ce18fb1673"
+      },
+      "ended_at": "2026-12-22T12:03:56.500Z",
+      "duration_ms": 25000,
+      "turns": 5,
+      "internal_requests": 8
+    },
+    {
+      "session_id": "b0001+b+task-05",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:03:57.500Z",
+      "cost": {
+        "amount": "0.041",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-b-baseline.json",
+        "sha256": "sha256:077496dd7e7a4aa4972a97262c3f76661c0a8d970e4da684018346ce18fb1673"
+      },
+      "ended_at": "2026-12-22T12:04:23Z",
+      "duration_ms": 25500,
+      "turns": 6,
+      "internal_requests": 9
+    },
+    {
+      "session_id": "b0001+b+task-06",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:04:24Z",
+      "cost": {
+        "amount": "0.042",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0001-b-baseline.json",
+        "sha256": "sha256:077496dd7e7a4aa4972a97262c3f76661c0a8d970e4da684018346ce18fb1673"
+      },
+      "ended_at": "2026-12-22T12:04:50Z",
+      "duration_ms": 26000,
+      "turns": 4,
+      "internal_requests": 6
+    },
+    {
+      "session_id": "b0002+a+task-01",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:04:51Z",
+      "cost": {
+        "amount": "0.043",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0002-a-baseline.json",
+        "sha256": "sha256:addc18d8d4f70e138696ca7c25a87a8822e19211a69802a17d70dc388b1f08d8"
+      },
+      "ended_at": "2026-12-22T12:05:17.500Z",
+      "duration_ms": 26500,
+      "turns": 5,
+      "internal_requests": 7
+    },
+    {
+      "session_id": "b0002+a+task-02",
+      "preparations": 1,
+      "started_at": "2026-12-22T12:05:18.500Z",
+      "cost": {
+        "amount": "unknown",
+        "currency": "unknown",
+        "source": "none"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "infra",
+      "end_reason": "error",
+      "classified_by": "runner",
+      "ended_at": "unknown",
+      "duration_ms": "unknown",
+      "turns": "unknown",
+      "internal_requests": "unknown",
+      "detail": "The model server did not answer."
+    },
+    {
+      "session_id": "b0002+a+task-03",
+      "status": "not_started",
+      "reason": "arm_run_ended",
+      "detail": "The model server did not answer session 14, and goppi ended the baseline run."
+    },
+    {
+      "session_id": "b0002+a+task-04",
+      "status": "not_started",
+      "reason": "arm_run_ended",
+      "detail": "The model server did not answer session 14, and goppi ended the baseline run."
+    },
+    {
+      "session_id": "b0002+a+task-05",
+      "status": "not_started",
+      "reason": "arm_run_ended",
+      "detail": "The model server did not answer session 14, and goppi ended the baseline run."
+    },
+    {
+      "session_id": "b0002+a+task-06",
+      "status": "not_started",
+      "reason": "arm_run_ended",
+      "detail": "The model server did not answer session 14, and goppi ended the baseline run."
+    },
+    {
+      "session_id": "b0002+b+task-01",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:00:00Z",
+      "cost": {
+        "amount": "0.049",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "unknown",
+      "end_reason": "finished",
+      "classified_by": "runner",
+      "ended_at": "2026-12-23T12:00:29.500Z",
+      "duration_ms": 29500,
+      "turns": 5,
+      "internal_requests": 9
+    },
+    {
+      "session_id": "b0002+b+task-02",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:00:30.500Z",
+      "cost": {
+        "amount": "0.050",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "session_time_cap",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0002-b-baseline.json",
+        "sha256": "sha256:e58f1ef2c8957cbb5f26cb6188b89e8cb346b7f909ededc487e79d10a4f1b39e"
+      },
+      "ended_at": "2026-12-23T12:02:30.640Z",
+      "duration_ms": 120140,
+      "turns": 6,
+      "internal_requests": 6
+    },
+    {
+      "session_id": "b0002+b+task-03",
+      "status": "not_started",
+      "reason": "session_time_cap"
+    },
+    {
+      "session_id": "b0002+b+task-04",
+      "status": "not_started",
+      "reason": "session_time_cap"
+    },
+    {
+      "session_id": "b0002+b+task-05",
+      "status": "not_started",
+      "reason": "session_time_cap"
+    },
+    {
+      "session_id": "b0002+b+task-06",
+      "status": "not_started",
+      "reason": "session_time_cap"
+    },
+    {
+      "session_id": "b0003+b+task-01",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:02:31.640Z",
+      "cost": {
+        "amount": "0.055",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0003-b-baseline.json",
+        "sha256": "sha256:83ee23a5d34df0a16bec13d381a5ee534966949e01413e0ac3e1b8040d56f0ce"
+      },
+      "ended_at": "2026-12-23T12:03:04.140Z",
+      "duration_ms": 32500,
+      "turns": 5,
+      "internal_requests": 7
+    },
+    {
+      "session_id": "b0003+b+task-02",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:03:05.140Z",
+      "cost": {
+        "amount": "0.056",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "passed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0003-b-baseline.json",
+        "sha256": "sha256:83ee23a5d34df0a16bec13d381a5ee534966949e01413e0ac3e1b8040d56f0ce"
+      },
+      "ended_at": "2026-12-23T12:03:38.140Z",
+      "duration_ms": 33000,
+      "turns": 6,
+      "internal_requests": 8
+    },
+    {
+      "session_id": "b0003+b+task-03",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:03:39.140Z",
+      "cost": {
+        "amount": "0.057",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "unknown",
+      "end_reason": "finished",
+      "classified_by": "runner",
+      "ended_at": "2026-12-23T12:04:12.640Z",
+      "duration_ms": 33500,
+      "turns": 4,
+      "internal_requests": 9
+    },
+    {
+      "session_id": "b0003+b+task-04",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:04:13.640Z",
+      "cost": {
+        "amount": "0.058",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0003-b-baseline.json",
+        "sha256": "sha256:83ee23a5d34df0a16bec13d381a5ee534966949e01413e0ac3e1b8040d56f0ce"
+      },
+      "ended_at": "2026-12-23T12:04:47.640Z",
+      "duration_ms": 34000,
+      "turns": 5,
+      "internal_requests": 6
+    },
+    {
+      "session_id": "b0003+b+task-05",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:04:48.640Z",
+      "cost": {
+        "amount": "0.059",
+        "currency": "USD",
+        "source": "cli_reported"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "finished",
+      "end_state": "completed",
+      "outcome": "failed",
+      "end_reason": "finished",
+      "classified_by": "goppi",
+      "goppi_file": {
+        "name": "b0003-b-baseline.json",
+        "sha256": "sha256:83ee23a5d34df0a16bec13d381a5ee534966949e01413e0ac3e1b8040d56f0ce"
+      },
+      "ended_at": "2026-12-23T12:05:23.140Z",
+      "duration_ms": 34500,
+      "turns": 6,
+      "internal_requests": 7
+    },
+    {
+      "session_id": "b0003+b+task-06",
+      "preparations": 1,
+      "started_at": "2026-12-23T12:05:24.140Z",
+      "cost": {
+        "amount": "unknown",
+        "currency": "unknown",
+        "source": "none"
+      },
+      "cli": {
+        "name": "example-cli",
+        "version": "1.0.0",
+        "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+      },
+      "model": "example-model",
+      "sampling": [
+        {
+          "name": "temperature",
+          "value": "0.7"
+        },
+        {
+          "name": "seed",
+          "value": "not_set"
+        }
+      ],
+      "harness_digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "status": "started_not_finished",
+      "detail": "The runner process stopped. The runner did not run this session again."
+    },
+    {
+      "session_id": "b0003+a+task-01",
+      "status": "not_started",
+      "reason": "operator_stop"
+    },
+    {
+      "session_id": "b0003+a+task-02",
+      "status": "not_started",
+      "reason": "operator_stop"
+    },
+    {
+      "session_id": "b0003+a+task-03",
+      "status": "not_started",
+      "reason": "operator_stop"
+    },
+    {
+      "session_id": "b0003+a+task-04",
+      "status": "not_started",
+      "reason": "operator_stop"
+    },
+    {
+      "session_id": "b0003+a+task-05",
+      "status": "not_started",
+      "reason": "operator_stop"
+    },
+    {
+      "session_id": "b0003+a+task-06",
+      "status": "not_started",
+      "reason": "operator_stop"
+    }
+  ]
+}

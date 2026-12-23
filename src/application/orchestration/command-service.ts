@@ -29,6 +29,7 @@ import {
   executeObservationCommand,
   isObservationCommand,
   observationFailureCode,
+  observationFailureDetails,
 } from "../observation-command.js"
 import { ProjectAdoptionError } from "../project-adoption.js"
 import { executeReadQuery } from "../run-query.js"
@@ -115,6 +116,7 @@ async function executeApplicationCommandWith(
       return result(request, "refused", "COMMAND_FAILED", 3, {
         storage_code: observationCode,
         ...failureGuidance,
+        ...observationFailureDetails(cause),
       })
     }
     if (cause instanceof ApplicationError) {

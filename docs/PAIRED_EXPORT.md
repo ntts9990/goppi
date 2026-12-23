@@ -13,9 +13,13 @@ parent. Share that one directory: it contains `paired/` for outcomes and `trajec
 record coverage. Goppi chooses the supported layout automatically; no capture flag is needed. The
 default is the first public v1 format. Goppi 0.0.5 also accepts
 `claude_code_2_1_341_native` beside the existing deterministic and Pi profiles. Each runtime
-identity remains in `execution.json`. Unknown runner profiles are refused. The
+identity remains in `execution.json`. Unknown runner profiles are refused. This profile name is a run
+protocol name, not the Claude Code version. The exchange does not carry the CLI version. Read the
+version in the stored run: `goppi run show --run <alias> --human`. The
 [v2 format](#v2-exchange-format) is written only when you select it
-with `--exchange-format v2` and a private `--assignment-salt-output`. `--exchange-format v1` selects
+with `--exchange-format v2` and a private `--assignment-salt-output`. The
+[v3 format](#v3-exchange-format) adds the sealed analysis plan and uses the same options with
+`--exchange-format v3`. `--exchange-format v1` selects
 v1 explicitly and writes the same bytes as the default, so a consumer can keep v1 if the default
 changes later; it takes no salt output. A paired `--format` option is not supported. A successful
 JSON command result gives `data.format`, `data.output`, `data.row_count`,
@@ -180,13 +184,20 @@ silently falls back to an incomplete child. An older consumer can explicitly rea
 special files, extra entries and incomplete exchanges are refused.
 
 The verifier chooses its installed contract only when `manifest.json` and `execution.json` carry the
-matching exact v1 or v2 schema IDs and `schema.json` has bytes that format accepts: its current
-bytes, or for v1 also the pinned historical bytes. It does not trust validation rules supplied by
-`schema.json`. It checks
-canonical bytes, the exact versioned schema document, hashes, row
+matching exact v1, v2 or v3 schema IDs and `schema.json` has the current bytes of that format. The v2
+and v3 formats have a [base and an extended schema](#base-and-extended-schema). The verifier accepts
+only the one that fits the content. For v1 it also accepts one earlier schema of 12,306 bytes, whose
+SHA-256 starts with `0e765956`. No public release wrote that schema.
+
+The verifier refuses a v1 exchange that goppi 0.0.2, 0.0.3 or 0.0.4 exported. If you still have the
+source project, export the stored run again with the current version. This was checked with the
+`goppi try` run of each of those releases. It was not checked with a run that called a model.
+
+The verifier does not trust validation rules supplied by `schema.json`. It checks canonical bytes,
+the exact versioned schema document, hashes, row
 identities, repeat derivation, stage shape and count relationships. It cannot replay the source
 lifecycle: the portable exchange does not contain the full source state chain or classification. A
-successful `data.status: "valid"` reports `data.format` (`"v1"` or `"v2"`) and means
+successful `data.status: "valid"` reports `data.format` (`"v1"`, `"v2"` or `"v3"`) and means
 `integrity_scope: "self_consistent_content_closure"` and `authenticity: "content_digest_only"`.
 It does **not** independently verify the source-local authentication tag or establish provenance.
 A fabricated but internally consistent exchange with recomputed hashes can pass these checks. The companion's
@@ -241,16 +252,17 @@ merge and revert authority remain false.
 Select v2 for a consumer that reads it. Goppi defaults to v1. The `0.0.3` package defined the
 earlier Pi-only schema bytes. Maintainer decision (2026-12-17) permits new 0.0.5 schema bytes.
 Goppi 0.0.5 adds the Claude profile to both schema documents. Its v2 verifier
-accepts only the current schema bytes. It refuses the earlier fixed v2 fixture. Eosa must verify
-the new schema bytes and Claude runner declaration against the exact 0.0.5 package.
+accepts only the current schema bytes. It refuses the earlier fixed v2 fixture. eosa 0.0.5
+and later read exports with these schema bytes and accept the Claude runner profile. The eosa
+tests check that profile with synthetic records, not with an export of a real Claude run.
 
 ```sh
 goppi run export-paired --run own-change-1 --output /absolute/path/own-change-1-exchange \
   --exchange-format v2 --assignment-salt-output /absolute/path/own-change-1-assignment-salt --json
 ```
 
-`--exchange-format v2` requires `--assignment-salt-output`, `--exchange-format v1` refuses it, and any
-other value, or a salt output without `--exchange-format v2`, is a usage error.
+`--exchange-format v2` and `v3` require `--assignment-salt-output`, and `--exchange-format v1` refuses
+it. Any other value, or a salt output without `v2` or `v3`, is a usage error.
 
 v2 keeps the v1 layout, row fields, limits, verification checks and refusal codes, and the manifest
 (`goppi.paired_run_exchange.manifest.v1`, same digest domain); export adds only
@@ -258,8 +270,21 @@ v2 keeps the v1 layout, row fields, limits, verification checks and refusal code
 `goppi.paired_run_exchange.row.v2` and the execution document
 `goppi.paired_run_exchange.execution.v2`. The companion document is
 `goppi.paired_trajectory_exchange.document.v2`, and its `schema.json` is labelled
-`goppi.paired_trajectory_exchange.schema.v2`. Both `schema.json` files have exact v2 bytes. A v2
-paired closure with a v1 companion, or the reverse, is refused.
+`goppi.paired_trajectory_exchange.schema.v2`. A v2 paired closure with a v1 companion, or the
+reverse, is refused.
+
+### Base and extended schema
+
+`trajectory/schema.json` has one version. `paired/schema.json` has two versions:
+
+| Schema | SHA-256 | Use |
+| --- | --- | --- |
+| Base | `4deb9e768f2e31e198955597a78a10dada2da9acbbe712a5c498af198ebc553e` | Every exchange without a value from the next row |
+| Extended | `97cdae9b91f245ad6562d4fcb816fbfd480c073f1d37d1b7db067a364e74ce54` | An exchange with `thinking_level_source: "not_sent"` |
+
+The content selects the schema, so equal content always has equal bytes. Export and verification
+refuse the other schema in both directions. The published 0.0.5 has only the base schema. It refuses
+an exchange with the extended schema.
 
 ### Assignment commitment
 
@@ -332,11 +357,34 @@ their planned cases.
 
 `execution.source.runner_declaration` is
 `{provider, model, thinking_level, thinking_level_source, profile, identity_assurance: "declared"}`.
-For a Pi profile the model and thinking level come from the sealed plan;
-`thinking_level_source` is `"plan"` when it is present, or `"runner_default"` when the plan omits
-the level and the launcher applies `max`. A current Pi plan explicitly declares its provider; a
-historical plan without one remains readable but cannot start a new run. The deterministic conformance runner calls no model and declares `null`
+One sealed plan sets the runner for the two arms, so the exchange has one declaration for both.
+A current Pi plan explicitly declares its provider; a historical plan without one remains readable
+but cannot start a new run. The deterministic conformance runner calls no model and declares `null`
 provider, model, thinking level and thinking-level source.
+
+| `thinking_level_source` | `thinking_level` | Meaning |
+| --- | --- | --- |
+| `"plan"` | The level in the plan | goppi sent the level of the plan |
+| `"runner_default"` | `"max"` | An old run at a built-in provider. The plan has no level. goppi asked Pi for `max`, and Pi can lower it for the model |
+| `"not_sent"` | `null` | goppi did not put a thinking level in the request |
+| `null` | `null` | The runner is not Pi, and the exchange does not say more |
+
+`not_sent` does not mean that the model did no reasoning. A Pi extension in the harness can put a
+level in the request. goppi does not know that level. The two fields always change together:
+verification refuses `null` with `"plan"`, and a level with `"not_sent"`.
+
+For an `openai_compatible` provider, goppi sends the level of the plan if the plan declares the
+request field in `declared_model.reasoning_request_field`. It refuses a plan that has a level without
+this field. A plan without a level sends none, and its export has `not_sent`.
+
+The exchange does not show which answers the provider cut. Read
+[`cut_answers`](REPORT_SCHEMA.md#cut-answers) in the project that ran the comparison.
+
+goppi 0.0.5 and earlier versions wrote `"plan"` or `"runner_default"` for `openai_compatible` runs.
+That record is wrong: they sent no level. To correct it, export the stored run again with a later version.
+`export_build.package_version` shows the version that wrote an exchange. goppi writes this value
+itself, so it is not proof. A source checkout also reports the version of the last release until the
+next version number is set.
 
 `provider`, `model` and `thinking_level` are bounded safe identifiers (1 to 128 ASCII characters: a
 letter or digit, then letters, digits and `._:/+-`, never secret-shaped), deliberately not closed
@@ -407,6 +455,62 @@ v2 is selected by its contract version rather than by a purpose name, so a consu
 exact contract it reads. Both writers remain for the transition only: a later release can make v2
 the default, or retire the v1 writer, after a separate notice.
 
+## v3 exchange format
+
+v3 sends the [analysis plan](LOCAL_NATIVE_EVALUATION.md#seal-an-analysis-plan) that the source
+native plan sealed. Select v3 only for a consumer that reads it. v1 stays the default. The v1 and
+v2 bytes do not change.
+
+v3 is a preview. Eosa does not read v3 yet, and the exchange contract between goppi and Eosa does
+not contain it. The v3 bytes can change until another tool that reads v3 is available.
+
+```sh
+goppi run export-paired --run own-change-1 --output /absolute/path/own-change-1-exchange \
+  --exchange-format v3 --assignment-salt-output /absolute/path/own-change-1-assignment-salt --json
+```
+
+v3 uses the same salt rules as v2. `--exchange-format v3` requires `--assignment-salt-output`.
+
+v3 is v2 with one change in `execution.json`:
+
+- The execution document is `goppi.paired_run_exchange.execution.v3`.
+- `execution.source` adds `analysis_plan` and `analysis_plan_digest`.
+
+Every other part stays as in v2. The rows use `goppi.paired_run_exchange.row.v2`. The manifest
+uses `goppi.paired_run_exchange.manifest.v1`. The trajectory companion is the v2 companion, so
+`data.trajectory.format` is `"v2"`. `paired/schema.json` has its own exact v3 bytes. v3 selects the
+[base or the extended schema](#base-and-extended-schema) as v2 does. The source repository keeps the
+two files in `fixtures/conformance/paired-exchange-v3/`:
+
+| File | SHA-256 | Bytes |
+| --- | --- | --- |
+| `schema.json` | `5e6ff45a7d6b095c5248bb558852f7874ddb9f8a3a6a7fd6adf0d4d553ae4cfa` | 25,086 |
+| `schema.extended.json` | `946e5229875320a66b652454b8717b0e748a57a6a38a33f5302b1c705c9bdb40` | 25,606 |
+
+`analysis_plan` is a copy of the sealed analysis plan. `analysis_plan.selection_input` is an
+Eosa `statistics_selection_input.v1` declaration. Sealing applies the field ranges and the
+cross-field checks of that Eosa contract, so Eosa accepts the declaration as input. Eosa can still
+select no method for it. Test families, the primary specification and robustness options are
+Goppi fields beside it. No key in the analysis plan is an Eosa result-value key.
+
+The counts in `selection_input` are planned values, not observed counts. A consumer must count
+`complete_cases` and `unavailable_slots` again from the exchange rows after the run. Eosa does
+not do this recount yet.
+`analysis_plan_digest` is the SHA-256 of two length-prefixed parts: the UTF-8 domain
+`goppi:analysis-plan:v1` and the canonical JSON of `analysis_plan`. The source plan digest
+(`execution.source.plan_digest`) covers both fields.
+
+Export refuses v3 with `PAIRED_EXPORT_UNSUPPORTED_SOURCE` when the source plan has no analysis
+plan. It writes no salt and no exchange in that case. Use v2 for such a run.
+
+`goppi run verify-paired` recalculates `analysis_plan_digest` and refuses a mismatch. The verifier
+cannot recalculate the plan digest, because the exchange does not contain the full plan. A fully
+fabricated canonical closure can also pass this check. The analysis plan is a declaration. It is
+not a result and it gives no approval.
+
+The v3 export command result adds `analysis_plan_digest`. With `--human` it prints an
+`Analysis plan:` line. For v3 input, `verify-paired` reports `data.format: "v3"`.
+
 ## Privacy and limits
 
 The directories are private by default (`0700`, files `0600`). Paired documents exclude answer and
@@ -438,20 +542,53 @@ The exchange enforces these limits without truncation:
 The deadline is checked around reads and stage/repeat work; it does not preempt an operating-system
 filesystem call. This command has no limit-override or source-splitting option.
 
+To see these codes, run the command with `--json` and read `data.storage_code`. For most of them, the
+`--human` output shows only `COMMAND_FAILED`.
+
 | Refusal | Next action |
 | --- | --- |
 | `PAIRED_EXPORT_UNSUPPORTED_SOURCE` | Inspect the run state and supported source scope. Export does not complete or resume a run for you. |
 | `PAIRED_EXPORT_SOURCE_INVALID` | Preserve the original records and investigate the failed binding. Do not edit sealed records or reinitialize an integrity key to make validation pass. |
 | `PAIRED_EXPORT_LIMIT_EXCEEDED` | Preserve the source; this version cannot export it within its bounds. No rows are silently omitted. |
 | `PAIRED_EXPORT_OUTPUT_INVALID` | Check the requested parent/destination and choose a new directory outside the project. Treat any manifest-less prefix as incomplete. |
-| `PAIRED_EXPORT_SALT_OUTPUT_INVALID` | v2 only. Use a fresh normalized absolute `--assignment-salt-output` outside the project, under an existing writable parent and different from `--output`. Preserve any salt directory an interrupted export left and choose fresh paths for both. |
+| `PAIRED_EXPORT_RESPONSE_MODELS_DIFFER` | The provider reported different model names for the two arms, or more than one name in an arm. See [different model names](#different-model-names). |
+| `PAIRED_EXPORT_SALT_OUTPUT_INVALID` | v2 and v3 only. Use a fresh normalized absolute `--assignment-salt-output` outside the project, under an existing writable parent and different from `--output`. Preserve any salt directory an interrupted export left and choose fresh paths for both. |
 
 No refusal or successful export starts fresh runner attempts, consumes a grant, changes the harness
 or writes into the source project's evidence store.
 
+## Different model names
+
+A provider can answer with different models in one run. The exchange has no field for the
+[model names](REPORT_SCHEMA.md#response-model-names) that the provider reported, so its reader could
+take a difference between the models for an effect of the change. Export therefore refuses a run in
+two cases, before it writes a file or a salt:
+
+- The two arms certainly had different names.
+- An arm certainly had more than one name. "No other name" counts as one. This also applies when the
+  two arms had the same names, because the names can still differ in each pair.
+
+The result gives the names in `data.response_model`. Select a model name that the provider does not
+replace, for example a name with a date, then make a new run with a new alias. You can still read the
+first run with `goppi report --run <alias> --human`.
+
+The export goes on in the other cases:
+
+- No other name came in either arm. Goppi cannot tell if the provider reported the requested name or
+  no name.
+- Both arms had the same one other name.
+- Both arms had only names that Goppi does not show (`redacted`). Goppi cannot tell if they were the
+  same name, and `--human` shows a note.
+- Goppi did not check the names of an arm, and the other arm did not have more than one name. If
+  `data.response_model` is absent, Goppi did not check the names of either arm. A Claude Code run is
+  different: it does not have this field, but it stops with `CLAUDE_MODEL_CHANGED` when an answer has
+  another name than the plan.
+
+The exchange files do not have the names, so tell the person who reads the files.
+
 ## Optional paired statistics
 
-Use a verified v2 exchange for the optional common paired method.
+Use a verified v2 or v3 exchange for the optional common paired method.
 Select one evaluated stage and its split. Supply the versioned policy file.
 The command reads evidence. It does not run an agent or change the stored run.
 
@@ -459,6 +596,49 @@ The command reads evidence. It does not run an agent or change the stored run.
 goppi run statistics-paired --exchange /absolute/path/exchange \
   --stage held_out --split confirm --policy /absolute/path/common-policy.json --json
 ```
+
+Make the policy before you see the results. Eosa 0.0.6 or later can make one. The policy must be made
+for the number of planned cases in the selected stage. Eosa reads only this number from the input
+file, so write a file with placeholder cases: one entry with a unique `case_id` for each planned case.
+Use this file only to make the policy. This example is for two cases:
+
+```json
+{
+  "schema": "goppi_eosa.paired_binary_common_input.v1",
+  "stage": "held_out",
+  "split": "confirm",
+  "primary_repeat_index": 0,
+  "additional_repeat_slots_excluded": 0,
+  "cases": [
+    {
+      "case_id": "placeholder-1",
+      "baseline": { "status": "observed", "value": 0 },
+      "candidate": { "status": "observed", "value": 0 }
+    },
+    {
+      "case_id": "placeholder-2",
+      "baseline": { "status": "observed", "value": 0 },
+      "candidate": { "status": "observed", "value": 0 }
+    }
+  ]
+}
+```
+
+`openssl rand -hex 32` prints 64 hex digits for the seed. Then run:
+
+```sh
+eosa statistics-paired --make-policy --input /absolute/path/placeholder-input.json \
+  --seed-hex YOUR_64_HEX_DIGITS --json > common-policy.json
+```
+
+Add `--independent-units`, `--sign-flip-invariance`, `--fixed-sample` and
+`--pre-outcome-uniform-sampling` only if each statement is true. The last one is not true if you
+already saw the results. Without all four, the result is `not_measured`. For more than 100 cases, also
+add smaller values, such as `--replicates 200 --sign-iterations 200`. Without them, eosa stops with
+`COMPUTATION_LIMIT_EXCEEDED`.
+
+If the policy is for another number of cases, Goppi refuses it with exit code 3 and
+`COMMON_PAIRED_INPUT_INVALID` in `data.storage_code`.
 
 The command also accepts an explicit common input file.
 This path does not authenticate the supplied cases.

@@ -37,18 +37,7 @@ export function buildCompleteMeasurement(
       ? 2 * fixedPolicy.alpha
       : Math.min(2 * fixedPolicy.alpha, 0.999_999),
   )
-  const target =
-    policy.schema === "goppi.measurement_policy.v2"
-      ? {
-          read: declaredTargetImprovementRead(
-            context.stage,
-            informationReady,
-            interval.low,
-            policy.fixed_horizon.minimum_meaningful_improvement,
-          ),
-          evidence: { kind: "interval" as const, ...interval },
-        }
-      : legacyTargetImprovement(context.stage, informationReady, sample, fixedPolicy.alpha)
+  const target = targetImprovement(context.stage, sample, policy)
   const nonRegressionRead = nonRegressionClaimRead(
     context.stage,
     informationReady,
@@ -175,6 +164,38 @@ export function claimsToSignals(output: MeasurementOutput): readonly EvidenceSig
   )
 }
 
+/**
+ * Reads the improvement rule of the policy on one set of paired counts, as the held-in stage
+ * reads it. The local comparison result calls it for each direction, so that one rule decides
+ * `better` and, with the two arms exchanged, `worse`.
+ */
+export function readImprovementRule(
+  sample: Pick<PairedBinarySample, "counts" | "observed_pairs">,
+  policy: MeasurementPolicy,
+): MeasurementRead {
+  return targetImprovement("held_in", sample, policy).read
+}
+
+function targetImprovement(
+  stage: DevelopmentStage,
+  sample: Pick<PairedBinarySample, "counts" | "observed_pairs">,
+  policy: MeasurementPolicy,
+) {
+  const informationReady = sample.observed_pairs >= policy.fixed_horizon.minimum_pairs
+  if (policy.schema !== "goppi.measurement_policy.v2")
+    return legacyTargetImprovement(stage, informationReady, sample, policy.fixed_horizon.alpha)
+  const interval = tangoScoreInterval(sample.counts, 2 * policy.fixed_horizon.alpha)
+  return {
+    read: declaredTargetImprovementRead(
+      stage,
+      informationReady,
+      interval.low,
+      policy.fixed_horizon.minimum_meaningful_improvement,
+    ),
+    evidence: { kind: "interval" as const, ...interval },
+  }
+}
+
 function targetImprovementRead(
   stage: DevelopmentStage,
   informationReady: boolean,
@@ -188,7 +209,7 @@ function targetImprovementRead(
 function legacyTargetImprovement(
   stage: DevelopmentStage,
   informationReady: boolean,
-  sample: PairedBinarySample,
+  sample: Pick<PairedBinarySample, "counts">,
   alpha: number,
 ) {
   const mcnemar = exactMcNemar(sample.counts)

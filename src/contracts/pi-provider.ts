@@ -9,6 +9,14 @@ export const OPENAI_COMPATIBLE_PROVIDER = "openai_compatible" as const
  */
 export const TASK_WORLD_PI_GATEWAY_PROVIDER_ID = "goppi_gateway" as const
 
+/**
+ * The context length that Goppi gives Pi for a model at an OpenAI-compatible endpoint. Pi lowers the
+ * output limit of a request when its own estimate of the input comes near the context length. Goppi
+ * does not know the real length, so this value is longer than any input: Pi then always sends the
+ * output limit of the plan, and the provider decides whether the request fits.
+ */
+export const PI_UNKNOWN_CONTEXT_TOKENS = 1_000_000_000
+
 const BLOCKED_CREDENTIAL_ENV_PREFIXES = [
   "DOCKER_",
   "NODE_",

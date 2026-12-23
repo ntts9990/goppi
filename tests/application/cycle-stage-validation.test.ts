@@ -1,19 +1,16 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { describe, expect, it, vi } from "vitest"
 import type { StageExecutionRequest } from "../../src/application/cycle/service.js"
 import { runManualCycle } from "../../src/application/cycle/service.js"
 import { sealMeasurementReceiptReference } from "../../src/measurement/receipts.js"
 import { DIGEST_A, DIGEST_B } from "../contracts/fixtures.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { completedStage, createFixture, signal } from "./cycle-fixtures.js"
 import { binaryBundle, configBundle, runBundle, variantBundle } from "./cycle-verifier-fixtures.js"
 
 describe("runManualCycle", () => {
   it("rejects caller-authored observation counts", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-missing-claim-"))
+    const root = await temporaryDirectory("goppi-cycle-missing-claim-")
     const fixture = createFixture(root)
     const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) => ({
       ...completedStage(stage, run_id),
@@ -29,7 +26,7 @@ describe("runManualCycle", () => {
 
   it("rejects candidate outcomes bound to a different project configuration", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-config-binding-"))
+    const root = await temporaryDirectory("goppi-cycle-config-binding-")
     const fixture = createFixture(root)
     const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) => {
       const completed = completedStage(stage, run_id)
@@ -44,7 +41,7 @@ describe("runManualCycle", () => {
 
   it("rejects verifier evidence not named by the trusted execution attestation", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-execution-attestation-"))
+    const root = await temporaryDirectory("goppi-cycle-execution-attestation-")
     const fixture = createFixture(root)
     const attestExecution = fixture.ports.attestExecution
     const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) => {
@@ -67,7 +64,7 @@ describe("runManualCycle", () => {
     "rejects %s verifier identity even when its digest is attested",
     async (attack) => {
       // Given
-      const root = await mkdtemp(join(tmpdir(), `goppi-cycle-${attack}-`))
+      const root = await temporaryDirectory(`goppi-cycle-${attack}-`)
       const fixture = createFixture(root)
       const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) => {
         const completed = completedStage(stage, run_id)
@@ -89,7 +86,7 @@ describe("runManualCycle", () => {
 
   it("rejects a measurement storage reference for another receipt", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-measurement-reference-"))
+    const root = await temporaryDirectory("goppi-cycle-measurement-reference-")
     const fixture = createFixture(root)
 
     // When / Then
@@ -111,7 +108,7 @@ describe("runManualCycle", () => {
 
   it("rejects a completed stage that includes caller-authored gate signals", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-aa-"))
+    const root = await temporaryDirectory("goppi-cycle-aa-")
     const fixture = createFixture(root)
     const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) => {
       return {

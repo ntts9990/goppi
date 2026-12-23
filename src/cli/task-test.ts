@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto"
+import { isAbsolute } from "node:path"
 import { z } from "zod"
+import { cliErrorText, koreanCliGuidance } from "../application/cli-error.js"
 import { guidedCliError } from "../application/command-presentation.js"
 import {
   createTaskWorldAcceptanceCandidate,
@@ -22,7 +24,11 @@ import {
 import { TaskWorldTestIdSchema } from "../contracts/task-world-acceptance.js"
 import { TaskWorldTaskIdSchema } from "../contracts/task-world-task.js"
 import { printableText } from "../project/display-text.js"
-import { readPrivateJsonInput } from "./private-json-input.js"
+import {
+  type PrivateJsonInputReason,
+  privateJsonInputReason,
+  readPrivateJsonInput,
+} from "./private-json-input.js"
 import { runHoldingTerminalSignals } from "./signal-cancellation.js"
 import type { TaskCliContext } from "./task.js"
 import type { WorldCliContext } from "./world.js"
@@ -169,7 +175,7 @@ export async function runTaskTestCli(
         context.stderr,
         async (signal) => {
           try {
-            const privateInput = await readPrivateJsonInput(
+            const privateInput = await readTestInput(
               values.get("--file") ?? "",
               TaskWorldCalibrationPrivateInputSchema,
               8_192,
@@ -209,7 +215,7 @@ export async function runTaskTestCli(
       return usageError(context, human)
     if (action === "review") {
       if (testId === undefined) return usageError(context, human)
-      const privateInput = await readPrivateJsonInput(filePath, ReviewFileSchema, 8_192)
+      const privateInput = await readTestInput(filePath, ReviewFileSchema, 8_192)
       return output(
         context,
         await reviewTaskWorldAcceptanceCandidate({
@@ -231,7 +237,7 @@ export async function runTaskTestCli(
     if (testId !== undefined && !existing.some((item) => item.test_id === testId))
       throw new TaskWorldAcceptanceError("test_not_found")
     const newTestId = testId ?? `test-${randomBytes(16).toString("hex")}`
-    const privateInput = await readPrivateJsonInput(filePath, CreateFileSchema, 128 * 1024)
+    const privateInput = await readTestInput(filePath, CreateFileSchema, 128 * 1024)
     if (privateInput.schema === "goppi.task_world_acceptance_input.v1")
       throw new TaskWorldAcceptanceError("test_profile_retired")
     return output(
@@ -254,6 +260,87 @@ export async function runTaskTestCli(
   }
 }
 
+class TestPrivateInputFailure extends Error {
+  constructor(
+    readonly underlying: unknown,
+    readonly path: string,
+  ) {
+    super("TEST_PRIVATE_INPUT_FAILED")
+  }
+}
+
+async function readTestInput<T>(path: string, schema: z.ZodType<T>, maxBytes: number): Promise<T> {
+  try {
+    return await readPrivateJsonInput(path, schema, maxBytes)
+  } catch (cause) {
+    throw new TestPrivateInputFailure(cause, path)
+  }
+}
+
+const INPUT_GUIDANCE: Readonly<
+  Record<PrivateJsonInputReason, Readonly<{ message: string; remediation: string }>>
+> = {
+  path_not_absolute: {
+    message: "입력 파일 경로가 절대 경로가 아닙니다.",
+    remediation: "--file 뒤에 파일의 절대 경로를 쓰세요.",
+  },
+  missing: {
+    message: "입력 파일을 찾을 수 없습니다.",
+    remediation: "파일이 있는지 확인하세요. --file 뒤에 그 파일의 절대 경로를 쓰세요.",
+  },
+  link: {
+    message: "입력 경로가 링크를 가리킵니다.",
+    remediation: "링크 대신 본인 소유의 일반 파일을 지정하세요.",
+  },
+  not_regular: {
+    message: "입력 경로가 일반 파일이 아닙니다.",
+    remediation: "JSON 내용을 일반 파일에 저장하고 그 파일을 지정하세요.",
+  },
+  hardlinked: {
+    message: "입력 파일에 하드 링크가 있습니다.",
+    remediation: "내용을 새 일반 파일에 복사하고 그 파일을 지정하세요.",
+  },
+  not_owner: {
+    message: "입력 파일의 소유자가 현재 사용자와 다릅니다.",
+    remediation: "본인 소유의 새 파일을 만들고 그 경로를 지정하세요.",
+  },
+  mode_not_private: {
+    message:
+      "입력 파일에서 그룹 또는 다른 사용자에게 읽기·쓰기·실행 중 하나 이상의 권한이 허용됩니다.",
+    remediation: "본인 소유 파일에서 chmod 600 <파일>을 실행하세요. 그 뒤 다시 시도하세요.",
+  },
+  empty: {
+    message: "입력 파일이 비어 있습니다.",
+    remediation: "goppi task test --help의 필수 JSON 항목을 파일에 쓰세요.",
+  },
+  too_large: {
+    message: "입력 파일이 허용 크기를 넘었습니다.",
+    remediation: "필수 항목은 유지하고 불필요한 내용을 줄인 새 파일을 지정하세요.",
+  },
+  changed: {
+    message: "읽는 동안 입력 파일이 바뀌었습니다.",
+    remediation: "파일을 쓰는 작업을 끝낸 뒤 바뀌지 않는 새 파일로 다시 시도하세요.",
+  },
+  not_utf8: {
+    message: "입력 파일을 UTF-8로 읽을 수 없습니다.",
+    remediation: "JSON을 UTF-8로 저장한 새 파일을 지정하세요.",
+  },
+  json_invalid: {
+    message: "입력 파일에 올바르지 않은 JSON 문법이 있습니다.",
+    remediation: "JSON 문법을 고친 뒤 같은 파일을 다시 지정하세요.",
+  },
+  unreadable: {
+    message: "입력 파일을 읽을 수 없습니다.",
+    remediation: "본인 소유의 읽을 수 있는 JSON 파일을 지정하세요.",
+  },
+}
+
+const PATH_NOT_NORMALIZED_GUIDANCE = {
+  message: "절대 경로 표기가 정리되지 않았습니다.",
+  remediation:
+    "--file 경로에서 /./, /../ 또는 연속된 /를 제거하세요. 같은 파일을 가리키는지 확인하세요.",
+} as const
+
 function testActionError(
   context: WorldCliContext,
   action: string,
@@ -262,18 +349,37 @@ function testActionError(
   cause: unknown,
   human: boolean,
 ): 3 {
+  const inputFailure = cause instanceof TestPrivateInputFailure ? cause : null
+  const inputCause = inputFailure?.underlying ?? null
+  const source = inputCause ?? cause
   const code =
-    cause instanceof TaskWorldAcceptanceError
-      ? cause.code
-      : cause instanceof TaskWorldCalibrationError
-        ? cause.code
-        : cause instanceof z.ZodError
+    source instanceof TaskWorldAcceptanceError
+      ? source.code
+      : source instanceof TaskWorldCalibrationError
+        ? source.code
+        : source instanceof z.ZodError
           ? "test_input_invalid"
           : "test_read_failed"
+  const korean = koreanCliGuidance(code, "inspect_test_evidence")
+  const inputReason = inputCause === null ? null : privateJsonInputReason(inputCause)
+  const guidance =
+    inputReason !== null && korean !== null && !(source instanceof z.ZodError)
+      ? inputReason === "path_not_absolute" && isAbsolute(inputFailure?.path ?? "")
+        ? PATH_NOT_NORMALIZED_GUIDANCE
+        : INPUT_GUIDANCE[inputReason]
+      : korean
+  const error = {
+    code,
+    task_id: taskId,
+    test_id: testId ?? null,
+    next_action: "inspect_test_evidence",
+  }
   context.stderr(
     human
-      ? `Could not ${action} test for task ${printableText(taskId)}: ${code}. Inspect the private project evidence.\n`
-      : `${guidedCliError({ error: { code, task_id: taskId, test_id: testId ?? null, next_action: "inspect_test_evidence" } })}\n`,
+      ? guidance === null
+        ? `Could not ${action} test for task ${printableText(taskId)}: ${code}. Inspect the private project evidence.\n`
+        : `ERROR: ${code}\n${guidance.message}\n고칠 방법: ${guidance.remediation}\n`
+      : `${guidance === null ? guidedCliError({ error }) : cliErrorText({ error: { ...error, message: guidance.message } }, guidance.remediation)}\n`,
   )
   return 3
 }
@@ -338,9 +444,12 @@ function outputCalibration(
 }
 
 function usageError(context: WorldCliContext, human: boolean): 3 {
+  const korean = koreanCliGuidance("task_test_usage_invalid")
   context.stderr(
     human
-      ? "Invalid task test arguments. Run goppi task test --help.\n"
+      ? korean === null
+        ? "Invalid task test arguments. Run goppi task test --help.\n"
+        : `ERROR: task_test_usage_invalid\n${korean.message}\n고칠 방법: ${korean.remediation}\n`
       : `${guidedCliError({ error: { code: "task_test_usage_invalid" } })}\n`,
   )
   return 3

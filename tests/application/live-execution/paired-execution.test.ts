@@ -70,7 +70,7 @@ import { calculateVerifierRuntimeDigest } from "../../../src/verifier/docker-pro
 import { calculateNativeVerifierRuntimeDigest } from "../../../src/verifier/native-runtime-identity.js"
 import { expectAttackOutcome, nativeAttackOutcome } from "../../evaluator-attack/suite-v1.js"
 import { capturedOutput, capturedStream } from "../../runtime/captured-output.js"
-import { PI_SELECTION } from "../../support/provider-selection.js"
+import { EXAMPLE_PROVIDER, PI_SELECTION } from "../../support/provider-selection.js"
 import { publishHistoricalLocalObservation } from "./historical-run-artifacts.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
@@ -1295,7 +1295,7 @@ describe("endpoint failure cost accounting", () => {
     expect(runnerFacts[1]?.usage?.cache_tokens).toEqual({ read: 2, write: 3 })
     expect(runnerFacts[0]?.unknownCost).toEqual({
       kind: "transport_error",
-      error_message: "Request timed out.",
+      provider_error: { kind: "timeout", status_code: null },
       completed_assistant_messages: 0,
       lower_bound: {
         input_tokens: 0,
@@ -1619,7 +1619,10 @@ describe("endpoint failure cost accounting", () => {
     expect(fixture.input.budgetLedger.costUnknown).toBe(false)
     expect(facts.find((fact) => fact.operation === "runner")).toMatchObject({
       receipt: { exit_code: 1, termination_reason: "completed" },
-      unknownCost: { kind: "transport_error", error_message: "Request timed out." },
+      unknownCost: {
+        kind: "transport_error",
+        provider_error: { kind: "timeout", status_code: null },
+      },
     })
     expect(fixture.input.budgetLedger.transportFailures).toBe(1)
   })
@@ -1968,7 +1971,7 @@ describe("endpoint failure cost accounting", () => {
 
     const prior = await loadLocalObservations(fixture.root, DIGEST, key)
     expect(prior).toHaveLength(2)
-    const ledger = resumeBudgetLedger(fixture.input.runner.profile, prior)
+    const ledger = resumeBudgetLedger(fixture.input.runner, prior)
     const executed: string[] = []
     const replayed: string[] = []
     const resumedRequests: string[] = []
@@ -2084,7 +2087,7 @@ describe("endpoint failure cost accounting", () => {
     }).catch(() => undefined)
 
     const ledger = resumeBudgetLedger(
-      fixture.input.runner.profile,
+      fixture.input.runner,
       await loadLocalObservations(fixture.root, DIGEST, key),
     )
     const result = await executeTestArm({
@@ -2616,7 +2619,7 @@ describe("agent answer attribution", () => {
   it("keeps an empty final message without output tokens on the infra path", async () => {
     const fixture = await piFixture()
     const empty = fixture.caseIds[0]
-    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 }
+    const unanswered = { input: 11, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 11 }
 
     const result = await executeTestArm({
       ...fixture.input,
@@ -2625,7 +2628,7 @@ describe("agent answer attribution", () => {
           caseId === empty
             ? settledStreamWith([], {
                 usage: {
-                  ...zero,
+                  ...unanswered,
                   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
                 },
               })
@@ -3486,8 +3489,7 @@ async function piFixture(
     image_repo_digest: IMAGE,
     executable: "/bin/sh",
     network: "bridge",
-    provider: "openai_compatible",
-    endpoint: "https://api.example-provider.test/v1",
+    provider: EXAMPLE_PROVIDER,
     model: "example-model-1",
     ordinary_environment_names: [],
     credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],

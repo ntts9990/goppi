@@ -123,7 +123,7 @@ describeDocker("Pi profile Docker bytes", () => {
       transport: { completedAssistantMessages: 0 },
     })
     if (parsed.disposition !== "agent_transport") throw new Error("expected a transport failure")
-    expect(parsed.transport.errorMessage.length).toBeGreaterThan(0)
+    expect(parsed.transport.providerError).toEqual({ kind: "connection_failed", status_code: null })
     expect(parsed).not.toHaveProperty("usage")
   }, 90_000)
 })

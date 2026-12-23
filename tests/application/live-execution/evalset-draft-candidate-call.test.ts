@@ -8,6 +8,7 @@ import { refuseLiveCommand } from "../../../src/application/live-command.js"
 import { createLocalCommandPort } from "../../../src/application/live-execution/command.js"
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
 import { runCli } from "../../../src/cli/run.js"
+import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import {
   CANDIDATE_JSON_SCORER_ID,
   CandidateJsonCallSchema,
@@ -24,6 +25,32 @@ afterEach(async () => {
 })
 
 describe("goppi evalset draft candidate call nonce", () => {
+  it("rejects NFC-colliding JSON keys before writing a draft", async () => {
+    const project = await createProject()
+    const spec = authoringSpec()
+    await project.writeSpec({
+      ...spec,
+      cases: spec.cases.map((evalCase, index) =>
+        index === 0
+          ? {
+              ...evalCase,
+              verifier_body: canonicalJson({
+                schema: "goppi.compare_expected.v1",
+                kind: "json",
+                expected_file: "expected.json",
+                expected: '{"caf\u00e9":1,"cafe\u0301":2}',
+              }),
+            }
+          : evalCase,
+      ),
+    })
+    const before = await project.files()
+
+    const drafted = await project.draft()
+
+    expect(drafted.exitCode).toBe(3)
+    expect(await project.files()).toEqual(before)
+  })
   it("refuses a nonce written into the authoring spec before writing anything", async () => {
     const project = await createProject()
     await project.writeSpec(authoringSpec({ commitment_nonce: "0".repeat(64) }))

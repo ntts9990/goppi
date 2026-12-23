@@ -2,9 +2,10 @@ name: Release
 
 # npm publication with trusted publishing (OIDC). npm adds provenance automatically and no npm
 # token or other secret is used. Pushing an annotated `v*` tag starts a release: the tag message
-# names the tarball SHA-256 (docs/RELEASING.md, "Tag message") and must be on a commit main
-# contains. The verify job packs and tests those bytes, the plan job reads npm and the GitHub
-# Release, so bytes that can never be published stop before anyone is asked to approve, and the
+# names the tarball SHA-256 and the eosa commit (docs/RELEASING.md, "Tag message") and must be on
+# a commit main contains. The verify job packs and tests those bytes, the plan job reads npm and
+# the GitHub Release, and the candidate-pairs job installs those bytes with eosa, so bytes that can
+# never be published or do not work with eosa stop before anyone is asked to approve. The
 # publish job waits for approval in the `npm` environment, prepares the GitHub Release as a draft,
 # and submits the publication. The readback job checks the registry's tarball before it makes the
 # Release public. A retry of readback cannot repeat the publication. npm
@@ -42,6 +43,7 @@ jobs:
     outputs:
       package: ${{ steps.pack.outputs.package }}
       sha256: ${{ steps.pack.outputs.sha256 }}
+      eosa_commit: ${{ steps.tag.outputs.eosa_commit }}
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +75,16 @@ jobs:
         run: |
           git fetch --no-tags --force origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           node scripts/release-workflow.mjs tag --tag "$RELEASE_TAG" --notes "$RUNNER_TEMP/release-notes.md"
+      # Also before anything is packed: the eosa version that goppi pins must be released with the
+      # commit that accepted the exchange contract and with the commit that the release gate tested,
+      # which the tag message names. The release gate ran before that eosa release.
+      - name: Check the released eosa tag
+        id: eosa-tag
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EOSA_COMMIT: ${{ steps.tag.outputs.eosa_commit }}
+        run: node scripts/release-workflow.mjs eosa-tag --eosa-commit "$EOSA_COMMIT"
       - id: install
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Pack one tarball
@@ -171,9 +183,24 @@ jobs:
           STEPS: ${{ toJSON(steps) }}
         run: node scripts/release-workflow.mjs summary --job "Plan npm and the GitHub Release" --status "$JOB_STATUS" --steps "$STEPS"
 
+  # Before the approval, on a tag push: the packed tarball and the published goppi versions, each
+  # installed with eosa from PyPI. The publish job needs every pair to pass, so nobody is asked to
+  # approve, and npm gets nothing, while a pair fails or the tag names the wrong eosa commit.
+  candidate-pairs:
+    name: Check installed pairs before npm
+    needs: verify
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/published-pairs.yml
+    with:
+      eosa_commit: ${{ needs.verify.outputs.eosa_commit }}
+      sha256: ${{ needs.verify.outputs.sha256 }}
+      package: ${{ needs.verify.outputs.package }}
+
   publish:
     name: Submit npm publication
-    needs: [verify, plan]
+    needs: [verify, plan, candidate-pairs]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -240,7 +267,9 @@ jobs:
     needs: [verify, publish]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Longer than the wait for npm: READ_BACK_ATTEMPTS in scripts/release-workflow.mjs allows 20
+    # minutes, and the other steps took less than one.
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -294,3 +323,15 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           STEPS: ${{ toJSON(steps) }}
         run: node scripts/release-workflow.mjs summary --job "Verify npm and publish GitHub Release" --status "$JOB_STATUS" --steps "$STEPS"
+
+  # The same pairs again, with the tarball npm now serves.
+  published-pairs:
+    name: Check installed npm and PyPI pairs
+    needs: [verify, readback]
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/published-pairs.yml
+    with:
+      eosa_commit: ${{ needs.verify.outputs.eosa_commit }}
+      sha256: ${{ needs.verify.outputs.sha256 }}

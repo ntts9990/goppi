@@ -72,7 +72,10 @@ describe("agent runner boundary", () => {
       }),
     ).toEqual({
       disposition: "infra",
-      providerOutage: { errorMessage: "Connection error.", completedAssistantMessages: 1 },
+      providerOutage: {
+        providerError: { kind: "connection_failed", status_code: null },
+        completedAssistantMessages: 1,
+      },
     })
     expect(pi0844AgentRunner.estimateCompletedUsage(captureWithUsage)).toMatchObject({
       inputTokens: 11,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -317,24 +317,49 @@ try {
   assert.equal(refusal.grant_consumed, false)
   assert.deepEqual(refusal.provider_contact, { state: "not_contacted" })
   assert.equal(refusal.next_action, "configure_credential")
-  const missingHuman = goppi([...runDocker, "--human"])
-  assert.equal(missingHuman.status, 3)
+  // --human prints three lines and keeps the full text in a private record file. Its temporary
+  // folder is inside this test's own folder, so no record stays behind.
+  const records = join(temporary, "records")
+  await mkdir(records, { mode: 0o700 })
+  const refusedHuman = async (code, env = environment) => {
+    const output = goppi([...runDocker, "--human"], { ...env, TMPDIR: records })
+    assert.equal(output.status, 3, output.stderr)
+    assert.equal(output.stdout, "")
+    const lines = output.stderr.trimEnd().split("\n")
+    assert.equal(lines.length, 3, output.stderr)
+    assert.equal(lines[0], `ERROR: ${code}`)
+    assert.equal(
+      lines[1],
+      "Cases: 0; passed: 0; failed: 0; unknown: 0; grant not_consumed; provider not_contacted; next configure_credential",
+    )
+    const path = lines[2].replace(/^Record: /u, "")
+    assert.ok(path.startsWith(join(records, "goppi-task-output-")), lines[2])
+    assert.equal((await stat(path)).mode & 0o777, 0o600)
+    const saved = await readFile(path, "utf8")
+    const record = JSON.parse(saved)
+    assert.equal(record.exit_code, 3)
+    assert.equal(record.reason, code)
+    assert.equal(JSON.parse(record.stderr).error.code, code)
+    return { output, saved, fullText: record.full_text }
+  }
+  const missingHuman = await refusedHuman("credential_missing")
   assert.match(
-    missingHuman.stderr,
+    missingHuman.fullText,
     /Set EXAMPLE_PROVIDER_API_KEY in the environment of goppi task run/u,
   )
-  assert.match(missingHuman.stderr, /The grant was not consumed and no provider was contacted/u)
+  assert.match(missingHuman.fullText, /The grant was not consumed and no provider was contacted/u)
 
   // A configured key too short to scan is refused before any host check; it is never
-  // echoed, and it never reaches argv.
-  const conflicting = goppi(runDocker, {
-    ...environment,
-    EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY,
-  })
+  // echoed or saved in a record, and it never reaches argv.
+  const withSyntheticKey = { ...environment, EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }
+  const conflicting = goppi(runDocker, withSyntheticKey)
   assert.equal(conflicting.status, 3)
   assert.equal(JSON.parse(conflicting.stderr).error.code, "credential_invalid")
-  for (const output of [missing, missingHuman, conflicting])
+  const conflictingHuman = await refusedHuman("credential_invalid", withSyntheticKey)
+  for (const output of [missing, missingHuman.output, conflicting, conflictingHuman.output])
     assert.doesNotMatch(`${output.stdout}${output.stderr}`, new RegExp(SYNTHETIC_KEY, "u"))
+  for (const { saved } of [missingHuman, conflictingHuman])
+    assert.ok(!saved.includes(SYNTHETIC_KEY))
   for (const args of argvs) assert.ok(!args.some((arg) => arg.includes(SYNTHETIC_KEY)))
 
   // Nothing was claimed, copied or dispatched: the policy's one attempt is still available.

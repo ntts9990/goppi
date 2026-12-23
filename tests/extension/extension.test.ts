@@ -1,7 +1,3 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { describe, expect, it, vi } from "vitest"
 
 import type {
@@ -18,6 +14,7 @@ import {
   type GoppiExtensionCommand,
   type GoppiExtensionCommandContext,
 } from "../../src/extension.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("goppi Pi extension", () => {
   it.each(["pi", "omp-compatible"] as const)(
@@ -50,7 +47,7 @@ describe("goppi Pi extension", () => {
 
   it("delegates exactly once without requiring UI", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-extension-delegate-"))
+    const root = await temporaryDirectory("goppi-extension-delegate-")
     const execute = vi.fn(async (request: ApplicationCommandRequest) => fixtureResult(request))
     const isProjectTrusted = vi.fn(() => true)
     const command = registeredCommand(createGoppiExtension(execute), "goppi-evaluate")
@@ -155,7 +152,7 @@ describe("goppi Pi extension", () => {
 
     // When
     const result = await command.handler("--target", {
-      cwd: await mkdtemp(join(tmpdir(), "goppi-extension-invalid-")),
+      cwd: await temporaryDirectory("goppi-extension-invalid-"),
       hasUI: false,
       isProjectTrusted: () => true,
     })

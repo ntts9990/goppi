@@ -3,7 +3,7 @@
 // criterion, the command behind it and what passes.
 //
 //   node scripts/release-gate.mjs [--skip-docker] [--quality=ci|local|skip] [--node <path>]...
-//                                 [--partial] [--out <new-dir>]
+//                                 [--agent-run] [--partial] [--out <new-dir>]
 //                                 [--repo <checkout>]
 //   node scripts/release-gate.mjs merge --out <new-dir> <result.json> <result.json>...
 //
@@ -15,28 +15,33 @@
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createWriteStream, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { ACCEPTANCE_PATH, acceptedEosaCommit } from "./exchange-contract.mjs"
 import { PACK_COMMAND } from "./pack-release.mjs"
-import { SUPPORTED_NODE_MAJORS } from "./supported-node.mjs"
+import {
+  SUPPORTED_NODE_MAJORS,
+  SUPPORTED_NODE_MINIMUMS,
+  supportedNodeText,
+} from "./supported-node.mjs"
 
 export const RESULT_SCHEMA = "goppi.release_gate_result.v1"
 const SNAPSHOT_MANIFEST_SCHEMA = "goppi.public_snapshot_manifest.v1"
 const gateCheckout = fileURLToPath(new URL("..", import.meta.url))
 const usage =
-  "Usage: node scripts/release-gate.mjs [--skip-docker] [--quality=ci|local|skip] [--node <path>]... [--eosa-ref <commit>] [--partial] [--out <new-dir>] [--repo <checkout>]\n       node scripts/release-gate.mjs merge --out <new-dir> <result.json> <result.json>..."
+  "Usage: node scripts/release-gate.mjs [--skip-docker] [--quality=ci|local|skip] [--node <path>]... [--eosa-ref <commit>] [--agent-run] [--partial] [--out <new-dir>] [--repo <checkout>]\n       node scripts/release-gate.mjs merge --out <new-dir> <result.json> <result.json>..."
 const MINUTE = 60_000
 
 /**
  * eosa is published on PyPI. The gate installs the source commit from ntts9990/eosa so it can
- * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.5`),
+ * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.6`),
  * while `commit` remains the last released `0.0.2` baseline so neither source has to pin the other
- * first; pass the confirmed eosa `0.0.5` commit explicitly with `--eosa-ref` on every run.
+ * first; pass the confirmed eosa `0.0.6` commit explicitly with `--eosa-ref` on every run.
  */
 export const EOSA_PIN = Object.freeze({
-  version: "0.0.5",
+  version: "0.0.6",
   repository: "https://github.com/ntts9990/eosa",
   commit: "b4557d79b9ab92331a17b34253f763ba0e0ffad7",
 })
@@ -47,6 +52,36 @@ export const EOSA_PIN = Object.freeze({
  * `tests/fixtures/goppi-trajectory-pi15/pins.json`, which pins a different tarball in `sha256:` form.
  */
 export const EOSA_TARBALL_PINS = "fixtures/conformance/goppi-execution-v2/pins.json"
+
+/**
+ * What the `agent-run` check runs, pinned. `images` holds one linux/amd64 manifest per Node.js
+ * version that `.nvmrc` can name; a version without one fails the check. Each test must run and
+ * pass: a later end-to-end test of the same kind is one more entry.
+ */
+export const AGENT_RUN = Object.freeze({
+  claude: Object.freeze({
+    version: "2.1.341",
+    url: "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude",
+    sha256: "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa",
+  }),
+  images: Object.freeze({
+    "26.14.0":
+      "docker.io/library/node:26.14.0-bookworm@sha256:e3099fbcc726405fd7fcbfe6035f2c12b432dcb92e738bc89e9519fa8845244a",
+    "26.15.1":
+      "docker.io/library/node:26.15.1-bookworm@sha256:10fbc0fcadadb5e50baddde6449c020e252e81fd49b7e23a3845c47b86079c2b",
+  }),
+  tests: Object.freeze([
+    Object.freeze({
+      file: "tests/application/baseline-discovery.test.ts",
+      title: "runs the installed Claude CLI against a sandboxed loopback baseline provider",
+    }),
+    Object.freeze({
+      file: "tests/application/live-execution/native-cycle.test.ts",
+      title:
+        "runs the installed Claude CLI through the paired cycle against a sandboxed loopback provider",
+    }),
+  ]),
+})
 
 /** Every check the gate runs, in order. Titles appear in the table. */
 export const CHECKS = Object.freeze([
@@ -62,8 +97,10 @@ export const CHECKS = Object.freeze([
     "eosa",
     `eosa ${EOSA_PIN.version} pins this tarball, reads its exports and accepts its verifier report`,
   ],
+  ["eosa-acceptance", "eosa main and the pinned eosa commit contain the contract acceptance"],
   ["homebrew-node", "Homebrew Node.js behavior matches the CHANGELOG"],
   ["docker", "Real Docker gate"],
+  ["agent-run", "Installed Claude Code runs on this commit, offline with a fake provider"],
   // Last, so that a CI run dispatched with the gate can finish while the local checks run.
   ["quality", "Full quality gate (types, lint, tests, build, package)"],
 ])
@@ -93,6 +130,7 @@ export function parseArguments(rawArgs) {
     nodes: [],
     eosa: EOSA_PIN,
     eosaRefExplicit: false,
+    agentRun: false,
     partial: false,
     out: undefined,
     repo: gateCheckout,
@@ -106,11 +144,15 @@ export function parseArguments(rawArgs) {
       return next
     }
     if (arg === "--skip-docker") options.docker = false
+    else if (arg === "--agent-run") options.agentRun = true
     else if (arg === "--partial") options.partial = true
     else if (arg === "--node") options.nodes.push(value())
     else if (arg === "--eosa-ref") {
       const commit = value()
-      if (!/^[0-9a-f]{40}$/.test(commit)) throw new UsageError(usage)
+      if (!/^[0-9a-f]{40}$/.test(commit))
+        throw new UsageError(
+          `--eosa-ref takes a full eosa commit, 40 lowercase hex characters, not ${JSON.stringify(commit)}`,
+        )
       options.eosa = Object.freeze({ ...EOSA_PIN, commit })
       options.eosaRefExplicit = true
     } else if (arg === "--out") options.out = value()
@@ -196,6 +238,14 @@ export function mergeResults(results) {
     .map((result) => result.options?.snapshot_manifest)
     .filter((value) => value != null)
   if (manifests.length > 0) same("snapshot manifest", manifests)
+  // A pass counts only for the commit under judgment, with the run that shows it.
+  for (const result of results) {
+    const agentRun = result.checks.find((check) => check.id === "agent-run")
+    const problem = agentRunProblem(result.agent_run, result.commit)
+    if (agentRun?.status === "passed" && problem !== undefined)
+      throw new UsageError(`a result says agent-run passed, but ${problem}`)
+  }
+  const agentRuns = results.map((result) => result.agent_run).filter((value) => value != null)
   // A check this gate does not know would otherwise drop out of the verdict, failures included.
   const known = new Set(CHECKS.map(([id]) => id))
   const unknown = [
@@ -245,6 +295,7 @@ export function mergeResults(results) {
     gate: results[0].gate,
     eosa_pin: results[0].eosa_pin,
     package: packages[0] ?? null,
+    agent_run: agentRuns.find((value) => value.status === "failed") ?? agentRuns[0] ?? null,
     runs: results.map((result) => ({
       host: result.host,
       started_at: result.started_at,
@@ -282,6 +333,11 @@ export function renderTable(result) {
   if (pkg != null)
     lines.push(
       `Package: \`${pkg.name}\`, SHA-256 \`${pkg.sha256}\`, packed with \`${pkg.command}\` (npm ${pkg.npm})`,
+    )
+  const agentRun = result.agent_run
+  if (agentRun != null)
+    lines.push(
+      `Agent run: ${agentRun.status} on commit \`${agentRun.commit ?? "unknown"}\`, ${agentRun.run_url ?? "no run link"}`,
     )
   lines.push("", "| Check | Status | Evidence or reason |", "| --- | --- | --- |")
   for (const check of result.checks)
@@ -404,9 +460,13 @@ export function quickstartLines(readme) {
   return [match[1], match[2]]
 }
 
-/** Disagreements between the package manifest, the supported Node majors and the documents. */
-export function documentFindings({ pkg, readme, readmeKo, changelog, majors }) {
+/**
+ * Disagreements between the package manifest, the runtime gate's lowest Node.js releases
+ * (`minimums`, SUPPORTED_NODE_MINIMUMS) and the documents.
+ */
+export function documentFindings({ pkg, readme, readmeKo, changelog, minimums }) {
   const findings = []
+  const majors = minimums.map((minimum) => minimum.split(".")[0])
   const version = pkg.version
   const versionRow = new RegExp(
     `^> \\| \`${escapeRegExp(version)}\` \\(npm \`${escapeRegExp(pkg.name)}\`\\) \\| \`([^\`]+)\` \\(PyPI \`eosa\`\\) \\|$`,
@@ -424,11 +484,23 @@ export function documentFindings({ pkg, readme, readmeKo, changelog, majors }) {
     if (!text.includes(badge))
       findings.push(`${name} Node.js badge does not show ${majors.join(" | ")}`)
   }
-  if (!readme.includes(`Node.js **${majors.join(" or ")}**`))
-    findings.push(`README.md does not state Node.js ${majors.join(" or ")}`)
-  if (!readmeKo.includes(`Node.js **${majors.join(" 또는 ")}**`))
-    findings.push(`README.ko.md does not state Node.js ${majors.join(" 또는 ")}`)
-  const engines = majors.map((major) => `^${major}.0.0`).join(" || ")
+  // Each README states the releases in its requirement sentence and in its support table.
+  const releases = (from) =>
+    minimums.map((minimum, index) =>
+      minimum.endsWith(".0.0") ? `${majors[index]}.x` : from(minimum, `${majors[index]}.x`),
+    )
+  const english = releases((minimum, line) => `${minimum} and later ${line}`).join(", or ")
+  const korean = releases((minimum, line) => `${minimum} 이상의 ${line}`).join(", 또는 ")
+  for (const [name, text, stated, row] of [
+    ["README.md", readme, english, "Node.js version"],
+    ["README.ko.md", readmeKo, korean, "Node.js 버전"],
+  ]) {
+    if (!text.includes(`Node.js **${stated}**`))
+      findings.push(`${name} does not require Node.js ${stated}`)
+    if (!text.includes(`\n| ${row} | ${stated} |`))
+      findings.push(`${name} support table does not state Node.js ${stated}`)
+  }
+  const engines = minimums.map((minimum) => `^${minimum}`).join(" || ")
   if (pkg.engines?.node !== engines)
     findings.push(`package.json engines.node is ${pkg.engines?.node}, expected exactly ${engines}`)
   if (changelogEntry(changelog, version) === undefined)
@@ -459,13 +531,24 @@ export function changelogListsHomebrewLimitation(changelog, version) {
 // Running commands
 
 /**
- * The environment for every command but the GitHub API reads: no GitHub token. The commands run as
- * the same user as the gate, so this keeps the token out of their arguments and environment but
- * does not hide the gate's own environment from them; give the gate only a read-only token.
+ * The variables that bind Git to one repository, such as GIT_DIR. A hook or a caller can set them,
+ * and Git then ignores the checkout that `-C` names.
+ */
+const GIT_REPOSITORY_VARIABLES = (
+  spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).stdout ?? ""
+).split("\n")
+
+/**
+ * The environment for every command but the GitHub API reads: no GitHub token, and no variable that
+ * binds Git to another repository. The commands run as the same user as the gate, so this keeps the
+ * token out of their arguments and environment but does not hide the gate's own environment from
+ * them; give the gate only a read-only token.
  */
 const COMMAND_ENVIRONMENT = Object.freeze(
   Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !["GH_TOKEN", "GITHUB_TOKEN"].includes(name)),
+    Object.entries(process.env).filter(
+      ([name]) => !["GH_TOKEN", "GITHUB_TOKEN", ...GIT_REPOSITORY_VARIABLES].includes(name),
+    ),
   ),
 )
 
@@ -652,12 +735,12 @@ async function checkToolchain(gate) {
     : { status: "failed", reason: problems.join("; ") }
 }
 
-async function checkDocs(_gate, context) {
-  const findings = documentFindings({ ...context.texts, majors: SUPPORTED_NODE_MAJORS })
+export async function checkDocs(_gate, context) {
+  const findings = documentFindings({ ...context.texts, minimums: SUPPORTED_NODE_MINIMUMS })
   return findings.length === 0
     ? {
         status: "passed",
-        reason: `version ${context.texts.pkg.version}, eosa ${EOSA_PIN.version} and Node.js ${SUPPORTED_NODE_MAJORS.join("/")} agree; the Quickstart lines and the Homebrew limitation are checked against behavior in their own checks`,
+        reason: `version ${context.texts.pkg.version}, eosa ${EOSA_PIN.version} and Node.js ${SUPPORTED_NODE_MINIMUMS.map((minimum) => `^${minimum}`).join(" || ")} agree; the Quickstart lines and the Homebrew limitation are checked against behavior in their own checks`,
       }
     : { status: "failed", reason: findings.join("; ") }
 }
@@ -762,7 +845,11 @@ async function checkQuality(gate, context, options) {
   }
   if (context.commit === undefined) return { status: "not_checked", reason: "no commit" }
   // Only these calls receive the GitHub token; every other command runs without it.
-  const github = (path) => gate.run("quality", ["gh", "api", path], { env: process.env })
+  const { GH_TOKEN, GITHUB_TOKEN } = process.env
+  const github = (path) =>
+    gate.run("quality", ["gh", "api", path], {
+      env: { ...COMMAND_ENVIRONMENT, GH_TOKEN, GITHUB_TOKEN },
+    })
   /** Every item of a paged list, or a reason it could not be read whole. */
   const list = async (path, key) => {
     const items = []
@@ -1204,6 +1291,74 @@ async function checkEosa(gate, context, options) {
   }
 }
 
+/**
+ * Whether the eosa commit that accepted the exchange contract is merged and in the eosa release.
+ * It reads Git history, without file contents, because the GitHub API limits unauthenticated
+ * reads and the Linux run has no token. An unreadable eosa is not_checked, never a pass.
+ */
+async function checkEosaAcceptance(gate, _context, options) {
+  const { commit, problem } = await acceptedEosaCommit(join(gate.root, "fixtures"))
+  if (problem !== undefined) return { status: "failed", reason: problem }
+  const pin = options.eosa
+  const root = await physicalTemp("goppi-gate-eosa-history-")
+  try {
+    // A fetch took 2 to 8 seconds on 2026-12-22. It must not wait for a password.
+    const git = (...args) =>
+      gate.run("eosa-acceptance", ["git", "-C", root, ...args], {
+        env: { ...COMMAND_ENVIRONMENT, GIT_TERMINAL_PROMPT: "0" },
+        timeoutMs: 2 * MINUTE,
+      })
+    const init = await git("init", "--quiet")
+    if (init.code !== 0) return { status: "not_checked", reason: describe("git init", init) }
+    const places = []
+    for (const [name, ref] of [
+      ["eosa main", "refs/heads/main"],
+      ["the eosa commit under test", pin.commit],
+    ]) {
+      // Version 2 lets Git ask for a commit by its ID and get "not our ref" when there is none.
+      const fetched = await git(
+        "-c",
+        "protocol.version=2",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--filter=tree:0",
+        pin.repository,
+        ref,
+      )
+      if (fetched.code !== 0) {
+        // The server answered, and it has no such commit.
+        const absent = (await readFile(join(gate.out, fetched.log), "utf8")).includes("not our ref")
+        return absent
+          ? { status: "failed", reason: `${pin.repository} has no commit ${ref}` }
+          : {
+              status: "not_checked",
+              reason: `cannot read ${name}; ${describe("git fetch", fetched)}`,
+            }
+      }
+      const history = await git("rev-list", "FETCH_HEAD")
+      if (history.code !== 0)
+        return {
+          status: "not_checked",
+          reason: `cannot read ${name}; ${describe("git rev-list", history)}`,
+        }
+      const commits = history.stdout.trim().split("\n")
+      if (!commits.includes(commit))
+        return {
+          status: "failed",
+          reason: `eosa commit ${commit}, which fixtures/${ACCEPTANCE_PATH} names, is not in the history of ${name} (${commits[0]})`,
+        }
+      places.push(`${name} (${commits[0]})`)
+    }
+    return {
+      status: "passed",
+      reason: `eosa commit ${commit}, which accepted the exchange contract, is in the history of ${places.join(" and ")}`,
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
 /** Homebrew's own node on macOS, which loads libnode from beside itself. */
 async function homebrewNode() {
   for (const candidate of ["/opt/homebrew/bin/node", "/usr/local/bin/node"]) {
@@ -1266,6 +1421,11 @@ export function homebrewVerdict({ exitCode, failureCode, written, listed, versio
     return {
       status: "passed",
       reason: `goppi try runs with Homebrew node, and the CHANGELOG for ${version} lists no limitation for it`,
+    }
+  if (failureCode === "NODE_VERSION_UNSUPPORTED")
+    return {
+      status: "failed",
+      reason: `goppi try refused this Mac's Homebrew node with NODE_VERSION_UNSUPPORTED; goppi needs ${supportedNodeText}. Run brew upgrade node, then run the gate again`,
     }
   return {
     status: "failed",
@@ -1333,6 +1493,176 @@ async function checkDocker(gate, context, options) {
   return { status: "passed", reason: `passed: ${passed.join(", ")}` }
 }
 
+/**
+ * Why this host must not start the agent run, or undefined on a GitHub-hosted Linux x64 runner.
+ * Such a runner is discarded after the job and holds no one's login. On any other host the
+ * candidate's code could reach a Docker daemon, a runner account or a login that outlives the run.
+ */
+export function agentRunHostProblem({ env, platform, arch }) {
+  if (env.GITHUB_ACTIONS !== "true" || env.RUNNER_ENVIRONMENT !== "github-hosted")
+    return "--agent-run runs only on a GitHub-hosted runner"
+  if (platform !== "linux" || arch !== "x64")
+    return `--agent-run needs Linux x64, not ${platform}-${arch}`
+  return undefined
+}
+
+/** The `docker run` arguments: no network, no credential, no capability, read-only image. */
+export function agentRunContainer({ image, source, inputs, results, uid, gid }) {
+  return [
+    ...["docker", "run", "--rm", "--pull", "never", "--platform", "linux/amd64"],
+    ...["--network", "none", "--read-only", "--cap-drop", "ALL"],
+    ...["--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "4g"],
+    // The bind mounts belong to the runner's account, and root without capabilities cannot use them.
+    ...["--user", `${uid}:${gid}`],
+    ...["--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=2g"],
+    ...["--mount", `type=bind,src=${source},dst=/work`],
+    ...["--mount", `type=bind,src=${inputs},dst=/inputs,readonly`],
+    ...["--mount", `type=bind,src=${results},dst=/results`],
+    ...["--workdir", "/work", "--env", "HOME=/tmp/goppi-home"],
+    ...["--env", "GOPPI_CLAUDE_LOOPBACK_ISOLATED=1", "--env", "GOPPI_CLAUDE_BIN=/inputs/claude"],
+    image,
+    ...["/bin/bash", "-euo", "pipefail", "-c", AGENT_RUN_SCRIPT, "agent-run"],
+    ...AGENT_RUN.tests.map(({ file }) => file),
+  ]
+}
+
+const AGENT_RUN_SCRIPT = `mkdir -p "$HOME"
+test ! -e /var/run/docker.sock
+test -z "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${ANTHROPIC_API_KEY:-}"
+node --version > /results/node-version.txt
+/inputs/claude --version > /results/claude-version.txt
+exec node node_modules/vitest/vitest.mjs run "$@" --maxWorkers=1 --reporter=default --reporter=json --outputFile.json=/results/vitest.json`
+
+/**
+ * Judge Vitest's JSON report: the counts, and the problem that keeps it from passing. Every
+ * required test must have run and passed once in its own file, and nothing may be failed, skipped
+ * or todo.
+ */
+export function judgeAgentRunReport(report) {
+  if (!Array.isArray(report?.testResults)) return { problem: "there is no test report" }
+  const tests = {
+    total: report.numTotalTests,
+    passed: report.numPassedTests,
+    failed: report.numFailedTests,
+    skipped: report.numPendingTests,
+    todo: report.numTodoTests,
+  }
+  for (const { file, title } of AGENT_RUN.tests) {
+    const found = report.testResults
+      .filter((result) => result.name.endsWith(`/${file}`))
+      .flatMap((result) => result.assertionResults)
+      .filter((assertion) => assertion.title === title)
+    if (found.length !== 1 || found[0].status !== "passed")
+      return {
+        tests,
+        problem: `the required test "${title}" in ${file} ${found.length === 1 ? `is ${found[0].status}` : `ran ${found.length} times`}`,
+      }
+  }
+  if (
+    report.success !== true ||
+    !(tests.total > 0) ||
+    tests.passed !== tests.total ||
+    tests.failed !== 0 ||
+    tests.skipped !== 0 ||
+    tests.todo !== 0
+  )
+    return { tests, problem: `not every selected test passed: ${JSON.stringify(tests)}` }
+  return { tests }
+}
+
+/** Why an agent-run record does not show a pass for `commit`, or undefined when it does. */
+export function agentRunProblem(record, commit) {
+  if (record == null) return "there is no agent-run record"
+  if (typeof commit !== "string" || record.commit !== commit)
+    return `the agent run tested ${record.commit ?? "no commit"}, not ${commit}`
+  if (record.status !== "passed") return `the agent run is recorded as ${record.status}`
+  if (typeof record.run_url !== "string") return "the agent-run record has no run link"
+  return undefined
+}
+
+async function checkAgentRun(gate, context, options) {
+  if (!options.agentRun)
+    return {
+      status: "not_checked",
+      reason: "not requested; the Linux Release gate workflow runs it with --agent-run",
+    }
+  // Failed until every step below succeeded, so a stop anywhere leaves a failed record.
+  const record = { status: "failed", commit: null, run_url: null }
+  context.agentRun = record
+  const failed = (reason) => ({ status: "failed", reason })
+  const env = process.env
+  const host = agentRunHostProblem({ env, platform: process.platform, arch: process.arch })
+  if (host !== undefined) return failed(host)
+  record.run_url = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`
+  if (context.commit === undefined) return failed("no commit")
+  if (env.GITHUB_SHA !== context.commit)
+    return failed(`this workflow run is for ${env.GITHUB_SHA}, not the candidate ${context.commit}`)
+  const nodeVersion = (await readFile(join(gate.root, ".nvmrc"), "utf8")).trim()
+  const image = AGENT_RUN.images[nodeVersion]
+  if (image === undefined) return failed(`AGENT_RUN pins no image for Node.js ${nodeVersion}`)
+  Object.assign(record, { node: nodeVersion, image, claude_code: AGENT_RUN.claude.version })
+
+  const root = await physicalTemp("goppi-gate-agent-run-")
+  context.cleanup.push(root)
+  const [source, inputs] = [join(root, "source"), join(root, "inputs")]
+  const results = join(gate.out, "agent-run")
+  await Promise.all([source, inputs, results].map((path) => mkdir(path)))
+  const archive = join(root, "source.tar")
+  const claude = join(inputs, "claude")
+  for (const [step, argv] of [
+    ["git archive", ["git", "archive", "--format=tar", "-o", archive, context.commit]],
+    ["tar", ["tar", "-xf", archive, "-C", source]],
+    ["cp node_modules", ["cp", "-a", join(gate.root, "node_modules"), source]],
+    ["claude download", ["curl", "-fsSL", "--proto", "=https", "-o", claude, AGENT_RUN.claude.url]],
+    ["docker pull", ["docker", "pull", "--platform", "linux/amd64", image]],
+  ]) {
+    const outcome = await gate.run("agent-run", argv)
+    if (outcome.code !== 0) return failed(describe(step, outcome))
+  }
+  // Git wrote this commit ID into the archive that the container runs.
+  const tested = spawnSync("git", ["get-tar-commit-id"], {
+    input: (await readFile(archive)).subarray(0, 4096),
+    env: COMMAND_ENVIRONMENT,
+    encoding: "utf8",
+  })
+  record.commit = tested.stdout.trim() || null
+  const sha256 = createHash("sha256")
+    .update(await readFile(claude))
+    .digest("hex")
+  if (sha256 !== AGENT_RUN.claude.sha256)
+    return failed(`Claude Code has SHA-256 ${sha256}, not ${AGENT_RUN.claude.sha256}`)
+  await chmod(claude, 0o555)
+
+  const [uid, gid] = [process.getuid(), process.getgid()]
+  const run = await gate.run(
+    "agent-run",
+    agentRunContainer({ image, source, inputs, results, uid, gid }),
+    { timeoutMs: 20 * MINUTE },
+  )
+  const read = (name) => readFile(join(results, name), "utf8").catch(() => "")
+  const { tests, problem } = judgeAgentRunReport(parseJson(await read("vitest.json")))
+  if (tests !== undefined) record.tests = tests
+  if (run.code !== 0) return failed(describe("the isolated agent run", run))
+  if (problem !== undefined) return failed(`${problem}; see ${run.log}`)
+  const versions = [
+    [await read("node-version.txt"), `v${nodeVersion}`],
+    [await read("claude-version.txt"), `${AGENT_RUN.claude.version} (Claude Code)`],
+  ]
+  for (const [observed, expected] of versions)
+    if (observed.trim() !== expected)
+      return failed(`the container ran "${observed.trim()}", not ${expected}`)
+  record.status = "passed"
+  const mismatch = agentRunProblem(record, context.commit)
+  if (mismatch !== undefined) {
+    record.status = "failed"
+    return failed(mismatch)
+  }
+  return {
+    status: "passed",
+    reason: `Claude Code ${record.claude_code} on Node.js ${nodeVersion} ran commit ${record.commit} with no network and a fake provider: ${tests.passed} of ${tests.total} tests passed, ${AGENT_RUN.tests.length} of them with the installed CLI; ${record.run_url}`,
+  }
+}
+
 const RUNNERS = Object.freeze({
   candidate: checkCandidate,
   toolchain: checkToolchain,
@@ -1340,8 +1670,10 @@ const RUNNERS = Object.freeze({
   "public-tree": checkPublicTree,
   quality: checkQuality,
   eosa: checkEosa,
+  "eosa-acceptance": checkEosaAcceptance,
   "homebrew-node": checkHomebrewNode,
   docker: checkDocker,
+  "agent-run": checkAgentRun,
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -1381,7 +1713,9 @@ async function checkOutLocation(out, checkouts) {
   for (const checkout of new Set(checkouts)) {
     const inside = relative(checkout, out)
     if (inside.startsWith("..") || isAbsolute(inside)) continue
-    const ignored = spawnSync("git", ["-C", checkout, "check-ignore", "-q", `${inside}/`])
+    const ignored = spawnSync("git", ["-C", checkout, "check-ignore", "-q", `${inside}/`], {
+      env: COMMAND_ENVIRONMENT,
+    })
     if (ignored.status !== 0)
       throw new UsageError(
         `output directory ${out} is inside ${checkout} and not ignored by Git; choose a directory outside the checkout or under qa-evidence/`,
@@ -1481,6 +1815,7 @@ async function runGate(options) {
             command: context.pack.command,
             npm: context.pack.npm,
           },
+    agent_run: context.agentRun ?? null,
     checks,
     verdict: verdictOf(checks, { selected: options.only !== undefined }),
   }
@@ -1494,7 +1829,8 @@ async function runMerge(options) {
     options.inputs.map(async (path) => JSON.parse(await readFile(path, "utf8"))),
   )
   const merged = mergeResults(results)
-  const git = (args) => spawnSync("git", ["-C", gateCheckout, ...args], { encoding: "utf8" })
+  const git = (args) =>
+    spawnSync("git", ["-C", gateCheckout, ...args], { encoding: "utf8", env: COMMAND_ENVIRONMENT })
   const own = git(["rev-parse", "HEAD"])
   if (own.status !== 0 || own.stdout.trim() !== merged.gate.commit)
     throw new UsageError(

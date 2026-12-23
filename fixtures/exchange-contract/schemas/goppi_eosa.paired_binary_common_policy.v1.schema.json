@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:eosa:contract:goppi_eosa.paired_binary_common_policy.v1",
+  "title": "goppi_eosa.paired_binary_common_policy.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "method", "alpha", "case_order", "independent_units", "sign_flip_invariance", "fixed_sample", "pre_outcome_uniform_sampling", "bootstrap_replicates", "bootstrap_indices", "max_work"],
+  "properties": {
+    "schema": {"const": "goppi_eosa.paired_binary_common_policy.v1"},
+    "method": {"const": "paired_case_mean_percentile_sign_flip.v1"},
+    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 0.5},
+    "case_order": {"const": "utf8_bytewise_ascending"},
+    "independent_units": {"type": "boolean"},
+    "sign_flip_invariance": {"type": "boolean"},
+    "fixed_sample": {"type": "boolean"},
+    "pre_outcome_uniform_sampling": {"type": "boolean"},
+    "bootstrap_replicates": {"type": "integer", "minimum": 64, "maximum": 10000},
+    "bootstrap_indices": {
+      "type": "array", "minItems": 64, "maxItems": 10000,
+      "items": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"type": "integer", "minimum": 0, "maximum": 9999}}
+    },
+    "sign_flip_iterations": {"type": "integer", "minimum": 64, "maximum": 10000},
+    "sign_vectors": {
+      "type": "array", "minItems": 64, "maxItems": 10000,
+      "items": {"type": "array", "minItems": 13, "maxItems": 10000, "items": {"type": "integer", "enum": [-1, 1]}}
+    },
+    "max_work": {"type": "integer", "minimum": 1, "maximum": 1000000}
+  }
+}

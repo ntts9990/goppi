@@ -101,8 +101,11 @@ describe("paired exchange v1 remains the default", () => {
     expect(sha256(pairedExchangeSchemaBytes())).toBe(
       "72dd71c70e6677c774643952bdc52f8a26cb34bd36531c5bf1abfd6a76d27ab8",
     )
-    expect(sha256(pairedExchangeSchemaBytesV2())).toBe(
+    expect(sha256(pairedExchangeSchemaBytesV2("base"))).toBe(
       "4deb9e768f2e31e198955597a78a10dada2da9acbbe712a5c498af198ebc553e",
+    )
+    expect(sha256(pairedExchangeSchemaBytesV2("extended"))).toBe(
+      "97cdae9b91f245ad6562d4fcb816fbfd480c073f1d37d1b7db067a364e74ce54",
     )
     expect(sha256(trajectorySchemaBytes())).toBe(
       "deb84e4b465302e143e5f9b583fd429fac3fb18b69fbeac7414366fce5dcf6ea",
@@ -264,7 +267,7 @@ describe("paired exchange v2", () => {
     }
     expect(execution["export_build"]).toEqual(expected)
     expect((execution["source"] as Json)["runner_declaration"]).toMatchObject({
-      thinking_level_source: "runner_default",
+      thinking_level_source: "not_sent",
     })
     expect((execution["stages"] as Json[]).map((stage) => stage["stage_build"])).toEqual([
       expected,
@@ -386,8 +389,8 @@ describe("paired exchange v2", () => {
     expect(executionSource["runner_declaration"]).toEqual({
       provider: "openai_compatible",
       model: "example-model-1",
-      thinking_level: "max",
-      thinking_level_source: "runner_default",
+      thinking_level: null,
+      thinking_level_source: "not_sent",
       profile: "pi_1_8_0",
       identity_assurance: "declared",
     })
@@ -523,13 +526,20 @@ describe("paired exchange v2", () => {
     ).toBe(false)
     const source = execution["source"] as Json
     const declaration = source["runner_declaration"] as Json
-    expect(
+    const accepts = (thinking_level: string | null, thinking_level_source: string | null) =>
       PairedRunExchangeExecutionV2Schema.safeParse(
         withSource(execution, {
-          runner_declaration: { ...declaration, thinking_level: "low" },
+          runner_declaration: { ...declaration, thinking_level, thinking_level_source },
         }),
-      ).success,
-    ).toBe(false)
+      ).success
+    expect(accepts(null, "not_sent")).toBe(true)
+    expect(accepts("low", "plan")).toBe(true)
+    expect(accepts("max", "runner_default")).toBe(true)
+    expect(accepts("low", "runner_default")).toBe(false)
+    expect(accepts("low", "not_sent")).toBe(false)
+    expect(accepts(null, "plan")).toBe(false)
+    expect(accepts(null, "runner_default")).toBe(false)
+    expect(accepts(null, null)).toBe(false)
     expect(
       PairedRunExchangeExecutionV2Schema.safeParse(
         withSource(execution, {
@@ -900,7 +910,7 @@ describe("paired exchange v2", () => {
       ["--assignment-salt-output", join(parent, "salt-only")],
       ["--exchange-format", "v1", "--assignment-salt-output", join(parent, "salt-v1")],
       ["--exchange-format", "v3"],
-      ["--exchange-format", "v3", "--assignment-salt-output", join(parent, "salt-v3")],
+      ["--exchange-format", "v4", "--assignment-salt-output", join(parent, "salt-v4")],
       ["--exchange-format", "v2", "--assignment-salt-output", "relative-salt"],
       ["--exchange-format"],
     ]) {
@@ -922,6 +932,28 @@ describe("paired exchange v2", () => {
     }
     expect((await readdir(parent)).sort()).toEqual(["exchange", "salt"])
   }, 60_000)
+
+  it("refuses v3 for a run whose plan sealed no analysis plan, before writing anything", async () => {
+    const parent = await temporary("goppi-paired-v3-without-plan-")
+    const refused = await executeApplicationCommand(
+      runRequest(source.projectRoot, [
+        "export-paired",
+        "--run",
+        source.alias,
+        "--output",
+        join(parent, "exchange"),
+        "--exchange-format",
+        "v3",
+        "--assignment-salt-output",
+        join(parent, "salt"),
+      ]),
+    )
+    expect(refused).toMatchObject({
+      status: "refused",
+      data: { storage_code: "PAIRED_EXPORT_UNSUPPORTED_SOURCE" },
+    })
+    expect(await readdir(parent)).toEqual([])
+  })
 
   it("writes the default v1 bytes when v1 is named explicitly", async () => {
     const parent = await temporary("goppi-paired-v1-named-")
@@ -997,12 +1029,15 @@ describe("paired exchange v2 conformance fixtures", () => {
     import.meta.url,
   )
 
-  it("accepts only the current v2 schema bytes", async () => {
+  it("accepts only the two current v2 schemas", async () => {
     const prior = await readFile(new URL("paired/schema.json", historical))
     const changed = Buffer.from(prior)
     changed[0] = 0x5b
     expect(isSupportedPairedExchangeSchemaBytesV2(prior)).toBe(false)
-    expect(isSupportedPairedExchangeSchemaBytesV2(pairedExchangeSchemaBytesV2())).toBe(true)
+    for (const variant of ["base", "extended"] as const)
+      expect(isSupportedPairedExchangeSchemaBytesV2(pairedExchangeSchemaBytesV2(variant))).toBe(
+        true,
+      )
     expect(isSupportedPairedExchangeSchemaBytesV2(changed)).toBe(false)
   })
 

@@ -3,11 +3,12 @@ import { z } from "zod"
 import { binomialMasses } from "./design-probability.js"
 import { tangoScoreInterval } from "./fixed-horizon.js"
 import { MeasurementPolicyV2Schema } from "./policy.js"
+import { WORST_CASE_MAXIMUM_PAIRS, worstCasePassProbability } from "./tango-worst-case.js"
 
 const ProbabilitySchema = z.number().min(0).max(1)
 const DesignSchema = z
   .strictObject({
-    planned_cases: z.number().int().min(1).max(200),
+    planned_cases: z.number().int().min(1).max(WORST_CASE_MAXIMUM_PAIRS),
     discordance_probability: ProbabilitySchema,
     effect: z.number().min(-1).max(1),
     fixed_horizon: MeasurementPolicyV2Schema.unwrap().shape.fixed_horizon,
@@ -41,6 +42,7 @@ const CriterionSchema = z.strictObject({
   threshold: z.number().gt(-1).lt(1),
   probability_at_specified_effect: ProbabilitySchema,
   null_boundary: BoundarySchema,
+  worst_case_pass_probability: ProbabilitySchema,
 })
 
 const DiagnosticSchema = z
@@ -72,7 +74,7 @@ const LIMITATIONS = [
 
 const ResultSchema = z
   .strictObject({
-    schema: z.literal("goppi.tango_design_diagnostics.v1"),
+    schema: z.literal("goppi.tango_design_diagnostics.v2"),
     scope: z.literal(SCOPE),
     method: z.literal(METHOD),
     assumptions: z
@@ -111,7 +113,7 @@ type Boundary = z.infer<typeof BoundarySchema>
 export function diagnoseTangoDesign(input: unknown): z.infer<typeof ResultSchema> {
   const request = RequestSchema.parse(input)
   return ResultSchema.parse({
-    schema: "goppi.tango_design_diagnostics.v1",
+    schema: "goppi.tango_design_diagnostics.v2",
     scope: SCOPE,
     method: METHOD,
     assumptions: ASSUMPTIONS,
@@ -132,6 +134,14 @@ function diagnose(design: Design): z.infer<typeof DiagnosticSchema> {
   const rates = informationReady
     ? calculateProbabilities(design)
     : { target: 0, ni: 0, targetBoundary: 0, niBoundary: 0 }
+  const worstCase = (threshold: number) =>
+    informationReady
+      ? worstCasePassProbability({
+          pairs: design.planned_cases,
+          alpha: design.fixed_horizon.alpha,
+          threshold,
+        })
+      : 0
   return {
     design,
     information_floor_met: informationReady,
@@ -144,12 +154,14 @@ function diagnose(design: Design): z.infer<typeof DiagnosticSchema> {
         design.discordance_probability,
         rates.targetBoundary,
       ),
+      worst_case_pass_probability: worstCase(targetThreshold),
     },
     non_inferiority: {
       stage: "held_out",
       threshold: niThreshold,
       probability_at_specified_effect: clampProbability(rates.ni),
       null_boundary: boundary(niThreshold, design.discordance_probability, rates.niBoundary),
+      worst_case_pass_probability: worstCase(niThreshold),
     },
   }
 }

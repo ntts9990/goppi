@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp } from "node:fs/promises"
+import { access, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 
@@ -10,11 +10,12 @@ import {
 } from "../../src/runtime/secure-executor.js"
 import { probeVerifiedIsolationAuthority } from "../../src/security/capabilities.js"
 import { createTrustedFixtureAuthority } from "../../src/security/execution-authority.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("executeSecureProcess", () => {
   it("refuses live execution before spawn when verified isolation is absent", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-secure-"))
+    const root = await temporaryDirectory("goppi-secure-")
     await mkdir(join(root, "harness"))
     const marker = join(root, "spawned")
     const expiresAtUnixMs = Date.now() + 30_000
@@ -50,7 +51,7 @@ describe("executeSecureProcess", () => {
 
   it("refuses a destructive Git request before spawn when isolation is unavailable", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-secure-"))
+    const root = await temporaryDirectory("goppi-secure-")
     await mkdir(join(root, "harness"))
     const expiresAtUnixMs = Date.now() + 30_000
     const script = "require('node:child_process').spawnSync('git',['reset','--hard'])"
@@ -93,9 +94,9 @@ describe("executeSecureProcess", () => {
 
   it("refuses before a fixture can write outside both the root and harness", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-secure-"))
+    const root = await temporaryDirectory("goppi-secure-")
     await mkdir(join(root, "harness"))
-    const outsideRoot = await mkdtemp(join(tmpdir(), "goppi-secure-outside-"))
+    const outsideRoot = await temporaryDirectory("goppi-secure-outside-")
     const outsideHarnessMarker = join(root, "outside-harness.txt")
     const outsideRootMarker = join(outsideRoot, "outside-root.txt")
     const expiresAtUnixMs = Date.now() + 30_000
@@ -148,7 +149,7 @@ describe("executeSecureProcess", () => {
 
   it("rejects a caller-forged authority before spawn", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-secure-"))
+    const root = await temporaryDirectory("goppi-secure-")
     await mkdir(join(root, "harness"))
     const marker = join(root, "spawned")
     const expiresAtUnixMs = Date.now() + 30_000
@@ -180,7 +181,7 @@ describe("executeSecureProcess", () => {
 
   it("does not let trusted fixture authority read protected material", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-secure-"))
+    const root = await temporaryDirectory("goppi-secure-")
     await mkdir(join(root, "harness"))
     await mkdir(join(root, "evalset"))
     const marker = join(root, "spawned")
@@ -207,7 +208,7 @@ describe("executeSecureProcess", () => {
 
   it("exposes a single-use guarded fixture execution port", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-port-"))
+    const root = await temporaryDirectory("goppi-port-")
     await mkdir(join(root, "harness"))
     const firstMarker = join(root, "harness", "first")
     const secondMarker = join(root, "harness", "second")
@@ -250,7 +251,7 @@ describe("executeSecureProcess", () => {
     ["a directory outside the temporary directory", dirname(tmpdir())],
   ])("refuses a fixture port rooted at %s", async (_label, root) => {
     // Given
-    const harness = relative(root, await mkdtemp(join(tmpdir(), "goppi-port-root-")))
+    const harness = relative(root, await temporaryDirectory("goppi-port-root-"))
 
     // When
     const create = createTrustedFixtureExecutionPort({

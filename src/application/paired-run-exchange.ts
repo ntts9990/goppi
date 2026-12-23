@@ -15,12 +15,15 @@ import { DevelopmentStageSchema } from "../contracts/stage.js"
 import { SplitSaltViewSchema } from "../evalset/split-salt.js"
 import { partitionForDevelopmentStage } from "../evalset/stage-partition.js"
 import { VerifierIdSchema } from "../evalset/types.js"
+import { AnalysisPlanSchema, calculateAnalysisPlanDigest } from "../measurement/analysis-plan.js"
 import { calculateRepeatRunId } from "../measurement/repeat-evidence.js"
 
 export const PAIRED_ROW_SCHEMA = "goppi.paired_run_exchange.row.v1" as const
 export const PAIRED_EXECUTION_SCHEMA = "goppi.paired_run_exchange.execution.v1" as const
 export const PAIRED_ROW_SCHEMA_V2 = "goppi.paired_run_exchange.row.v2" as const
 export const PAIRED_EXECUTION_SCHEMA_V2 = "goppi.paired_run_exchange.execution.v2" as const
+/** v3 keeps the v2 rows and adds the analysis plan that the source cycle plan sealed. */
+export const PAIRED_EXECUTION_SCHEMA_V3 = "goppi.paired_run_exchange.execution.v3" as const
 /** Both formats share the manifest: its shape and digest domain did not change. */
 export const PAIRED_MANIFEST_SCHEMA = "goppi.paired_run_exchange.manifest.v1" as const
 export const PAIRED_PLANNED_STAGES = ["same_batch", "held_in", "held_out"] as const
@@ -298,11 +301,19 @@ const DeclaredIdentifierSchema = z
   .min(1)
   .max(128)
   .refine((value) => normalizeSafeIdentifier(value) === value, "unsafe runner declaration")
-/**
- * The runner the sealed plan declares, copied from it: a self-report, not provider authentication.
- * The deterministic conformance runner calls no model, so it declares none.
- */
-const PairedRunnerDeclarationSchema = z.union([
+const PiRunnerDeclarationSchema = z
+  .object({
+    provider: DeclaredIdentifierSchema,
+    model: DeclaredIdentifierSchema,
+    thinking_level: DeclaredIdentifierSchema,
+    thinking_level_source: z.enum(["plan", "runner_default"]),
+    profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0"]),
+    identity_assurance: z.literal("declared"),
+  })
+  .strict()
+  .readonly()
+/** The declarations that the base schema has. */
+const BaseRunnerDeclarationSchema = z.union([
   z
     .object({
       provider: z.null(),
@@ -314,17 +325,7 @@ const PairedRunnerDeclarationSchema = z.union([
     })
     .strict()
     .readonly(),
-  z
-    .object({
-      provider: DeclaredIdentifierSchema,
-      model: DeclaredIdentifierSchema,
-      thinking_level: DeclaredIdentifierSchema,
-      thinking_level_source: z.enum(["plan", "runner_default"]),
-      profile: z.enum(["pi_0_84_4", "pi_1_3_0", "pi_1_8_0"]),
-      identity_assurance: z.literal("declared"),
-    })
-    .strict()
-    .readonly(),
+  PiRunnerDeclarationSchema,
   z
     .object({
       provider: z.literal("claude_code"),
@@ -334,6 +335,20 @@ const PairedRunnerDeclarationSchema = z.union([
       profile: z.literal("claude_code_2_1_341_native"),
       identity_assurance: z.literal("declared"),
     })
+    .strict()
+    .readonly(),
+])
+/**
+ * The runner the sealed plan declares, copied from it: a self-report, not provider authentication.
+ * The deterministic conformance runner calls no model, so it declares none.
+ *
+ * `not_sent` means that Goppi put no thinking level in the request. It does not mean that the model
+ * did no reasoning: a Pi extension in the harness can add a level that Goppi does not know.
+ */
+const PairedRunnerDeclarationSchema = z.union([
+  ...BaseRunnerDeclarationSchema.options,
+  PiRunnerDeclarationSchema.unwrap()
+    .extend({ thinking_level: z.null(), thinking_level_source: z.literal("not_sent") })
     .strict()
     .readonly(),
 ])
@@ -438,6 +453,50 @@ export const PairedRunExchangeExecutionV2Schema = ExecutionV1ObjectSchema.extend
   .readonly()
   .superRefine(validateExecutionShapeV2)
 
+const ExecutionV2ObjectSchema = PairedRunExchangeExecutionV2Schema.unwrap()
+/**
+ * The v2 execution document with the analysis plan its source cycle plan sealed before any stage
+ * ran. The digest is recomputed from the plan; it is a copy of a sealed declaration, not a result.
+ */
+export const PairedRunExchangeExecutionV3Schema = ExecutionV2ObjectSchema.extend({
+  schema: z.literal(PAIRED_EXECUTION_SCHEMA_V3),
+  source: ExecutionV2ObjectSchema.shape.source
+    .unwrap()
+    .extend({ analysis_plan: AnalysisPlanSchema, analysis_plan_digest: DigestSchema })
+    .strict()
+    .readonly(),
+})
+  .strict()
+  .readonly()
+  .superRefine((value, context) => {
+    validateExecutionShapeV2(value, context)
+    if (
+      value.source.analysis_plan_digest !== calculateAnalysisPlanDigest(value.source.analysis_plan)
+    )
+      context.addIssue({ code: "custom", message: "analysis plan digest mismatch" })
+  })
+
+/** The two documents with only the runner declarations of the base schema. */
+const BaseExecutionV2Schema = ExecutionV2ObjectSchema.extend({
+  source: ExecutionV2ObjectSchema.shape.source
+    .unwrap()
+    .extend({ runner_declaration: BaseRunnerDeclarationSchema })
+    .strict()
+    .readonly(),
+})
+  .strict()
+  .readonly()
+const ExecutionV3ObjectSchema = PairedRunExchangeExecutionV3Schema.unwrap()
+const BaseExecutionV3Schema = ExecutionV3ObjectSchema.extend({
+  source: ExecutionV3ObjectSchema.shape.source
+    .unwrap()
+    .extend({ runner_declaration: BaseRunnerDeclarationSchema })
+    .strict()
+    .readonly(),
+})
+  .strict()
+  .readonly()
+
 const AssignmentSaltSchema = z
   .object({
     schema: z.literal(PAIRED_ASSIGNMENT_SALT_SCHEMA),
@@ -482,10 +541,14 @@ export type PairedRunExchangeRow = z.infer<typeof PairedRunExchangeRowSchema>
 export type PairedRunExchangeExecution = z.infer<typeof PairedRunExchangeExecutionSchema>
 export type PairedRunExchangeRowV2 = z.infer<typeof PairedRunExchangeRowV2Schema>
 export type PairedRunExchangeExecutionV2 = z.infer<typeof PairedRunExchangeExecutionV2Schema>
+export type PairedRunExchangeExecutionV3 = z.infer<typeof PairedRunExchangeExecutionV3Schema>
 export type PairedRunStageV2 = z.infer<typeof PairedRunStageV2Schema>
 export type PairedRunExchangeManifest = z.infer<typeof PairedRunExchangeManifestSchema>
 type AnyPairedRow = PairedRunExchangeRow | PairedRunExchangeRowV2
-type AnyPairedExecution = PairedRunExchangeExecution | PairedRunExchangeExecutionV2
+type AnyPairedExecution =
+  | PairedRunExchangeExecution
+  | PairedRunExchangeExecutionV2
+  | PairedRunExchangeExecutionV3
 export type PairedExchangeBytes = Readonly<{
   "rows.jsonl": Buffer
   "execution.json": Buffer
@@ -513,12 +576,34 @@ export function pairedExchangeSchemaBytes(): Buffer {
   return canonicalBytes(pairedExchangeSchemaDocument())
 }
 
-export function pairedExchangeSchemaDocumentV2() {
-  return {
+/**
+ * v2 and v3 have two schemas each. An exchange has the extended one only if it contains a value
+ * that the base one refuses, so equal content always has equal bytes.
+ */
+const SCHEMA_VARIANTS = ["base", "extended"] as const
+export type PairedExchangeSchemaVariant = (typeof SCHEMA_VARIANTS)[number]
+
+const SALTED_EXECUTION_SCHEMAS = {
+  [PAIRED_EXECUTION_SCHEMA_V2]: {
+    base: BaseExecutionV2Schema,
+    extended: PairedRunExchangeExecutionV2Schema,
+  },
+  [PAIRED_EXECUTION_SCHEMA_V3]: {
+    base: BaseExecutionV3Schema,
+    extended: PairedRunExchangeExecutionV3Schema,
+  },
+} as const
+type SaltedExecutionSchemaId = keyof typeof SALTED_EXECUTION_SCHEMAS
+
+function saltedExchangeSchemaBytes(
+  id: SaltedExecutionSchemaId,
+  variant: PairedExchangeSchemaVariant,
+): Buffer {
+  return canonicalBytes({
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $defs: {
       row: z.toJSONSchema(PairedRunExchangeRowV2Schema),
-      execution: z.toJSONSchema(PairedRunExchangeExecutionV2Schema),
+      execution: z.toJSONSchema(SALTED_EXECUTION_SCHEMAS[id][variant]),
       manifest: z.toJSONSchema(PairedRunExchangeManifestSchema),
     },
     files: {
@@ -526,15 +611,31 @@ export function pairedExchangeSchemaDocumentV2() {
       "execution.json": { $ref: "#/$defs/execution" },
       "manifest.json": { $ref: "#/$defs/manifest", completion_marker: true },
     },
-  }
+  })
 }
 
-export function pairedExchangeSchemaBytesV2(): Buffer {
-  return canonicalBytes(pairedExchangeSchemaDocumentV2())
+export function pairedExchangeSchemaBytesV2(variant: PairedExchangeSchemaVariant): Buffer {
+  return saltedExchangeSchemaBytes(PAIRED_EXECUTION_SCHEMA_V2, variant)
+}
+
+export function pairedExchangeSchemaBytesV3(variant: PairedExchangeSchemaVariant): Buffer {
+  return saltedExchangeSchemaBytes(PAIRED_EXECUTION_SCHEMA_V3, variant)
 }
 
 export function isSupportedPairedExchangeSchemaBytesV2(bytes: Buffer): boolean {
-  return bytes.equals(pairedExchangeSchemaBytesV2())
+  return SCHEMA_VARIANTS.some((variant) => bytes.equals(pairedExchangeSchemaBytesV2(variant)))
+}
+
+export function isSupportedPairedExchangeSchemaBytesV3(bytes: Buffer): boolean {
+  return SCHEMA_VARIANTS.some((variant) => bytes.equals(pairedExchangeSchemaBytesV3(variant)))
+}
+
+/** The one `schema.json` that an exchange with this execution document has. */
+export function pairedExchangeSchemaBytesFor(
+  execution: PairedRunExchangeExecutionV2 | PairedRunExchangeExecutionV3,
+): Buffer {
+  const { success } = BaseRunnerDeclarationSchema.safeParse(execution.source.runner_declaration)
+  return saltedExchangeSchemaBytes(execution.schema, success ? "base" : "extended")
 }
 
 export function isSupportedPairedExchangeSchemaBytes(bytes: Buffer): boolean {
@@ -599,7 +700,7 @@ export function validatePairedExchangeClosure(input: {
   validateParsedClosure(rows, execution, manifest, input.bytes)
 }
 
-/** A v2 closure has exactly the current v2 schema bytes; no historical v2 bytes exist yet. */
+/** A v2 closure has exactly the schema bytes that its execution document selects. */
 export function validatePairedExchangeClosureV2(input: {
   rows: readonly PairedRunExchangeRowV2[]
   execution: PairedRunExchangeExecutionV2
@@ -609,7 +710,22 @@ export function validatePairedExchangeClosureV2(input: {
   const rows = input.rows.map((row) => PairedRunExchangeRowV2Schema.parse(row))
   const execution = PairedRunExchangeExecutionV2Schema.parse(input.execution)
   const manifest = PairedRunExchangeManifestSchema.parse(input.manifest)
-  if (!isSupportedPairedExchangeSchemaBytesV2(input.bytes["schema.json"]))
+  if (!input.bytes["schema.json"].equals(pairedExchangeSchemaBytesFor(execution)))
+    throw new TypeError("PAIRED_EXCHANGE_SCHEMA_UNSUPPORTED")
+  validateParsedClosure(rows, execution, manifest, input.bytes)
+}
+
+/** A v3 closure has v2 rows and exactly the schema bytes that its execution document selects. */
+export function validatePairedExchangeClosureV3(input: {
+  rows: readonly PairedRunExchangeRowV2[]
+  execution: PairedRunExchangeExecutionV3
+  manifest: PairedRunExchangeManifest
+  bytes: PairedExchangeBytes
+}): void {
+  const rows = input.rows.map((row) => PairedRunExchangeRowV2Schema.parse(row))
+  const execution = PairedRunExchangeExecutionV3Schema.parse(input.execution)
+  const manifest = PairedRunExchangeManifestSchema.parse(input.manifest)
+  if (!input.bytes["schema.json"].equals(pairedExchangeSchemaBytesFor(execution)))
     throw new TypeError("PAIRED_EXCHANGE_SCHEMA_UNSUPPORTED")
   validateParsedClosure(rows, execution, manifest, input.bytes)
 }
@@ -846,7 +962,7 @@ export function serializePairedAssignmentSalt(salt: Uint8Array, assignmentCommit
 }
 
 function validateExecutionShapeV2(
-  value: PairedRunExchangeExecutionV2,
+  value: PairedRunExchangeExecutionV2 | PairedRunExchangeExecutionV3,
   context: z.RefinementCtx,
 ): void {
   const executed = value.stages.filter(

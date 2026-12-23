@@ -1,5 +1,4 @@
-import { lstat, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -29,6 +28,7 @@ import { storeApprovedEvalset, verifyApprovedEvalsetBundle } from "../../src/eva
 import { ensurePrivateProjectDirectory } from "../../src/project/artifacts.js"
 import { createSyntheticPrivateConfirmArtifact } from "../fixtures/pilot/private-confirm.js"
 import { createSyntheticPilotEvalset } from "../fixtures/pilot/synthetic-evalset.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { CASE_IDS, createEvalset, DIGEST_A } from "./fixtures.js"
 
 const CHECKLIST = {
@@ -41,7 +41,7 @@ const CHECKLIST = {
 const DECIDED_AT = "2026-08-27T12:00:00.000Z"
 
 async function createProjectFile(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "goppi-evalset-authoring-"))
+  const root = await temporaryDirectory("goppi-evalset-authoring-")
   const projectFile = join(root, "goppi.json")
   await writeFile(projectFile, "{}\n", "utf8")
   return projectFile

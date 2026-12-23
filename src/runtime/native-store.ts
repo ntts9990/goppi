@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { hostname } from "node:os"
+import { join } from "node:path"
 import { z } from "zod"
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { DigestSchema } from "../contracts/common.js"
@@ -27,6 +28,12 @@ import {
 
 export const NATIVE_AUTHENTICATED_STATE_MAX_BYTES = 128 * 1024
 const NATIVE_ATTEMPTS_DIRECTORY = ".goppi/native-attempts"
+/** Where the records of one attempt stand in the project. */
+export function nativeAttemptDirectory(projectRoot: string, attemptId: string): string {
+  return join(projectRoot, NATIVE_ATTEMPTS_DIRECTORY, attemptId)
+}
+/** The length of a run directory name: 64 bits of an HMAC-SHA-256 value, in hexadecimal. */
+export const NATIVE_RUN_DIRECTORY_NAME_LENGTH = 16
 
 const metadataSchema = z
   .object({
@@ -90,6 +97,14 @@ export type NativeAttemptStore = Readonly<{
   inspect(attemptId: string): Promise<NativeAttemptSnapshot | null>
   persistReceipt(attemptId: string, receipt: NativeProcessReceipt): Promise<NativeProcessReceipt>
   persistCleanup(attemptId: string): Promise<void>
+  /**
+   * The name of the directory outside the project that one attempt runs in. Only a holder of this
+   * project's authentication key can calculate it, so the name of a directory shows which project
+   * and attempt it belongs to, and it shows the project to nobody else.
+   */
+  runDirectoryName(attemptId: string): string
+  /** The attempts that have a directory in this project's records, whatever it holds. */
+  attemptIds(): Promise<readonly string[]>
 }>
 
 export async function createNativeAttemptStore(projectRoot: string): Promise<NativeAttemptStore> {
@@ -253,6 +268,20 @@ async function openNativeAttemptStore(
   return Object.freeze({
     root,
     inspect,
+    runDirectoryName: (attemptId) =>
+      authenticate("native-run-directory", {
+        schema: "goppi.native_run_directory_name.v1",
+        attempt_id: NativeAttemptIdSchema.parse(attemptId),
+      }).slice(0, NATIVE_RUN_DIRECTORY_NAME_LENGTH),
+    attemptIds: async () => {
+      const observed = await requireExistingNativeAttemptNamespace(root)
+      return readObservedProjectDirectory(observed, NATIVE_ATTEMPTS_DIRECTORY, async (entries) => {
+        const ids: string[] = []
+        for await (const { name } of entries)
+          if (NativeAttemptIdSchema.safeParse(name).success) ids.push(name)
+        return ids
+      })
+    },
     reserve: async (metadata) => {
       const parsed = metadataSchema.parse(metadata)
       await ensurePrivateProjectDirectory(root, `.goppi/native-attempts/${parsed.attempt_id}`)

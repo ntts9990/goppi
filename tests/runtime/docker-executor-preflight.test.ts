@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, rmSync } from "node:fs"
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -24,14 +24,14 @@ describe("Docker image preflight cancellation", () => {
   it("retries after a transient opening failure seen by concurrent calls", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-docker-store-retry-"))
     roots.add(root)
-    let sabotage: Promise<void> | undefined
     let callbackCalls = 0
+    // The folder goes away only once both calls are past their lookup of an earlier attempt.
+    const bothArrived = Promise.withResolvers<void>()
+    const removed = bothArrived.promise.then(() => rm(root, { recursive: true }))
     const privateEnvironment = async () => {
       callbackCalls += 1
-      sabotage ??= (async () => {
-        await rm(root, { recursive: true })
-      })()
-      await sabotage
+      if (callbackCalls === 2) bothArrived.resolve()
+      await removed
       return { EXAMPLE_PROVIDER_API_KEY: "test-only-private-value" }
     }
     const executor = createLocalDockerExecutor({
@@ -59,6 +59,38 @@ describe("Docker image preflight cancellation", () => {
       retryable: true,
     })
     expect(existsSync(join(root, ".goppi", "docker-attempts"))).toBe(true)
+  })
+
+  it("fails a call whose project folder disappears while it looks for an earlier attempt", async () => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-docker-lookup-loss-"))
+    roots.add(root)
+    const executor = createLocalDockerExecutor({
+      projectRoot: root,
+      dockerExecutable: "/usr/bin/true",
+    })
+    const arrived: string[] = []
+    let second: ReturnType<typeof executor.execute> | undefined
+    const first = executor.execute(processRequestV2("lookup-loss-first"), {
+      privateEnvironment: async () => {
+        arrived.push("first")
+        // `execute` returns at its first file operation, so the synchronous removal always lands
+        // inside the second call's lookup.
+        second = executor.execute(processRequestV2("lookup-loss-second"), {
+          privateEnvironment: async () => {
+            arrived.push("second")
+            return { EXAMPLE_PROVIDER_API_KEY: "test-only-private-value" }
+          },
+        })
+        rmSync(root, { recursive: true })
+        return { EXAMPLE_PROVIDER_API_KEY: "test-only-private-value" }
+      },
+    })
+
+    const failed = { kind: "unavailable", code: "STORAGE_FAILED", retryable: true }
+    expect(await first).toEqual(failed)
+    expect(await second).toEqual(failed)
+    expect(arrived).toEqual(["first"])
+    expect(existsSync(root)).toBe(false)
   })
 
   it("does not create the attempt namespace for request-only refusals", async () => {
@@ -106,16 +138,19 @@ describe("Docker image preflight cancellation", () => {
       ].join("\n"),
     )
     await chmod(docker, 0o700)
-    const request = processRequest("preflight-abort")
+    const base = processRequest("preflight-abort")
+    // On a busy host the fake Docker can take seconds to start: neither the wait below nor the
+    // request's own CLI limit may end before it has.
+    const request = { ...base, limits: { ...base.limits, docker_cli_timeout_ms: 60_000 } }
     const controller = new AbortController()
     const executor = createLocalDockerExecutor({ projectRoot: root, dockerExecutable: docker })
     const operation = executor.execute(request, { signal: controller.signal })
-    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 2_000 })
+    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 30_000 })
     controller.abort()
 
     expect(await operation).toEqual({ kind: "unavailable", code: "ABORTED", retryable: false })
     expect(await hasDockerAttemptState(root, request.attempt_id)).toBe(false)
-  }, 5_000)
+  }, 60_000)
 })
 
 function processRequest(attemptId: string): DockerProcessRequestV1 {

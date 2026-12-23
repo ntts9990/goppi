@@ -28,6 +28,7 @@ import { COMPANION_TEST_VERIFIER_ID } from "../../src/evalset/companion-test-ver
 import { calculateEvalsetDigest } from "../../src/evalset/digests.js"
 import { type EvalCase, type Evalset, EvalsetSchema } from "../../src/evalset/types.js"
 import { createEvalset } from "../evalset/fixtures.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import {
   createRunProject,
   type FixtureOptions,
@@ -848,7 +849,7 @@ describe("run summary table: the effect line (v2, repeats 2)", () => {
         ...source.view.accounting,
         observed_effect: { status: "observed", stage: "same_batch", complete_pairs: 2 },
       },
-    }
+    } as unknown as typeof source.view
     expect(() => observedEffect(malformed)).toThrow(/\(observed_effect\.estimate: [^)]+\)/)
     expect(() => observedEffect(malformed)).not.toThrow(/\[\s*\{/)
     // The same view with the field intact reads as the loader read it.
@@ -1212,7 +1213,8 @@ describe("run summary table: cost", () => {
     const row = built.attempts.rows.find((item) => item.caseId === "case-003")
     expect(row?.usage.status).toBe("absent")
     if (row?.usage.status !== "absent") throw new Error("expected an absent usage")
-    expect(row.usage.reason).toContain("Connection error.")
+    expect(row.usage.reason).toContain("(connection_failed, no status code)")
+    expect(row.usage.reason).not.toContain("Connection error.")
     expect(rendered).toContain("**하한**")
     expect(rendered).toContain("전송 단계 실패(agent_transport)")
     expect(rendered).not.toContain("$0.000000")
@@ -1452,7 +1454,7 @@ describe("run summary table: where the cases and their grader came from", () => 
     // The general caveats stay whatever the provenance is.
     expect(rendered).toContain("선별(screening) 전용")
     expect(rendered).toContain("- 개선 주장은 하지 않는다.")
-    expect(rendered).toContain("**Pi가 자체 가격표와 토큰 수로 계산한 추정치**")
+    expect(rendered).toContain("**Pi가 자체 내장 가격표와 토큰 수로 계산한 추정치**")
     expect(built.source.readPaths).toContain(`${approvedDirectory(created)}/evalset.json`)
   })
 
@@ -2073,7 +2075,7 @@ describe("run summary table: the command", () => {
 
     await expectRefusalWroteNothing(
       created,
-      join(await mkdtemp(join(tmpdir(), "goppi-run-summary-out-")), "deep", "nested"),
+      join(await temporaryDirectory("goppi-run-summary-out-"), "deep", "nested"),
       expected,
     )
   })

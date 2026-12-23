@@ -1,21 +1,25 @@
 import { createHash } from "node:crypto"
-import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { type FileHandle, lstat, readFile, readlink, realpath, stat } from "node:fs/promises"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
-import { ensurePrivateProjectDirectory, resolveProjectArtifactPath } from "../project/artifacts.js"
 import { openNonBlockingNoFollow } from "../project/file-descriptors.js"
 import { isMissing, isSymbolicLinkError } from "../project/private-filesystem.js"
 import type { NativeExecutableSource, NativeProcessRequest } from "./native-contracts.js"
 import {
-  bytesSource,
+  type ByteSource,
   inspectNativeLinkage,
   readELFLoadCommands,
   readMachOLoadCommands,
 } from "./native-linkage.js"
 
+/**
+ * The largest executable goppi takes when the caller names no other limit. Goppi reads the whole
+ * file at every start and keeps a private copy outside the project, so a wrong or endless file must
+ * stop here. Only the size is limited by it: no step holds the file in memory.
+ */
 const MAX_EXECUTABLE_BYTES = 256 * 1024 * 1024
 const MAX_LIBRARY_CLOSURE_BYTES = 512 * 1024 * 1024
-const READ_CHUNK_BYTES = 64 * 1024
+const READ_CHUNK_BYTES = 1024 * 1024
 // Apple lists /System, /usr (but /usr/local), /bin and /sbin among the paths System Integrity
 // Protection protects ("About System Integrity Protection on your Mac"). Since macOS 10.15 they lie
 // on the read-only system volume, except where the writable volumes join it: the mount points under
@@ -28,44 +32,62 @@ const MAX_SYMBOLIC_LINKS = 32
 
 export class NativeMaterialError extends Error {
   readonly name = "NativeMaterialError"
-  constructor(readonly code: string) {
-    super(code)
+  constructor(
+    readonly code: string,
+    message: string = code,
+  ) {
+    super(message)
   }
 }
-export type NativeExecutableMaterial = Readonly<{
-  bytes: Uint8Array
-  executionSource: NativeExecutableSource
-  contentDigest?: string
-  libraryClosureDigest?: string
-  libraries?: readonly NativeLibraryMaterial[]
+/** A file that goppi hashed but does not hold. A later copy of it must have the same digest. */
+export type NativeFileMaterial = Readonly<{
+  sourcePath: string
+  digest: string
+  sizeBytes: number
 }>
-export type NativeLibraryMaterial = Readonly<{ path: string; digest: string; bytes: Uint8Array }>
+export type NativeExecutableMaterial = Readonly<{
+  file: NativeFileMaterial
+  executionSource: NativeExecutableSource
+  contentDigest: string
+  libraryClosureDigest?: string
+  libraries: readonly NativeLibraryMaterial[]
+}>
+/** `path` is where the library sits next to the executable's `bin` directory. */
+export type NativeLibraryMaterial = NativeFileMaterial & Readonly<{ path: string }>
 export type NativeExecutableInspection = Readonly<{
   realPath: string
   contentDigest: string
 }>
 
-/** Captures a verified executable identity without retaining the executable bytes in memory. */
-export async function inspectNativeExecutable(path: string): Promise<NativeExecutableInspection> {
-  const captured = await captureNativeExecutable(path, false)
-  const closure = await captureLibraryClosure(captured.realPath, undefined, false)
+/** Reads the identity that a plan names for an executable: its real path and its digest. */
+export async function inspectNativeExecutable(
+  path: string,
+  maxBytes: number = MAX_EXECUTABLE_BYTES,
+): Promise<NativeExecutableInspection> {
+  const captured = await captureNativeExecutable(path, maxBytes)
+  const closure = await captureLibraryClosure(captured.realPath)
   return {
     realPath: captured.realPath,
     contentDigest: calculateNativeExecutableClosureDigest(captured.contentDigest, closure),
   }
 }
 
+/** Refuses an executable that is not the one the request names, and describes it for a copy. */
 export async function readNativeExecutable(
   request: Pick<NativeProcessRequest, "executable">,
+  maxBytes: number = MAX_EXECUTABLE_BYTES,
 ): Promise<NativeExecutableMaterial> {
-  const captured = await captureNativeExecutable(request.executable.path, true)
-  if (captured.bytes === undefined) throw new Error("native executable bytes were not retained")
-  const libraries = await captureLibraryClosure(captured.realPath, captured.bytes, true)
+  const captured = await captureNativeExecutable(request.executable.path, maxBytes)
+  const libraries = await captureLibraryClosure(captured.realPath)
   const contentDigest = calculateNativeExecutableClosureDigest(captured.contentDigest, libraries)
   if (contentDigest !== request.executable.content_digest)
     throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
   return {
-    bytes: captured.bytes,
+    file: {
+      sourcePath: captured.realPath,
+      digest: captured.contentDigest,
+      sizeBytes: captured.sizeBytes,
+    },
     executionSource: captured.executionSource,
     contentDigest,
     libraries,
@@ -95,8 +117,6 @@ export function calculateNativeExecutableClosureDigest(
 /** Follows Mach-O load commands, including absolute libraries that can load relative children. */
 async function captureLibraryClosure(
   executablePath: string,
-  executableBytes: Uint8Array | undefined,
-  retainBytes: boolean,
 ): Promise<readonly NativeLibraryMaterial[]> {
   const executableDirectory = dirname(executablePath)
   const snapshotRoot = dirname(executableDirectory)
@@ -110,14 +130,8 @@ async function captureLibraryClosure(
       return true
     })
   }
-  const pending: Array<
-    Readonly<{ path: string; inheritedRunPaths: readonly RunPath[]; bytes?: Uint8Array }>
-  > = [
-    {
-      path: executablePath,
-      inheritedRunPaths: [],
-      ...(executableBytes === undefined ? {} : { bytes: executableBytes }),
-    },
+  const pending: Array<Readonly<{ path: string; inheritedRunPaths: readonly RunPath[] }>> = [
+    { path: executablePath, inheritedRunPaths: [] },
   ]
   const seen = new Set<string>()
   const libraries = new Map<string, NativeLibraryMaterial>()
@@ -133,10 +147,7 @@ async function captureLibraryClosure(
     const seenKey = JSON.stringify([actual, pinned, current.inheritedRunPaths])
     if (seen.has(seenKey)) continue
     seen.add(seenKey)
-    const commands =
-      current.bytes === undefined
-        ? await readLoadCommandsFile(actual)
-        : await readLoadCommands(bytesSource(current.bytes))
+    const commands = await readLoadCommandsFile(actual)
     if (commands === undefined) {
       if (current.path === executablePath) return [] // Scripts use their existing path.
       throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
@@ -202,25 +213,18 @@ async function captureLibraryClosure(
           !/^(?:bin|lib)\/[A-Za-z0-9._/+@-]+$/.test(path)
         )
           throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
-        const captured = await captureNativeExecutable(selected, retainBytes, false)
+        const captured = await captureNativeExecutable(selected, MAX_EXECUTABLE_BYTES, false)
         totalLibraryBytes += captured.sizeBytes
         if (totalLibraryBytes > MAX_LIBRARY_CLOSURE_BYTES)
           throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
-        if (captured.bytes === undefined && retainBytes)
-          throw new NativeMaterialError("EXECUTABLE_LOCATION_DEPENDENT")
         libraries.set(path, {
           path,
+          sourcePath: captured.realPath,
           digest: captured.contentDigest,
-          bytes: captured.bytes ?? new Uint8Array(),
+          sizeBytes: captured.sizeBytes,
         })
-        pending.push({
-          path: selected,
-          inheritedRunPaths: inheritedForChildren,
-          ...(captured.bytes === undefined ? {} : { bytes: captured.bytes }),
-        })
-      } else {
-        pending.push({ path: selected, inheritedRunPaths: inheritedForChildren })
       }
+      pending.push({ path: selected, inheritedRunPaths: inheritedForChildren })
     }
   }
   return [...libraries.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
@@ -254,7 +258,7 @@ function expandMachPath(
   return name.startsWith("/") ? { path: name, locationRelative: false } : undefined
 }
 
-async function readLoadCommands(source: ReturnType<typeof bytesSource>) {
+async function readLoadCommands(source: ByteSource) {
   const mach = await readMachOLoadCommands(source)
   if (mach !== undefined) return { ...mach, format: "mach" as const }
   const elf = await readELFLoadCommands(source)
@@ -291,9 +295,34 @@ async function readLoadCommandsFile(path: string) {
   }
 }
 
+/**
+ * The SHA-256 digest of an open file that has exactly `sizeBytes` bytes, or `undefined` when it has
+ * fewer or more. It reads one chunk at a time, so a large file does not need more memory.
+ */
+export async function digestOpenFile(
+  handle: FileHandle,
+  sizeBytes: number,
+  onChunk?: (chunk: Uint8Array) => Promise<void>,
+): Promise<string | undefined> {
+  const hash = createHash("sha256")
+  // One byte more than expected shows a file that grew.
+  const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, sizeBytes + 1))
+  let position = 0
+  while (position <= sizeBytes) {
+    const length = Math.min(chunk.byteLength, sizeBytes + 1 - position)
+    const { bytesRead } = await handle.read(chunk, 0, length, position)
+    if (bytesRead === 0) break
+    const bytes = chunk.subarray(0, bytesRead)
+    hash.update(bytes)
+    await onChunk?.(bytes)
+    position += bytesRead
+  }
+  return position === sizeBytes ? `sha256:${hash.digest("hex")}` : undefined
+}
+
 async function captureNativeExecutable(
   path: string,
-  retainBytes: boolean,
+  maxBytes: number,
   requireExecutable = true,
 ): Promise<
   Readonly<{
@@ -301,7 +330,6 @@ async function captureNativeExecutable(
     contentDigest: string
     sizeBytes: number
     executionSource: NativeExecutableSource
-    bytes: Uint8Array | undefined
   }>
 > {
   const realPath = await realpath(path).catch((cause: unknown) => {
@@ -312,29 +340,16 @@ async function captureNativeExecutable(
   const handle = await openNonBlockingNoFollow(realPath)
   try {
     const before = await handle.stat({ bigint: true })
-    if (
-      !before.isFile() ||
-      before.size > BigInt(MAX_EXECUTABLE_BYTES) ||
-      (requireExecutable && (before.mode & 0o111n) === 0n)
-    )
+    if (!before.isFile() || (requireExecutable && (before.mode & 0o111n) === 0n))
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    const hash = createHash("sha256")
-    const expectedBytes = Number(before.size)
-    const retained = retainBytes ? Buffer.allocUnsafe(expectedBytes) : undefined
-    let totalBytes = 0
-    while (totalBytes < expectedBytes) {
-      const length = Math.min(READ_CHUNK_BYTES, expectedBytes - totalBytes)
-      const buffer =
-        retained?.subarray(totalBytes, totalBytes + length) ?? Buffer.allocUnsafe(length)
-      const { bytesRead } = await handle.read(buffer, 0, buffer.byteLength, null)
-      if (bytesRead === 0) break
-      totalBytes += bytesRead
-      hash.update(buffer.subarray(0, bytesRead))
-    }
-    if (totalBytes !== expectedBytes) throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    const overflow = Buffer.allocUnsafe(1)
-    if ((await handle.read(overflow, 0, 1, null)).bytesRead !== 0)
-      throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+    if (before.size > BigInt(maxBytes))
+      throw new NativeMaterialError(
+        "EXECUTABLE_TOO_LARGE",
+        `The file ${basename(realPath)} has ${before.size} bytes. Goppi runs an executable of at most ${maxBytes} bytes here.`,
+      )
+    const sizeBytes = Number(before.size)
+    const contentDigest = await digestOpenFile(handle, sizeBytes)
+    if (contentDigest === undefined) throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
     const [after, current, executed] = await Promise.all([
       handle.stat({ bigint: true }),
       lstat(realPath, { bigint: true }),
@@ -369,10 +384,9 @@ async function captureNativeExecutable(
         : "private_content_snapshot"
     return {
       realPath,
-      contentDigest: `sha256:${hash.digest("hex")}`,
-      sizeBytes: expectedBytes,
+      contentDigest,
+      sizeBytes,
       executionSource,
-      bytes: retained?.subarray(0, totalBytes),
     }
   } finally {
     await handle.close()
@@ -477,17 +491,4 @@ function isWithin(path: string, directory: string): boolean {
 }
 function isNotDirectory(cause: unknown): boolean {
   return cause instanceof Error && "code" in cause && cause.code === "ENOTDIR"
-}
-export async function prepareNativeOwnedDirectories(
-  root: string,
-  attemptId: string,
-): Promise<Readonly<{ home: string; tmp: string; work: string }>> {
-  const relative = `.goppi/native-attempts/${attemptId}`
-  for (const leaf of ["home", "tmp", "work"])
-    await ensurePrivateProjectDirectory(root, `${relative}/${leaf}`)
-  return {
-    work: await resolveProjectArtifactPath(root, `${relative}/work`),
-    home: await resolveProjectArtifactPath(root, `${relative}/home`),
-    tmp: await resolveProjectArtifactPath(root, `${relative}/tmp`),
-  }
 }

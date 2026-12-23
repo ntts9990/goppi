@@ -1,0 +1,114 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "gate",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.local_run_view.v6",
+    "action": "gate",
+    "backend": "native",
+    "run_id": "sha256:6f5a18070515daa63db13dd7ecff052627f21bd977a72d813cff303fdcfb2e9f",
+    "run_alias": "try-1",
+    "command_completed": true,
+    "classification": "improvement_observed",
+    "quality_exit_code": 4,
+    "profile": "synthetic_conformance",
+    "observed_change": "better",
+    "comparison_result": "better",
+    "comparison_result_reason": "improvement_rule_met",
+    "hard_failures": [],
+    "accounting": {
+      "paired": 36,
+      "missing": 0,
+      "effects": [
+        {
+          "stage": "held_in",
+          "claim_digest": "sha256:699fcc3d032d51240bd8e365b41c35d2e6b95cfa5c4e9a983cc49c67ee21a5b6",
+          "read": "pass",
+          "estimate": 1,
+          "interval": { "level": 0.9, "low": 0.6320376105050503, "high": 1 }
+        },
+        {
+          "stage": "held_out",
+          "claim_digest": "sha256:25c0b0653801cca422191466219d5f219f9587f79e4362ae35b295b7d4471404",
+          "read": "pass",
+          "estimate": 1,
+          "interval": { "level": 0.9, "low": 0.6320376105050503, "high": 1 }
+        }
+      ],
+      "cost": { "status": "not_measured" },
+      "duration": { "status": "measured", "milliseconds": 40875.981137999835 },
+      "observed_effect": {
+        "status": "observed",
+        "stage": "held_out",
+        "complete_pairs": 12,
+        "estimate": 1
+      }
+    },
+    "criteria": {
+      "primary_metric": "paired_binary_task_success_rate",
+      "minimum_meaningful_improvement": 0.05,
+      "non_inferiority_margin": 0.1,
+      "alpha": 0.05,
+      "method": "paired_binary_score_v1",
+      "measurement_policy_digest": "sha256:615afe78554be9e14554e3c0502415ea689083ed414ea3119f7c692ceb13d582"
+    },
+    "evidence_scope": {
+      "schema": "goppi.local_evidence_scope.v1",
+      "subject": {
+        "run_id": "sha256:6f5a18070515daa63db13dd7ecff052627f21bd977a72d813cff303fdcfb2e9f",
+        "reservation_digest": "sha256:ba9d6b7d6fa85530d6a250cb29129421ef1ae4c881ad283a3d0dc8cbc3bcb194",
+        "cycle_digest": "sha256:6e20545bcdb62fac24734892bbe4822be66dd3d58862adcdabe8469c42399f23",
+        "result_payload_digest": "sha256:b0b1b7896b21ab11d4ca5a307a2145591379855c5bb8d5b797c20f3c1a00df01"
+      },
+      "result_authentication": "checked",
+      "stages": [
+        {
+          "stage": "same_batch",
+          "artifact_digest": "sha256:a8753653e24b2d3c389302abd0144587ee50bf5a4d3beade77c1f408aab528f7",
+          "source_binding": "unavailable",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["unsupported_profile"]
+        },
+        {
+          "stage": "held_in",
+          "artifact_digest": "sha256:614dd4654bbdcb29d66d8df30c9f885c32732575b8e2a83e78aacee2f19612dd",
+          "source_binding": "unavailable",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["unsupported_profile"]
+        },
+        {
+          "stage": "held_out",
+          "artifact_digest": "sha256:21fbffcb3367e115ee890f9b72475e1e528c1bfbc172448bc5e02c4d4a94014c",
+          "source_binding": "unavailable",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["unsupported_profile"]
+        }
+      ],
+      "producer_origin": "not_established",
+      "limits": {
+        "verifier_validity": "not_established",
+        "statistical_independence": "not_established",
+        "operator_independence": "not_established",
+        "container_identity_separation": "not_compared"
+      }
+    },
+    "limitations": [
+      "Synthetic conformance only; this is not model efficacy or customer ROI evidence.",
+      "Sealed classifications and matching content digests do not independently establish producer origin, verifier correctness, or scorer separation; review the approved evaluation method and local execution evidence.",
+      "Held-out confirmation evidence is disabled in this plan.",
+      "Declared criteria use nominal score intervals; finite-sample calibration and power are not established.",
+      "With 12 pairs from a random sample of cases, the improvement criterion can pass in up to 5.87% of evaluations when the true improvement is not more than 0.05. The target is 5%.",
+      "With 12 pairs from a random sample of cases, the non-inferiority criterion can pass in up to 6.18% of evaluations when the true decrease is 0.1 or more. The target is 5%."
+    ],
+    "next_action": "Run goppi report --run try-1 --human; a person must review the observed improvement. It is not confirmed and it authorizes no merge."
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "sha256:4c6d939d14119d94ef95c9cffaba8476caedc66575627c032d217a8236e4e9fc"
+}

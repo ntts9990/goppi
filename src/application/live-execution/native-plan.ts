@@ -9,6 +9,12 @@ import {
   sealGateClaimPolicy,
 } from "../../evidence/gate-claim-policy.js"
 import {
+  type AnalysisPlan,
+  AnalysisPlanSchema,
+  analysisPlanUsesRepeatMean,
+  calculateAnalysisPlanDigest,
+} from "../../measurement/analysis-plan.js"
+import {
   calculateMeasurementPolicyDigest,
   MeasurementPolicyV1Schema,
   MeasurementPolicyV2Schema,
@@ -21,6 +27,7 @@ import {
   NativeRunnerSchema,
   NativeVerifierSchema,
 } from "./native-plan-profiles.js"
+import { assertPiModelDeclaration } from "./pi-declared-model.js"
 
 export {
   NativeResourcesSchema,
@@ -50,6 +57,8 @@ const authoringObject = z
       .strict()
       .readonly()
       .optional(),
+    /** Sealed with the plan, before any stage runs; omitted plans keep their earlier digest. */
+    analysis_plan: AnalysisPlanSchema.optional(),
   })
   .strict()
 function validatePolicy(
@@ -58,9 +67,12 @@ function validatePolicy(
     readonly measurement_policy: { readonly expected_repeats: number; readonly schema: string }
     readonly holdout_exposure?: Readonly<{ readonly mode: string }> | undefined
     readonly gate_policy: z.infer<typeof GateClaimPolicyPayloadSchema>
+    readonly analysis_plan?: AnalysisPlan | undefined
   },
   context: z.RefinementCtx,
 ) {
+  if (value.analysis_plan !== undefined)
+    validateAnalysisPlanDesign(value.analysis_plan, value, context)
   if (
     value.holdout_exposure !== undefined &&
     value.measurement_policy.schema !== "goppi.measurement_policy.v2"
@@ -83,6 +95,33 @@ function validatePolicy(
       path: ["gate_policy", "required_claims", "held_out"],
     })
 }
+/**
+ * A native cycle compares one baseline and one candidate per planned case, graded by the single
+ * deterministic verifier the plan seals, so the selection input must declare that design.
+ */
+function validateAnalysisPlanDesign(
+  analysis: AnalysisPlan,
+  value: Readonly<{ repeats: number }>,
+  context: z.RefinementCtx,
+) {
+  const { structure, counts } = analysis.selection_input
+  const issue = (message: string, path: readonly (string | number)[]) =>
+    context.addIssue({ code: "custom", message, path: ["analysis_plan", ...path] })
+  if (structure.arms !== 2 || structure.pairing !== "paired_by_case")
+    issue("a native cycle has two arms paired by case", ["selection_input", "structure"])
+  if (!structure.planned_inventory)
+    issue("a native cycle runs a planned case inventory", [
+      "selection_input",
+      "structure",
+      "planned_inventory",
+    ])
+  if (counts.judges !== 1)
+    issue("a native cycle has one deterministic verifier", ["selection_input", "counts", "judges"])
+  if (counts.runs !== value.repeats)
+    issue("runs must equal the planned repeat count", ["selection_input", "counts", "runs"])
+  if (value.repeats < 2 && analysisPlanUsesRepeatMean(analysis))
+    issue("a repeat mean needs at least two repeats", ["primary_specification"])
+}
 export const LocalNativeCyclePlanAuthoringSchema = authoringObject
   .readonly()
   .superRefine((value, context) => {
@@ -103,6 +142,7 @@ const payloadSchema = authoringObject
     gate_policy: GateClaimPolicySchema,
     measurement_policy_digest: DigestSchema,
     gate_policy_digest: DigestSchema,
+    analysis_plan_digest: DigestSchema.optional(),
   })
   .strict()
 export const LocalNativeCyclePlanSchema = payloadSchema
@@ -123,7 +163,11 @@ export const LocalNativeCyclePlanSchema = payloadSchema
       content_digest !== planDigest(payload) ||
       plan.measurement_policy_digest !==
         calculateMeasurementPolicyDigest(plan.measurement_policy) ||
-      plan.gate_policy_digest !== plan.gate_policy.content_digest
+      plan.gate_policy_digest !== plan.gate_policy.content_digest ||
+      plan.analysis_plan_digest !==
+        (plan.analysis_plan === undefined
+          ? undefined
+          : calculateAnalysisPlanDigest(plan.analysis_plan))
     )
       context.addIssue({ code: "custom", message: "native plan identity mismatch" })
   })
@@ -139,6 +183,7 @@ export function createLocalNativeCyclePlan(
   resolved: Readonly<{ approvedDraftDigest: string; proposalDigest: string }>,
 ): LocalNativeCyclePlan {
   const authoring = parseLocalNativeCyclePlanAuthoring(input)
+  assertPiModelDeclaration(authoring.runner)
   const gate = sealGateClaimPolicy(authoring.gate_policy)
   const payload = payloadSchema.parse({
     ...authoring,
@@ -148,6 +193,9 @@ export function createLocalNativeCyclePlan(
     gate_policy: gate,
     measurement_policy_digest: calculateMeasurementPolicyDigest(authoring.measurement_policy),
     gate_policy_digest: gate.content_digest,
+    ...(authoring.analysis_plan === undefined
+      ? {}
+      : { analysis_plan_digest: calculateAnalysisPlanDigest(authoring.analysis_plan) }),
   })
   return LocalNativeCyclePlanSchema.parse({ ...payload, content_digest: planDigest(payload) })
 }

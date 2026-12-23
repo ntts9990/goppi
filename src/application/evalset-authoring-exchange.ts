@@ -66,6 +66,15 @@ const ManifestSchema = z
   })
   .strict()
 
+/** The JSON shape of each exchange member. The exchange contract publishes these as JSON Schema. */
+export const EVALSET_AUTHORING_EXCHANGE_MEMBER_SCHEMAS = Object.freeze({
+  "authoring-view.json": AuthoringViewSchema,
+  "draft-binding.json": PublicDraftSchema,
+  "evalset-approval.json": EvalsetApprovalReceiptSchema,
+  "generation.json": GenerationSchema,
+  "manifest.json": ManifestSchema,
+})
+
 export class EvalsetAuthoringExchangeError extends Error {
   readonly name = "EvalsetAuthoringExchangeError"
   constructor(

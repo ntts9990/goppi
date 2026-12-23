@@ -26,6 +26,7 @@ import {
   compareVerifierScriptProgramBytes,
   compareVerifierSpecError,
   createCompareVerifierProgram,
+  createHistoricalCompareJsonVerifierProgram,
   maxCompareVerifierScriptBytes,
   regexTimeoutRisk,
 } from "../../src/verifier/compare-verifier-scripts.js"
@@ -405,10 +406,10 @@ describe("compare verifier generation", () => {
     }
   })
 
-  it("preserves historical v1 JSON program and body-digest bytes", () => {
+  it("changes JSON program bytes for NFC while preserving the v1 body digest", () => {
     const program = createCompareVerifierProgram({ kind: "json", expected: '{"ok":true}' })
     expect(sha256(program.argv[1])).toBe(
-      "ca8c25daf85c965f28e74ffedd325c02c04dfc4332f420d28e595573603f3dd1",
+      "80b3d21517696fda1bb7de17177626f439a1132834e84c396d82d8efa691bf62",
     )
     expect(
       calculateVerifierLogicDigest({
@@ -418,6 +419,26 @@ describe("compare verifier generation", () => {
         verifier_body: program.body,
       }),
     ).toBe("sha256:d1b1e1c6fa40b5cee93967b219b136e12fb11eb774f7df2dc3d9eac528db21ea")
+  })
+
+  it("reconstructs the exact pre-NFC JSON program for sealed v1 and v2 plans", () => {
+    for (const spec of [
+      { kind: "json", expected: '{"result":"caf\u00e9"}' },
+      { kind: "json", expected: '{"result":"caf\u00e9"}', commitment_nonce: "a".repeat(64) },
+    ] as const) {
+      const historical = createHistoricalCompareJsonVerifierProgram(spec)
+      const current = createCompareVerifierProgram(spec)
+      const answer = '{"result":"cafe\u0301"}'
+      expect(historical.body).toBe(current.body)
+      expect(historical.argv).not.toEqual(current.argv)
+      expect(runLocally(compareVerifierRequest(historical, answer)).label).toBe("fail")
+      expect(runLocally(compareVerifierRequest(current, answer)).label).toBe("pass")
+    }
+    expect(
+      sha256(
+        createHistoricalCompareJsonVerifierProgram({ kind: "json", expected: "null" }).argv[1],
+      ),
+    ).toBe("ca8c25daf85c965f28e74ffedd325c02c04dfc4332f420d28e595573603f3dd1")
   })
 
   it("generates a strict private v2 JSON body with unchanged scoring semantics", () => {
@@ -1234,5 +1255,17 @@ describe("compare verifier spec validation", () => {
     expect(specError({ kind: "json", expected: '{"a": 1, "\\u0061": 2}' })).toBe(
       "JSON_DUPLICATE_KEY",
     )
+  })
+
+  it("refuses expected keys that collide after NFC normalization", () => {
+    expect(specError({ kind: "json", expected: '{"caf\u00e9": 1, "cafe\u0301": 2}' })).toBe(
+      "JSON_DUPLICATE_KEY",
+    )
+    expect(
+      specError({
+        kind: "json",
+        expected: '{"nested": {"결과": 1, "\u1100\u1167\u11af\u1100\u116a": 2}}',
+      }),
+    ).toBe("JSON_DUPLICATE_KEY")
   })
 })

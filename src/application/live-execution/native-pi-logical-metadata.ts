@@ -4,6 +4,7 @@ import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
+import { PiOutputLimitFieldSchema } from "../../contracts/pi-declared-model.js"
 import { PiModelIdSchema, PiProviderIdSchema } from "../../contracts/pi-provider.js"
 import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { readProjectDataIdentity } from "../../project/project-identity-store.js"
@@ -13,7 +14,7 @@ import type {
   materializeNativePiProfileForDescriptor,
 } from "./native-pi-profile.js"
 import type { NativeHarnessSnapshot } from "./native-snapshot.js"
-import { PI_THINKING_LEVELS } from "./pi-profile.js"
+import { PI_NO_THINKING_LEVEL, PI_THINKING_LEVELS } from "./pi-declared-model.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
@@ -33,7 +34,7 @@ const LaunchMaterialSchema = z
     ]),
     provider: PiProviderIdSchema.optional(),
     model: PiModelIdSchema,
-    thinkingLevel: z.enum(PI_THINKING_LEVELS),
+    thinkingLevel: z.enum([PI_NO_THINKING_LEVEL, ...PI_THINKING_LEVELS]),
     modelsContent: z.string(),
     settingsContent: z.string(),
     modelsDigest: DigestSchema,
@@ -66,6 +67,7 @@ const CustomProviderControlSchema = z
             id: z.string().min(1),
             name: z.string().min(1),
             reasoning: z.boolean(),
+            thinkingLevelMap: z.record(z.string(), z.string().nullable()).optional(),
             input: z.array(z.string()),
             cost: z
               .object({
@@ -80,7 +82,9 @@ const CustomProviderControlSchema = z
             compat: z
               .object({
                 supportsStore: z.boolean(),
-                maxTokensField: z.literal("max_tokens"),
+                maxTokensField: PiOutputLimitFieldSchema,
+                supportsReasoningEffort: z.literal(true).optional(),
+                thinkingFormat: z.literal("openai").optional(),
               })
               .strict()
               .optional(),

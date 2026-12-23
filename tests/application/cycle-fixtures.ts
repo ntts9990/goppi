@@ -22,10 +22,11 @@ import { createVerifierBundle } from "../evidence/fixtures.js"
 import { binaryBundle, runBundle } from "./cycle-verifier-fixtures.js"
 
 export const STAGES = ["same_batch", "held_in", "held_out"] as const
-const EVALSET = createEvalset()
-const PARTITION = partitionEvalset(EVALSET).receipt
+type FixtureEvalset = ReturnType<typeof createEvalset>
+const DEFAULT_EVALSET = createEvalset()
 
-export function createFixture(root: string) {
+export function createFixture(root: string, evalset: FixtureEvalset = DEFAULT_EVALSET) {
+  const partition = partitionEvalset(evalset).receipt
   const policy = sealGateClaimPolicy({
     schema: "goppi.gate_claim_policy.v1",
     required_claims: {
@@ -41,7 +42,7 @@ export function createFixture(root: string) {
   const approvalPayload = {
     schema: "goppi.evalset_approval_receipt.v1" as const,
     draft_digest: DIGEST_A,
-    evalset_digest: EVALSET.content_digest,
+    evalset_digest: evalset.content_digest,
     decision: "approved" as const,
     reviewer_id: "human-reviewer",
     leakage_checklist: {
@@ -50,9 +51,9 @@ export function createFixture(root: string) {
       split_fixed_before_candidate_results: true as const,
       private_confirm_separated: true as const,
     },
-    case_ids: EVALSET.cases.map((evalCase) => evalCase.case_id),
+    case_ids: evalset.cases.map((evalCase) => evalCase.case_id),
     decided_at: "2026-08-27T00:00:00.000Z",
-    assignment_digest: PARTITION.assignment_digest,
+    assignment_digest: partition.assignment_digest,
   }
   const storedArtifactDigests = new Set<string>()
   const fileStore = createFileStageArtifactStore(join(root, ".goppi"))
@@ -142,15 +143,15 @@ export function createFixture(root: string) {
             )
           : false,
       loadApproved: async () => ({
-        evalset: EVALSET,
-        partition: PARTITION,
+        evalset,
+        partition,
         authoring: {
           schema: "goppi.authoring_view.v1" as const,
-          evalset_digest: PARTITION.evalset_digest,
-          split_policy_digest: PARTITION.split_policy_digest,
-          assignment_digest: PARTITION.assignment_digest,
-          cases: EVALSET.cases.filter((evalCase) =>
-            PARTITION.explore_case_ids.includes(evalCase.case_id),
+          evalset_digest: partition.evalset_digest,
+          split_policy_digest: partition.split_policy_digest,
+          assignment_digest: partition.assignment_digest,
+          cases: evalset.cases.filter((evalCase) =>
+            partition.explore_case_ids.includes(evalCase.case_id),
           ),
         },
         receipt: {
@@ -159,18 +160,23 @@ export function createFixture(root: string) {
         },
       }),
       executeStage: async ({ stage, run_id }: StageExecutionRequest) =>
-        completedStage(stage, run_id),
+        completedStage(stage, run_id, evalset),
     },
   }
 }
 
-export function completedStage(stage: (typeof STAGES)[number], runId: string) {
-  const caseIds = stage === "held_out" ? PARTITION.confirm_case_ids : PARTITION.explore_case_ids
+export function completedStage(
+  stage: (typeof STAGES)[number],
+  runId: string,
+  evalset: FixtureEvalset = DEFAULT_EVALSET,
+) {
+  const partition = partitionEvalset(evalset).receipt
+  const caseIds = stage === "held_out" ? partition.confirm_case_ids : partition.explore_case_ids
   const baseline = createVerifierBundle("baseline", {
     stage,
-    evalsetDigest: EVALSET.content_digest,
-    splitPolicyDigest: PARTITION.split_policy_digest,
-    assignmentDigest: PARTITION.assignment_digest,
+    evalsetDigest: evalset.content_digest,
+    splitPolicyDigest: partition.split_policy_digest,
+    assignmentDigest: partition.assignment_digest,
     caseIds,
   })
   return {
@@ -179,9 +185,9 @@ export function completedStage(stage: (typeof STAGES)[number], runId: string) {
     candidate: runBundle(
       createVerifierBundle("candidate", {
         stage,
-        evalsetDigest: EVALSET.content_digest,
-        splitPolicyDigest: PARTITION.split_policy_digest,
-        assignmentDigest: PARTITION.assignment_digest,
+        evalsetDigest: evalset.content_digest,
+        splitPolicyDigest: partition.split_policy_digest,
+        assignmentDigest: partition.assignment_digest,
         caseIds,
       }),
       runId,

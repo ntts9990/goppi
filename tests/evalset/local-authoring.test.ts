@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdtemp, readdir, readFile, rename, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -24,6 +23,7 @@ import {
 import { createCompareVerifierProgram } from "../../src/verifier/compare-verifier-scripts.js"
 import { createSyntheticPrivateConfirmArtifact } from "../fixtures/pilot/private-confirm.js"
 import { createSyntheticPilotEvalset } from "../fixtures/pilot/synthetic-evalset.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 const NO_EARLIER_DRAFT = { hasEarlierDraft: async () => false }
 
@@ -615,7 +615,7 @@ function approvalFor(caseIds: readonly string[]) {
 }
 
 async function createRoot(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "goppi-local-authoring-"))
+  return temporaryDirectory("goppi-local-authoring-")
 }
 
 function privatePath(root: string, evalsetDigest: string, filename: string): string {

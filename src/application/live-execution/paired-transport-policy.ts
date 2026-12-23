@@ -1,6 +1,7 @@
 import type { LocalRolloutBudgetLedger, RunnerBudget } from "./arm-execution-contracts.js"
 import type { ClaudePreviewRunner } from "./native-claude-preview.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
+import { declaresFreeTokens } from "./pi-declared-model.js"
 import type { LocalDockerCyclePlan } from "./plan.js"
 import {
   PI_DEFAULT_MAX_CONSECUTIVE_TRANSPORT_FAILURES,
@@ -36,6 +37,19 @@ type RolloutPolicyInput = Readonly<{
   runner: Runner
 }>
 
+/**
+ * Compares a cost with a limit. Costs are sums of binary fractions: eight attempts of 0.1 add up to
+ * 0.7999999999999999, and three to 0.30000000000000004. A difference that small is rounding, so it
+ * must neither start one more attempt below the limit nor discard an answer that reached it.
+ */
+export function compareCostWithLimit(
+  costUsd: number,
+  limitUsd: number,
+): "below" | "equal" | "above" {
+  if (Math.abs(costUsd - limitUsd) <= limitUsd * 1e-9) return "equal"
+  return costUsd < limitUsd ? "below" : "above"
+}
+
 export function rolloutRefusal(input: RolloutPolicyInput): RolloutRefusal | undefined {
   const ledger = input.budgetLedger
   if (input.runner.profile !== "deterministic_node_conformance") {
@@ -48,7 +62,9 @@ export function rolloutRefusal(input: RolloutPolicyInput): RolloutRefusal | unde
   if (
     ledger.attempts >= input.budget.maxRunnerAttempts ||
     (input.runner.profile !== "deterministic_node_conformance" &&
-      ledger.piReportedCostUsd >= input.budget.maxCostUsd)
+      compareCostWithLimit(ledger.piReportedCostUsd, input.budget.maxCostUsd) !== "below" &&
+      // A cap of 0 holds for a model whose declared prices are 0, so it does not stop the run.
+      !(ledger.piReportedCostUsd === 0 && declaresFreeTokens(input.runner)))
   ) {
     return "budget"
   }

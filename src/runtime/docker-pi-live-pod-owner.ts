@@ -1387,7 +1387,7 @@ function ownedState(
 
 /**
  * Creates by fixed name; a failed CLI call is reconciled by inspecting that name. Without a
- * container, it answers the create's refusal class (#365).
+ * container, it answers the create's refusal class.
  */
 async function createOwnedContainer(
   run: Run,

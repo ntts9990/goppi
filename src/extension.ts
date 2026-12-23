@@ -334,7 +334,11 @@ function publish(
       " (" +
       String(failureCode(result) ?? result.code) +
       ")"
-  notify(context, summary, quality === 0 ? "info" : quality === 2 ? "warning" : "error")
+  notify(
+    context,
+    summary,
+    quality === 0 ? "info" : quality === 2 || quality === 4 ? "warning" : "error",
+  )
 }
 
 function cancelMessage(

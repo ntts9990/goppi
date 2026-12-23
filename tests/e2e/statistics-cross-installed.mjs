@@ -1,22 +1,28 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
+import { rmSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { prepareExternalSubmissionExample } from "./external-submission-example.mjs"
 
 const EOSA_SHA = "db51b1b0690b76de7b2e3711039386c4a646603a"
 const EOSA_WHEEL_SHA = "05bf66ef130727340b26573676814a0664dc6a6eed90014be20f53f6a10385a3"
 const EOSA_CORE_WHEEL_SHA = "3b58f4d897c2646a8257b955b04a8e0fc749161c7ac826304cfaebb13401b8f7"
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
 const head = run("git", ["rev-parse", "HEAD"], repositoryRoot).trim()
+const temporary = await mkdtemp(join(tmpdir(), "goppi-statistics-cross-"))
+// An exit handler also runs after a failed assertion. The script below works in this directory too.
+process.once("exit", () => rmSync(temporary, { recursive: true, force: true }))
 const reproduced = run(
   "sh",
   ["scripts/reproduce-statistics-installed-exchange.sh"],
   repositoryRoot,
   {
     GOPPI_STATISTICS_SOURCE_REF: "HEAD",
+    TMPDIR: temporary,
   },
 )
 const summary = JSON.parse(reproduced.trim().split("\n").at(-1))
@@ -27,7 +33,7 @@ const goppi = join(root, "consumer", "node_modules", ".bin", "goppi")
 const originalFiles = await exchangeHashes(exchange)
 assert.equal(originalFiles.length, 7)
 
-const crossRoot = await mkdtemp(join(tmpdir(), "goppi-eosa-statistics-cross-"))
+const crossRoot = await mkdtemp(join(temporary, "goppi-eosa-statistics-cross-"))
 const source = join(crossRoot, "eosa-source")
 const wheelRoot = join(crossRoot, "wheels")
 const venv = join(crossRoot, "venv")
@@ -67,7 +73,7 @@ const coreWheel = join(
 )
 assert.equal(sha256(await readFile(eosaWheel)), EOSA_WHEEL_SHA)
 assert.equal(sha256(await readFile(coreWheel)), EOSA_CORE_WHEEL_SHA)
-run("uv", ["venv", "--python", "python3", venv], crossRoot, {}, safeEnv)
+run("uv", ["venv", "--python", ">=3.12", venv], crossRoot, {}, safeEnv)
 run(
   "uv",
   ["pip", "install", "--python", join(venv, "bin", "python"), coreWheel, eosaWheel],
@@ -167,6 +173,192 @@ assert.equal(goppiReport.result.merge_authorized, false)
 assert.equal(goppiReport.result.execution_authorized, false)
 assert.deepEqual(await exchangeHashes(exchange), originalFiles)
 
+const externalRoot = await mkdtemp(join(crossRoot, "external-paired-"))
+const verifierSource =
+  'const fs=require("node:fs");const r=JSON.parse(fs.readFileSync(0,"utf8"));process.stdout.write(JSON.stringify({schema:"goppi.assessment_verifier_response.v1",request_digest:r.request_digest,verifier_runtime_digest:r.verifier.runtime_digest,outcome:{kind:"binary",value:r.task.assistant_output===r.material.private_material}}))'
+const externalPlan = {
+  schema: "goppi.external_paired_plan.v1",
+  id: "synthetic-pair",
+  baseline_commit: "a".repeat(40),
+  candidate_commit: "b".repeat(40),
+  repeats: 2,
+  cases: ["one", "two"].map((case_id) => ({
+    case_id,
+    instruction: "Return the exact text.",
+    private_material: case_id,
+    verifier_source: verifierSource,
+    control_pass: case_id,
+    control_fail: "wrong",
+  })),
+}
+await writeFile(join(externalRoot, "plan.json"), `${JSON.stringify(externalPlan)}\n`, {
+  mode: 0o600,
+})
+const sealed = JSON.parse(
+  run(goppi, ["assessment", "paired-seal", "--spec", "plan.json", "--json"], externalRoot),
+).data
+assert.equal(sealed.grader_isolation, "prompt_only")
+for (const caseId of ["one", "two"]) {
+  for (const arm of ["baseline", "candidate"]) {
+    for (const repeat of [0, 1]) {
+      const path = `${caseId}-${arm}-${repeat}.json`
+      await writeFile(
+        join(externalRoot, path),
+        `${JSON.stringify({
+          schema: "goppi.external_paired_submission.v1",
+          artifact_kind: "final_answer",
+          answer: arm === "candidate" ? caseId : "wrong",
+        })}\n`,
+        { mode: 0o600 },
+      )
+      const captured = JSON.parse(
+        run(
+          goppi,
+          [
+            "assessment",
+            "paired-submit",
+            "--assessment",
+            "synthetic-pair",
+            "--case",
+            caseId,
+            "--arm",
+            arm,
+            "--repeat",
+            String(repeat),
+            "--input",
+            path,
+            "--json",
+          ],
+          externalRoot,
+        ),
+      ).data
+      assert.equal(captured.verdict_disclosed, false)
+    }
+  }
+}
+const externalReport = JSON.parse(
+  run(
+    goppi,
+    ["assessment", "paired-grade", "--assessment", "synthetic-pair", "--json"],
+    externalRoot,
+  ),
+).data
+assert.deepEqual(externalReport.counts, {
+  observed: 8,
+  missing: 0,
+  format_error: 0,
+  grader_failure: 0,
+})
+assert.equal(externalReport.evidence_grade, "external_submission")
+const eosaPolicy = join(externalRoot, "eosa-policy.json")
+await writeFile(
+  eosaPolicy,
+  `${JSON.stringify({
+    schema: "paired_binary_policy.v1",
+    seed: 1,
+    permutation_iterations: 10000,
+    bootstrap_iterations: 1000,
+    confidence: 0.95,
+    max_work: 2_000_000,
+    assumptions: { independent_units: true, sign_flip_invariance: true, fixed_sample: true },
+  })}\n`,
+)
+const binary = JSON.parse(
+  run(
+    eosa,
+    [
+      "pair-binary",
+      "--input",
+      externalReport.pair_binary_input_path,
+      "--policy",
+      eosaPolicy,
+      "--json",
+    ],
+    externalRoot,
+    {},
+    safeEnv,
+  ),
+)
+assert.equal(binary.status, "measured")
+assert.equal(binary.estimate.effect, 1)
+assert.equal(binary.accounting.primary_transitions.complete_pair_count, 2)
+assert.equal(binary.accounting.additional_repeats.planned, 4)
+assert.equal(binary.source_claims.verified, false)
+const commonPolicy = join(externalRoot, "common-policy.json")
+await writeFile(
+  commonPolicy,
+  `${JSON.stringify({
+    ...missing.policy,
+    bootstrap_indices: Array.from({ length: 64 }, (_, index) => (index % 2 ? [0, 1] : [1, 0])),
+    max_work: 1000,
+  })}\n`,
+)
+const statistics = JSON.parse(
+  run(
+    eosa,
+    [
+      "statistics-paired",
+      "--input",
+      externalReport.common_input_path,
+      "--policy",
+      commonPolicy,
+      "--json",
+    ],
+    externalRoot,
+    {},
+    safeEnv,
+  ),
+)
+assert.equal(statistics.result.state, "measured")
+assert.equal(statistics.result.effect, 1)
+assert.equal(statistics.result.counts.complete_cases, 2)
+assert.equal(statistics.result.counts.additional_repeat_slots_excluded, 4)
+assert.equal(statistics.source.authentication, "not_independently_verified")
+const shown = JSON.parse(
+  run(
+    goppi,
+    ["assessment", "paired-show", "--assessment", "synthetic-pair", "--json"],
+    externalRoot,
+  ),
+).data
+assert.equal(shown.content_digest, externalReport.content_digest)
+
+// The two CLI examples from the seal to the eosa comparison, with fake coding CLIs.
+const examplePairs = {}
+for (const [script, limits, noCost] of [
+  ["codex.mjs", ["--max-runs", "8", "--max-tokens", "80000"], 8],
+  ["claude-code.mjs", ["--max-runs", "8", "--max-cost-usd", "5"], 0],
+]) {
+  const exampleRoot = await mkdtemp(join(crossRoot, "external-example-"))
+  const example = await prepareExternalSubmissionExample(exampleRoot, [goppi])
+  const submitted = await example.runExample(script, limits)
+  assert.equal(submitted.status, 0, submitted.stderr)
+  const assessment = ["--assessment", "external-example", "--json"]
+  const graded = await example.goppi("assessment", "paired-grade", ...assessment)
+  assert.equal(graded.status, 0, graded.stderr)
+  const report = JSON.parse(graded.stdout).data
+  assert.equal(report.counts.observed, 8)
+  assert.equal(report.cost_declarations.no_cost, noCost)
+  const compare = (command, input, policy) =>
+    JSON.parse(
+      run(
+        eosa,
+        [command, "--input", input, "--policy", policy, "--json"],
+        example.project,
+        {},
+        safeEnv,
+      ),
+    )
+  const pairs = compare("pair-binary", report.pair_binary_input_path, "eosa-policy.json")
+  assert.equal(pairs.status, "measured")
+  assert.equal(pairs.estimate.effect, 1)
+  const measured = compare("statistics-paired", report.common_input_path, commonPolicy)
+  assert.equal(measured.result.state, "measured")
+  assert.equal(measured.result.effect, 1)
+  examplePairs[script] = pairs.accounting.primary_transitions.complete_pair_count
+}
+assert.deepEqual(examplePairs, { "codex.mjs": 2, "claude-code.mjs": 2 })
+
 console.log(
   JSON.stringify({
     goppi_head: head,
@@ -180,6 +372,10 @@ console.log(
     exchange_files_unchanged: originalFiles.length,
     exchange_state: goppiReport.result.state,
     human_review: goppiReport.result.human_review,
+    external_pairs_checked: binary.accounting.primary_transitions.complete_pair_count,
+    external_pair_evidence_grade: externalReport.evidence_grade,
+    external_eosa_authentication: statistics.source.authentication,
+    external_example_pairs: examplePairs,
   }),
 )
 

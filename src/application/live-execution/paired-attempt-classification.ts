@@ -5,19 +5,23 @@ import type {
   AgentRunnerResult,
   AgentRunnerTransportFailure,
 } from "../../runner/agent-runner.js"
-import type { UnknownAttemptCost } from "./arm-execution-contracts.js"
+import type { TransportAttemptCost } from "./arm-execution-contracts.js"
 import type { LocalExecutionObservation, LocalProcessReceipt } from "./execution-port.js"
 
 export type AttemptFailure =
   | Readonly<{
       disposition: "infra" | "agent_timeout" | "agent_budget"
       controllerCause?: "agent_budget"
-      processCause?: "candidate_code_oom"
+      processCause?: "candidate_code_oom" | "runner_reported_end"
       /** Only on `infra`: the reader's account of the stdout it refused, when it refused one. */
       rejection?: AgentRunnerOutputRejection
     }>
   | Readonly<{ disposition: "agent_transport"; transport: AgentRunnerTransportFailure }>
-  | Readonly<{ disposition: "agent_answer"; detail: RunnerAnswerDetail }>
+  | Readonly<{
+      disposition: "agent_answer"
+      detail: RunnerAnswerDetail
+      processCause?: "runner_reported_end"
+    }>
 
 type CapturedRunner = AgentRunnerCapture
 type ObservedExecution = Pick<
@@ -26,10 +30,10 @@ type ObservedExecution = Pick<
 >
 type FailedRunnerParse = Exclude<AgentRunnerResult, { readonly disposition: "completed" }>
 
-export function unknownTransportCost(transport: AgentRunnerTransportFailure): UnknownAttemptCost {
+export function unknownTransportCost(transport: AgentRunnerTransportFailure): TransportAttemptCost {
   return {
     kind: "transport_error",
-    error_message: transport.errorMessage,
+    provider_error: transport.providerError,
     completed_assistant_messages: transport.completedAssistantMessages,
     lower_bound: {
       input_tokens: 0,
@@ -154,6 +158,8 @@ export function classifyParsedAttemptFailure(
       transport: input.parsed.transport,
     }
   }
+  const reported = settled ? runnerReportedFailure(input.parsed) : undefined
+  if (reported !== undefined) return { failure: reported }
   const answerDetail = runnerAnswerDetail(input.parsed, settled)
   if (answerDetail !== undefined) {
     return { failure: { disposition: "agent_answer", detail: answerDetail } }
@@ -168,6 +174,19 @@ export function classifyParsedAttemptFailure(
       ...readerRejection(disposition, input.captured),
     },
   }
+}
+
+/**
+ * The agent's failure that the runner named in a stream goppi read to its end. Claude Code exits
+ * with 1 at such an end, so the exit code alone would make it `infra`.
+ */
+export function runnerReportedFailure(parsed: AgentRunnerResult): AttemptFailure | undefined {
+  if (!("diagnostic" in parsed) || parsed.diagnostic?.kind !== "agent_end") return undefined
+  if (parsed.disposition === "agent_budget")
+    return { disposition: "agent_budget", processCause: "runner_reported_end" }
+  return parsed.disposition === "no_answer"
+    ? { disposition: "agent_answer", detail: "no_answer", processCause: "runner_reported_end" }
+    : undefined
 }
 
 /** The reader's refusal of the stream, kept on an `infra` failure it explains. */
