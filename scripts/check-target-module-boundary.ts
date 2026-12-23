@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import * as ts from "typescript"
 
 import { identifierGrammarFindings } from "../tests/architecture/identifier-grammar-owners.js"
+import { checkPackageImports } from "../tests/architecture/package-imports.js"
 import {
   judgeRatchetLedger,
   type RatchetFinding,
@@ -105,11 +106,14 @@ if (
 // An unreadable package.json or ledger is reported as the reachability finding, like a kind error,
 // so the verdicts after it still run.
 let entries: readonly string[] = []
+let dependencies: Readonly<Record<string, string>> | undefined
 let reachability: RatchetVerdicts
 try {
   const packageJson = JSON.parse(await readFile(join(repositoryRoot, "package.json"), "utf8")) as {
     scripts: Readonly<Record<string, string>>
+    dependencies?: Readonly<Record<string, string>>
   }
+  dependencies = packageJson.dependencies ?? {}
   const packageScripts = new Map(Object.entries(packageJson.scripts))
   entries = buildEntries(packageScripts.get("build") ?? "", definitions.source_prefix)
   const { path } = ratchetLedgers.source_reachability
@@ -171,6 +175,9 @@ for (const [verdict, violations] of Object.entries({
     (path) => lstatSync(join(repositoryRoot, path)).isFile(),
   ),
   semantic_violations: checkSemanticArchitecture(graph),
+  // An unreadable package.json has already failed the reachability verdict.
+  undeclared_package_imports:
+    dependencies === undefined ? [] : checkPackageImports(graph, dependencies),
   local_alias_owner: checkLocalAliasOwner(graph),
   raw_transport_wait_owner: checkRawTransportWaitOwner(graph, experiments),
   compare_verifier_generator_callers: checkCompareVerifierGeneratorCallers(graph, sourceScripts),

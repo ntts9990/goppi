@@ -1,3 +1,8 @@
+import {
+  PI_DECLARED_MODEL_SCHEMA,
+  type PiDeclaredModel,
+  type PiTokenPrices,
+} from "../../src/contracts/pi-declared-model.js"
 import { OPENAI_COMPATIBLE_PROVIDER } from "../../src/contracts/pi-provider.js"
 
 /**
@@ -15,6 +20,22 @@ export const EXAMPLE_ENDPOINT = "https://api.example-provider.test/v1"
 export const EXAMPLE_ENDPOINT_AUTHORITY = "api.example-provider.test:443"
 export const EXAMPLE_COMPAT_ENDPOINT = "https://compat.example-provider.test:8443/api/openai/v1"
 export const EXAMPLE_COMPAT_ENDPOINT_AUTHORITY = "compat.example-provider.test:8443"
+
+/** What a user declares about the synthetic model: its prices and whether it takes a level. */
+export function exampleDeclaredModel(
+  input: Readonly<{ prices?: PiTokenPrices; reasoning?: boolean }> = {},
+): PiDeclaredModel {
+  return {
+    schema: PI_DECLARED_MODEL_SCHEMA,
+    token_prices_usd_per_million: input.prices ?? {
+      input: 0.6,
+      output: 2.2,
+      cache_read: 0.1,
+      cache_write: 0,
+    },
+    ...(input.reasoning === true ? { reasoning_request_field: "reasoning_effort" } : {}),
+  }
+}
 
 export const PI_SELECTION = {
   provider: EXAMPLE_PROVIDER,

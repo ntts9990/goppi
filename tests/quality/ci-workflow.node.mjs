@@ -82,6 +82,10 @@ const mutations = [
   ["step if: always()", replaceIn(STEP, `${STEP}        if: always()\n`)],
   ["folded if: always()", replaceIn(STEP, `${STEP}        if: >-\n          always()\n`)],
   ["quoted if key", replaceIn(STEP, `${STEP}        'if': always() && github.event_name\n`)],
+  [
+    "job if: always() under the removal step's name",
+    replaceIn(JOB, "    name: Remove job temporary directory\n    if: always()\n"),
+  ],
   ["always() &&", replaceIn(REPORT, "    if: ${{ always() && (github.event_name")],
   [
     "success() || failure()",
@@ -105,6 +109,8 @@ const mutations = [
   ["multi-line &&", block("pnpm run test:e2e && pnpm run build", "pnpm run upload")],
   ["background &", run("pnpm run test:e2e &")],
   ["substitution in an argument", run('echo "$(pnpm run test:e2e)"')],
+  ["nested substitution", block('x=$(echo "$(pnpm run test:e2e)")')],
+  ["substitution over two lines", block('x=$(pnpm run "$T"', "true)")],
   ["backtick substitution", run("echo `pnpm run test:e2e`")],
   ["substitution as an argument of true", run('true "$(pnpm run test:e2e)"')],
   ["exit 0 first", block("exit 0", "pnpm run test:e2e")],

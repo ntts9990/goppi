@@ -258,7 +258,8 @@ describeFlow("sealing a fixture attempt's patch and running its sealed test (fak
     expect(await cli(resultArgs)).toEqual(resultJson)
     expect(await cli([...resultArgs, "--human"])).toEqual(resultText)
     expect((await attempt.fake.calls()).length).toBe(callsBefore)
-  }, 180_000)
+    // At least three times the slowest of six release runs on GitHub's runners: 115 s.
+  }, 360_000)
 
   it("names why a sealed patch has no run when the executor refused its evaluation, until one runs", async () => {
     const attempt = await ranAttempt(
@@ -429,7 +430,8 @@ describeFlow("sealing a fixture attempt's patch and running its sealed test (fak
     ])
       for (const secret of ["ENOENT", "goppi.task_world_calibration_input_check.v1"])
         expect(text).not.toContain(secret)
-  }, 300_000)
+    // At least three times the slowest of six release runs on GitHub's runners: 195 s.
+  }, 600_000)
 
   it("records a patch that leaves no file as an apply failure without a container", async () => {
     const attempt = await ranAttempt(await snapshotPolicy(attemptConfig({ "src/state.js": null })))

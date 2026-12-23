@@ -42,7 +42,10 @@ import {
 } from "../../../src/application/live-execution/stage.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../../src/content-addressing/length-prefixed-sha256.js"
-import { CANDIDATE_JSON_SCORER_ID } from "../../../src/evalset/candidate-call-contracts.js"
+import {
+  CANDIDATE_JSON_SCORER_ID,
+  parseCanonicalCandidateJsonExpectedBody,
+} from "../../../src/evalset/candidate-call-contracts.js"
 import {
   approveLocalEvalset,
   authorLocalEvalset,
@@ -56,7 +59,10 @@ import {
   sealDockerProcessReceipt,
   validateDockerProcessRequest,
 } from "../../../src/runtime/docker-contracts.js"
-import { createCompareVerifierProgram } from "../../../src/verifier/compare-verifier-scripts.js"
+import {
+  createCompareVerifierProgram,
+  createHistoricalCompareJsonVerifierProgram,
+} from "../../../src/verifier/compare-verifier-scripts.js"
 import {
   ATTACK_SUITE_V1,
   EVALUATOR_ATTACK_STAGE_FILE,
@@ -67,6 +73,7 @@ import {
 import { capturedOutput, capturedStream } from "../../runtime/captured-output.js"
 import { PI_SELECTION } from "../../support/provider-selection.js"
 import { createFixture } from "../cycle-fixtures.js"
+import { hostProducerProgram } from "./producer-program-fixture.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
 /** A candidate module that writes 70,000 bytes to stdout itself before it answers. */
@@ -909,23 +916,25 @@ describe("local Docker stage", () => {
     expect(calls).toBe(0)
   })
 
-  it("does not fall through to the old verifier even with the fixed isolated scorer", async () => {
-    const fixture = await stageFixture(undefined, 1, true, true)
-    let calls = 0
-    const base = fakeExecutor(() => "")
-    await expect(
-      executeLocalDockerStage(fixture.request, {
-        ...fixture.context,
-        execute: {
-          ...base,
-          async execute(request, options) {
-            calls += 1
-            return base.execute(request, options)
+  it("admits both pinned JSON scorer generations before checking execution readiness", async () => {
+    for (const legacy of [false, true]) {
+      const fixture = await stageFixture(undefined, 1, true, true, 65_536, legacy)
+      let calls = 0
+      const base = fakeExecutor(() => "")
+      await expect(
+        executeLocalDockerStage(fixture.request, {
+          ...fixture.context,
+          execute: {
+            ...base,
+            async execute(request, options) {
+              calls += 1
+              return base.execute(request, options)
+            },
           },
-        },
-      }),
-    ).rejects.toThrow("ISOLATED_JSON_EXECUTION_NOT_READY")
-    expect(calls).toBe(0)
+        }),
+      ).rejects.toThrow("ISOLATED_JSON_EXECUTION_NOT_READY")
+      expect(calls).toBe(0)
+    }
   })
 
   it("executes an isolated JSON stage through an authenticated evidence port", async () => {
@@ -1290,7 +1299,8 @@ async function producerAttackOutcome(
  * `output_limit` and keeps the streams only up to the limit.
  */
 function fixedProducerRun(request: DockerProcessRequest, receipt: DockerProcessReceipt) {
-  const ran = spawnSync(process.execPath, [...request.argv], {
+  const [evaluate = "", program = ""] = request.argv
+  const ran = spawnSync(process.execPath, [evaluate, hostProducerProgram(program)], {
     input: request.stdin.content,
     maxBuffer: 16 * 1_024 * 1_024,
     timeout: 30_000,
@@ -1551,6 +1561,7 @@ async function stageFixture(
   isolatedJson = false,
   fixedScorerPlan = false,
   outputBytes = 65_536,
+  legacyScorerPlan = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), "goppi-stage-"))
   roots.add(root)
@@ -1587,6 +1598,19 @@ async function stageFixture(
     ? (await loadLocalPrivateCases(root, approved, "same_batch"))[0]?.verifier_body
     : undefined
   if (isolatedJson && isolatedScorerBody === undefined) throw new Error("missing isolated scorer")
+  let scorerProgram: ReturnType<typeof createIsolatedScorerProgram> | null = null
+  if (fixedScorerPlan && isolatedScorerBody !== undefined) {
+    const body = parseCanonicalCandidateJsonExpectedBody(isolatedScorerBody)
+    scorerProgram = legacyScorerPlan
+      ? createHistoricalCompareJsonVerifierProgram({
+          kind: "json",
+          expected: body.expected,
+          ...(body.schema === "goppi.compare_expected.v2"
+            ? { commitment_nonce: body.commitment_nonce }
+            : {}),
+        })
+      : createIsolatedScorerProgram(isolatedScorerBody)
+  }
   const cycle = createFixture(root)
   const { content_digest: _policyDigest, ...gatePolicy } = cycle.ports.context.gatePolicy
   const plan = createLocalDockerCyclePlan(
@@ -1608,9 +1632,7 @@ async function stageFixture(
       verifier: {
         image_repo_digest: IMAGE,
         executable: "/usr/local/bin/node",
-        argv: fixedScorerPlan
-          ? createIsolatedScorerProgram(isolatedScorerBody ?? "").argv
-          : ["-e", "verifier"],
+        argv: scorerProgram?.argv ?? ["-e", "verifier"],
         protocol: "json_stdio_v2",
         network: "none",
       },

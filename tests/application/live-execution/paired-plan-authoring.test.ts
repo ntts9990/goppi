@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
-
+import { BASELINE_PLAN_STDOUT_BYTES } from "../../../src/application/baseline-discovery/authoring.js"
 import {
   executeBaselineDiscovery,
   prepareBaselineDiscovery,
@@ -38,6 +38,7 @@ import {
 } from "../../../src/runtime/native-contracts.js"
 import { createLocalNativeExecutor } from "../../../src/runtime/native-executor.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
+import { exampleDeclaredModel } from "../../support/provider-selection.js"
 import { createFixture } from "../cycle-fixtures.js"
 import { createNativeAaFixture } from "../local-aa/native-fixtures.js"
 import {
@@ -192,7 +193,8 @@ describe("paired plan draft authoring", () => {
       proposal: value.proposalDigest,
       runner: value.runner,
       verifier: value.verifier,
-      resources: value.resources,
+      // The draft copies the limits of the baseline plan, so a new plan gets the new limit.
+      resources: { ...value.resources, stdout_bytes: 67_108_864 },
       repeats: 2,
       measurement_policy: {
         schema: "goppi.measurement_policy.v2",
@@ -323,6 +325,8 @@ describe("paired plan draft authoring", () => {
       commandRequest(value.root, ["plan", "seal", "--spec", data.output_path]),
     )
     expect(resealed).toEqual(sealed)
+    // One approved case in each stage: no table with one pair passes at these thresholds.
+    expect(sealed.data).not.toHaveProperty("limitations")
     await expect(lstat(join(value.root, ".goppi/runs/by-alias"))).rejects.toMatchObject({
       code: "ENOENT",
     })
@@ -331,13 +335,24 @@ describe("paired plan draft authoring", () => {
     })
 
     worksheet.plan_id = `${data.plan_id}-second`
+    worksheet.measurement_policy.fixed_horizon = {
+      ...value.measurementPolicy.fixed_horizon,
+      non_inferiority_margin: 0.9,
+    }
     await writeFile(path, `${JSON.stringify(worksheet)}\n`, { mode: 0o600 })
     const second = await execute(
       commandRequest(value.root, ["plan", "seal", "--spec", data.output_path]),
     )
     expect(second).toMatchObject({
       status: "success",
-      data: { action: "native_plan_seal", alias: worksheet.plan_id, model_contacted: false },
+      data: {
+        action: "native_plan_seal",
+        alias: worksheet.plan_id,
+        model_contacted: false,
+        limitations: [
+          "With 1 pair from a random sample of cases, the non-inferiority criterion can pass in up to 10.1% of evaluations when the true decrease is 0.9 or more. The target is 5%.",
+        ],
+      },
     })
     await reserveGuidedRuns(value.root, [sealed.data, second.data])
   }, 60_000)
@@ -593,7 +608,7 @@ describe("paired plan draft authoring", () => {
 })
 
 async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
-  const fixture = await createNativeAaFixture()
+  const fixture = await createNativeAaFixture({ maxCostUsd: 1 })
   roots.push(fixture.root)
   await writeFile(
     join(fixture.root, "harness/tools/task-runner.mjs"),
@@ -625,6 +640,7 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
           ordinary_environment_names: [],
           credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
           pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
+          declared_model: exampleDeclaredModel(),
         }
   const preparation = await prepareBaselineDiscovery({
     projectRoot: fixture.root,
@@ -639,7 +655,7 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
       backend: "native",
       runner,
       verifier: fixture.plan.verifier,
-      resources: fixture.plan.resources,
+      resources: { ...fixture.plan.resources, stdout_bytes: BASELINE_PLAN_STDOUT_BYTES },
       rollout_budget: {
         max_fresh_runner_attempts: fixture.approved.partition.explore_case_ids.length,
         max_reported_cost_usd: 1,
@@ -746,7 +762,7 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
     approvedDraftDigest: fixture.authored.draft.content_digest,
     runner,
     verifier: fixture.plan.verifier,
-    resources: fixture.plan.resources,
+    resources: { ...fixture.plan.resources, stdout_bytes: BASELINE_PLAN_STDOUT_BYTES },
     measurementPolicy: fixture.plan.measurement_policy,
     gatePolicy,
   }

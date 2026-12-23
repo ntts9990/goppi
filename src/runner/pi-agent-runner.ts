@@ -14,6 +14,8 @@ import {
 } from "./agent-runner.js"
 import {
   assertPiEventRepresentable,
+  completedAssistantReporting,
+  completedResponseModel,
   createPiLiveCaptureController,
   createPiStdoutLines,
   estimateCompletedAssistantUsage,
@@ -35,30 +37,36 @@ function piCapture(capture: AgentRunnerCapture): ReturnType<PiLiveCaptureControl
   }
 }
 
-function normalizedUsage(usage: {
-  input: number
-  output: number
-  totalTokens: number
-  cacheRead: number
-  cacheWrite: number
-  cost: { total: number }
-}): AgentRunnerUsage {
+type PiCaptures = ReturnType<PiLiveCaptureController["finish"]>["captures"]
+
+function normalizedUsage(
+  usage: {
+    input: number
+    output: number
+    totalTokens: number
+    cacheRead: number
+    cacheWrite: number
+    cost: { total: number }
+  },
+  captures: PiCaptures,
+): AgentRunnerUsage {
   return {
     inputTokens: usage.input,
     outputTokens: usage.output,
     totalTokens: usage.totalTokens,
     reportedCostUsd: usage.cost.total,
     cacheTokens: { read: usage.cacheRead, write: usage.cacheWrite },
+    ...completedAssistantReporting(captures),
   }
 }
 
-function normalizedPiResult(parsed: PiLiveParseResult): AgentRunnerResult {
+function normalizedPiResult(parsed: PiLiveParseResult, captures: PiCaptures): AgentRunnerResult {
   if (parsed.disposition === "completed") {
     return {
       disposition: "completed",
       trace: parsed.trace,
       answer: parsed.observation.assistant_output,
-      usage: normalizedUsage(parsed.usage),
+      usage: normalizedUsage(parsed.usage, captures),
     }
   }
   if (parsed.disposition === "agent_transport") return parsed
@@ -102,10 +110,12 @@ export const pi0844AgentRunner: AgentRunnerAdapter = Object.freeze({
           ? {}
           : { answerLimitBytes: input.answerLimitBytes }),
       }),
+      piCapture(input.capture).captures,
     ),
   estimateCompletedUsage: (capture) => {
-    const usage = estimateCompletedAssistantUsage(piCapture(capture).captures)
-    return usage === undefined ? undefined : normalizedUsage(usage)
+    const { captures } = piCapture(capture)
+    const usage = estimateCompletedAssistantUsage(captures)
+    return usage === undefined ? undefined : normalizedUsage(usage, captures)
   },
 })
 
@@ -127,22 +137,41 @@ export const pi130AgentRunner: AgentRunnerAdapter = Object.freeze({
           ? {}
           : { answerLimitBytes: input.answerLimitBytes }),
       }),
+      piCapture(input.capture).captures,
     )
   },
   estimateCompletedUsage: (capture) => {
     // A killed rollout can leave its last turn open. Completed assistant messages
     // preceding that turn still provide a bounded lower limit for billed usage.
-    const usage = estimateCompletedAssistantUsage(piCapture(capture).captures)
-    return usage === undefined ? undefined : normalizedUsage(usage)
+    const { captures } = piCapture(capture)
+    const usage = estimateCompletedAssistantUsage(captures)
+    return usage === undefined ? undefined : normalizedUsage(usage, captures)
   },
 })
 
-/** Selected Pi 1.8.0 adapter; it keeps the validated system-message boundary under a new digest domain. */
+/**
+ * Selected Pi 1.8.0 adapter; it keeps the validated system-message boundary under a new digest
+ * domain. It also reports the other model names, which were checked for this version of Pi only.
+ */
 export const pi180AgentRunner: AgentRunnerAdapter = Object.freeze({
-  ...pi130AgentRunner,
   profile: "pi_1_8_0",
   createCaptureController: createPi180CaptureController,
+  parse: (input) => {
+    const parsed = pi130AgentRunner.parse(input)
+    return parsed.disposition === "completed"
+      ? { ...parsed, usage: withResponseModel(parsed.usage, input.capture) }
+      : parsed
+  },
+  estimateCompletedUsage: (capture) => {
+    const usage = pi130AgentRunner.estimateCompletedUsage(capture)
+    return usage === undefined ? undefined : withResponseModel(usage, capture)
+  },
 })
+
+function withResponseModel(usage: AgentRunnerUsage, capture: AgentRunnerCapture): AgentRunnerUsage {
+  const responseModel = completedResponseModel(piCapture(capture).captures)
+  return responseModel === undefined ? usage : { ...usage, responseModel }
+}
 
 function createPi130CaptureController(input: {
   readonly maxSteps: number

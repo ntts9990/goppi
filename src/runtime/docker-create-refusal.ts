@@ -1,7 +1,7 @@
 import type { DockerCliResult } from "./docker-cli.js"
 
 /**
- * Why a `docker create` gave no container ID, as a closed class (#365). The daemon's message names
+ * Why a `docker create` gave no container ID, as a closed class. The daemon's message names
  * host paths, image references and container names, and the CLI's environment may hold a
  * credential, so no part of it is kept: only which known refusal it matched. A message that matches
  * none of them is `REFUSED`.

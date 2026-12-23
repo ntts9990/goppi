@@ -3,7 +3,12 @@ import { localCliExitCode } from "./signal-cancellation.js"
 import { type CommandRecord, SyntheticExampleError } from "./synthetic-example.js"
 import { assertClaimHolds, type TryDirectoryClaim, TryScenarioConflict } from "./try-directory.js"
 import type { TryOptions } from "./try-options.js"
-import { nextAlias, type TryRefusalExitCode, tryCommand } from "./try-output.js"
+import {
+  measuredNothingAdvice,
+  nextAlias,
+  type TryRefusalExitCode,
+  tryCommand,
+} from "./try-output.js"
 import {
   interruptedRefusal,
   type Refusal,
@@ -52,6 +57,11 @@ export async function refusalFor(
     cause.invocation?.argv[0] === "cycle"
   ) {
     return stepRefusal(cause.invocation, interruptedCycleAdvice(options))
+  }
+  if (cause instanceof SyntheticExampleError && cause.invocation?.argv[0] === "cycle") {
+    const refusal = stepRefusal(cause.invocation)
+    if (refusal.failure_code === "RUN_MEASURED_NOTHING")
+      return { ...refusal, remediation: measuredNothingAdvice(options, cause.invocation.payload) }
   }
   return toRefusal(cause, state)
 }

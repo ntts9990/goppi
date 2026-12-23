@@ -31,8 +31,8 @@ product tests. When examples alter a runtime contract, test that affected behavi
   changes need their affected tests and relevant lint/type/build checks.
 - Report exact commands, results, and skipped checks. Changes after verification
   invalidate that evidence.
-- Do not add scheduled jobs, dependencies, automatic publication, or external services
-  without a task requirement.
+- Add a new scheduled job or external service only when the task requires it. Add a
+  dependency or automatic publication only when the maintainer has approved it.
 
 The Git pre-push hook runs quick checks and aborts on failure. Install it with
 `sh scripts/install-quality-hook.sh`. Local hooks can be bypassed; pull request checks

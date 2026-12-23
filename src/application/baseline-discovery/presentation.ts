@@ -1,4 +1,19 @@
+import { VerifierEvidenceBundleSchema } from "../../binding/types.js"
+import { providerErrorLines } from "../../contracts/provider-error.js"
+import { plannedDisposition } from "../../measurement/planned-disposition.js"
 import { printableText } from "../../project/display-text.js"
+import {
+  runCli,
+  runCliLine,
+  runnerErrorLines,
+  runnerStopLimitation,
+  stopsRun,
+} from "../../runner/runner-report.js"
+import { cutAnswerLines } from "../live-execution/answer-stop.js"
+import { costSourceText, costText, thinkingLevelText } from "../live-execution/cost-coverage.js"
+import { type LimitStops, limitStopLines } from "../live-execution/limit-stops.js"
+import { missingVerdictLines } from "../live-execution/missing-verdicts.js"
+import { baselineResponseModelLines } from "../response-model-text.js"
 import {
   BaselineActivityInspectionDataSchema,
   BaselineActivityReconciliationDataSchema,
@@ -11,6 +26,11 @@ import {
 } from "./command-output.js"
 import type { BaselineDiscoveryResult } from "./contracts.js"
 import { validatedBaselineNextDiscovery } from "./next-discovery.js"
+import {
+  type BaselineRunnerReading,
+  readBaselineCutAnswers,
+  readBaselineRunner,
+} from "./runner-reading.js"
 import { BaselineVerifierControlCommandDataSchema } from "./verifier-control-contracts.js"
 
 /** A read-only presentation of existing results; never dispatches, creates grants or prints answer bodies. */
@@ -91,6 +111,7 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
       preparation,
       authorization_template: template,
       plan_execution_limits: limits,
+      shorter_plan_time_limit: time,
       next_command: nextCommand,
     } = prepared.data
     return lines([
@@ -103,6 +124,11 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
         : [
             `Plan limits: up to ${limits.max_fresh_runner_attempts} fresh runner attempts; reported-cost stopping threshold $${limits.max_reported_cost_usd}.`,
           ]),
+      ...(time === undefined
+        ? []
+        : [
+            `Time limit: the plan stops each attempt after ${time.workload_timeout_ms} ms (resources.workload_timeout_ms), but a longer limit is set in ${time.cases} of ${preparation.approved.explore_case_ids.length} explore cases, up to ${time.max_case_timeout_ms} ms (timeout_ms). The smaller limit applies, and an agent that reaches it counts as failed.`,
+          ]),
       "Keep this execution-grant template for after the verifier-control check; it does not authorize execution.",
       "When execution is later authorized, replace every <...>, save the grant as a private JSON file (mode 0600), and choose a reported-cost stopping limit within the plan; it is not a provider billing cap.",
       JSON.stringify(template, null, 2),
@@ -112,13 +138,25 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
   }
   const executed = BaselineExecutionOutputSchema.safeParse(data)
   if (executed.success)
-    return lines(resultLines(executed.data.result, executed.data.next_discovery))
+    return lines(
+      resultLines(
+        executed.data.result,
+        executed.data.runner_reading ?? readBaselineRunner(undefined, executed.data.result),
+        executed.data.next_discovery,
+        executed.data.limit_stops,
+      ),
+    )
   const inspected = BaselineInspectionOutputSchema.safeParse(data)
   if (!inspected.success) return undefined
   const view = inspected.data
   if (view.result !== undefined)
     return lines([
-      ...resultLines(view.result, view.next_discovery),
+      ...resultLines(
+        view.result,
+        view.runner_reading ?? readBaselineRunner(undefined, view.result),
+        view.next_discovery,
+        view.limit_stops,
+      ),
       "New attempts started by this inspection: 0.",
     ])
   if (view.state === "prepared")
@@ -146,24 +184,44 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
   ])
 }
 
-function resultLines(result: BaselineDiscoveryResult, proposedNext: unknown): string[] {
+function resultLines(
+  result: BaselineDiscoveryResult,
+  reading: BaselineRunnerReading,
+  proposedNext: unknown,
+  limitStops: LimitStops | undefined,
+): string[] {
   const nextDiscovery = validatedBaselineNextDiscovery(proposedNext, result)
-  const cost =
-    result.schema === "goppi.baseline_discovery_result.v1"
-      ? result.pi_reported_cost_usd
-      : result.runner_reported_cost_usd
+  const runnerReports =
+    result.schema === "goppi.baseline_discovery_result.v2" ? (result.runner_reports ?? []) : []
+  const cli = runCli(runnerReports)
+  const cut = readBaselineCutAnswers(result)
   return [
     `Baseline ${result.status === "complete" ? "complete" : "partial"}: ${result.alias}`,
+    ...(cli === undefined ? [] : [runCliLine(cli)]),
     `Cases: ${result.planned_cases} planned; ${result.observed_cases} observed; ${result.observed_true} passed; ${result.observed_false} failed; ${result.missing} missing.`,
+    ...("response_model" in result ? baselineResponseModelLines(result.response_model) : []),
+    ...limitStopLines(limitStops),
+    ...cutAnswerLines(cut, "screen"),
+    ...(result.schema === "goppi.baseline_discovery_result.v2"
+      ? providerErrorLines(result.provider_errors)
+      : []),
     ...(result.status === "partial"
       ? [
           `Stop reason: ${result.terminal_reason}. Missing outcomes are not passes or observed failures.`,
+          ...(cut.limit_unknown > 0 && result.fresh_runner_attempts_started < result.planned_cases
+            ? [
+                "The provider reported a cut and sent no complete token usage. Goppi stopped because the cost is unknown.",
+              ]
+            : []),
+          ...runnerReports.flatMap((report) =>
+            stopsRun(report) ? [runnerStopLimitation(report)] : [],
+          ),
         ]
       : []),
+    ...runnerErrorLines(runnerReports),
     `Recorded runner attempts: ${result.fresh_runner_attempts_started} (stored total, not a count of new calls from this command).`,
-    result.cost_is_lower_bound
-      ? `Reported cost: total unknown; recorded lower bound $${cost}.`
-      : `Reported cost estimate: $${cost}; provider billing is not verified.`,
+    ...runnerLines(reading),
+    ...missingVerdictLines(countMissingVerdicts(result)),
     "This is baseline evidence; candidate improvement and held-out confirmation are not measured.",
     nextDiscovery?.state === "review_missingness"
       ? "Review missingness and execution causes before planning another run."
@@ -197,6 +255,31 @@ function resultLines(result: BaselineDiscoveryResult, proposedNext: unknown): st
                 ]
               : []),
         ]),
+  ]
+}
+
+/** Known only when each runner attempt settled: another result keeps no outcomes. */
+function countMissingVerdicts(result: BaselineDiscoveryResult): number {
+  const evidence = VerifierEvidenceBundleSchema.safeParse(result.baseline_evidence)
+  if (!evidence.success) return 0
+  return evidence.data.outcomes.filter(({ outcome, trace_digest: traceDigest }) => {
+    const disposition = plannedDisposition(outcome, traceDigest)
+    return disposition.kind === "missing" && disposition.reason === "verifier_infra"
+  }).length
+}
+
+function runnerLines(reading: BaselineRunnerReading): string[] {
+  const source = costSourceText(reading.cost_source)
+  const suffix = source === "" ? "" : ` The cost is ${source}.`
+  return [
+    reading.cost_status === "unknown" || reading.cost_usd === null
+      ? "Reported cost: unknown. Goppi does not count an unknown cost as 0."
+      : reading.cost_status === "lower_bound"
+        ? `Reported cost: total unknown; recorded lower bound ${costText(reading.cost_usd)}.${suffix}`
+        : `Reported cost estimate: ${costText(reading.cost_usd)}; provider billing is not verified.${suffix}`,
+    ...(reading.thinking_level_sent === null
+      ? []
+      : [`${thinkingLevelText(reading.thinking_level_sent)}.`]),
   ]
 }
 

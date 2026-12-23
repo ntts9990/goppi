@@ -30,7 +30,13 @@ import { beginObservationPublication, completeObservationPublication } from "./p
 const JSON_ARTIFACT_MAX_BYTES = 1 * 1_024 * 1_024
 export const OBSERVATION_TRACE_MAX_BYTES = 1 * 1_024 * 1_024
 const OBSERVATION_TRACE_TOTAL_MAX_BYTES = 2 * OBSERVATION_TRACE_MAX_BYTES
-const TRACE_JSON_MAX_BYTES = OBSERVATION_TRACE_MAX_BYTES * 6 + 1_024
+/**
+ * An answer of 1 MiB, the longest one that Goppi scores, as JSON: up to six bytes for each byte, and
+ * two quotation marks.
+ */
+const ANSWER_JSON_MAX_BYTES = OBSERVATION_TRACE_MAX_BYTES * 6 + 2
+/** An object file that holds such an answer or a private stream. */
+const TEXT_JSON_MAX_BYTES = OBSERVATION_TRACE_MAX_BYTES * 6 + 1_024
 const MANIFEST_MAX_BYTES = 64 * 1_024
 
 export type SaveBaselineObservationInput = Readonly<{
@@ -381,8 +387,8 @@ async function loadOptionalArtifact(
         await readProjectFile(projectRoot, objectPath(artifact.content_digest), {
           ...(budget === undefined ? {} : { budget }),
           maxBytes:
-            artifact.kind === "stdout" || artifact.kind === "stderr"
-              ? TRACE_JSON_MAX_BYTES
+            artifact.kind === "stdout" || artifact.kind === "stderr" || artifact.kind === "answer"
+              ? TEXT_JSON_MAX_BYTES
               : JSON_ARTIFACT_MAX_BYTES + 1_024,
         }),
       ),
@@ -427,7 +433,8 @@ function validateRawStreams(
 
 function assertArtifactSize(artifact: ObservationObject): void {
   if (artifact.kind === "stdout" || artifact.kind === "stderr") return
-  if (Buffer.byteLength(JSON.stringify(artifact.value)) > JSON_ARTIFACT_MAX_BYTES) {
+  const limit = artifact.kind === "answer" ? ANSWER_JSON_MAX_BYTES : JSON_ARTIFACT_MAX_BYTES
+  if (Buffer.byteLength(JSON.stringify(artifact.value)) > limit) {
     throw new ObservationStoreError("OBSERVATION_ARTIFACT_TOO_LARGE")
   }
 }

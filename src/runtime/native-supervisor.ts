@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { z } from "zod"
+import { SUPERVISOR_NOT_CONFIGURED_EXIT_CODE } from "./native-kernel-contracts.js"
 import { isSupportedNativePlatform } from "./native-platform.js"
 import { waitForNativeProcessGroupQuiescence } from "./native-process-group.js"
 import {
@@ -51,8 +52,11 @@ function stop(reason: "timeout" | "aborted" | "output_limit" | "stdin_error"): v
   signalGroup("SIGTERM")
   grace = setTimeout(() => signalGroup("SIGKILL"), graceMs)
 }
+process.on("exit", () => {
+  if (!configured) process.exitCode = SUPERVISOR_NOT_CONFIGURED_EXIT_CODE
+})
 process.on("disconnect", () => {
-  if (!configured) process.exit(125)
+  if (!configured) process.exit()
   stop("aborted")
 })
 // IPC is the only input; private values are never placed in argv or files.
@@ -68,31 +72,13 @@ process.on("message", (input: unknown) => {
   }
   const parsed = configSchema.safeParse(input)
   if (!parsed.success || !isSupportedNativePlatform(process.platform)) {
-    process.exit(125)
+    process.exit()
     return
   }
   configured = true
   const config = parsed.data
   graceMs = config.grace_ms
-  try {
-    workload = spawn(config.executable, config.argv, {
-      cwd: config.cwd,
-      env: config.environment,
-      shell: false,
-      detached: true,
-      stdio: [0, 1, 2],
-    })
-  } catch (cause) {
-    send({ kind: "spawn_error", code: safeCode(cause) })
-    process.exitCode = 125
-    process.disconnect?.()
-    return
-  }
-  workload.on("spawn", () =>
-    send({ kind: "started", pid: workload?.pid, at: new Date().toISOString() }),
-  )
-  workload.on("error", (cause) => send({ kind: "spawn_error", code: safeCode(cause) }))
-  workload.on("close", async (code, signal) => {
+  const conclude = async (code: number | null, signal: NodeJS.Signals | null): Promise<void> => {
     // A live retained child handle owns this group; persisted identities never authorize signals.
     signalGroup("SIGKILL")
     closed = true
@@ -109,9 +95,29 @@ process.on("message", (input: unknown) => {
     }
     const exitCode = workload?.pid === undefined ? null : code
     send({ kind: "terminal", code: exitCode, signal, cleanup })
-    process.exitCode = exitCode ?? 125
+    // The terminal message carries the exit code of the workload. This process ends with its own.
+    process.exitCode = 0
     if (process.connected) process.disconnect?.()
-  })
+  }
+  try {
+    workload = spawn(config.executable, config.argv, {
+      cwd: config.cwd,
+      env: config.environment,
+      shell: false,
+      detached: true,
+      stdio: [0, 1, 2],
+    })
+  } catch (cause) {
+    send({ kind: "spawn_error", code: safeCode(cause) })
+    // No process started, so the attempt concludes as it does after a start that failed later.
+    void conclude(null, null)
+    return
+  }
+  workload.on("spawn", () =>
+    send({ kind: "started", pid: workload?.pid, at: new Date().toISOString() }),
+  )
+  workload.on("error", (cause) => send({ kind: "spawn_error", code: safeCode(cause) }))
+  workload.on("close", conclude)
   deadline = setTimeout(() => stop("timeout"), config.timeout_ms)
   if (!process.connected) stop("aborted")
 })

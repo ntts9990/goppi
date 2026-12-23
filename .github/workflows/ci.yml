@@ -47,6 +47,9 @@ jobs:
       - name: Quick gate
         run: pnpm run quality:quick
         timeout-minutes: 10
+      - name: Check the exchange contract in eosa
+        run: node scripts/exchange-contract.mjs check-eosa
+        timeout-minutes: 2
 
   quick-node24:
     # Node 24 stays supported; .nvmrc pins the Node 26 baseline used by the required checks.
@@ -97,7 +100,7 @@ jobs:
       # files from duration weights; docs/LOCAL_CI.md records the planning forecast.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,7 +128,7 @@ jobs:
           if-no-files-found: error
           # A rerun of a failed shard replaces that shard's report.
           overwrite: true
-          retention-days: 1
+          retention-days: 7
 
   product-tests-report:
     name: Full / Linux
@@ -188,7 +191,7 @@ jobs:
     needs: acceptance-stages
     if: github.event_name == 'workflow_dispatch' && inputs.profile == 'acceptance'
     runs-on: ubuntu-26.04
-    timeout-minutes: 11
+    timeout-minutes: 17
     strategy:
       fail-fast: false
       matrix:
@@ -224,7 +227,7 @@ jobs:
     name: Packed runtime / macOS
     # A pinned arm64 image, like the pinned Linux one: macos-latest moves to a new macOS on its own.
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

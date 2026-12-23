@@ -4,6 +4,8 @@ import {
   countBaselineRows,
   projectBaselineAnswer,
   projectBaselineAttempt,
+  projectBaselinePiUsage,
+  reconcileBaselineCost,
 } from "../../src/application/baseline-discovery/export-row-projection.js"
 
 const privateAnswer = {
@@ -69,6 +71,35 @@ describe("baseline exchange row projection", () => {
       duration_ms: runner.duration_ms,
       local_receipt_content_digest_checked: true,
     })
+  })
+
+  it("marks the usage of an attempt that Goppi ended early as a lower bound", () => {
+    const runner = { profile: "pi_1_8_0", provider: "openai_compatible" } as const
+    const runner_usage = {
+      input_tokens: 10,
+      output_tokens: 5,
+      total_tokens: 15,
+      pi_reported_cost_usd: 0.1,
+      cost_source: "user_declared_token_prices",
+    } as const
+    const usage = (termination_reason: string, exit_code: number | null) =>
+      projectBaselinePiUsage(runner, {
+        runner_usage,
+        runner: { termination_reason, exit_code },
+      })
+    expect(usage("completed", 0)).toMatchObject({ status: "observed", lower_bound: false })
+    expect(usage("timeout", null)).toMatchObject({ status: "partial", lower_bound: true })
+  })
+
+  it("gives the sum of the rows, which can be less only when an attempt has no row", () => {
+    const refused = expect.objectContaining({ code: "BASELINE_EXCHANGE_SOURCE_INVALID" })
+    // A reader compares the total with its own sum of the rows exactly, so the last digit counts.
+    expect(reconcileBaselineCost(0.1 + 0.2, 0.3, true)).toBe(0.1 + 0.2)
+    expect(reconcileBaselineCost(0, 0, true)).toBe(0)
+    expect(reconcileBaselineCost(0.1, 0.3, false)).toBe(0.1)
+    expect(() => reconcileBaselineCost(0.1, 0.3, true)).toThrowError(refused)
+    for (const everyAttemptHasRow of [true, false])
+      expect(() => reconcileBaselineCost(0.4, 0.3, everyAttemptHasRow)).toThrowError(refused)
   })
 
   it("counts only declared primary statuses and retains the planned denominator", () => {

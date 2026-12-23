@@ -1,6 +1,6 @@
 {
   "name": "@ntts9990/goppi",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Reviewable evidence for AI agent changes under fixed evaluation conditions.",
   "type": "module",
   "sideEffects": false,
@@ -32,6 +32,8 @@
     "docs/TASK_QUICKSTART.md",
     "docs/FIRST_OWN_EVALUATION.md",
     "docs/OPERATOR_ANSWER_ASSESSMENT.md",
+    "docs/EXTERNAL_PAIRED_ASSESSMENT.md",
+    "docs/EXTERNAL_SUBMISSION_FORMAT.md",
     "docs/OPERATOR_ANSWER_EXCHANGE_PROFILE.md",
     "docs/PREVIEW_EXAMPLE.md",
     "docs/EVALSET_INVENTORY.md",
@@ -46,11 +48,13 @@
     "docs/STATISTICS_COMMON_POLICY_V1.md",
     "docs/OBSERVATION_STORAGE.md",
     "docs/PRODUCT_CONTRACT.md",
+    "docs/REPORT_GUIDE.md",
     "docs/REPORT_SCHEMA.md",
     "docs/SUPPORT_MATRIX.md",
     "resources/codex/goppi-assessment/SKILL.md",
     "resources/operator-answer-exchange/evidence_result.v1.schema.json",
     "resources/cli-error/cli_error.v2.schema.json",
+    "resources/external-paired-submission/external_paired_submission.v2.schema.json",
     "docker/pi-1.8.0",
     "THIRD_PARTY_NOTICES.md"
   ],
@@ -75,7 +79,7 @@
     "quality:quick": "node scripts/record-verification.mjs quality:quick -- node scripts/quality.mjs quick",
     "quality:full": "node scripts/record-verification.mjs quality:full -- node scripts/quality.mjs full",
     "quality:acceptance": "node scripts/record-verification.mjs quality:acceptance -- node scripts/quality.mjs acceptance",
-    "quality:test": "node --test tests/quality-runner.mjs tests/quality-hooks.mjs 'tests/quality/*.node.mjs'",
+    "quality:test": "node --test --test-concurrency=$(node -p 'Math.max(2, os.availableParallelism() - 1)') tests/quality-runner.mjs tests/quality-hooks.mjs 'tests/quality/*.node.mjs'",
     "architecture:check": "tsx scripts/check-target-module-boundary.ts",
     "architecture:metrics": "tsx scripts/architecture-metrics.ts",
     "generate:leak-scan-source": "tsx scripts/generate-credential-leak-scan-source.ts",
@@ -113,19 +117,19 @@
     "test:e2e:agent-clients": "node tests/e2e/agent-client-compatibility.mjs"
   },
   "engines": {
-    "node": "^24.0.0 || ^26.0.0"
+    "node": "^24.0.0 || ^26.15.1"
   },
   "packageManager": "pnpm@9.15.9",
   "publishConfig": {
     "access": "public"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
     "@modelcontextprotocol/server": "2.3.1",
     "zod": "4.6.6"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.10",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "@types/node": "26.3.0",
     "@typescript/native": "npm:typescript@7.0.2",
     "tsdown": "0.22.14",

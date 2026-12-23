@@ -1,0 +1,21 @@
+{
+  "schema": "statistics_selection_input.v1",
+  "goals": ["compare_versions", "violation_rate", "judge_reliability"],
+  "measurement": {"kind": "binary", "levels": null},
+  "structure": {
+    "arms": 2,
+    "pairing": "paired_by_case",
+    "unit_of_analysis": "case",
+    "independent_units": true,
+    "planned_inventory": true
+  },
+  "counts": {
+    "planned_cases": 12,
+    "complete_cases": 11,
+    "unavailable_slots": 2,
+    "runs": 1,
+    "judges": 1,
+    "dimensions": 1,
+    "agent_configs": 2
+  }
+}

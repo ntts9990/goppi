@@ -3,7 +3,7 @@
 Status: candidate method survey, 2026-12-15.
 This file does not change product behavior.
 The optional paired method is specified in [common policy v1](STATISTICS_COMMON_POLICY_V1.md).
-The candidate implementations are in Goppi PR #432 and Eosa PR #150.
+The candidate implementations are the Goppi command `goppi run statistics-paired` and Eosa PR #150.
 
 ## Source boundary
 

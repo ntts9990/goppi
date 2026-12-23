@@ -185,26 +185,31 @@ try {
     cliEnvironment,
     600_000,
   )
-  assert.match(cycleText, /indeterminate/u)
+  assert.match(
+    cycleText,
+    /^goppi cycle: improvement_observed \(command completed; quality exit 4\)$/mu,
+  )
   const readOnlyEnvironment = { ...cliEnvironment, GOPPI_DOCKER_EXECUTABLE: "/missing-docker" }
   reportText = cli(["report", "--run", "preview-1", "--human"], 0, readOnlyEnvironment)
   assert.match(reportText, /Synthetic conformance only/u)
-  const gateText = cli(["gate", "--run", "preview-1", "--human"], 2, readOnlyEnvironment)
-  assert.match(gateText, /indeterminate/u)
+  const gateText = cli(["gate", "--run", "preview-1", "--human"], 4, readOnlyEnvironment)
+  assert.match(gateText, /improvement_observed/u)
   const stored = cli(["run", "show", "--run", "preview-1", "--json"], 0, readOnlyEnvironment)
   const storedHuman = cli(["run", "show", "--run", "preview-1", "--human"], 0, readOnlyEnvironment)
-  assert.match(storedHuman, /indeterminate/u)
+  assert.match(storedHuman, /improvement_observed/u)
   assert.equal(stored.data.assessment_status, "complete")
   const view = stored.data.view
-  assert.match(view.next_action, /^Run goppi report --run preview-1 --human;/u)
-  assert.match(view.next_action, /seal new inputs and a new plan, then run under a new alias/u)
+  assert.equal(
+    view.next_action,
+    "Run goppi report --run preview-1 --human; a person must review the observed improvement. It is not confirmed and it authorizes no merge.",
+  )
   assert.ok(cycleText.includes(`Next: ${view.next_action}\n`))
   assert.ok(gateText.includes(`Next: ${view.next_action}\n`))
   assert.match(reportText, /## Gate and lifecycle/u)
   assert.match(reportText, /Confirmation readiness:/u)
   assert.match(reportText, /## Local execution accounting/u)
-  assert.equal(view.classification, "indeterminate")
-  assert.equal(view.quality_exit_code, 2)
+  assert.equal(view.classification, "improvement_observed")
+  assert.equal(view.quality_exit_code, 4)
   assert.equal(view.observed_change, "better")
   assert.equal(view.profile, "synthetic_conformance")
   assert.equal(view.accounting.paired, 36)
@@ -265,7 +270,7 @@ try {
   )
   assert.match(
     tryText,
-    /^Result: classification indeterminate; observed change better; 36 paired \/ 0 missing/mu,
+    /^Result: classification improvement_observed; observed change better; 36 paired \/ 0 missing/mu,
   )
   assert.match(
     tryText,
@@ -280,7 +285,7 @@ try {
     60_000,
     tryProject,
   )
-  assert.equal(tryStored.data.view.classification, "indeterminate")
+  assert.equal(tryStored.data.view.classification, "improvement_observed")
   assert.equal(tryStored.data.view.accounting.paired, 36)
 
   const tryReplayStarted = Date.now()

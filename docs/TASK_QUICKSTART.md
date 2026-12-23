@@ -20,6 +20,7 @@
   결과 조회까지 끝낸 리허설을 기록한다. 이 안내의 단계별 시간 표는 다섯 작성자 과제의 명령 시간을 적은
   표본이며 독립 사용자가 완료한 횟수가 아니다.
   - 기록된 환경은 macOS arm64와 Docker Desktop, Node 26.7.0이다(Node 24가 아니며 엔진 경고가 있었다).
+    하한을 26.15.1로 올리기 전의 기록이며, 26.7.0은 이제 지원하지 않는다.
   - 설치 tarball을 썼고, 실행은 설치된 `dist/cli.mjs`, 자격 증명은 당시 정책의 환경 변수, Pi 이미지는 미리 빌드한 이미지였다.
 - **원격 CI의 Linux 수동 Docker 작업.** Pi 이미지를 빌드하고 설치본에서 과제 생성부터 `task run`의 claim 전 거부까지 확인한다. 공급자를 부르지 않으므로 실제 Linux 모델 run 검증은 아니다.
 - **아직 확인되지 않은 것.** Node 24에서의 전체 실제 모델 run, Linux에서의 실제 모델 run, 외부 사용자의
@@ -32,8 +33,8 @@
 
 ## 준비물
 
-- **호스트.** macOS 또는 Linux, 로컬 Engine API 소켓이 있는 Docker, Node 24.x 또는 26.x와 npm이
-  필요하다. 개발 기준 버전은 `.nvmrc`의 26.14.0이다. 현재 실제 모델 run 증거는 Node 26.7.0의 macOS arm64·Docker
+- **호스트.** macOS 또는 Linux, 로컬 Engine API 소켓이 있는 Docker, Node 24.x 또는 26.15.1 이상의 26.x와 npm이
+  필요하다. 개발 기준 버전은 `.nvmrc`의 26.15.1이다. 현재 실제 모델 run 증거는 하한을 올리기 전 Node 26.7.0의 macOS arm64·Docker
   Desktop뿐이다. Linux는 지원 대상이지만 이 경로의 실제 모델 run은 미검증이다.
 - **키와 비용.** `task run`은 정책의 `credential_env`에 명시한 환경 변수만 읽는다. 2026-11-23 리허설은 작성자가 자기 키를 환경
   변수로 넘겼다. 첫 사용자 실행에서 참가자 본인 키를 요구할지, 운영자가 키/환경을 제공할지와
@@ -41,7 +42,7 @@
   참가자가 동의하기 전에는 참가자에게 키나 비용을 요구하지 않는다. 어떤 실행 옵션에도
   키를 쓰지 않는다.
 - **goppi 설치본.** 이 문서는 tarball 설치를 예로 든다. 받은 파일의 SHA-256을 받은 값과 맞춰 본다
-  (`shasum -a 256 ntts9990-goppi-0.0.4.tgz`).
+  (`shasum -a 256 ntts9990-goppi-0.0.6.tgz`).
 - **Docker 이미지 두 개.** 1절에서 만든다.
   - 시험과 gateway가 쓰는 Node 이미지
   - Pi 이미지. 설치한 패키지의 빌드 스크립트가 만든다.
@@ -49,28 +50,31 @@
       [실제 Pi 구성](LOCAL_DOCKER_EVALUATION.md)을 따른다.
     - 원격 CI에서 빌드는 35~51초 걸렸다.
 
-## 1. 작업 폴더, Node 24 또는 26, 설치, 이미지
+## 1. 작업 폴더, Node 24.x 또는 26.15.1 이상의 26.x, 설치, 이미지
 
-Node 24.x 또는 26.x에서 설치부터 실행까지 진행한다. 기준 patch는 저장소 `.nvmrc`의 26.14.0이다.
-다른 버전 관리자를 쓰면 24.x나 26.x를 선택하고 `node --version`이 `v24...` 또는 `v26...`인지
-확인한다. `nvm`을 쓰는 경우:
+Node 24.x 또는 26.15.1 이상의 26.x에서 설치부터 실행까지 진행한다. 기준 patch는 저장소 `.nvmrc`의 26.15.1이다.
+다른 버전 관리자를 쓰면 24.x나 26.15.1 이상의 26.x를 선택하고 `node --version`이 `v24...`이거나
+`v26.15.1` 이상인지 확인한다. `nvm`을 쓰는 경우에는 아래 명령을 실행한다. `node --version`의 출력은
+`v26.15.1`이어야 한다.
 
 ```sh
-nvm install 26.14.0
-nvm use 26.14.0
-node --version   # v26.14.0 이어야 한다
+nvm install 26.15.1
+nvm use 26.15.1
+node --version
 npm --version
 ```
 
 모든 폴더는 심볼릭 링크가 없는 경로에 둔다. 보정, 시도, 평가, grant 폴더는 경로에 링크가 있으면
 거부된다. macOS의 `/tmp`는 링크이므로 그 아래에서 시작하지 않는다.
 
+아래 `npx --no-install goppi --version`의 출력은 `@ntts9990/goppi 0.0.6`이어야 한다.
+
 ```sh
 mkdir -p ~/goppi-first-use && cd ~/goppi-first-use
 cd "$(pwd -P)"
 npm init -y
-npm install /absolute/path/to/ntts9990-goppi-0.0.4.tgz
-npx --no-install goppi --version   # @ntts9990/goppi 0.0.4
+npm install /absolute/path/to/ntts9990-goppi-0.0.6.tgz
+npx --no-install goppi --version
 docker pull node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
 bash node_modules/@ntts9990/goppi/docker/pi-1.8.0/build-and-inspect.sh
 ```
@@ -117,10 +121,18 @@ git clone <자기 저장소> source
 cd source
 git switch -c goppi-base <B로 쓸 커밋>
 git switch -c goppi-fix
-# 기준 수정을 만든다
+```
+
+기준 수정을 만든다. 그다음 커밋하고 오답 브랜치를 만든다.
+
+```sh
 git add -A && git commit -m "reference fix"
 git switch -c goppi-wrong goppi-base
-# 알려진 오답을 만든다
+```
+
+알려진 오답을 만든다. 그다음 커밋하고 두 커밋의 OID를 변수에 담는다.
+
+```sh
 git add -A && git commit -m "known wrong"
 git switch goppi-base
 F=$(git rev-parse goppi-fix)
@@ -347,7 +359,11 @@ Goppi는 별도 모델 호출을 시작하지 않는다. 같은 세션에서 `ta
 ```sh
 mkdir -m 700 external-copies
 cp -R <task-show의-workspace_path> "$PWD/external-copies/edited"
-# external-copies/edited에서 허용된 파일을 수정한다.
+```
+
+`external-copies/edited`에서 허용된 파일을 수정한다. 그다음 제출하고 평가한다.
+
+```sh
 npx --no-install goppi task submit --project "$PWD/project" --task <task> \
   --test <test> --workspace "$PWD/external-copies/edited" --producer-label <직접-선택한-표기>
 npx --no-install goppi task evaluate --project "$PWD/project" --task <task> \
@@ -395,7 +411,8 @@ JSON에서는 `limits`와 `declared_reported_cost`(`measurement: "not_measured"`
   - 요청 수
   - 요청 크기
   - 요청마다 요구할 수 있는 출력 토큰. gateway는 요청이 요구하는 상한을 검사하고, 응답 토큰은 세지
-    않는다. 공급자가 요청의 상한을 지킨다는 전제가 붙는다.
+    않는다. 공급자가 요청의 상한을 지킨다는 전제가 붙는다. `goppi task`는 이 상한을 `max_tokens` 칸으로만
+    보낸다. `max_completion_tokens`만 받는 모델은 요청을 거부한다.
   - 작업 시간
   - 작업공간
   - 교환 예산: 요청과 응답을 합쳐 시도마다 524288바이트다. 이 빌드에 고정되어 있고 정책 필드가 없다.
@@ -405,8 +422,13 @@ JSON에서는 `limits`와 `declared_reported_cost`(`measurement: "not_measured"`
   - 공급자 청구 상한도 아니다. 사용자 키/비용 부담이 미결이므로 이 예시만으로 grant를 만들거나 유료 호출을 승인하지 않는다.
   - 출력은 이 값을 `Limits:`와 따로 `Declared reported cost: 0.5 USD. It is a declaration, not a
     limit: …`로 적는다.
-  - 결과 보기(`task show`·`check`·`result`)와 `task run`의 `--human` 출력은 "this attempt measures no
-    cost"라고 적는다. `task run`의 JSON에서는 `limits.cost: "not_measured"`다.
+  - `task show`와 `task result --human`은 비용이 측정되지 않았다고 적는다.
+    `task check --human`과 `task run --human`은 몇 줄로 요약한다. 끝의 `Record:` 경로에서 전체 기록을 읽는다.
+    실행 또는 판정을 중단하면 정리 안내가 즉시 표시된다. 정리가 끝나면 `ERROR:`로 시작하는 최종 요약이 뒤따른다.
+    기록 저장 중 첫 신호도 즉시 표시된다. 이때 실행은 이미 끝났고, 종료 코드는 신호를 따른다.
+    Goppi는 기록을 저장한 뒤 최종 요약을 쓰기 직전에 상태를 확정한다. 그 뒤에 온 신호는 결과를 바꾸지 않는다.
+    기록 저장이 실패하면 `Record: unavailable`을 표시한다. 이때 오류의 수정 안내를 따른다.
+    `task run`의 JSON에서는 `limits.cost: "not_measured"`다.
   - `task result`의 JSON과 MCP `goppi_get_task`는 정책의 선언값을 `attempt.declared_reported_cost`
     (`measurement: "not_measured"`)로 싣는다.
 
@@ -486,6 +508,7 @@ npx --no-install goppi task result --project "$PWD/project" --task <task> --huma
 - `evaluate`는 수집된 패치를 봉인한다. 그리고 봉인된 시험을 네트워크, 모델, grant 없이 Docker에서 한
   번 돌린다.
 - 판정은 `--human` 출력의 `verdict=` 값이다. JSON에서는 `view.acceptance_run`이다.
+- `goppi task`는 공급자가 어떤 모델 이름을 보고했는지 확인하지 않는다.
 - 리허설은 `observed_accept_local_unverified`였다. v2에서는 후보 코드를 실행하는 exercise와 숨겨진
   judge가 별도 컨테이너에서 돈다. Judge는 후보 소스가 아니라 exercise가 만든 stdout·stderr·관측 파일만
   읽는다. Exercise는 후보 코드가 결과를 조작할 수 있으므로 이 로컬 판정은 독립 검증이 아니며 병합
@@ -510,8 +533,8 @@ SHA, Node/OS·아키텍처, Docker와 이미지 RepoDigest, 팔 순서, 시작·
 gateway는 정책의 예산을 넘는 요청을 공급자에 보내지 않고 거부한다. 그러면 에이전트가 끝나기 전에 시도가
 끝난다. 패치는 봉인되지도 평가되지도 않고(`not_eligible`), `task run`은 exit 3으로 끝난다.
 
-- 어느 예산인지는 `--human`을 붙인 `task run`, `task recover`, `task result` 출력의 `Budget:` 줄이 다음
-  행동과 함께 적는다.
+- `task recover`와 `task result --human`은 `Budget:` 줄에 예산과 다음 행동을 적는다.
+  `task run --human`은 `ERROR:` 이유와 `Record:` 경로를 적는다. 해당 기록의 `full_text`에서 `Budget:` 줄을 읽는다.
   - JSON에서는 `task result`의 `attempt.reason_code`다. `task run`과 `task recover`의 JSON에는 gateway의
     거부 이유가 `model_completion.reason`으로 있다(예: `request_bytes`).
   - MCP `goppi_get_task`에서는 판정의 `reason_codes`이고, 다음 행동에 `create_new_task`가 함께 실린다.
@@ -532,8 +555,9 @@ gateway는 정책의 예산을 넘는 요청을 공급자에 보내지 않고 �
 ### 작업 시간 한도에서 끝났을 때
 
 live ledger의 attempt.live.model_completion.reason이 deadline이면 gateway가 기록한 workload 마감이다.
-이는 gateway 요청 예산과 다른 시간 한도이며, 한 번뿐인 시도는 소비된다. task run, task recover,
-task result --human은 Time limit: 줄에 이유와 다음 행동을 적고, MCP goppi_get_task 결과는
+이는 gateway 요청 예산과 다른 시간 한도이며, 한 번뿐인 시도는 소비된다. task recover와
+task result --human은 Time limit: 줄에 이유와 다음 행동을 적는다. task run --human은
+`Record:` 경로를 적는다. 기록의 `full_text`에 Time limit: 줄이 있다. MCP goppi_get_task 결과는
 inspect_attempt_result 뒤에 create_new_task를 더한다. 새 과제에서 workload_timeout_ms를 늘리거나 작업을
 더 작은 과제로 나눈다. 일반 attempt.outcome: timeout은 어느 한도가 끝났는지 특정하지 않으므로 이 안내나
 create_new_task를 덧붙이지 않는다.
@@ -541,7 +565,7 @@ task policy JSON의 limits.exchange_budget_bytes는 같은 고정 524288바이�
 
 ## 걸린 시간(2026-11-23 작성자 리허설, 과제 5개)
 
-이 표는 Node 26.7.0·macOS arm64·Docker Desktop 작성자 과제의 명령 시간 표본이다. 독립 참가자
+이 표는 하한을 올리기 전 Node 26.7.0·macOS arm64·Docker Desktop 작성자 과제의 명령 시간 표본이다. 독립 참가자
 두 명의 완료나 Node 24/Linux 검증 수치가 아니다. 파일을 읽고, 시험을 쓰고, 결과를 읽는 사람의 시간은
 들어 있지 않다.
 

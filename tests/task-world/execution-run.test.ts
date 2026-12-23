@@ -405,7 +405,7 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
     expect(probeCreates(calls)).toBe(1)
   }, 120_000)
 
-  it("reports a refused candidate create's class as the executor detail (#365)", async () => {
+  it("reports a refused candidate create's class as the executor detail", async () => {
     const ready = await snapshotPolicy({ collector: "ok" })
     const grant = grantFor(ready.policy)
     // The version probe creates from the same image, so its record is made first and reused.
@@ -772,7 +772,8 @@ describeFlow("task-world execution preclaim check and run against a fake Docker 
       cleanup: "retained_for_operator",
       reason_code: "cleanup_not_removed",
     })
-  }, 180_000)
+    // At least three times the slowest of six release runs on GitHub's runners: 140 s.
+  }, 450_000)
 
   it("refuses to seal or check a policy whose candidate identity this host cannot hand over", async () => {
     const task = await snapshotTask()

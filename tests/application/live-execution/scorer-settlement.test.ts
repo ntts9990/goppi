@@ -30,6 +30,12 @@ import { producerOutputFixture } from "./producer-output-fixture.js"
 import { scorerSettlementFixture as fixture, scorerResponse } from "./scorer-settlement-fixture.js"
 
 describe("isolated JSON scorer settlement", () => {
+  it("settles an existing pre-NFC scorer without changing its pinned program", () => {
+    const input = fixture({}, `node@${DIGEST_A}`, 0, true)
+    const settled = sealScorerSettlement(input, key)
+    expect(settled.parsed_result).toMatchObject({ classification: "success", verdict: "pass" })
+    expect(verifyScorerSettlement(settled, input, key)).toEqual(settled)
+  })
   it("seals the original response, parsed verdict and source links with stable bytes", () => {
     const input = fixture()
     const first = sealScorerSettlement(input, key)
@@ -51,10 +57,10 @@ describe("isolated JSON scorer settlement", () => {
       bytes: Buffer.byteLength(bytes),
       sha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
     }).toEqual({
-      content_digest: "sha256:4af698fce41c8ac9ab6d1afa4483e508c2d936947a1aea95a68e26c41ce3fe93",
-      authentication_tag: "sha256:b5899763d195f1850eb291269c3bf5c895a1ecc1f5f17e2306d567a746ca7588",
+      content_digest: "sha256:57663a17b819fa84f0998b944b47540daacbf5ad5a3ce5e15b8111043f5bb30a",
+      authentication_tag: "sha256:1a0847dee07f6ac3e12777fe772eff708c60bac5a6abe2fb0edc9f9e920ce801",
       bytes: 3973,
-      sha256: "sha256:d87362b797d7a83d2d937aab18374502f15b7a6a095e875d1662ebc35b3e921f",
+      sha256: "sha256:22fc1c9f35673280b43c54df1dd2f5ce02ded5dd8a84ca889b979e0fab915ac0",
     })
   })
 

@@ -15,6 +15,9 @@ const receipt = (reason: DockerTerminalReason = "timeout", outputAvailable = fal
 describe("host Docker observation traces", () => {
   it("retains planned identity and actual timing without inventing model usage", () => {
     const value = receipt()
+    expect(value.content_digest).toBe(
+      "sha256:00c50779505d7e1d6ebdf6de1f4c3a99d7f8ef28930426a5810f09ab05e5281f",
+    )
     const trace = createDockerObservationTrace({
       context: piTraceContext,
       request,
@@ -32,11 +35,33 @@ describe("host Docker observation traces", () => {
     )
   })
 
+  it("marks a missing Docker finish as an untimed point trace", () => {
+    const value = receipt()
+    const { content_digest: _digest, ...payload } = value
+    const missingFinish = sealDockerProcessReceipt({
+      ...payload,
+      observed_finished_at: null,
+      duration_ms: null,
+      duration_unavailable_reason: "docker_finish_time_missing",
+    })
+    const trace = createDockerObservationTrace({
+      context: piTraceContext,
+      request,
+      receipt: missingFinish,
+      purpose: { kind: "failure", disposition: "agent_timeout" },
+    })
+    const span = trace.resourceSpans[0]?.scopeSpans[0]?.spans[0]
+    expect(span?.startTimeUnixNano).toBe(span?.endTimeUnixNano)
+    expect(span?.attributes).toContainEqual({
+      key: "goppi.observation.docker_finish_time",
+      value: { stringValue: "not_measured" },
+    })
+  })
+
   /**
    * The span is the durable record of the attempt, so a later reader has to be able to tell a
-   * transport failure from an attempt whose stream was absent. Pi's own error text and the
-   * zero completed-message count are what make that possible; the raw streams they came from
-   * cleared the credential scan before this trace was built.
+   * transport failure from an attempt whose stream was absent. The kind of the provider error and
+   * the zero completed-message count are what make that possible.
    */
   it("records the provider error and the zero completed-message count of a transport failure", () => {
     const trace = createDockerObservationTrace({
@@ -46,7 +71,10 @@ describe("host Docker observation traces", () => {
       purpose: {
         kind: "failure",
         disposition: "agent_transport",
-        transport: { errorMessage: "Connection error.", completedAssistantMessages: 0 },
+        transport: {
+          providerError: { kind: "connection_failed", status_code: null },
+          completedAssistantMessages: 0,
+        },
       },
     })
 
@@ -54,7 +82,11 @@ describe("host Docker observation traces", () => {
     expect(attributes).toEqual(
       expect.arrayContaining([
         { key: "goppi.observation.disposition", value: { stringValue: "agent_transport" } },
-        { key: "goppi.observation.transport_error", value: { stringValue: "Connection error." } },
+        {
+          key: "goppi.observation.provider_error_kind",
+          value: { stringValue: "connection_failed" },
+        },
+        { key: "goppi.observation.provider_error_status_code", value: { stringValue: "unknown" } },
         {
           key: "goppi.observation.completed_assistant_messages",
           value: { stringValue: "0" },
@@ -131,7 +163,10 @@ describe("host Docker observation traces", () => {
         purpose: {
           kind: "failure",
           disposition: "agent_transport",
-          transport: { errorMessage: "Connection error.", completedAssistantMessages: 0 },
+          transport: {
+            providerError: { kind: "connection_failed", status_code: null },
+            completedAssistantMessages: 0,
+          },
         },
       }),
     ).toThrow("DOCKER_OBSERVATION_CAUSE_MISMATCH")
@@ -149,7 +184,10 @@ describe("host Docker observation traces", () => {
         purpose: {
           kind: "failure",
           disposition: "agent_transport",
-          transport: { errorMessage: "Connection error.", completedAssistantMessages: 0 },
+          transport: {
+            providerError: { kind: "connection_failed", status_code: null },
+            completedAssistantMessages: 0,
+          },
         },
       }),
     ).not.toThrow()

@@ -1,4 +1,8 @@
-import { commandUsageNames, storedEvidenceRoutingGuide } from "../application/command-usage.js"
+import {
+  commandUsageNames,
+  nativeHostRequirement,
+  storedEvidenceRoutingGuide,
+} from "../application/command-usage.js"
 
 /**
  * `try` is a CLI composite, not an application command: it drives the shipped synthetic example
@@ -27,5 +31,5 @@ export function rootUsage(): string {
     .map((command) => `  ${command}`)
     .join(
       "\n",
-    )}\n\nFirst run: goppi try --human (synthetic example in ./goppi-try; native, no model key)\n${storedEvidenceRoutingGuide()}\nAI clients: goppi mcp --project <directory> (read-only by default)\nApplication commands: use --json-envelope for sealed command results; run list, show and state print the agent result of their MCP tool instead. A/A uses its own result schema; try uses --json.\nNative evaluation requires Node.js 24 or 26 on macOS or Linux. Native Windows is unsupported; WSL2 compatibility is unverified. Docker isolation is optional via --backend docker.\nLocal evaluation works without a model key via goppi assessment (single final answer) and goppi task submit + evaluate (locally prepared coding patch). Optional direct model runs use Pi 1.8.0 (or Claude Code preview) only with an explicitly chosen provider, model, and declared credential environment variable; never place credentials in argv or specs. Optional Docker Pi isolation uses docker/pi-1.8.0/build-and-inspect.sh.\n`
+    )}\n\nFirst run: goppi try --human (synthetic example in ./goppi-try; native, no model key)\n${storedEvidenceRoutingGuide()}\nAI clients: goppi mcp --project <directory> (read-only by default)\nApplication commands: use --json-envelope for sealed command results; run list, show and state print the agent result of their MCP tool instead. A/A uses its own result schema; try uses --json.\n${nativeHostRequirement()} Native Windows is unsupported; WSL2 compatibility is unverified. Docker isolation is optional via --backend docker.\nLocal evaluation works without a model key via goppi assessment (single final answer) and goppi task submit + evaluate (locally prepared coding patch). Optional direct model runs use Pi 1.8.0 or Claude Code only with an explicitly chosen provider, model, and declared credential environment variable; never place credentials in argv or specs. Optional Docker Pi isolation uses docker/pi-1.8.0/build-and-inspect.sh.\n`
 }

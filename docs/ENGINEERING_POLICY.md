@@ -142,6 +142,7 @@ paths over a second implementation of the same concern:
 | Exact required key/value option mechanics | `src/application/required-options.ts` | Per-command copies or a new general CLI framework |
 | Domain schemas and versioned digests | The owning module's contracts; `src/content-addressing/` | Parallel validators or normalizing old stored bytes |
 | Private artifact reads and immutable publication | `src/project/artifacts.ts`, `authenticated-artifacts.ts`, `immutable-artifacts.ts`, `private-filesystem.ts` | Raw replacement writes that bypass existing path, ownership or durability checks; feature-specific authentication errors inside common file I/O |
+| Formats that goppi and eosa exchange | `fixtures/exchange-contract/`, with the steps in [Exchange contract](EXCHANGE_CONTRACT.md) | A format change without a contract change and an eosa import |
 | Execution, cancellation and recovery | `src/application/live-execution/`, `src/runtime/` | A second runner, retry loop or spending ledger hidden in a wrapper |
 | Human/agent projections and diagnostics | Application projections and `src/project/display-text.ts` | Recomputing verdicts in a presentation, printing raw secrets, or confusing historic attempts with new calls |
 | Private model credential policy | `src/application/live-execution/credentials.ts`; private resolver ports in application composition | Reading private values during authoring/inspection, forwarding sanitized host environment as a credential, or revalidating the key differently in an adapter |
@@ -277,9 +278,10 @@ rewrite. Existing narrow modules remain preferred.
    against EP1–EP9. Name the semantic owner and callers, the reused path, the reason
    for any new port, and the real-entry-point negative-path evidence. A different
    validation lens must complement the main checks. A different reviewer and an
-   independent verification oracle answer different questions; record both where
-   the claim needs them. Test a claimed next user/agent action at a supported
-   entry point rather than inferring it from a passing suite.
+   independent verification oracle answer different questions; record the review of
+   every change, and the oracle where the claim needs it. Test a claimed next
+   user/agent action at a supported entry point rather than inferring it from a
+   passing suite.
 6. **Checkpoint and re-plan.** Commit only the verified unchanged slice. Record
    commands, results, skips, artifact/source references, remaining gaps and the next
    highest-value bounded task. For architecture work, put `Source:` (the planned item
@@ -290,12 +292,14 @@ rewrite. Existing narrow modules remain preferred.
    these labels are not evidence that implementation, deployment, or user benefit
    is complete. One checkpoint does not complete an open-ended goal.
 
-Separate reviewer from author when a change materially affects contracts,
-authority, evidence semantics, effects, security or architecture invariants.
-Low-risk editorial/mechanical changes may use a distinct validation lens instead
-only where this policy permits it;
-do not label author self-checks independent approval. If required independent
-review is unavailable, keep the gap visible and do not claim that requirement passed.
+Every pull request gets one independent review from a person or agent that did not
+write the change. The review goes deeper when a change affects conclusions, statistics
+or grading rules; formats exchanged with eosa; security, secrets, deletion or recovery;
+or a release or the public snapshot. The reviewer then writes the expected answer before
+reading the code and checks it another way.
+Do not label author self-checks independent approval. If required independent
+review is unavailable, keep the gap visible, do not claim that requirement passed, and
+do not merge.
 
 Tests should expose a real failure or protect a material contract; avoid tests
 that merely restate an implementation. A refactor must not weaken the expected
@@ -355,14 +359,15 @@ support requires those checks and an owner for breakage; matching schema names o
 two passing unit tests alone do not establish semantic compatibility.
 
 The reviewed eosa guidance already emphasizes the person's intended result,
-structured evidence, explicit unknowns, pure/effectful boundaries, fresh preflight,
-controlled dependency/version changes and no scheduled CI. Goppi adopts those shared
+structured evidence, explicit unknowns, pure/effectful boundaries, fresh preflight
+and controlled dependency/version changes. Goppi adopts those shared
 meanings here and makes implementation consistency explicit through EP5.
 
 Each repository retains its own contract vocabulary and toolchain. eosa's
 Python/uv/import boundaries are not Goppi's TypeScript/Zod/native execution gates.
 Do not unify their schemas, error states or approval workflows by renaming fields.
-Goppi keeps its stronger existing dependency restrictions and runs no scheduled CI.
+Goppi keeps its stronger existing dependency restrictions and adds a scheduled CI job
+only when a task requires it.
 Version bumps and external publication need explicit release authority; a successful
 slice is not that authority.
 

@@ -1,7 +1,10 @@
 export const MAX_VERIFIER_EXPECTED_BYTES = 1_048_576
 
-/** Called only after JSON.parse succeeds; preserves original numeric and string bytes. */
-export function hasDuplicateJsonKey(text: string): boolean {
+/** Called only after JSON.parse succeeds; detects duplicate keys under the caller's key policy. */
+export function hasDuplicateJsonKey(
+  text: string,
+  normalizeKey: (key: string) => string = (key) => key,
+): boolean {
   const frames: (Set<string> | null)[] = []
   let expectKey = false
   let index = 0
@@ -11,7 +14,7 @@ export function hasDuplicateJsonKey(text: string): boolean {
       const end = jsonStringEnd(text, index)
       const frame = frames.at(-1)
       if (expectKey && frame instanceof Set) {
-        const key = JSON.parse(text.slice(index, end)) as string
+        const key = normalizeKey(JSON.parse(text.slice(index, end)) as string)
         if (frame.has(key)) return true
         frame.add(key)
         expectKey = false

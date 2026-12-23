@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { mkdtemp, realpath, rm, symlink } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises"
 import { basename, dirname, join, relative } from "node:path"
 import { PassThrough } from "node:stream"
 
@@ -37,6 +37,7 @@ import { createGoppiMcpServer } from "../../src/mcp/tools.js"
 import { printableJsonString } from "../../src/project/display-text.js"
 import type { TaskWorldHostAuthorizationStore } from "../../src/runtime/task-world-host-authorization-store.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
+import { ownTemporaryRoot } from "../support/temporary-directory.js"
 import {
   SYNTHETIC_ACCEPTANCE,
   SYNTHETIC_PI_ATTEMPT,
@@ -81,6 +82,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(project, { recursive: true, force: true })
 })
+beforeEach(ownTemporaryRoot)
 beforeEach(() => {
   read.mockReset()
   readPrivate.mockReset()
@@ -140,6 +142,11 @@ function evaluation(fields: Partial<TaskWorldAttemptEvaluationResult>) {
 
 /** The CLI's JSON error for a task whose records cannot be read. */
 const UNREADABLE = `${JSON.stringify({ schema: "goppi.cli_error.v2", error: { code: "task_read_failed", task_id: SYNTHETIC_TASK, next_action: "preserve_evidence", remediation: "Preserve the project directory for diagnosis. Do not replace stored records." } })}\n`
+
+async function compactRecord(output: { stdout: string; stderr: string }) {
+  const path = `${output.stdout}${output.stderr}`.match(/^Record: (.+)$/mu)?.[1] ?? ""
+  return JSON.parse(await readFile(path, "utf8"))
+}
 
 /** Runs `check` with the task named under a link to the project directory, then removes the link. */
 async function throughProjectLink(check: (task: readonly string[]) => Promise<void>) {
@@ -267,11 +274,13 @@ describe("task result hosts print one application result (S10, S20)", () => {
       stderr: "",
     })
     // Check rereads the workspace, and stays blocked whatever it finds.
-    expect(await cli(["check", ...base, "--human"])).toEqual({
-      code: 3,
-      stdout: `${text}\n`,
-      stderr: "",
-    })
+    const checked = await cli(["check", ...base, "--human"])
+    expect(checked.code).toBe(3)
+    expect(checked.stderr).toBe("")
+    expect(checked.stdout.trimEnd().split("\n")).toHaveLength(3)
+    const recordPath = checked.stdout.match(/^Record: (.+)$/mu)?.[1] ?? ""
+    const record = JSON.parse(await readFile(recordPath, "utf8"))
+    expect(JSON.parse(record.stdout)).toEqual(state.view)
     // MCP returns the agent result: its subject is the read model, its summary the first line.
     const mcp = await mcpCall({ task_id: SYNTHETIC_TASK })
     expect(mcp.isError).toBeUndefined()
@@ -401,11 +410,10 @@ describe("task result hosts print one application result (S10, S20)", () => {
           "/evaluator-only",
           "--human",
         ])
-        expect(evaluated).toEqual({
-          code: 3,
-          stdout: "",
-          stderr: `Could not evaluate the attempt for task ${SYNTHETIC_TASK}: task_read_failed. Preserve the project evidence.\n`,
-        })
+        expect(evaluated.code).toBe(3)
+        expect(evaluated.stdout).toBe("")
+        expect(evaluated.stderr).toMatch(/^ERROR: task_read_failed\n/u)
+        expect(JSON.parse((await compactRecord(evaluated)).stderr)).toEqual(JSON.parse(UNREADABLE))
       }
       expect(read).not.toHaveBeenCalled()
       expect(readPrivate).not.toHaveBeenCalled()
@@ -465,11 +473,14 @@ describe("task result hosts print one application result (S10, S20)", () => {
     await throughProjectLink(async (task) => {
       for (const action of ["result", "show", "check"] as const) {
         expect(await cli([action, ...task])).toEqual({ code: 3, stdout: "", stderr: UNREADABLE })
-        expect(await cli([action, ...task, "--human"])).toEqual({
-          code: 3,
-          stdout: "",
-          stderr: `${describeTaskWorldTaskLookupFailure(SYNTHETIC_TASK, "read_failed")}\n`,
-        })
+        const human = await cli([action, ...task, "--human"])
+        expect(human.code).toBe(3)
+        expect(human.stdout).toBe("")
+        if (action === "check") expect(human.stderr).toMatch(/^ERROR: task_read_failed\n/u)
+        else
+          expect(human.stderr).toBe(
+            `${describeTaskWorldTaskLookupFailure(SYNTHETIC_TASK, "read_failed")}\n`,
+          )
       }
       expect(await cli(["result", ...task, "--private"])).toEqual({
         code: 3,
@@ -488,11 +499,10 @@ describe("task result hosts print one application result (S10, S20)", () => {
     await throughProjectLink(async (task) => {
       const argv = ["evaluate", ...task, "--workspace-root", "/evaluator-only"]
       expect(await cli(argv)).toEqual({ code: 3, stdout: "", stderr: UNREADABLE })
-      expect(await cli([...argv, "--human"])).toEqual({
-        code: 3,
-        stdout: "",
-        stderr: `Could not evaluate the attempt for task ${SYNTHETIC_TASK}: task_read_failed. Preserve the project evidence.\n`,
-      })
+      const human = await cli([...argv, "--human"])
+      expect(human.code).toBe(3)
+      expect(human.stdout).toBe("")
+      expect(human.stderr).toMatch(/^ERROR: task_read_failed\n/u)
     })
     // Nothing was checked, sealed or run through the link.
     expect(exists).not.toHaveBeenCalled()
@@ -527,9 +537,11 @@ describe("task result hosts print one application result (S10, S20)", () => {
         })
         const human = await cli([...argv, "--human"])
         expect(human.code).toBe(3)
-        expect(human.stderr).toBe(`${describeTaskWorldTaskLookupFailure(id, "not_found")}\n`)
-        expect(human.stderr.slice(0, -1)).not.toMatch(UNPRINTABLE)
-        expect(human.stderr).toContain(`No task ${shown} in this project`)
+        if (action === "evaluate") expect(human.stderr).toMatch(/^ERROR: task_not_found\n/u)
+        else expect(human.stderr).toBe(`${describeTaskWorldTaskLookupFailure(id, "not_found")}\n`)
+        expect(human.stderr.split("\n")[0]).not.toMatch(UNPRINTABLE)
+        if (action !== "evaluate")
+          expect(human.stderr).toContain(`No task ${shown} in this project`)
       }
       const privateResult = await cli(["result", "--project", project, "--task", id, "--private"])
       expect(JSON.parse(privateResult.stderr)).toEqual({
@@ -686,11 +698,14 @@ describe("task evaluate prints the application's result and exits by its status 
       stdout: `${JSON.stringify(result)}\n`,
       stderr: "",
     })
-    expect(await cli([...argv, "--docker", "/fake/docker", "--human"])).toEqual({
-      code: exitCode,
-      stdout: `${describeTaskWorldAttemptEvaluationResult(result, project)}\n`,
-      stderr: "",
-    })
+    const human = await cli([...argv, "--docker", "/fake/docker", "--human"])
+    expect(human.code).toBe(exitCode)
+    const summary = exitCode === 0 ? human.stdout : human.stderr
+    expect(summary.trimEnd().split("\n")).toHaveLength(3)
+    if (exitCode === 3) expect(summary).toMatch(/^ERROR: /u)
+    const record = await compactRecord(human)
+    expect(JSON.parse(record.stdout)).toEqual(result)
+    expect(record.full_text).toBe(describeTaskWorldAttemptEvaluationResult(result, project))
     expect(evaluate.mock.calls.map(([input]) => input)).toEqual([
       {
         project_root: project,

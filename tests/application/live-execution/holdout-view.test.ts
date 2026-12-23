@@ -72,7 +72,7 @@ describe("held-out exposure view v4", () => {
     const view = await localRunView(fixture.root, result, "gate", VIEW_OPTIONS)
 
     expect(view).toMatchObject({
-      schema: "goppi.local_run_view.v5",
+      schema: "goppi.local_run_view.v6",
       holdout_exposure: {
         status: "recorded",
         receipt_digest: fixture.receipt.content_digest,
@@ -95,7 +95,7 @@ describe("held-out exposure view v4", () => {
 
     const view = await localRunView(fixture.root, fixture.result, "gate", VIEW_OPTIONS)
 
-    expect(view.schema).toBe("goppi.local_run_view.v5")
+    expect(view.schema).toBe("goppi.local_run_view.v6")
     expect(view).toMatchObject({
       holdout_exposure: {
         status: "recorded",
@@ -322,7 +322,7 @@ describe("held-out exposure view v4", () => {
     const view = await localRunView(root, result, "gate", VIEW_OPTIONS)
 
     expect(view).toMatchObject({
-      schema: "goppi.local_run_view.v5",
+      schema: "goppi.local_run_view.v6",
       holdout_exposure: {
         status: "not_reached",
         scope: "best_effort_project_local_receipts",
@@ -529,7 +529,7 @@ describe("shared run queries for plan-v4 runs", () => {
     expect(shown.data).toMatchObject({
       assessment_status: "complete",
       view: {
-        schema: "goppi.local_run_view.v5",
+        schema: "goppi.local_run_view.v6",
         holdout_exposure: { status: "recorded", known_overlap_count: 1 },
       },
     })
@@ -582,7 +582,7 @@ describe("shared run queries for plan-v4 runs", () => {
 
     await expect(report()).resolves.toMatchObject({
       status: "success",
-      data: { schema: "goppi.local_run_view.v5", action: "report" },
+      data: { schema: "goppi.local_run_view.v6", action: "report" },
     })
     await rm(receiptFile(root, fixture.result.cycle.run_id))
 

@@ -8,6 +8,45 @@ import { evaluated } from "./render-fixture-stages.js"
 import { fixture, fixtureWithEvaluatedStages } from "./render-fixtures.js"
 
 describe("renderReviewReport count accounting", () => {
+  it("keeps a six-pair flow at five or four when two missing arms share or split a pair", () => {
+    const source = createProviderFixture({
+      pairs: Array.from({ length: 6 }, () => [true, true] as const),
+      minimumPairs: 1,
+    })
+    for (const split of [false, true]) {
+      const observations = source.request.input.observations.map((observation) =>
+        (observation.case_id === "case-000" && observation.variant === "baseline") ||
+        (observation.case_id === (split ? "case-001" : "case-000") &&
+          observation.variant === "candidate")
+          ? {
+              ...observation,
+              outcome: unresolvedDisposition("agent_transport", observation.condition_digest),
+            }
+          : observation,
+      )
+      const result = measureStableBinary({
+        ...source,
+        request: { ...source.request, input: { ...source.request.input, observations } },
+      })
+      const rendered = renderReviewReport(
+        fixtureWithEvaluatedStages([
+          evaluated("held_out", "screened", false, {
+            observations: result.observations,
+            accounting: result.accounting,
+            missingnessSensitivity: result.missingness_sensitivity,
+          }),
+        ]),
+      )
+      const complete = split ? 4 : 5
+      expect(rendered.report.counts.primary_complete_pairs).toBe(complete)
+      expect(rendered.markdown).toContain(
+        `| held_out | 6 | not measured | not measured | ${complete} |`,
+      )
+      expect(rendered.markdown).toContain("Analyzed pairs |")
+      expect(rendered.markdown).toContain("infra 2")
+    }
+  })
+
   it("projects in-memory one-arm missingness and opposite-arm endpoint failure through measurement and report", () => {
     const source = createProviderFixture({
       pairs: Array.from({ length: 4 }, () => [true, true] as const),
@@ -219,7 +258,7 @@ describe("renderReviewReport count accounting", () => {
 
     // Then
     expect(accountingLine).toBe(
-      "- held_in: complete primary 20/100; baseline successes 0/20; candidate successes 20/20; observed candidate-minus-baseline difference 20/20; descriptive extreme-imputation difference range -60/100 to 100/100 across planned primary cases",
+      "- held_in: complete primary 20/100; baseline successes 0/20; candidate successes 20/20; observed candidate-minus-baseline difference 20/20; both failed 0; both passed 0; fail to pass 20; pass to fail 0; descriptive extreme-imputation difference range -60/100 to 100/100 across planned primary cases",
     )
     expect(accountingLine).not.toContain("interval")
     expect(rendered.report.missingness_sensitivity.entries[0]?.result.counts).toEqual({

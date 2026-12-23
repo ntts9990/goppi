@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
+import { exerciseNativePiTransport } from "../e2e/native-pi-transport.mjs"
+
 const root = fileURLToPath(new URL("../..", import.meta.url))
 describe("native Pi SDK launcher", () => {
   it.each(["failure", "cancel"])(
@@ -46,5 +48,16 @@ describe("native Pi SDK launcher", () => {
       installed_trace_binding: { llm_spans: 2, tool_spans: 1, tool_status: "ok" },
       unicode_and_trailing_newlines: true,
     })
+  })
+
+  it("refuses a reasoning level that Pi would replace with another level", async () => {
+    await expect(
+      exerciseNativePiTransport(root, undefined, {
+        launcherPath: fileURLToPath(
+          new URL("../../src/runtime/native-pi-launcher-v3.ts", import.meta.url),
+        ),
+        thinkingLevel: "max",
+      }),
+    ).rejects.toThrow("NATIVE_PI_THINKING_LEVEL_UNAVAILABLE")
   })
 })

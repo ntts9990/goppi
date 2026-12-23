@@ -1,8 +1,21 @@
 import { execFileSync } from "node:child_process"
 import type { FileHandle } from "node:fs/promises"
-import { mkdtemp, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  chown,
+  link,
+  mkdtemp,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as pause } from "node:timers/promises"
 
 import { afterAll, describe, expect, it } from "vitest"
 
@@ -114,6 +127,7 @@ describe("readStableRegularFile", () => {
   it("detects a same-size rewrite even when the modification time is restored", async () => {
     const path = await file("restored-time", "before")
     const original = await stat(path)
+    await nextChangeTime()
     await expect(
       readStableRegularFile(path, 64n, {
         afterRead: async () => {
@@ -123,7 +137,167 @@ describe("readStableRegularFile", () => {
       }),
     ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
   })
+
+  it.each([
+    ["attached", (path: string) => link(path, `${path}.linked`)],
+    [
+      "attached and removed",
+      async (path: string) => {
+        await link(path, `${path}.linked`)
+        await unlink(`${path}.linked`)
+      },
+    ],
+    ["removed", (path: string) => unlink(`${path}.earlier`)],
+  ])("reads the file again when a hard link is %s while it is read", async (_label, relink) => {
+    const path = await file("package.js", "abcd")
+    await link(path, `${path}.earlier`)
+    await nextChangeTime()
+    let reads = 0
+    await expect(
+      readStableRegularFile(path, 64n, {
+        afterRead: () => (reads++ === 0 ? relink(path) : undefined),
+      }),
+    ).resolves.toEqual(Buffer.from("abcd"))
+    expect(reads).toBe(2)
+  })
+
+  it("refuses content that one read saw and a later read did not, with all times restored", async () => {
+    const path = await file("restored-content", "before")
+    const original = await stat(path)
+    const rewrite = async (content: string) => {
+      await writeFile(path, content)
+      await utimes(path, original.atime, original.mtime)
+    }
+    await rewrite("change")
+    await nextChangeTime()
+    let reads = 0
+    await expect(
+      readStableRegularFile(path, 64n, {
+        afterRead: () => (reads++ === 0 ? rewrite("before") : undefined),
+      }),
+    ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
+    expect(reads).toBe(2)
+  })
+
+  it("accepts the same content again only when every read saw it and all times are restored", async () => {
+    // Nothing a file shows separates this from a hard link that was added and removed.
+    const path = await file("same-content", "before")
+    const time = new Date(1_000_000)
+    await utimes(path, time, time)
+    await nextChangeTime()
+    let reads = 0
+    await expect(
+      readStableRegularFile(path, 64n, {
+        afterRead: async () => {
+          if (reads++ > 0) return
+          await writeFile(path, "change")
+          await writeFile(path, "before")
+          await utimes(path, time, time)
+        },
+      }),
+    ).resolves.toEqual(Buffer.from("before"))
+    expect(reads).toBe(2)
+  })
+
+  // An access control list, an extended attribute and a file flag need a tool of one platform. They
+  // leave the same trace as these changes: a new change time, and nothing else that a stat shows.
+  it.each([
+    ["setting the mode it already has", (path: string) => chmod(path, 0o644)],
+    [
+      "a mode that was changed and set back",
+      async (path: string) => {
+        await chmod(path, 0o777)
+        await chmod(path, 0o644)
+      },
+    ],
+    [
+      "a name that was changed and set back",
+      async (path: string) => {
+        await rename(path, `${path}.renamed`)
+        await rename(`${path}.renamed`, path)
+      },
+    ],
+  ])(
+    "accepts %s, because only the change time shows it, as with a hard link",
+    async (_label, change) => {
+      const path = await file("change-time-only", "abcd")
+      await chmod(path, 0o644)
+      await nextChangeTime()
+      let reads = 0
+      await expect(
+        readStableRegularFile(path, 64n, {
+          afterRead: () => (reads++ === 0 ? change(path) : undefined),
+        }),
+      ).resolves.toEqual(Buffer.from("abcd"))
+      expect(reads).toBe(2)
+    },
+  )
+
+  // Only a user in a second group can change a file's group without being root.
+  it.skipIf(new Set(process.getgroups?.()).size < 2)(
+    "refuses a changed owner group together with a new hard link",
+    async () => {
+      const path = await file("changed-group", "abcd")
+      const { uid, gid } = await stat(path)
+      const other = process.getgroups?.().find((group) => group !== gid)
+      if (other === undefined) throw new Error("the user has no second group")
+      let reads = 0
+      await expect(
+        readStableRegularFile(path, 64n, {
+          afterRead: async () => {
+            if (reads++ > 0) return
+            await link(path, `${path}.linked`)
+            await chown(path, uid, other)
+          },
+        }),
+      ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
+      expect(reads).toBe(1)
+    },
+  )
+
+  it.each([
+    ["mode", (path: string) => chmod(path, 0o755)],
+    [
+      "modification time, although the content is the same again",
+      async (path: string) => {
+        await writeFile(path, "change")
+        await writeFile(path, "before")
+      },
+    ],
+    ["path", (path: string) => unlink(path)],
+  ])("refuses a changed %s together with a new hard link", async (_label, change) => {
+    const path = await file("changed", "before")
+    await chmod(path, 0o644)
+    let reads = 0
+    await expect(
+      readStableRegularFile(path, 64n, {
+        afterRead: async () => {
+          if (reads++ > 0) return
+          await link(path, `${path}.linked`)
+          await change(path)
+        },
+      }),
+    ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
+    expect(reads).toBe(1)
+  })
+
+  it("refuses a file that changes during every read, after a limited number of reads", async () => {
+    const path = await file("busy", "abcd")
+    let reads = 0
+    await expect(
+      readStableRegularFile(path, 64n, {
+        afterRead: () => link(path, `${path}.${reads++}`),
+      }),
+    ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
+    expect(reads).toBe(10)
+  })
 })
+
+/**
+ * Linux before 6.13 counts change times in ticks of up to 10 ms. A test that looks for a new change
+ * time waits this long after its own preparation, so that the change does not fall in the same tick.
+ */
+const nextChangeTime = () => pause(25)
 
 async function file(name: string, content: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "goppi-stable-file-"))

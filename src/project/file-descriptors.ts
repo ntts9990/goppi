@@ -1,7 +1,10 @@
-import { constants } from "node:fs"
+import { type BigIntStats, constants } from "node:fs"
 import { type FileHandle, lstat, open } from "node:fs/promises"
+import { setTimeout as pause } from "node:timers/promises"
 
 const MAX_READ_CHUNK_BYTES = 64 * 1024
+/** With a pause that doubles from 2 ms, these reads give up after about one second. */
+const MAX_STABLE_READS = 10
 
 export class FileReadLimitError extends Error {
   readonly code = "FILE_READ_LIMIT"
@@ -27,10 +30,15 @@ export function openNonBlockingNoFollow(path: string | URL): Promise<FileHandle>
 
 /**
  * Reads a whole regular file of at most maxBytes, opened without following a leaf link or waiting
- * for a FIFO writer. The same file must keep its device, inode, size, modification time and change
- * time while it is read and still be at its path afterwards: anything else is
- * `STABLE_FILE_INVALID` (no regular file, or too large) or `STABLE_FILE_CHANGED`. Identities stay
- * bigint through the comparison.
+ * for a FIFO writer. The bytes come from a read during which the change time stayed the same, and
+ * the file must keep its device, inode, size, mode, owner and modification time and still be at its
+ * path afterwards: anything else is `STABLE_FILE_INVALID` (no regular file, or too large) or
+ * `STABLE_FILE_CHANGED`. Identities stay bigint through the comparison.
+ *
+ * Only the change time shows a same-size rewrite whose modification time was set back, but a new or
+ * removed hard link changes it too, as when pnpm installs the same package in another project. So a
+ * changed change time alone means another read, and different bytes in any two reads are
+ * `STABLE_FILE_CHANGED`.
  */
 export async function readStableRegularFile(
   path: string,
@@ -39,37 +47,60 @@ export async function readStableRegularFile(
 ): Promise<Buffer> {
   const handle = await openNonBlockingNoFollow(path)
   try {
-    const before = await handle.stat({ bigint: true })
-    if (!before.isFile() || before.size > maxBytes)
+    const opened = await handle.stat({ bigint: true })
+    if (!opened.isFile() || opened.size > maxBytes)
       throw new StableFileReadError("STABLE_FILE_INVALID")
-    const buffer = Buffer.allocUnsafe(Number(before.size) + 1)
-    let length = 0
-    while (length < buffer.length) {
-      const read = await handle.read(buffer, length, buffer.length - length, length)
-      if (read.bytesRead === 0) break
-      length += read.bytesRead
+    let before = opened
+    let earlier: Buffer | undefined
+    for (let reads = 1; ; reads += 1) {
+      const bytes = await readFromStart(handle, Number(opened.size) + 1)
+      await injected.afterRead?.()
+      const [after, current] = await Promise.all([
+        handle.stat({ bigint: true }),
+        lstat(path, { bigint: true }).catch(() => undefined),
+      ])
+      if (
+        bytes.length !== Number(opened.size) ||
+        !sameFileState(opened, after) ||
+        after.dev !== current?.dev ||
+        after.ino !== current.ino ||
+        earlier?.equals(bytes) === false
+      )
+        break
+      if (before.ctimeNs === after.ctimeNs) return bytes
+      if (reads === MAX_STABLE_READS) break
+      earlier = bytes
+      await pause(2 ** reads)
+      before = await handle.stat({ bigint: true })
     }
-    if (length !== Number(before.size)) throw new StableFileReadError("STABLE_FILE_CHANGED")
-    await injected.afterRead?.()
-    const [after, current] = await Promise.all([
-      handle.stat({ bigint: true }),
-      lstat(path, { bigint: true }),
-    ])
-    if (
-      !current.isFile() ||
-      before.dev !== after.dev ||
-      before.ino !== after.ino ||
-      before.size !== after.size ||
-      before.mtimeNs !== after.mtimeNs ||
-      before.ctimeNs !== after.ctimeNs ||
-      after.dev !== current.dev ||
-      after.ino !== current.ino
-    )
-      throw new StableFileReadError("STABLE_FILE_CHANGED")
-    return buffer.subarray(0, length)
+    throw new StableFileReadError("STABLE_FILE_CHANGED")
   } finally {
     await handle.close()
   }
+}
+
+/** All that a stat shows of a file's identity and content but its change time and link count. */
+function sameFileState(left: BigIntStats, right: BigIntStats): boolean {
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.mode === right.mode &&
+    left.uid === right.uid &&
+    left.gid === right.gid &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs
+  )
+}
+
+async function readFromStart(handle: FileHandle, maxBytes: number): Promise<Buffer> {
+  const buffer = Buffer.allocUnsafe(maxBytes)
+  let length = 0
+  while (length < buffer.length) {
+    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
+    if (bytesRead === 0) break
+    length += bytesRead
+  }
+  return buffer.subarray(0, length)
 }
 
 /** Reads at most the allowed bytes, consuming one additional byte only to prove overflow. */

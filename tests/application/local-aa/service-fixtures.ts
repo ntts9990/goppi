@@ -27,10 +27,15 @@ export async function createAaServiceFixture(
     scalar?: boolean
     longCaseId?: boolean
     maxCostUsd?: number
+    maxSteps?: number
+    /** Time for one case. A real CLI on a busy machine needs more than the default. */
+    attemptTimeoutMs?: number
     /** A salt no output may print; the default is also this fixture's evalset_id. */
     splitSalt?: string
     /** Drafts without a salt in the spec, reusing a kept salt as for one goppi generated. */
     generatedSplitSalt?: boolean
+    /** The number of explore cases. The default is 2. */
+    exploreCases?: number
   }> = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "goppi-aa-service-"))
@@ -50,7 +55,9 @@ export async function createAaServiceFixture(
   }
   const candidates = Array.from({ length: 32 }, (_, n) => `aa-case-${String(n).padStart(3, "0")}`)
   const ids = [
-    ...candidates.filter((id) => assignSplit(id, split) === "explore").slice(0, 2),
+    ...candidates
+      .filter((id) => assignSplit(id, split) === "explore")
+      .slice(0, options.exploreCases ?? 2),
     ...candidates.filter((id) => assignSplit(id, split) === "confirm").slice(0, 1),
   ].sort()
   if (options.longCaseId) {
@@ -83,10 +90,10 @@ export async function createAaServiceFixture(
           outcome: options.scalar ? "scalar" : "binary",
         },
         budget: {
-          max_steps: 1,
+          max_steps: options.maxSteps ?? 1,
           max_tokens: 64,
           max_cost_usd: options.maxCostUsd ?? 0,
-          timeout_ms: 10_000,
+          timeout_ms: options.attemptTimeoutMs ?? 10_000,
         },
         source: { kind: "synthetic", reference: caseId },
         verifier_body: JSON.stringify({ expected: `answer:${caseId}`, marker: AA_PRIVATE_CANARY }),

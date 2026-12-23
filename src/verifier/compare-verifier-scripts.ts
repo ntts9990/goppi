@@ -188,7 +188,8 @@ export const CompareVerifierProgramSpecSchema = z.discriminatedUnion("kind", [
  * - `json`: an answer that is not JSON is refused as `answer_not_json`; JSON with a duplicate
  *   object key, or whose top-level type differs from the expected value's, as `answer_malformed`.
  *   Otherwise pass on deep equality: objects by key set regardless of order, arrays in order,
- *   strings exactly, numbers by exact decimal value (so `1`, `1.0` and `10e-1` are equal and two
+ *   strings and keys after NFC for new programs, numbers by exact decimal value (so `1`, `1.0` and
+ *   `10e-1` are equal and two
  *   integers beyond 2^53 never collapse into one).
  * - `script`: `verify.mjs` default-exports `({ instruction, answer, expected }) => result`, sync
  *   or async. `true` or `false` is the verdict; `{ refuse: "answer_not_json" }` or
@@ -231,7 +232,7 @@ export type CompareVerifierProgram = Readonly<{
  * - `REGEX_TOO_LONG`: over `COMPARE_REGEX_PATTERN_BYTE_LIMIT` UTF-8 bytes.
  * - `REGEX_INVALID`: not a valid JavaScript pattern under the `u` flag, or one V8 cannot compile
  *   or cannot run against the empty answer within `COMPARE_REGEX_TIMEOUT_MS`.
- * - `JSON_INVALID` / `JSON_DUPLICATE_KEY`: `expected.json` does not parse, or repeats a key.
+ * - `JSON_INVALID` / `JSON_DUPLICATE_KEY`: `expected.json` does not parse, or repeats a key after NFC.
  * - `SCRIPT_EMPTY` / `SCRIPT_NOT_UTF8`: `verify.mjs` is empty or not UTF-8.
  * - `PROGRAM_TOO_LARGE`: the generated program, after escaping `verify.mjs`, exceeds
  *   `COMPARE_VERIFIER_PROGRAM_BYTE_LIMIT`.
@@ -313,16 +314,36 @@ export function maxCompareVerifierScriptBytes(): number {
 export function createCompareVerifierProgram(
   input: CompareVerifierProgramSpec,
 ): CompareVerifierProgram {
+  return createProgram(input, false)
+}
+
+/** Reconstructs the exact pre-NFC JSON program for an already sealed plan. */
+export function createHistoricalCompareJsonVerifierProgram(
+  input: Extract<CompareVerifierProgramSpec, { kind: "json" }>,
+): CompareVerifierProgram {
+  return createProgram(input, true)
+}
+
+function createProgram(
+  input: CompareVerifierProgramSpec,
+  legacyJson: boolean,
+): CompareVerifierProgram {
   const spec = parseSpec(input)
-  assertExpected(spec)
+  assertExpected(spec, legacyJson)
   const { program, scriptSha256 } =
     spec.kind === "script"
       ? scriptProgram(spec.script)
       : {
           program:
-            spec.kind === "json" && spec.commitment_nonce !== undefined
-              ? buildProgram({ kind: "json", privateCommitment: true })
-              : buildProgram({ kind: spec.kind }),
+            spec.kind === "json" && legacyJson
+              ? buildProgram({
+                  kind: "json",
+                  legacyJson: true,
+                  ...(spec.commitment_nonce === undefined ? {} : { privateCommitment: true }),
+                })
+              : spec.kind === "json" && spec.commitment_nonce !== undefined
+                ? buildProgram({ kind: "json", privateCommitment: true })
+                : buildProgram({ kind: spec.kind }),
           scriptSha256: null,
         }
   if (Buffer.byteLength(program, "utf8") > COMPARE_VERIFIER_PROGRAM_BYTE_LIMIT) {
@@ -420,7 +441,7 @@ function assertBodyFitsRequest(verifierId: CompareVerifierId, body: string): voi
   }
 }
 
-function assertExpected(spec: CompareVerifierProgramSpec): void {
+function assertExpected(spec: CompareVerifierProgramSpec, legacyJson = false): void {
   const { expected } = spec
   if (expected.length === 0) throw new CompareVerifierSpecError("EXPECTED_EMPTY")
   if (!expected.isWellFormed()) throw new CompareVerifierSpecError("EXPECTED_NOT_WELL_FORMED")
@@ -458,8 +479,12 @@ function assertExpected(spec: CompareVerifierProgramSpec): void {
       } catch {
         throw new CompareVerifierSpecError("JSON_INVALID")
       }
-      // JSON.parse keeps the last of two equal keys; an expected value must not be ambiguous.
-      if (hasDuplicateJsonKey(expected)) throw new CompareVerifierSpecError("JSON_DUPLICATE_KEY")
+      // JSON.parse keeps the last key. NFC-equivalent keys must not overwrite each other.
+      if (
+        hasDuplicateJsonKey(expected, legacyJson ? (key) => key : (key) => key.normalize("NFC"))
+      ) {
+        throw new CompareVerifierSpecError("JSON_DUPLICATE_KEY")
+      }
       return
     case "script":
       return
@@ -1012,6 +1037,7 @@ function readCount(
 type ProgramSource =
   | Readonly<{ kind: BuiltInKind }>
   | Readonly<{ kind: "json"; privateCommitment: true }>
+  | Readonly<{ kind: "json"; legacyJson: true; privateCommitment?: true }>
   | Readonly<{ kind: "script"; module: string; scriptSha256: string }>
 
 /** What sets one kind's program apart from the code every kind shares. */
@@ -1080,7 +1106,11 @@ function kindCode(source: ProgramSource): KindCode {
         code: [REGEX_JUDGE, SYNC_RUN],
       }
     case "json":
-      return { modules: [], constants: [], code: [JSON_JUDGE, SYNC_RUN] }
+      return {
+        modules: [],
+        constants: [],
+        code: ["legacyJson" in source ? JSON_JUDGE_LEGACY : JSON_JUDGE, SYNC_RUN],
+      }
     case "script":
       return {
         modules: ["const crypto = require('node:crypto');"],
@@ -1391,7 +1421,7 @@ function readScalar(text, index) {
   const char = text[index];
   if (char === '"') {
     const end = stringEnd(text, index);
-    return { value: { type: 'string', value: JSON.parse(text.slice(index, end)) }, end: end };
+    return { value: { type: 'string', value: JSON.parse(text.slice(index, end)).normalize('NFC') }, end: end };
   }
   if (text.startsWith('true', index)) return { value: { type: 'boolean', value: true }, end: index + 4 };
   if (text.startsWith('false', index)) return { value: { type: 'boolean', value: false }, end: index + 5 };
@@ -1404,7 +1434,7 @@ function readScalar(text, index) {
 
 function readKey(text, index, frame) {
   const end = stringEnd(text, index);
-  frame.key = JSON.parse(text.slice(index, end));
+  frame.key = JSON.parse(text.slice(index, end)).normalize('NFC');
   const colon = skipWhitespace(text, end);
   if (text[colon] !== ':') throw new Error('JSON_SCAN');
   return colon + 1;
@@ -1502,6 +1532,9 @@ function judge(answer, body) {
   if (actual === DUPLICATE_KEY || actual.type !== expected.type) return refuse(REJECTION.malformed);
   return verdict(sameValue(expected, actual));
 }`
+
+// Retain the pre-NFC program bytes for already sealed v1 and v2 plans.
+const JSON_JUDGE_LEGACY = JSON_JUDGE.replaceAll(".normalize('NFC')", "")
 
 /**
  * The script adapter: checks that the approved body, this program and the embedded module name

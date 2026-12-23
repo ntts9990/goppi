@@ -14,6 +14,7 @@ import {
 } from "../../../src/application/live-execution/fixed-programs.js"
 import { CandidateJsonCallSchema } from "../../../src/evalset/candidate-call-contracts.js"
 import { capturedStream } from "../../runtime/captured-output.js"
+import { hostProducerProgram } from "./producer-program-fixture.js"
 
 const sha256 = (bytes: Uint8Array | string) =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`
@@ -35,7 +36,7 @@ function answer(content: string, path = "src/calc.js"): string {
 
 function run(content: string) {
   const stdin = buildCandidateOutputInput({ case_id: "case-1", call, answer_text: answer(content) })
-  const result = spawnSync(process.execPath, ["-e", candidateOutputProgram()], {
+  const result = spawnSync(process.execPath, ["-e", hostProducerProgram()], {
     input: stdin,
     encoding: "utf8",
     timeout: 5_000,
@@ -149,7 +150,7 @@ describe("candidate JSON output producer", () => {
       call,
       answer_text: answer('export function calc() { throw new Error("candidate secret detail") }'),
     })
-    const result = spawnSync(process.execPath, ["-e", candidateOutputProgram()], {
+    const result = spawnSync(process.execPath, ["-e", hostProducerProgram()], {
       input: stdin,
       encoding: "utf8",
       timeout: 5_000,

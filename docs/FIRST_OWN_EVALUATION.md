@@ -23,24 +23,30 @@ runner only with a separate input-bound grant. The verifier check below executes
 which can independently access files, credentials, network, or model services under your account.
 Goppi does not observe that external activity; see the [native boundary](LOCAL_NATIVE_EVALUATION.md).
 
-Pi 1.8.0 is selected for new baseline and paired execution. `0.0.3` is the first forward-compatibility
+Pi 1.8.0 is selected for new baseline and paired execution. Install it before you draft a plan: see
+[Install Pi](QUICKSTART.en.md#install-pi). `0.0.3` is the first forward-compatibility
 baseline; compatibility with and migration from earlier specifications and records are outside the
 guarantee. Historical Claude preview records remain readable, but new calls through that preview
-are refused. An opt-in native Claude account runner supports baseline and paired execution.
+are refused. An opt-in native runner for Claude Code with an API key supports baseline and paired execution.
 CLI, MCP, and neutral export let other AI clients
 read stored evidence, but do not make those clients evaluated runners.
+
+With Pi, Goppi does not send pictures to a model. If the model opens a picture file, it receives only
+a text that the picture was omitted. The result does not show this.
 
 ## 1. Create a separate project
 
 Do not run the first evaluation inside the Goppi source checkout or an existing production harness.
-Start from the parent directory where the earlier `goppi try --human` created `goppi-try/`.
+Start from the parent directory where the earlier `goppi try --human` created `goppi-try/`. If you
+followed the README, its `better` example is in `goppi-better/`. Then use `../goppi-better/` in place
+of `../goppi-try/` in the `cp` command.
 
 ```sh
 mkdir own-eval
 cd own-eval
 umask 077
 goppi init --target harness --human
-install -d -m 700 .goppi/authoring verifier
+install -d -m 700 .goppi/authoring verifier harness
 cp ../goppi-try/.goppi/examples/local/better/evalset-authoring.json .goppi/authoring/evalset.json
 chmod 600 .goppi/authoring/evalset.json
 ```
@@ -48,14 +54,18 @@ chmod 600 .goppi/authoring/evalset.json
 Put the current harness in `harness/`. A prompt-only Pi harness can start with
 `harness/system-prompt.md`. Pi skills and extensions must use the supported paths and declare their
 entrypoints as described in [native Pi resources](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan).
+If an extension or a tool imports a package, copy the package into the harness now, for example into
+`harness/tools/node_modules`. If you change the harness later, you need a new baseline.
 
 If you plan to test a prompt change later, mark the bounded block in the current harness before
 running the baseline, for example `<!-- extraction-policy:start -->` and
 `<!-- extraction-policy:end -->` around the existing instructions. Proposal import targets an
 existing block; adding markers or editing the harness after the baseline changes its identity.
 
-Keep `.goppi/authoring/`, verifier material, grants, `.env`, and results out of version control.
-Private files should normally be mode `0600`.
+Before the first commit, add the lines `.goppi/`, `verifier/` and `.env` to `.gitignore`. Goppi does
+not write a `.gitignore`. The `.goppi/` folder holds your signing key, the hidden cases, the grants and
+the results. Keep the whole folder and each exported result out of version control. Private files should
+normally be mode `0600`.
 
 The copied file is only a shape reference. Every synthetic case and identifier must be replaced.
 Do not run `goppi init example` in the real project: it can add synthetic harness material that does
@@ -74,6 +84,15 @@ account, or need a provider endpoint. The MCP server can read stored evidence. I
 cannot submit a draft, so use the CLI for this step.
 
 ### Explicit extra model call
+
+> **This command is not ready for use.** Goppi gives the model a wrong description of the verifier
+> response, and then refuses a verifier that follows it. The command can still report a complete
+> proposal: the refusal comes later, from `goppi baseline check-verifier`, as
+> `verifier_protocol_error`. On 2026-12-22 we tried the command 21 times with four real models. Goppi
+> accepted none of the verifiers. Goppi 0.0.4 and 0.0.5 have the same problem. Each try is a paid model
+> call. Use [your current agent session](#draft-in-your-current-agent-session) for the draft.
+>
+> The remaining text of this section tells what the command does today.
 
 If you want Goppi to start one additional model call, put the task description, entry point,
 contract, tests, known failures, and protected behavior in a private project-relative UTF-8 file.
@@ -135,6 +154,9 @@ For the Docker isolated JSON method, drafting generates and stores a private ran
 nonce for this body; it is not a field to choose or copy into the candidate harness. Drafting also
 generates each case's candidate-call nonce and refuses a `commitment_nonce` written in the spec.
 Keep the authoring source and `.goppi/authoring/private/` outside the candidate's readable workspace.
+On the native route, Goppi cannot make sure of this: the evaluated process can open the project by
+its absolute path. On the Docker route, the model gets only the harness. See
+[where a native process runs](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.md#where-a-native-process-runs).
 Previously published unkeyed verifier digests and custom verifiers do not acquire this protection.
 
 Drafting also generates the split salt: 32 random bytes, kept for this `evalset_id` in one private
@@ -165,7 +187,19 @@ increase the independent-case count. Both explore and confirm must be nonempty f
 paired cycle. The schema minimum does not establish statistical power.
 
 Set each case's `max_steps`, `max_tokens`, `max_cost_usd`, and `timeout_ms` for the actual runner.
+Goppi uses the lower value of `timeout_ms` in the case and `resources.workload_timeout_ms` in the plan,
+which is 120000 (2 minutes) by default. If a case needs more time, also increase the value in the plan
+before you run `goppi baseline prepare`. `goppi baseline check-verifier` adds the time limits of all controls
+and accepts 30 minutes at most. With a limit of 600000 (10 minutes), it accepts 3 controls.
+Give each case a `max_cost_usd` above 0 when the plan declares a price. Goppi refuses a limit of 0
+for such a plan with `CASE_COST_LIMIT_REQUIRED`, because it would discard every paid answer.
+Goppi compares the cost with this limit after the attempt ends, so one attempt can cost more than the
+limit.
 Reported-cost stops are observations after calls, not provider billing hard caps.
+
+For the Claude runner, set `max_steps` to 3. Some models write only text in the first answer and give
+the result in the next one. With a limit of 1, such a case counts as a failure. The reason is in
+[baseline discovery](BASELINE_DISCOVERY.md#답의-수와-사례의-한도).
 
 ## 3. Build and challenge an independent verifier
 
@@ -177,6 +211,15 @@ The response must copy `case_id`, `run_id`, `variant_id`, `config_hash`, `trace_
 and `verifier_runtime_digest` from `request.expected`, then add a deterministic `outcome`, for
 example `{ "kind": "binary", "value": true }`. Do not log to stdout. The protocol and executable
 binding are also documented under [native plan authoring](LOCAL_NATIVE_EVALUATION.md#author-a-model-backed-pi-plan).
+
+Goppi gives only the text of this one file to Node, in an empty directory outside the project. So the
+verifier cannot use a file beside it, such as `./rubric.cjs`, a package of the project, or another
+relative path to a file of the project. Put all code in the one verifier file. Or use an absolute
+path, for example `require("/absolute/path/of/your/project/node_modules/lodash")`.
+
+Goppi finds many of these cases before it calls a model, and refuses with `VERIFIER_IMPORT_OUTSIDE`.
+It does not find all of them. `./rubric.cjs` is one that it does not find. So always do the
+[verifier check](#6-check-the-prepared-verifier) before you execute. The check calls no model.
 
 Author controls with a known correct answer, a plausible but
 wrong answer, missing or malformed output, and the task-specific failures you care about. After
@@ -254,8 +297,11 @@ For a Pi baseline without explicit extension entrypoints, the command below emit
 current baseline authoring plan and embeds the exact reviewed verifier bytes in `argv`. The verifier must be a private,
 project-relative regular file of at most 65,536 UTF-8 bytes. Review the selected model, verifier
 digest, resources, retention and both budgets before preparing the plan. The plan ID, approved
-draft, model, attempt count and cost below are examples, not recommended defaults; replace all five
-with values reviewed for this evaluation.
+draft, model, token prices, attempt count and cost below are examples, not recommended defaults;
+replace all six with values reviewed for this evaluation.
+
+Select a model name that the provider does not replace, for example a name with a date. If the
+provider reports different model names during the comparison, you cannot export the run.
 
 ```sh
 umask 077
@@ -267,11 +313,162 @@ goppi config baseline-plan draft \
   --endpoint https://api.example-provider.test/v1 \
   --model example-model-1 \
   --credential-env EXAMPLE_API_KEY \
+  --token-prices input=0.60,output=2.20,cache_read=0.60,cache_write=0.60 \
   --verifier verifier/verify.cjs \
   --max-fresh-runner-attempts 20 \
   --max-reported-cost-usd 0.25 \
   --json > .goppi/authoring/baseline-plan.json
 ```
+
+### Declare the token prices
+
+Pi does not know the price of a model at an OpenAI-compatible endpoint. Goppi therefore uses the
+prices that you declare to calculate the cost and to keep the cost cap. Without them, Goppi refuses
+the plan with `TOKEN_PRICES_REQUIRED` before it uses a grant.
+
+1. Open the price list of your provider. Goppi has no price list and does not check your values.
+2. Write each price in US dollars for one million tokens: `input`, `output`, `cache_read` and
+   `cache_write`. All four values are necessary.
+3. If the provider has no separate cache price, write the input price for `cache_read` and
+   `cache_write`.
+4. If the price changes with the length of the prompt or the time of day, write the highest price.
+5. If you run the model yourself and it costs nothing, write 0 for all four prices. The endpoint must
+   still be an `https` address with a full DNS host name, for example `llm.example.com`. Goppi refuses
+   `http`, `localhost`, IP addresses, names without a dot, and names that end in `.local` or
+   `.internal`.
+
+If the endpoint is at `openrouter.ai`, do not declare prices. OpenRouter reports the cost of each
+response, and Goppi uses that cost.
+
+The cost is an estimate. It is not a bill. Goppi stops the run after the attempt that reaches the
+cap, so the total can be higher than the cap by the cost of that attempt.
+
+If a response has no token usage, Goppi records its tokens and its cost as unknown. It does the same
+for the cost when OpenRouter reports no billed cost. Goppi then starts no other attempt, because it
+cannot keep the cap. It does not count an unknown value as 0. Some providers count reasoning tokens
+apart from `completion_tokens`. When the reasoning count is the larger one, the usage of that response
+is unknown too. If it is smaller, Goppi cannot see this, and the shown cost is too low. The shown cost
+can also be too low if the provider counts cached tokens apart from the input tokens, or sends `null`
+as the output tokens of an empty answer.
+
+The shown cost can be less than the real cost in these cases. Goppi then marks it as a lower bound:
+
+- Goppi ended an attempt at its step limit or time limit, or the provider ended it. A request that was
+  still open can be billed, but it left no usage. Goppi continues with the next attempt.
+  If the attempt had no complete answer when Goppi ended it, its cost is unknown, and Goppi starts no
+  other attempt.
+- A request failed before the provider sent a complete answer. Goppi records the cost of that attempt
+  as unknown and continues. By default it stops after 3 such attempts in a row, or after 8
+  in total. An attempt counts as such a failure too when the provider ends its first answer with
+  `content_filter` and sends no token usage.
+
+### Select the field of the output limit
+
+Goppi sends the `max_tokens` of the case with each model request, in a request field of the same name.
+Some models accept only `max_completion_tokens` and refuse the other field. In that case, add
+`--output-limit-field max_completion_tokens` to the command. The result shows a refused request as a
+provider error with a status code, for example 400. A 400 can have other causes, for
+example that the model does not accept the reasoning field. Goppi does not keep the text of the
+provider, so the result names each usual cause.
+
+We checked these models with the real providers on 2026-12-22. A provider can change this at any time.
+Read the API document of your provider before you start.
+
+| Provider and address | Model | Output limit field | Reasoning field | How Goppi knows the cost |
+| --- | --- | --- | --- | --- |
+| OpenAI, `https://api.openai.com/v1` | `gpt-4.1-mini` | `max_tokens` or `max_completion_tokens` | Refused with 400 | Token prices in the plan |
+| Anthropic, `https://api.anthropic.com/v1` | `claude-haiku-5-5` | `max_tokens` or `max_completion_tokens` | Accepted, but [the provider ignores it](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) | Token prices in the plan |
+| OpenRouter, `https://openrouter.ai/api/v1` | `z-ai/glm-5.3-flash` | `max_tokens` or `max_completion_tokens` | `reasoning_effort` | The provider reports it |
+| OpenRouter, `https://openrouter.ai/api/v1` | `openai/gpt-6.2-sol` | `max_tokens` | `reasoning_effort` | The provider reports it |
+| z.ai coding plan, `https://api.z.ai/api/coding/paas/v4` | `glm-5.3-flash` | `max_tokens` | `reasoning_effort` | Token prices in the plan |
+
+A baseline run was successful with each of these models.
+
+- z.ai accepts `max_completion_tokens` but does not keep the limit. Use `max_tokens` there.
+- With an OpenAI key, Goppi cannot run GPT-5.5 or later models yet. Goppi sends tools with each
+  request, uses only the Chat Completions API, and cannot switch the reasoning off.
+  [OpenAI's guide](https://developers.openai.com/api/docs/guides/migrate-to-responses) says that from
+  GPT-5.4 on, this API accepts tools only when the reasoning is off. Some later models accept tools
+  only in the Responses API. The table shows one of these models through OpenRouter.
+- GPT-5.4 has the reasoning off by default, so do not set a reasoning level for it. We did not check
+  GPT-5.4 with the real provider.
+
+Goppi does not know the context length of your model, and it does not lower the output limit for a
+long input. If the input and the output limit together are longer than the context, the provider
+usually refuses the request. A local server can instead remove a part of the input without a message.
+Goppi cannot see that. Make sure that the context of a local server is long enough for your cases.
+Pi reports a context length of 1,000,000,000 to an extension, so an extension cannot use it to find
+out how full the context is.
+
+### Read the cut answers
+
+A provider can stop an answer before the model has finished it, usually because the answer reached
+the output limit. Goppi scores a cut answer as it is, so a cut can cause a failure. When the provider
+cut an answer, the result of the run shows it:
+
+```text
+Cut answers: 9 of 9. A cut answer is scored as it is.
+Reason: 9 stopped at the output limit of the plan.
+```
+
+The provider can also cut a response in the middle of a tool call. Pi does not run that tool call and
+asks the model again. If this occurs until the step limit, the attempt has no answer and Goppi scores
+it as failed. The result counts it as a cut answer, and gives the number of the cut responses before:
+
+```text
+Cut answers: 4 of 4. A cut answer is scored as it is.
+Reason: 4 stopped at the output limit of the plan.
+Other cut model responses: 12. After them, the agent continued or the attempt ended without an answer.
+```
+
+If many answers or responses are cut, set a higher `max_tokens` in the cases, and draft and approve
+the evaluation again. [Cut answers](REPORT_SCHEMA.md#cut-answers) describes the counts and the lines of a comparison.
+
+### Read a stop at a limit of the plan
+
+Goppi stops an attempt that reaches the time limit, or that prints more than the plan allows. It counts the
+attempt as failed, also when the agent would solve the case with more time or more output. If only one version
+reaches a limit, a comparison can say `better` or `worse` for this reason alone. The result shows it:
+
+```text
+Stopped by the stdout limit: baseline 0 attempts, candidate 3 attempts. The limit is resources.stdout_bytes in the plan (1048576 bytes).
+Stopped by the time limit: baseline 0 attempts, candidate 2 attempts. The limit is the lower value of resources.workload_timeout_ms in the plan (120000 ms) and timeout_ms in the case.
+Goppi stopped these attempts before the end and counts them as failed, so a case that the agent can solve can count as a failure. They can change the comparison result.
+```
+
+- Pi prints about 330 bytes for each piece of a response that it receives. So the number of pieces decides
+  the size, and not the length of the text. If a provider sends one token in each piece, 4,000 tokens of
+  reasoning give 1.38 MB, and 16,000 tokens give 5.56 MB.
+- Pi also prints each tool result six or seven times. So an agent can pass 1 MiB without long reasoning, for
+  example with four `bash` results of 40 kB.
+- `goppi config baseline-plan draft` writes 67108864 (64 MiB) for `resources.stdout_bytes`, which is also the
+  maximum, and 120000 (2 minutes) for `resources.workload_timeout_ms`.
+- A comparison plan takes both values from the baseline plan. A plan that has a lower value keeps it. To
+  change a value, make a new plan and use a new run alias. With a higher limit, a long attempt can continue,
+  so it can also cost more.
+- To find the cases that were stopped, export the run and read `case_id` in each row. For a baseline, read
+  `rows.jsonl` from `goppi run export-baseline`: `attempt.termination_reason` is `timeout` or `output_limit`.
+  For a comparison, read `paired/rows.jsonl` from `goppi run export-paired`: `result.reason` is
+  `agent_timeout` or `agent_budget`. An attempt that reached its step limit or its cost limit also has
+  `agent_budget`. A stage that Goppi closed early has no rows.
+
+### Send a reasoning level
+
+Goppi sends no reasoning level unless the plan asks for one. The result then says that no level was
+sent. To send a level, do these steps:
+
+1. Read the API document of your provider. Make sure that the model accepts the `reasoning_effort`
+   request field, and that it accepts the value that you want.
+2. Add `--reasoning-field reasoning_effort --thinking-level high` to the command. The level can be
+   `low`, `high` or `max`. Goppi sends the value that you select without a change.
+
+Goppi supports only the `reasoning_effort` field. If the provider uses a different field, do not
+set a level. A plan with a level and no field is refused with `REASONING_FIELD_REQUIRED`.
+
+A Pi extension in the harness can change the model and the level in the request. Goppi does not see
+that change, and the record keeps the values of the plan. Goppi also continues to use the token prices
+in the plan. If the other model has higher prices, the real cost can be more than the shown cost and
+more than the cost cap.
 
 The JSON output contains the private verifier source. Keep both input and output private and out of
 Git. Drafting is read-only: it does not resolve or approve the draft, inspect the harness, prepare
@@ -296,9 +493,12 @@ For explicit extensions or other Pi runner settings, use the existing
 route retains its paired-plan next command; construct and review the baseline spec explicitly.
 
 The older Claude preview profile remains a read-only historical input. For a new native Claude
-baseline, use the separate [Claude account profile](BASELINE_DISCOVERY.md#claude-native-execution).
-This profile uses the installed CLI and the user's existing login. Goppi does not request a new
-model key. Prepare checks the CLI version and login without making a model request.
+baseline, use the separate [Claude Code profile with an API key](BASELINE_DISCOVERY.md#claude-native-execution) (Korean).
+This profile uses the installed CLI and an API key in a variable that you name. The plan keeps the
+name, not the key. Prepare checks the CLI version without making a model request. Execute reads the
+key and stops before it uses the grant when the key is missing. Use a key that is limited to one
+workspace. Do not set `ANTHROPIC_API_KEY` for your whole shell: your own Claude Code can then change from
+your subscription to API charges.
 
 ```sh
 chmod 600 .goppi/authoring/baseline-plan.json
@@ -367,6 +567,11 @@ a new suite ID. Changing the verifier or other frozen inputs needs a new plan an
 Repeating the exact completed suite returns its stored result without rerunning the verifier; an incomplete suite
 is not automatically retried.
 
+After you install a new Goppi version, check the verifier again. A stored result does not tell you
+that the verifier works with the new version. Prepare the baseline plan with a new run alias, and run
+the check for that baseline. Neither command calls a model. If a prepared baseline did not run yet,
+a new suite ID for that baseline is sufficient.
+
 For busy or uncertain activity, inspect the recorded state:
 
 ```sh
@@ -403,9 +608,10 @@ Create `.env` with `umask 077`, edit it without echoing the value into logs, and
 See [native credential handling](LOCAL_NATIVE_EVALUATION.md) and
 [baseline operation](BASELINE_DISCOVERY.md).
 
-Create `.goppi/authoring/own-baseline-1.grant.json` from the returned template. Review the run alias,
-exact `input_binding_digest`, operator and expiry, maximum fresh attempts, maximum reported cost,
-and the statement that it is not a provider billing cap.
+Create `.goppi/authoring/own-baseline-1.grant.json` from the returned template. Replace every `<...>`
+value. Write `max_reported_cost_usd` as a number without quotation marks, for example `0.25`. Review
+the run alias, exact `input_binding_digest`, operator and expiry, maximum fresh attempts, maximum
+reported cost, and the statement that it is not a provider billing cap.
 
 The grant records trusted local execution intent. It does not replace evalset review. Keep it mode
 `0600`, then execute:
@@ -414,6 +620,9 @@ The grant records trusted local execution intent. It does not replace evalset re
 goppi baseline execute --run own-baseline-1 --authorization .goppi/authoring/own-baseline-1.grant.json --human
 goppi baseline inspect --run own-baseline-1 --human
 ```
+
+If the host of the endpoint does not answer, `goppi baseline execute` can wait for up to 30 minutes, and it
+prints nothing during this time. Check your network and the address in the plan.
 
 Grant consumption is durable before dispatch. If execution stops after dispatch but before result
 publication, the state is `dispatch_recorded_activity_unknown`; do not create a second grant or new
@@ -561,6 +770,11 @@ label, not provider authentication. A baseline binary-false outcome alone does *
 entering the literal just to make import pass. The reported budget is not a verified provider
 billing cap.
 
+For a change in `harness/system-prompt.md`, write `"component": "system_prompt"`. The other values are
+`tool_descriptions` (`harness/tool-descriptions/`), `tool_implementations` (`harness/tools/`),
+`middleware` (`harness/middleware/`), `skills` (`harness/skills/`), `subagents`
+(`harness/subagents/`) and `memory` (`harness/memory/` or `harness/lessons.md`).
+
 If `propose import` refuses a **schema/shape** validation, its JSON failure lists up to eight
 `invalid_fields` paths and the human view displays the same paths. Those labels identify shape
 problems without echoing private field values; there may be additional invalid fields after the
@@ -637,6 +851,22 @@ cycle, plan at least
 `2 × repeats × (2 × explore cases + confirm cases)` runs. Repeats measure instability; they do not
 create new independent cases.
 
+Each stage has a list of objects. This is the form, not a recommendation:
+
+```json
+"required_claims": {
+  "same_batch": [{ "claim_id": "data_completeness", "effect": "validity" }],
+  "held_in": [{ "claim_id": "target_improvement", "effect": "disqualifying" }],
+  "held_out": [
+    { "claim_id": "non_regression", "effect": "disqualifying" },
+    { "claim_id": "confirmation_readiness", "effect": "validity" }
+  ]
+}
+```
+
+Goppi refuses a plan if the `held_out` list does not contain `confirmation_readiness` with the effect
+`validity`.
+
 ```sh
 goppi propose import --spec .goppi/authoring/proposal-draft-YOUR_SOURCE_BOUND_DIGEST.json --human
 goppi config plan draft --proposal YOUR_IMPORTED_PROPOSAL_DIGEST --run YOUR_BASELINE_ALIAS --case YOUR_EXACT_CASE_ID --repeats REVIEWED_REPEAT_COUNT --human
@@ -664,15 +894,60 @@ goppi run export-paired --run own-change-1 --output /absolute/path/own-change-1-
 goppi run verify-paired --input /absolute/path/own-change-1-exchange --json
 ```
 
+The export of a Pi run stops with `PAIRED_EXPORT_RESPONSE_MODELS_DIFFER` if the provider reported
+different model names for the two versions, or more than one name for one version. You can still read
+the run with `goppi report`. See [different model names](PAIRED_EXPORT.md#different-model-names).
+
+If you also installed `eosa`, check the same directory with it:
+
+```sh
+eosa audit-trajectory --exchange /absolute/path/own-change-1-exchange --json
+```
+
+The command prints one line of JSON and returns exit code 0. For each stage and case, it shows the
+verifier result of the baseline and of the candidate. Compare these pairs with the numbers from
+`goppi gate`. Exit code 0 is not an approval, and the output does not show the verdict of `goppi`.
+
 See [paired export](PAIRED_EXPORT.md) for supported source scope, missingness, private metadata and
 manifest validation. These commands read stored evidence without another model call. Verification
 also works without the source project and checks content consistency, not independent source
 authenticity. Baseline-only export cannot substitute for these paired rows.
 
+### Decide what to do with the change
+
+`goppi gate` ends with an exit code. Codes 2, 3 and 4 are results, not command
+failures, unless the first line says `refused`.
+
+| Exit code | State | What to do |
+| --- | --- | --- |
+| 0 | `screened` | The run stopped before the last stage, for example because of `--pause-after`. This is not confirmed. For the full comparison, run `goppi cycle` with the same plan and a new `--run` name, without `--pause-after`. |
+| 0 | `confirmed` | No current plan can give this state. |
+| 2 | `incomplete` | Runs are missing. To find the cause, read the report and the output of `goppi run show --run own-change-1 --include-attempts --human`. Correct the cause. If a line starts with `Stopped by the`, first make a new plan with [a higher limit](#read-a-stop-at-a-limit-of-the-plan): the same plan stops at the same limit again and costs again. For other causes, run `goppi cycle` with the same plan and a new `--run` name. The new run calls the model again and costs money again. If you changed the verifier, the same plan does not have the change. Make a new baseline plan, prepare it with a new run alias, and run `goppi baseline check-verifier` for that baseline first. These steps call no model. Then run that baseline and make a new proposal and a new plan from it. |
+| 2 | `indeterminate` | The evidence does not decide. Read the gate reasons in the report. Keep the current harness, or test again with more cases. More cases need a new evaluation set, a new baseline and a new proposal. |
+| 3 | `rejected`, with `hard failures: budget_exceeded` in the output | The run reached the `rollout_budget` of the proposal and stopped. This does not say that the change is bad. To test it, import the proposal again with a new `proposal_id` and a larger budget, and make a new plan. |
+| 3 | `rejected`, other cases | Do not use this change on this evidence. Read the gate reasons in the report. If `Comparison result:` says `unchanged (observed better, ...)`, the change is not shown to be worse. There can be too few cases, or the change broke some cases: read `Pass to fail:`. Test it again with more cases, as for `indeterminate`. |
+| 3 | No state: the first line says `refused` | Goppi refused the command. Read the error code and the remediation. |
+| 4 | `improvement_observed` | The candidate was better in this run. This is not confirmed. A person reads the report and decides. |
+
+First look for these lines in the output: a line that starts with `Stopped by the`, `Cut answers:` with a
+`Caution:` line, and `Response model names: different` or `mixed`. If you see one, the result can come from
+the limit or the model, and not from your change, also if it says `better` or `worse`. Correct the cause,
+and compare again. If the new version also reaches a higher limit, it does not finish the case, and the
+failure counts.
+
+Also read the line `Comparison result:` in the output. If it says `worse`, do not use the change. This
+is possible with exit code 0 or 2 too. Do not repeat a complete comparison only to get a better result.
+
+Goppi does not change `harness/`. The tested change is in `.goppi/proposals/`. The report shows the
+digest in the line `Proposal:`. The file name is this digest without `sha256:`, with `.diff` at the end.
+If you decide to use the change, check it first from the project folder with
+`patch -p1 --dry-run < .goppi/proposals/YOUR_PROPOSAL_DIGEST.diff`. Then run the same command without
+`--dry-run`.
+
 Follow [native evaluation](LOCAL_NATIVE_EVALUATION.md) for the exact Pi plan and recovery contract.
-The gate can report `screened`, `confirmed`, `indeterminate`, or `rejected`; it never grants merge
-or revert authority. If the verifier, approval, budget, or failure evidence is missing, the correct
-outcome is a documented preparation gap rather than a fabricated successful evaluation.
+The gate never grants merge or revert authority. If the verifier, approval, budget, or failure evidence
+is missing, the correct outcome is a documented preparation gap rather than a fabricated successful
+evaluation.
 
 ## Records from other builds
 

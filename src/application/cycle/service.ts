@@ -53,6 +53,8 @@ export type CyclePorts = Readonly<{
   }>
   readonly artifactStore: StageArtifactStore
   readonly executeStage: (request: StageExecutionRequest) => Promise<unknown>
+  /** Direct local monotonic observation; absent for external or historical execution. */
+  readonly observeStageMicroseconds?: () => number
   readonly attestExecution: (execution: unknown, request: StageExecutionRequest) => Promise<unknown>
   readonly loadApproved?: (projectFile: string, draftDigest: string) => Promise<unknown>
   readonly storeMeasurementReceipt: (
@@ -176,7 +178,26 @@ async function executeAndStoreStage(
     policy: ports.context.gatePolicy,
     project_config_digest: ports.context.projectConfigDigest,
   }
+  const startedUs = ports.observeStageMicroseconds?.()
   const raw = await ports.executeStage(stageRequest)
+  const finishedUs = ports.observeStageMicroseconds?.()
+  const executionTime =
+    startedUs !== undefined &&
+    finishedUs !== undefined &&
+    Number.isSafeInteger(startedUs) &&
+    Number.isSafeInteger(finishedUs) &&
+    startedUs >= 0 &&
+    finishedUs >= startedUs &&
+    Number.isSafeInteger(finishedUs - startedUs)
+      ? {
+          source: "local_monotonic_clock" as const,
+          boundary: "execute_stage_call" as const,
+          unit: "microseconds" as const,
+          started_us: startedUs,
+          finished_us: finishedUs,
+          elapsed_us: finishedUs - startedUs,
+        }
+      : undefined
   const execution = parseStageExecution(raw)
   const executionAttestation =
     execution.kind !== "stopped"
@@ -212,6 +233,7 @@ async function executeAndStoreStage(
       projectConfigDigest: ports.context.projectConfigDigest,
       measurementPolicy: ports.context.measurementPolicy,
       storeMeasurementReceipt: ports.storeMeasurementReceipt,
+      ...(executionTime === undefined ? {} : { executionTime }),
     })
   } else {
     artifact = createClosedStageArtifact({
@@ -220,6 +242,7 @@ async function executeAndStoreStage(
       stageInputDigest,
       currentState: machine.lifecycle,
       execution,
+      ...(executionTime === undefined ? {} : { executionTime }),
     })
   }
   await ports.artifactStore.put(artifact)

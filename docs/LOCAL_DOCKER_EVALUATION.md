@@ -14,7 +14,7 @@ AI·수용 시험을 실행하거나 최종 결과를 봉인하지 않는다. �
 평가셋 Docker 실행과도 별개의 진단이다.
 
 명시적으로 승인한 평가셋과 가져온 proposal을 별도 Linux 컨테이너에서 실행하고, 독립 검증기와
-기존 측정·판정·보고서 경로에 연결한다. 개발 기준은 Node **26.14.0**, 지원 major는 **24.x**와 **26.x**다.
+기존 측정·판정·보고서 경로에 연결한다. 개발 기준은 Node **26.15.1**, 지원 범위는 **24.x**와 **26.15.1 이상의 26.x**다.
 macOS에서는 실행 중인 Docker Desktop, Linux에서는 로컬 Docker Engine을 사용한다. Docker CLI는 `docker create --pull`을 지원하는 20.10 이상이어야 하며, 버전은 `docker version --format '{{.Client.Version}}'`로 확인한다. 네이티브 Windows는 지원하지 않는다. WSL2의 Docker Desktop 통합이나 내부 Docker Engine은 가능한 호환 경로지만, 실제 Windows 호스트에서 이 실행 흐름을 검증하지 않았다.
 
 `companion-test-vitest-v1`은 후보 JavaScript와 테스트가 같은 프로세스에서 실행된다.
@@ -26,6 +26,11 @@ macOS에서는 실행 중인 Docker Desktop, Linux에서는 로컬 Docker Engine
 `candidate_call`로 `schema`(`goppi.candidate_json_call.v1`), `src/` 아래 JavaScript 파일인
 `module_path`, `export_name`, 빈 `arguments`만 쓴다. 결과는 합성 경계 검증의 범위에 한정되고
 실제 사용자 과제의 성능 향상을 입증하지 않는다.
+
+새 `compare-json-v1` 사례는 JSON 문자열 키와 값에 NFC를 적용한 뒤 비교한다. NFC 적용 뒤 같은
+키가 두 개면 JSON 답을 `answer_malformed`로 거부한다. 기대값 JSON에 그런 키가 두 개면 검증기
+생성 단계에서 `JSON_DUPLICATE_KEY`로 거부한다. 기존 봉인 계획은 저장된 프로그램의 판정 방식을
+유지한다. 원본 파일의 바이트는 바꾸지 않는다.
 
 이 방법의 새 평가셋을 `evalset draft`로 작성하면 Goppi는 Node CSPRNG로 256비트 nonce를 두 가지
 만든다. 하나는 `compare-json-v1`의 비공개 기대값 본문에, 다른 하나는 사례마다의 후보 호출에 넣어
@@ -131,16 +136,43 @@ goppi gate --run demo-1 --human
 고객 성과의 근거가 아니다.
 
 `better`는 중간 단계의 관측 개선과 `screened` 상태를 보여준다. 기본 confirmation이 비활성화되어 있으므로
-최종 결과는 `indeterminate`다. 명령의 성공 종료와 후보 품질 판정은 별도다.
+봉인된 cycle 분류는 `indeterminate`다. 실행 view는 이 결과를 `improvement_observed`(개선 관찰됨, 미확정)로
+보여 준다. 명령의 성공 종료와 후보 품질 판정은 별도다.
 
 | 결과 | 의미 | `gate` 프로세스 종료 코드 |
 | --- | --- | ---: |
 | `screened` / `confirmed` | 해당 단계의 필수 근거가 충족됨 | 0 |
-| `indeterminate` / 불완전 | 필수 근거 또는 완전한 실행 결과가 부족함 | 2 |
+| `indeterminate` / `incomplete` | 필수 근거 또는 완전한 실행 결과가 부족함 | 2 |
 | `rejected` | 판정 정책에서 거부됨. reason과 실행 제한을 함께 확인 | 3 |
+| `improvement_observed` | 개선 관찰됨, 미확정. held-in 선별을 통과했고, 봉인된 held-in 주장이 개선 규칙을 충족했으며, 마지막 평가 단계의 관측 차이가 양수임 | 4 |
 
-JSON command result의 `success/0`은 명령 완료를 뜻한다. `gate`의 실제 프로세스 종료 코드는
-`data.quality_exit_code`를 따른다. 자동 merge·apply·revert 권한은 발급하지 않는다.
+view의 `comparison_result`는 `better`, `unchanged`, `worse`, `not_available` 가운데 하나다. 각
+단계의 쌍 개수와 held-in 선별 결과로 정하며, 최종 판정이 아니다.
+
+- `better`와 `worse`는 같은 개선 규칙 하나로 정한다. held-in 단계가 선별을 통과했고, 규칙도 넘었고,
+  마지막 평가 단계의 관측 차이가 양수이면 `better`다.
+- 두 팔을 서로 바꿔 넣었을 때 held-in이나 마지막 평가 단계 가운데 하나라도 같은 규칙을 넘으면
+  `worse`다. 다른 단계가 좋은 쪽이어도, 실행이 중간에 멈춘 상태여도 `worse`다. 판정과 종료 코드는
+  봉인된 정책이 정하므로 `worse`인 실행의 종료 코드가 2나 0일 수 있다. 0이면 사람용 출력에 `Decision:`
+  줄이 나와, 판정은 `screened`이고 비교 결과는 판정이 아니라고 알려 준다.
+- `worse`가 아니면서 봉인 분류가 `screened`(중간에 멈춘 실행)나 `confirmed`이면, 관측 차이가 양수여도
+  `not_available`이다. 이때는 봉인 분류를 읽는다. 근거가 빠졌거나 단계가 닫힌 실행도 `not_available`이다.
+- 나머지는 `unchanged`다. 좋은 쪽이나 나쁜 쪽으로 관찰됐지만 규칙을 넘지 못한 실행, held-in이 규칙은
+  넘었지만 선별을 통과하지 못한 실행, held-in은 규칙을 넘었는데 held-out의 방향이 반대인 실행이 여기에
+  들어간다. `comparison_result_reason`이 그 이유를 보여 준다. `unchanged`는 차이가 없다는 증명이
+  아니다.
+- 봉인 분류 `rejected`는 `worse`가 아니다. 하락 없이 개선 주장만 실패한 후보도 `rejected`가 된다.
+- 이 검사는 Eosa의 하락 확인과 다른 검사다. Eosa는 내보낸 기록에서 자기 방법으로 하락을 확인한다.
+- 필수 조건 실패(hard failure)는 별도 사실이다. view의 `hard_failures`에 들어가고, 사람용 출력에서는
+  비교 결과 옆의 `Required conditions:` 줄에 나온다. 이 실패는 그 단계를 닫으므로 비교 결과는
+  `not_available`이다. 비교 결과는 이 거부를 바꾸지 않는다.
+
+이유 코드 전체 표는 [Report schema](REPORT_SCHEMA.md#comparison-result)에 있다.
+
+JSON command result의 `success/0`은 명령 완료를 뜻한다. 다만 `cycle`은 실행을 마치고 결과를 저장했어도 두 쪽
+모두 결과가 나온 사례가 하나도 없으면 `refused/3`과 `RUN_MEASURED_NOTHING`으로 끝난다. `gate`의 실제 프로세스 종료 코드는
+`data.quality_exit_code`를 따른다. 실행 view를 읽지 못하면 `gate`는 3으로 끝나고 까닭을 보여 준다.
+자동 merge·apply·revert 권한은 발급하지 않는다.
 
 다른 빈 프로젝트에서 `--scenario worse`, `unchanged`, `incomplete`로 각각 회귀, 효과 없음,
 실행 누락을 확인할 수 있다. `incomplete`의 후보 runner는 한 사례에서 자기 프로세스를 끝낸다.
@@ -171,6 +203,10 @@ held-in에서는 paired score interval의 하한이 선언한 최소 개선폭�
 held-out에서는 하한이 음의 NI margin을 초과하는지 별도로 본다. alpha는 0과 0.5 사이이고,
 컴퓨터에서 신뢰수준을 구분할 수 없는 극단적인 값은 봉인 전에 거부한다. 이는 명목 신뢰구간 규칙이며,
 유한 표본의 오탐률·검정력·평가셋 대표성이나 confirmation을 보증하지 않는다.
+짝이 적으면 실제 차이가 기준에 못 미쳐도 alpha보다 자주 통과할 수 있다. 사례를 한 모집단에서
+무작위로 뽑았다고 보고 계산한 최대 확률이 alpha보다 크면, 계획 봉인 출력과 실행 결과의 `Limitation`
+줄이 짝 수와 함께 알린다. 고정한 사례를 반복해서 실행하면 실제 확률이 이 값보다 높을 수 있다. 이유와
+짝 수를 고르는 방법은 [측정 프로필](MEASUREMENT_PROFILES.md#worst-case-pass-probability)에 있다.
 
 CLI·보고서는 적용한 metric·개선폭·margin·alpha·method와 policy digest를 표시한다.
 비용과 시간은 관측 집계로 남고, 이 버전에서 1차 판정 지표로 선택할 수 없다.
@@ -222,6 +258,83 @@ repeat 0의 누락을 다른 반복으로 대체하지 않는다. 추가 반복�
 아직 단계 산출물로 봉인되지 않은 앞쪽 반복의 결과가 결측이 될 수 있다. 완성된 단계와 최종 결과는
 인증된 산출물로 재사용한다.
 
+## 실행 순서와 그 한계
+
+`goppi cycle`은 단계(same_batch, held_in, held_out)와 반복마다 같은 순서로 실행한다. 먼저 baseline
+arm의 모든 사례를 실행하고, 그다음 candidate arm의 모든 사례를 실행한다. 한 arm 안에서는 모든
+runner가 끝난 뒤에 verifier가 시작한다. 이 순서는 고정이며 계획으로 바꿀 수 없다.
+
+### 시간에 따른 변화가 candidate의 효과처럼 보일 수 있다
+
+두 arm은 서로 다른 시간에 실행된다. 그래서 실행 중에 달라지는 것은 한 arm에만 영향을 줄 수 있다.
+공급자의 모델 상태, 서버 부하, 캐시, 사용 한도, 이 컴퓨터의 부하가 그런 것이다. goppi는 이 영향과
+candidate의 효과를 구분하지 못한다. 방향은 다음과 같다.
+
+- 실행 중에 성공률이 떨어지면 뒤에 실행되는 candidate가 실제보다 나빠 보인다.
+- 실행 중에 성공률이 회복되면 candidate가 실제보다 좋아 보인다.
+- 같은 사례의 뒤 실행이 유리하면 candidate가 실제보다 좋아 보인다. 예를 들면 앞 실행이 남긴
+  캐시다. 단계와 반복마다 candidate는 같은 사례를 baseline보다 뒤에 실행한다.
+
+이 영향의 크기는 측정하지 않았다. 공급자와 실행 시각에 따라 다르다. 판정, 구간과 `Limitation` 줄은 이
+영향을 반영하지 않는다.
+
+지금 할 수 있는 확인은 세 가지다.
+
+- **시작 시각을 본다.** `.goppi/runs/<run id>/docker-observations/`의 시도 기록마다 arm
+  (`observation.variant`), 사례(`observation.case_id`)와 시작 시각
+  (`observation.receipt.observed_started_at`)이 있다. 한 arm의 실행이 공급자 장애, 사용 한도, 긴 연결
+  대기와 겹쳤는지 본다. 이 파일은 읽기만 한다. 관측된 시작 시각이 없는 시도는 값이 `null`이다.
+  run id는 `goppi run show`와 `goppi report`가 `sha256:`과 64자로 보여 준다. 폴더 이름은 `sha256:`을 뺀
+  64자다.
+- **다른 시각에 비교를 다시 실행한다.** 새 run alias를 쓴다. 다시 실행하면 비용이 다시 든다. 두 실행의
+  결론이 다르면 어느 쪽도 개선의 근거로 쓰지 않는다. 결론이 같아도 순서의 영향이 없다는 뜻은 아니다.
+  다시 실행해도 순서는 같기 때문이다.
+- **순서만 다른 A/A 두 번을 비교한다.** [`goppi aa`](LOCAL_AA_PAIR.md)는 같은 하네스를 두 arm으로
+  실행하고, 계획의 `arm_order`로 두 순서를 모두 받는다. 순서마다 한 번씩 실행하면 이 환경에서 순서의
+  큰 영향을 볼 수 있다. 한 번씩의 실행으로는 작은 영향과 우연을 구분하지 못한다. 이 버전의
+  `goppi aa`는 모델을 부르지 않는 `deterministic_node_conformance` runner만 지원한다. 그래서 모델
+  공급자의 시간 변화는 이 방법으로 볼 수 없다.
+
+### baseline의 실패한 실행은 candidate를 좋아 보이게 한다
+
+runner 실행이 에이전트 실패로 끝나면 goppi는 그 단위를 어느 arm에서나 실패(0)로 센다. 에이전트 실패는
+시간 한도(`agent_timeout`), turn·출력·비용 한도(`agent_budget`), 받아들일 답이 없음(`agent_answer`)이다.
+baseline arm에서 이런 실패가 생기면 그 사례의 baseline은 0이다. 그 사례에서 candidate가 성공하면 개선으로
+센다. 환경 실패(`infra`, `verifier_infra`, 전송 실패)는 0이 아니라 결측이다.
+
+실패 한 건이 결론을 바꿀 수 있다. 다음은 `policy-better` 예제의 값으로 계산한 예다. 조건은 12쌍, 개선폭
+0.05, alpha 0.05이고, held-in에서 `target_improvement`가 실패하면 `rejected`다.
+
+| held-in 결과 | 구간의 하한 | held-in 분류 |
+| --- | ---: | --- |
+| candidate만 성공 5, baseline만 성공 1, 둘 다 성공 6 | −0.003 | `rejected` |
+| 위와 같고, 둘 다 성공한 사례 하나에서 baseline 실행이 시간 한도에 닿음 | 0.060 | `screened` |
+
+candidate는 두 행에서 같다. 다른 값의 정책에서는 숫자가 다르다.
+
+baseline arm은 먼저 실행된다. 그래서 실행 초반에 공급자가 느리면 시간 한도 실패가 baseline에 몰릴 수 있다.
+
+`goppi report`는 에이전트 실패의 수를 arm별로 보여 준다.
+
+```text
+- Missing units: 0 (baseline 0, candidate 0); endpoint failures: 1 (baseline 1, candidate 0)
+```
+
+`endpoint failures`의 baseline 수가 0보다 크면 다음을 한다.
+
+1. 원인을 확인하기 전에는 그 결과를 개선의 근거로 쓰지 않는다.
+2. 실패한 사례를 찾는다. 위 시도 기록에서 `observation.variant`가 `baseline`이고
+   `observation.operation`이 `runner`인 기록을 본다. 시간 한도로 끝난 기록은
+   `observation.receipt.termination_reason`이 `timeout`이다. 사유별 수는
+   `.goppi/runs/<run id>/local-result.json`에, 측정한 단계마다 있다. 위치는
+   `cycle.stage_artifacts[].measurement_receipt.accounting.endpoint_failures.by_reason`이다. 이 수는
+   두 arm의 합이다. `goppi run show --include-attempts`의 사유별 수는 native 실행에만 나온다.
+3. 원인을 가른다. baseline 하네스가 그 사례에서 실제로 한도를 넘으면 0으로 세는 것이 맞다. 공급자가
+   느렸거나 이 컴퓨터가 바빴다면 그 실패는 baseline의 성능이 아니다.
+4. 원인이 환경이거나 알 수 없으면 새 run alias로 비교를 다시 실행한다. 두 실행의 결론이 다르면 어느
+   쪽도 개선의 근거로 쓰지 않는다. 다시 실행해도 같은 사례에서 baseline이 실패하고 환경에서 원인을 찾지
+   못하면, 그 실패를 baseline의 결과로 본다.
+
 ## held-out 노출 영수증 (선택 기능)
 
 plan v4는 v3에 다음 필드만 더해 held-out 노출 영수증을 켠다. 나머지 authoring 필드는 v3와 같다.
@@ -265,7 +378,7 @@ fingerprint는 로컬 무결성 키로 계산한 HMAC이며, 입력은 private i
 뜻일 뿐 전체 노출 이력을 뜻하지 않는다. 다른 실행의 손상은 지식을 줄일 뿐 새 실행을 막지 않는다.
 
 완료된 plan-v4 실행은 `goppi.local_run_result.v4`로 영수증을 결속하고, `cycle`·`measure`·`gate`·`report`와
-`goppi run show`, MCP, Pi는 현재 `goppi.local_run_view.v5`를 표시한다. `evidence_scope`는 로컬 결과
+`goppi run show`, MCP, Pi는 현재 `goppi.local_run_view.v6`을 표시한다. `evidence_scope`는 로컬 결과
 HMAC 확인과 단계별 원본 결속·미확인 범위를 따로 보여준다. 첫 긍정 결속은 비반복 결정적 Docker의
 `same_batch`·`held_in` 격리 JSON 원본에 한정하며, 검증기 정확성이나 독립 생산자 인증을 뜻하지 않는다.
 `holdout_exposure`에는 영수증 digest,
@@ -302,24 +415,25 @@ draft해 이전 노출과 맞추려면 `.goppi/authoring/private/candidate-call-
 
 ## Pi에서 사용하기
 
-호스트 검증 대상은 **Pi 1.8.0 / Node 26.14.0**(또는 24.20.0)이다. 기존 Pi 0.84.4·1.3.0 기록은 읽을 수 있지만 새 실행이나
+이전 호스트 검증 대상은 **Pi 1.8.0 / Node 26.14.0**(또는 24.20.0)이었다. 26.14.0은 하한을 올리기 전의 기록이며 지금은 지원하지 않는다. 기존 Pi 0.84.4·1.3.0 기록은 읽을 수 있지만 새 실행이나
 재개에는 사용하지 않는다. goppi 저장소에서 빌드한 뒤, 평가할 프로젝트를
 작업 디렉터리로 하여 확장을 로드한다. 아래 경로는 실제 goppi 저장소의 절대 경로로 바꾼다.
 
 ```sh
-fnm exec --using 26.14.0 pnpm run build
+fnm exec --using 26.15.1 pnpm run build
 pi -e /절대경로/goppi/dist/extension.mjs
 ```
 
 Pi의 프로젝트 신뢰 설정이 적용된다. goppi는 신뢰 여부를 알 수 없거나 허용되지 않은 프로젝트에서는
 프로젝트 파일과 모델 자격 증명에 접근하지 않는다. 평가셋 승인·proposal 가져오기·계획 봉인은 위 CLI
-절차로 준비한다. Pi에서는 다음 다섯 명령을 사용할 수 있다.
+절차로 준비한다. Pi에서는 다음 여섯 명령을 사용할 수 있다.
 
 ```text
 /goppi-init --target harness
 /goppi-doctor
 /goppi-evaluate --docker-plan synthetic-local-policy-better-proposal-v1-plan --run pi-demo-1
 /goppi-report --run pi-demo-1
+/goppi-runs
 /goppi-cancel --run pi-demo-1
 ```
 
@@ -376,18 +490,46 @@ Pi 계획의 runner 필드는 다음 형태다.
   "endpoint": "https://api.example-provider.test/v1",
   "model": "example-model-1",
   "thinking_level": "high",
+  "declared_model": {
+    "schema": "goppi.pi_declared_model.v1",
+    "token_prices_usd_per_million": {
+      "input": 0.6,
+      "output": 2.2,
+      "cache_read": 0.6,
+      "cache_write": 0.6
+    },
+    "reasoning_request_field": "reasoning_effort"
+  },
   "ordinary_environment_names": [],
   "credential_environment_names": ["EXAMPLE_API_KEY"],
   "pi_resources": { "extension_entrypoints": [] }
 }
 ```
 
-위의 공급자·endpoint·모델·자격 증명 변수는 자리 표시자다. 실제 사용할 OpenAI 호환 API의
+예제 계획의 `resources`는 모델을 부르지 않는 합성 예제에 맞춘 값이므로 실제 모델에는 그대로 쓰지 않는다.
+Pi는 스트리밍 조각마다 약 330바이트를 출력하므로 `output_bytes`를 65536에서 최댓값인 67108864로 올리고,
+20000(20초)인 `workload_timeout_ms`도 과제에 맞게 늘린다. 시도의 시간 제한은 `workload_timeout_ms`와 사례의
+`timeout_ms` 가운데 작은 값이다. 출력이나 시간이 한도를 넘으면 답이 맞아도 그 시도는 에이전트의 실패로 센다.
+
+위의 공급자·endpoint·모델·가격·자격 증명 변수는 자리 표시자다. 실제 사용할 OpenAI 호환 API의
 문서와 자기 계정에 맞는 값으로 교체한다. Goppi는 현재 쓰는 에이전트 세션의 설정을 자동 상속하지 않는다.
 
+`declared_model`에는 사용자가 확인한 토큰 가격을 적는다. Goppi는 이 가격으로 비용을 계산하고 상한에서
+실행을 멈춘다. 가격을 적는 규칙과 거부 조건은
+[토큰 가격과 추론 수준](BASELINE_DISCOVERY.md#토큰-가격과-추론-수준)에 있다. 기준 실행, native 짝 비교와
+Docker 짝 비교에 같은 규칙을 적용한다.
+
 `thinking_level`은 선택 필드이며 `low`·`high`·`max` 세 값만 받는다. 공급자별 지원 수준은
-선택한 API에서 따로 확인해야 한다. 필드를 생략하면 `max`로 동작하므로, 이 필드가 생기기 전에 봉인된 계획의 argv와
-content digest는 그대로 재현된다. 값은 계획 digest에 묶이므로 실행 도중 바꿀 수 없다.
+선택한 API에서 따로 확인해야 한다. 수준을 보내려면 `reasoning_request_field`도 적는다. 두 칸이 모두 있어야
+요청에 `reasoning_effort`가 들어간다. `thinking_level`이 없으면 Goppi는 추론 수준을 보내지 않고, 보고서에
+"not sent"로 적는다. 값은 계획 digest에 묶이므로 실행 도중 바꿀 수 없다.
+
+모델이 출력 한도를 `max_completion_tokens` 칸으로만 받으면 `declared_model`에
+`"output_limit_request_field": "max_completion_tokens"`를 적는다. 이 칸이 없으면 `max_tokens`로 보낸다.
+
+0.0.5까지의 OpenAI 호환 실행은 `thinking_level`을 적은 계획에서도 추론 수준을 보내지 않았다. OpenRouter가
+아니면 비용은 0으로 저장했다. 지금 보고서는 그 추론 수준을 "not sent"로 보여 준다. 0으로 저장한 비용은
+"not measured"로 보여 주고, 비용을 모르는 시도의 수(`unknown cost`)를 함께 적는다. 일부 시도의 비용만 알면 그 합을 "at least"로 적는다.
 
 사고 수준은 비교의 교란 변수가 아니라 선언해야 할 동작점이다. 두 비교군이 같은 프로필을 공유하기
 때문이다. 다만 시도 시간을 크게 좌우한다. `max`처럼 긴 reasoning 출력을 만드는 설정은
@@ -409,7 +551,7 @@ runner 컨테이너는 그 키를 환경으로 받고 bridge 네트워크를 쓰
 Pi 호환 진입점을 지정한다. 이 컴포넌트의 나머지 파일은 진입점이 사용하는 읽기 전용 지원 자료이며
 자동 실행하지 않는다. 표현할 수 없는 resource는 실행 전에 진단한다.
 
-확장은 Pi 프로세스 안에서 돈다. Pi 1.5 CLI는 json 모드에서 `process.stdout.write`(와 이를 쓰는
+확장은 Pi 프로세스 안에서 돈다. Pi 1.8.0 CLI는 json 모드에서 `process.stdout.write`(와 이를 쓰는
 `console.log`)를 stderr로 돌린다. 그러나 stdout을 물려받은 자식 프로세스나 fd 1에 직접 쓴 바이트는
 막지 못하므로, 확장의 진단은 stderr로 쓰고 자식 프로세스에 stdout을 물려주지 않는다. 확장은 같은 프로세스에 있으므로 Pi의 이벤트
 (답·사용량·단계)를 다시 쓰거나 위조할 수 있고, 위의 키와 네트워크도 가진다. 단계 한도, 사례·rollout
@@ -585,8 +727,9 @@ v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름�
   채점할 수 없어 `infra` 결측이 된다. 즉 **재개는 실행을 끝까지 봉인하지만, 중단 전에 완료된 그 단계의
   단위는 결측으로 잃는다**. 잃는 몫은 결과에 따라 다르다. 저장된 timeout·출력 한도는 채점된 `false`로
   남고, 완료된 시도(통과든 실패든)와 단계 한도·비용 초과 중단은 결측이 되므로 재개된 단위는 중립적인
-  표본이 아니다. arm 순서가 baseline→candidate로 고정되고 각 arm이 모든 runner를 verifier보다 먼저
-  돌리므로, candidate arm에서 충돌하면 baseline arm 전체가 이렇게 다시 기록된다. 그런 단위는 run 결과에
+  표본이 아니다. arm 순서가 baseline→candidate로 고정되고([실행 순서와 그 한계](#실행-순서와-그-한계))
+  각 arm이 모든 runner를 verifier보다 먼저 돌리므로, candidate arm에서 충돌하면 baseline arm 전체가
+  이렇게 다시 기록된다. 그런 단위는 run 결과에
   `resume_replays`로 봉인되고 run view의 limitation과 요약 표 결측 절이 그 수를 적는다. 중단된 단계에
   완료된 단위가 몇 개 이상이었다면 재개하지 말고 새 run alias로 다시 돌린다. 재개는 시도 수·비용·전송 실패 총수·이미 쓴 대기 시간(도중에 끊긴 대기
   포함)을 저장된 기록에서 다시 세고, 연속 전송 실패 수는 저장된 시도를 처음 실행된 순서대로 지나가며
@@ -633,8 +776,11 @@ v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름�
 
   마지막 assistant 메시지가 `stopReason: "error"`로 끝났고 완료된 메시지가 하나도 없으면 전송 단계
   실패(`agent_transport`)다. 공급자 요청 자체가 청구 가능한 응답에 닿지 못한 것이므로 비용은 미상이되
-  하한이 0이다. 그래서 사용량 대신 "토큰 0·0 USD 하한, 사유 transport_error"를 공급자 오류 문구(비밀 검사
-  통과 후, 한 줄·200자 이내)와 완료 메시지 0개라는 사실과 함께 시도 기록에 남기고, 실행은 계속한다.
+  하한이 0이다. 그래서 사용량 대신 "토큰 0·0 USD 하한, 사유 transport_error"를 공급자 오류의 종류와 HTTP
+  상태 코드(`provider_error`), 완료 메시지 0개라는 사실과 함께 시도 기록에 남기고, 실행은 계속한다.
+  공급자가 보낸 문구는 API key의 일부를 담을 수 있어 남기지 않는다. 0.0.5와 그 전 판이 만든 기록에는 그
+  문구가 남아 있다. 공유하기 전에 볼 파일은
+  [운영 안내서](OPERATIONS_RUNBOOK.md#provider-errors-in-stored-records)에 적었다.
   이런 시도는 사용량을 보고하지 않으므로 run 합계는 그대로 하한으로 읽힌다. 컨테이너가 스스로 끝났다면
   종료 코드가 0이 아니어도 같은 판정을 받는다. 특정 Pi 버전의 종료 코드를 계약으로 가정하지 않는다.
   timeout·출력 한도·제어기 중단처럼 런타임이 멈춘 컨테이너는 그 멈춤이 오류 문구의 설명이므로 이 판정을
@@ -645,7 +791,9 @@ v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름�
   쪽씩 차례로 실행되므로 끊긴 시각이 그때 돌던 arm과 겹치고, 이를 `false`로 채점하면 네트워크가 비교에
   표를 던진다. 결측이므로 complete-case 추론에서 빠지고 기존 missingness sensitivity와
   `maximum_case_drop_rate`가 다루며, 어느 arm에도 채점되지 않는다. 요약 표의 결측 절은 `infra` 결측 중
-  몇 건이 전송 실패였는지 시도 기록의 `unknown_cost`에서 세어 따로 적는다.
+  몇 건이 전송 실패였는지 시도 기록의 `unknown_cost`에서 세어 따로 적는다. 이 규칙은 전송 실패만
+  다룬다. 공급자가 느려서 생긴 timeout은 그때 실행되던 arm의 `false`로 남는다
+  ([실행 순서와 그 한계](#실행-순서와-그-한계)).
 
   그다음 시도를 바로 시작하지 않고 엔드포인트가 다시 응답하기를 기다린다. probe는 호스트 프로세스에서
   계획에 명시한 endpoint의 host:port로 TCP 연결만 열어보는 것이고 요청 본문도 자격증명도 보내지 않는다. 즉시 한 번,

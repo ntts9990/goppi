@@ -1,4 +1,9 @@
-import { type StageArtifact, sealStageArtifact } from "../../artifacts/contracts.js"
+import type { z } from "zod"
+import {
+  type StageArtifact,
+  type StageExecutionTimeSchema,
+  sealStageArtifact,
+} from "../../artifacts/contracts.js"
 import type { DevelopmentStage } from "../../contracts/stage.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
 import type { ApprovedEvalsetBundle } from "../../evalset/storage.js"
@@ -23,6 +28,7 @@ import { CycleError } from "./errors.js"
 import type { CycleMachineState } from "./state-machine.js"
 
 type EvaluatedStageInput = Readonly<{
+  executionTime?: z.infer<typeof StageExecutionTimeSchema>
   request: ManualCycleRequest
   approved: ApprovedEvalsetBundle
   runId: string
@@ -116,10 +122,12 @@ export async function createEvaluatedStageArtifact(
     evidence,
     decision,
     authority: authority(),
+    ...(input.executionTime === undefined ? {} : { execution_time: input.executionTime }),
   })
 }
 
 type ClosedStageInput = Readonly<{
+  executionTime?: z.infer<typeof StageExecutionTimeSchema>
   runId: string
   stage: DevelopmentStage
   stageInputDigest: string
@@ -157,6 +165,7 @@ export function createClosedStageArtifact(input: ClosedStageInput): StageArtifac
     hard_failures: receipt.hard_failures,
     limitations: receipt.limitations,
     decision: authority(),
+    ...(input.executionTime === undefined ? {} : { execution_time: input.executionTime }),
   })
 }
 

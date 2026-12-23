@@ -16,8 +16,13 @@ import {
   tarEntries,
 } from "../../scripts/pack-release.mjs"
 import {
+  AGENT_RUN,
+  agentRunContainer,
+  agentRunHostProblem,
+  agentRunProblem,
   CHECKS,
   changelogListsHomebrewLimitation,
+  checkDocs,
   dockerStepEnvironment,
   documentFindings,
   EOSA_PIN,
@@ -29,6 +34,7 @@ import {
   exitCodeOf,
   goppiContainers,
   homebrewVerdict,
+  judgeAgentRunReport,
   mergeResults,
   PER_RUN,
   packedTarball,
@@ -39,7 +45,7 @@ import {
   UsageError,
   verdictOf,
 } from "../../scripts/release-gate.mjs"
-import { SUPPORTED_NODE_MAJORS } from "../../scripts/supported-node.mjs"
+import { SUPPORTED_NODE_MAJORS, SUPPORTED_NODE_MINIMUMS } from "../../scripts/supported-node.mjs"
 import { releaseTarballIn } from "../e2e/release-tarball.mjs"
 import { assertNoFailureTurnedGreen, assertReleaseWorkflow } from "./ci-workflow.mjs"
 
@@ -50,6 +56,13 @@ const packed = Object.freeze({
   sha256: "d".repeat(64),
   command: "npm pack --ignore-scripts",
   npm: "11.21.3",
+})
+
+const agentRunRecord = (commit, change = {}) => ({
+  status: "passed",
+  commit,
+  run_url: "https://github.com/o/r/actions/runs/1/attempts/1",
+  ...change,
 })
 
 function run(statuses, host = { platform: "linux", arch: "x64", node: "26.14.0" }) {
@@ -69,6 +82,7 @@ function run(statuses, host = { platform: "linux", arch: "x64", node: "26.14.0" 
     options: { eosa_ref_explicit: true },
     eosa_pin: EOSA_PIN,
     package: packed,
+    agent_run: agentRunRecord("a".repeat(40)),
     checks,
     verdict: verdictOf(checks),
   }
@@ -119,8 +133,27 @@ test("skipping a check is explicit and never a pass", () => {
   })
   assert.equal(parseArguments(["--eosa-ref", "f".repeat(40)]).eosaRefExplicit, true)
   // A full commit, which pip and a shallow fetch both take.
-  for (const ref of ["f".repeat(8), "main", "F".repeat(40)])
-    assert.throws(() => parseArguments(["--eosa-ref", ref]), UsageError, ref)
+  // The refusal names the value: it can be a workflow input typed by hand. It stays on one line,
+  // so the value cannot start a workflow command such as `::error::` in the Actions log.
+  for (const [ref, shown] of [
+    ["f".repeat(8), `"${"f".repeat(8)}"`],
+    ["f".repeat(41), `"${"f".repeat(41)}"`],
+    ["main", '"main"'],
+    ["F".repeat(40), `"${"F".repeat(40)}"`],
+    ["", '""'],
+    [" ", '" "'],
+    [` ${"f".repeat(40)}`, `" ${"f".repeat(40)}"`],
+    [`${"f".repeat(40)}\n`, `"${"f".repeat(40)}\\n"`],
+    ["main\r\n::error::forged", '"main\\r\\n::error::forged"'],
+  ])
+    assert.throws(
+      () => parseArguments(["--eosa-ref", ref]),
+      (error) =>
+        error instanceof UsageError &&
+        error.message.endsWith(`, not ${shown}`) &&
+        !/[\r\n]/.test(error.message),
+      shown,
+    )
   assert.throws(() => parseArguments(["merge", "--out", "x", "one.json"]), UsageError)
 })
 
@@ -323,6 +356,153 @@ test("merge combines only results of one gate, one eosa pin and one tarball, and
   assert.equal(mergeResults(other({ package: null })).package.sha256, "d".repeat(64))
 })
 
+test("only an agent run that passed on the judged commit counts", () => {
+  const commit = "a".repeat(40)
+  assert.equal(agentRunProblem(agentRunRecord(commit), commit), undefined)
+  const bad = [
+    null,
+    agentRunRecord("b".repeat(40)),
+    agentRunRecord(null),
+    agentRunRecord(commit, { status: "failed" }),
+    agentRunRecord(commit, { run_url: null }),
+  ]
+  for (const record of bad) {
+    assert.notEqual(agentRunProblem(record, commit), undefined, JSON.stringify(record))
+    assert.throws(
+      () => mergeResults([{ ...run({}), agent_run: record }, run({})]),
+      (error) => error instanceof UsageError && /agent-run passed, but/.test(error.message),
+      JSON.stringify(record),
+    )
+  }
+  assert.notEqual(agentRunProblem(agentRunRecord(undefined), undefined), undefined)
+  // A host that did not run it leaves the check to the Linux run, whose record the merge keeps.
+  const mac = { ...run({ "agent-run": "not_checked" }), agent_run: null }
+  const merged = mergeResults([mac, run({})])
+  assert.equal(merged.verdict, "pass")
+  assert.deepEqual(merged.agent_run, agentRunRecord(commit))
+  assert.match(
+    renderTable(merged),
+    /^Agent run: passed on commit `a{40}`, https:\/\/github\.com\/o\/r\/actions\/runs\/1\/attempts\/1$/m,
+  )
+  // Without any agent run the candidate does not pass; with a failed one it fails.
+  assert.equal(mergeResults([mac, mac]).verdict, "incomplete")
+  const failedRecord = agentRunRecord(commit, { status: "failed" })
+  const failedRun = { ...run({ "agent-run": "failed" }), agent_run: failedRecord }
+  const withFailure = mergeResults([run({}), failedRun])
+  assert.equal(withFailure.verdict, "fail")
+  assert.deepEqual(withFailure.agent_run, failedRecord)
+})
+
+/** Vitest's JSON report when every required test passed. */
+function agentRunReport() {
+  return {
+    success: true,
+    numTotalTests: 3,
+    numPassedTests: 3,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: AGENT_RUN.tests.map(({ file, title }, index) => ({
+      name: `/work/${file}`,
+      assertionResults: [
+        { title, status: "passed" },
+        ...(index === 0 ? [{ title: "another", status: "passed" }] : []),
+      ],
+    })),
+  }
+}
+
+test("a missing, skipped, todo or failed agent-run test is not a pass", () => {
+  assert.deepEqual(judgeAgentRunReport(agentRunReport()), {
+    tests: { total: 3, passed: 3, failed: 0, skipped: 0, todo: 0 },
+  })
+  for (const report of [undefined, {}, { success: true }])
+    assert.equal(judgeAgentRunReport(report).problem, "there is no test report")
+  for (const [name, change] of Object.entries({
+    "a skipped required test": (report) => {
+      report.testResults[1].assertionResults[0].status = "skipped"
+    },
+    "a removed required test": (report) => report.testResults[1].assertionResults.pop(),
+    "a duplicated required test": (report) =>
+      report.testResults[1].assertionResults.push(report.testResults[1].assertionResults[0]),
+    "a missing file": (report) => report.testResults.pop(),
+    "the required test in another file": (report) => {
+      report.testResults[1].name = "/work/tests/other.test.ts"
+    },
+    "another failed test": (report) => {
+      report.numPassedTests = 2
+      report.numFailedTests = 1
+    },
+    "another skipped test": (report) => {
+      report.numPassedTests = 2
+      report.numPendingTests = 1
+    },
+    "a todo test": (report) => {
+      report.numPassedTests = 2
+      report.numTodoTests = 1
+    },
+    "an unsuccessful run": (report) => {
+      report.success = false
+    },
+  })) {
+    const report = agentRunReport()
+    change(report)
+    assert.notEqual(judgeAgentRunReport(report).problem, undefined, name)
+  }
+})
+
+test("the agent run stays offline, without credentials, on a discarded hosted runner", async () => {
+  const hosted = { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" }
+  const host = { env: hosted, platform: "linux", arch: "x64" }
+  assert.equal(agentRunHostProblem(host), undefined)
+  for (const change of [
+    { env: {} },
+    { env: { ...hosted, RUNNER_ENVIRONMENT: "self-hosted" } },
+    { env: { RUNNER_ENVIRONMENT: "github-hosted" } },
+    { platform: "darwin" },
+    { arch: "arm64" },
+  ])
+    assert.notEqual(agentRunHostProblem({ ...host, ...change }), undefined, JSON.stringify(change))
+
+  const image = AGENT_RUN.images[(await read(".nvmrc")).trim()]
+  assert.match(image ?? "", /@sha256:[0-9a-f]{64}$/, "AGENT_RUN pins an image for .nvmrc")
+  const argv = agentRunContainer({
+    image,
+    source: "/t/source",
+    inputs: "/t/inputs",
+    results: "/out/agent-run",
+    uid: 1001,
+    gid: 1002,
+  })
+  const options = argv.slice(0, argv.indexOf(image))
+  const values = (flag) => options.filter((_, index) => options[index - 1] === flag)
+  assert.deepEqual(values("--network"), ["none"])
+  assert.deepEqual(values("--cap-drop"), ["ALL"])
+  assert.deepEqual(values("--security-opt"), ["no-new-privileges"])
+  assert.deepEqual(values("--user"), ["1001:1002"])
+  assert.deepEqual(values("--pull"), ["never"])
+  assert.ok(options.includes("--read-only"))
+  // Only the candidate copy, the pinned CLI and the results are shared, and no host login or key.
+  assert.deepEqual(values("--mount"), [
+    "type=bind,src=/t/source,dst=/work",
+    "type=bind,src=/t/inputs,dst=/inputs,readonly",
+    "type=bind,src=/out/agent-run,dst=/results",
+  ])
+  assert.deepEqual(values("--env"), [
+    "HOME=/tmp/goppi-home",
+    "GOPPI_CLAUDE_LOOPBACK_ISOLATED=1",
+    "GOPPI_CLAUDE_BIN=/inputs/claude",
+  ])
+  assert.doesNotMatch(
+    options.join(" "),
+    /--privileged|--cap-add|--volume|docker\.sock|(?:^| )-[ev]/,
+  )
+  for (const { file, title } of AGENT_RUN.tests) {
+    assert.ok(argv.includes(file))
+    assert.equal((await read(file)).split(`"${title}"`).length, 2, `${file} has the test once`)
+  }
+})
+
 test("the table shows every check and says not checked is not a pass", () => {
   const table = renderTable({
     ...run({ docker: "not_checked" }),
@@ -485,27 +665,49 @@ test("the documents agree with the package today, and a drift is reported", asyn
     readmeKo: await read("README.ko.md"),
     changelog: await read("CHANGELOG.md"),
   }
-  assert.deepEqual(documentFindings({ ...texts, majors: SUPPORTED_NODE_MAJORS }), [])
+  assert.deepEqual(documentFindings({ ...texts, minimums: SUPPORTED_NODE_MINIMUMS }), [])
+  // The gate's own check, with the floor it passes itself.
+  assert.equal((await checkDocs(undefined, { texts })).status, "passed")
   assert.equal(quickstartLines(texts.readme).length, 2)
   assert.equal(changelogListsHomebrewLimitation(texts.changelog, texts.pkg.version), false)
   assert.equal(changelogListsHomebrewLimitation(texts.changelog, "0.0.4"), true)
   const drifted = documentFindings({
     ...texts,
     pkg: { ...texts.pkg, version: "9.9.9" },
-    majors: [...SUPPORTED_NODE_MAJORS, 28],
+    minimums: [...SUPPORTED_NODE_MINIMUMS, "28.0.0"],
   })
   assert.ok(drifted.some((finding) => /README\.md has no compatibility row/.test(finding)))
   assert.ok(drifted.some((finding) => /CHANGELOG\.md has no entry for 9\.9\.9/.test(finding)))
   assert.ok(drifted.some((finding) => /engines/.test(finding)))
   const wider = { ...texts.pkg, engines: { node: `${texts.pkg.engines.node} || >=27` } }
   assert.ok(
-    documentFindings({ ...texts, pkg: wider, majors: SUPPORTED_NODE_MAJORS }).some((finding) =>
+    documentFindings({ ...texts, pkg: wider, minimums: SUPPORTED_NODE_MINIMUMS }).some((finding) =>
       /expected exactly/.test(finding),
     ),
   )
+  // An older floor than the runtime gate's would let npm install a package that then refuses to run.
+  const older = { ...texts.pkg, engines: { node: "^24.0.0 || ^26.0.0" } }
+  assert.ok(
+    documentFindings({ ...texts, pkg: older, minimums: SUPPORTED_NODE_MINIMUMS }).some((finding) =>
+      /expected exactly \^24\.0\.0 \|\| \^26\.15\.1/.test(finding),
+    ),
+  )
+  // Each README sentence and table row is held to the same minimum.
+  for (const [key, from, to] of [
+    ["readme", "Node.js **24.x, or 26.15.1 and later 26.x**", "Node.js **24 or 26**"],
+    ["readme", "| 24.x, or 26.15.1 and later 26.x |", "| Any 24.x or 26.x release |"],
+    ["readmeKo", "Node.js **24.x, 또는 26.15.1 이상의 26.x**", "Node.js **24 또는 26**"],
+    ["readmeKo", "| 24.x, 또는 26.15.1 이상의 26.x |", "| 24.x·26.x의 모든 릴리스 |"],
+  ]) {
+    const stale = { ...texts, [key]: texts[key].replace(from, to) }
+    assert.notEqual(stale[key], texts[key])
+    assert.equal(documentFindings({ ...stale, minimums: SUPPORTED_NODE_MINIMUMS }).length, 1, from)
+  }
+  const raised = documentFindings({ ...texts, minimums: ["24.0.0", "26.16.0"] })
+  assert.equal(raised.length, 5, raised.join("\n"))
   const otherEosa = texts.readme.replace(`| \`${EOSA_PIN.version}\` (PyPI`, "| `0.0.9` (PyPI")
   assert.ok(
-    documentFindings({ ...texts, readme: otherEosa, majors: SUPPORTED_NODE_MAJORS }).some(
+    documentFindings({ ...texts, readme: otherEosa, minimums: SUPPORTED_NODE_MINIMUMS }).some(
       (finding) => /pairs goppi .* with eosa 0\.0\.9/.test(finding),
     ),
   )
@@ -537,10 +739,14 @@ test("the release gate workflow is manual, read-only and cannot turn a failure g
   // The Linux job holds no GitHub token for the gate; the macOS run reads the CI runs.
   assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m)
   assert.doesNotMatch(workflow, /GH_TOKEN|GITHUB_TOKEN|github\.token/)
+  // The tested commit is the one this run checked out: no commit or branch is pinned in the file.
+  assert.doesNotMatch(workflow, /^\s+(?:ref|repository):|(?<!@)\b[0-9a-f]{40}\b/m)
+  const gateJob = /^ {2}gate:\n[\s\S]*?(?=^ {2}[\w-]+:$|(?![\s\S]))/m.exec(workflow)[0]
+  assert.match(gateJob, /^ {4}runs-on: ubuntu-\d+\.\d+$/m)
   assert.match(workflow, /--quality=skip/)
   assert.match(
     workflow,
-    /release-gate\.mjs --node "\$RELEASE_GATE_NODE_24" --eosa-ref "\$EOSA_REF" --skip-docker --quality=skip --partial --out "\$RUNNER_TEMP\//,
+    /release-gate\.mjs --node "\$RELEASE_GATE_NODE_24" --eosa-ref "\$EOSA_REF" --agent-run --skip-docker --quality=skip --partial --out "\$RUNNER_TEMP\//,
   )
 })
 
@@ -595,10 +801,24 @@ console.log(JSON.stringify({ total_count: id === undefined ? (listedTotal ?? all
   return bin
 }
 
+/**
+ * What a Git hook sets for its own repository. The gate must not follow it, so every gate process
+ * here gets it.
+ */
+const HOOK_ENVIRONMENT = Object.freeze({
+  GIT_DIR: join(tmpdir(), "no-such-git-directory"),
+  GIT_INDEX_FILE: join(tmpdir(), "no-such-index"),
+})
+
 async function runGateProcess(args, { bin, env = {} } = {}) {
   const outcome = spawnSync(process.execPath, [gateScript, ...args], {
     encoding: "utf8",
-    env: { ...process.env, ...env, PATH: `${bin ? `${bin}:` : ""}${process.env.PATH}` },
+    env: {
+      ...process.env,
+      ...HOOK_ENVIRONMENT,
+      ...env,
+      PATH: `${bin ? `${bin}:` : ""}${process.env.PATH}`,
+    },
   })
   return outcome
 }
@@ -614,6 +834,66 @@ async function withRoot(body) {
 
 const checkStatus = async (out, id) =>
   JSON.parse(await readFile(join(out, "result.json"), "utf8")).checks.find((c) => c.id === id)
+
+test("the agent run stops before any command off a hosted runner or for another commit", async () => {
+  await withRoot(async (root) => {
+    const { repo, git } = await candidateRepository(root)
+    const commit = git("rev-parse", "HEAD").toString().trim()
+    // Commands the check would start; each leaves a trace.
+    const bin = join(root, "bin")
+    await mkdir(bin)
+    for (const name of ["docker", "curl"]) {
+      await writeFile(
+        join(bin, name),
+        `#!/bin/sh\ntouch ${JSON.stringify(join(root, "started"))}\n`,
+      )
+      await chmod(join(bin, name), 0o755)
+    }
+    const actions = {
+      GITHUB_ACTIONS: "true",
+      RUNNER_ENVIRONMENT: "github-hosted",
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_RUN_ID: "7",
+      GITHUB_RUN_ATTEMPT: "2",
+      GITHUB_SHA: commit,
+    }
+    const cases = [
+      [[], actions, "not_checked", /not requested/],
+      [
+        ["--agent-run"],
+        { ...actions, RUNNER_ENVIRONMENT: "self-hosted" },
+        "failed",
+        /only on a GitHub-hosted runner/,
+      ],
+    ]
+    if (process.platform === "linux" && process.arch === "x64")
+      cases.push([
+        ["--agent-run"],
+        { ...actions, GITHUB_SHA: "b".repeat(40) },
+        "failed",
+        /is for b{40}, not the candidate/,
+      ])
+    for (const [index, [args, env, status, reason]] of cases.entries()) {
+      const out = join(root, `out-${index}`)
+      const outcome = await runGateProcess(
+        ["--repo", repo, "--only", "agent-run", "--partial", ...args, "--out", out],
+        { bin, env },
+      )
+      const check = await checkStatus(out, "agent-run")
+      assert.equal(check.status, status, check.reason)
+      assert.match(check.reason, reason)
+      const { agent_run: record } = JSON.parse(await readFile(join(out, "result.json"), "utf8"))
+      // A run that was asked for and did not happen turns the job red and stays on record.
+      if (status === "failed") {
+        assert.equal(outcome.status, 1)
+        assert.equal(record.status, "failed")
+        assert.equal(record.commit, null)
+      } else assert.equal(record, null)
+    }
+    assert.deepEqual((await readdir(root)).includes("started"), false)
+  })
+})
 
 test("the gate refuses an output directory that would make the candidate look modified", async () => {
   await withRoot(async (root) => {
@@ -804,6 +1084,9 @@ test("the Homebrew check follows the CHANGELOG: refused while listed, not refuse
     { exitCode: 124, failureCode: undefined, written: 0 },
   ])
     assert.equal(verdict(outcome, false).status, "failed", JSON.stringify(outcome))
+  // A Homebrew node below goppi's minimum is the Mac's to fix, and the message says how.
+  const old = verdict({ exitCode: 3, failureCode: "NODE_VERSION_UNSUPPORTED", written: 0 }, false)
+  assert.match(old.reason, /26\.15\.1 or later.*brew upgrade node/)
   assert.equal(verdict(ran, true).status, "failed")
   assert.equal(verdict(refusal, false).status, "failed")
   // A refusal that wrote files is not the documented refusal.
@@ -816,6 +1099,7 @@ test("merge runs only from a clean checkout of the gate commit", async () => {
     const gate = join(root, "gate")
     for (const path of [
       "scripts/release-gate.mjs",
+      "scripts/exchange-contract.mjs",
       "scripts/pack-release.mjs",
       "scripts/supported-node.mjs",
       "src/runtime/node-version.ts",
@@ -842,9 +1126,7 @@ test("merge runs only from a clean checkout of the gate commit", async () => {
       spawnSync(
         process.execPath,
         [join(gate, "scripts/release-gate.mjs"), "merge", "--out", join(root, out), ...inputs],
-        {
-          encoding: "utf8",
-        },
+        { encoding: "utf8", env: { ...process.env, ...HOOK_ENVIRONMENT } },
       )
     await writeFile(join(gate, "scripts", "local-edit.mjs"), "")
     const dirty = merge("dirty")
@@ -1295,6 +1577,27 @@ test("the eosa pin uses the canonical repository for default and explicit commit
     assert.equal(parseArguments(args).eosa.repository, "https://github.com/ntts9990/eosa")
 })
 
+test("the eosa pin section of both release gate guides names EOSA_PIN.version", async () => {
+  const v = EOSA_PIN.version
+  const guides = {
+    "docs/release/RELEASE_GATE.md": [
+      `For the \`${v}\`\ncandidate, \`EOSA_PIN\` in \`scripts/release-gate.mjs\` expects eosa version \`${v}\``,
+      `Pass the confirmed eosa \`${v}\`\ncommit`,
+      `omitting \`--eosa-ref\` on a \`${v}\` candidate`,
+    ],
+    "docs/release/RELEASE_GATE.ko.md": [
+      `\`${v}\` 후보에서는`,
+      `eosa 버전 \`${v}\`을 기대하되`,
+      `확정한 eosa \`${v}\` 커밋을`,
+      `\`${v}\` 후보에서 \`--eosa-ref\`를 생략하면`,
+    ],
+  }
+  for (const [path, phrases] of Object.entries(guides)) {
+    const text = await read(path)
+    for (const phrase of phrases) assert.ok(text.includes(phrase), `${path} lacks: ${phrase}`)
+  }
+})
+
 test("eosa's pin must name the gate's tarball", () => {
   const pin = { ...EOSA_PIN, commit: "f".repeat(40) }
   const candidate = { version: "0.0.4", commit: "a".repeat(40) }
@@ -1383,12 +1686,14 @@ async function fakeEosa(root, shas) {
       execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     )
   }
-  const env = {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.file://${repo}.insteadOf`,
-    GIT_CONFIG_VALUE_0: EOSA_PIN.repository,
-  }
-  return { commits, env }
+  return { commits, env: await eosaFrom(root, repo) }
+}
+
+/** Git settings that read the eosa repository from `path`; the gate removes GIT_CONFIG_COUNT. */
+async function eosaFrom(root, path, settings = "") {
+  const file = join(root, "gitconfig")
+  await writeFile(file, `[url "file://${path}"]\n\tinsteadOf = ${EOSA_PIN.repository}\n${settings}`)
+  return { GIT_CONFIG_GLOBAL: file }
 }
 
 test("the eosa check fails unless the given eosa commit pins the gate's tarball, and records it", async () => {
@@ -1449,6 +1754,135 @@ test("the eosa check fails unless the given eosa commit pins the gate's tarball,
       },
     )
   })
+})
+
+test("the accepted eosa commit must be in the history of eosa main and of --eosa-ref", async () => {
+  await withRoot(async (root) => {
+    const dir = await smallPackage(root)
+    // main: before, accepted, release. The unmerged branch leaves main at `before`.
+    const eosa = join(root, "eosa")
+    await mkdir(eosa)
+    const git = (...args) => execFileSync("git", ["-C", eosa, ...args], { encoding: "utf8" }).trim()
+    git("init", "--quiet", "--initial-branch=main")
+    const add = async (name) => {
+      await writeFile(join(eosa, name), `${name}\n`)
+      commit(eosa)
+      return git("rev-parse", "HEAD")
+    }
+    const before = await add("before")
+    const accepted = await add("accepted")
+    const release = await add("release")
+    git("checkout", "--quiet", "-b", "unmerged", before)
+    const unmerged = await add("unmerged")
+    git("checkout", "--quiet", "main")
+    // An old protocol in the caller's settings must not change the result. `git init` would make
+    // the caller's GIT_DIR, so it is inside this test's directory.
+    const from = async (path) => ({
+      ...(await eosaFrom(root, path, "[protocol]\n\tversion = 0\n")),
+      GIT_DIR: join(root, "no-such-git-directory"),
+    })
+    // The candidate has the real contract; only the accepted commit differs.
+    const contract = join(dir, "fixtures", "exchange-contract")
+    await mkdir(contract, { recursive: true })
+    await writeFile(
+      join(contract, "contract.json"),
+      await read("fixtures/exchange-contract/contract.json"),
+    )
+    const recorded = JSON.parse(await read("fixtures/exchange-contract/eosa-acceptance.json"))
+    let runs = 0
+    const check = async (text, ref, source = eosa, bin = undefined) => {
+      const path = join(contract, "eosa-acceptance.json")
+      await rm(path, { force: true })
+      if (text !== undefined) await writeFile(path, text)
+      runs += 1
+      const out = join(root, `out-${runs}`)
+      const gate = await runGateProcess(
+        ["--repo", dir, "--only", "eosa-acceptance", "--eosa-ref", ref, "--out", out],
+        { bin, env: await from(source) },
+      )
+      const found = await checkStatus(out, "eosa-acceptance")
+      assert.ok(found, gate.stderr)
+      const table = await readFile(join(out, "result.md"), "utf8")
+      assert.ok(table.includes(found.reason), table)
+      return found
+    }
+    const named = (sha) => JSON.stringify({ ...recorded, commit: sha })
+
+    const both = await check(named(accepted), release)
+    assert.equal(both.status, "passed", both.reason)
+    for (const sha of [accepted, release]) assert.ok(both.reason.includes(sha), both.reason)
+    // Git worked in the gate's own directory, not in the caller's repository.
+    await assert.rejects(readFile(join(root, "no-such-git-directory", "HEAD")), { code: "ENOENT" })
+    // The commit under test may itself be the one that accepted the contract.
+    assert.equal((await check(named(accepted), accepted)).status, "passed")
+
+    const nowhere = "0".repeat(40)
+    for (const [text, ref, reason] of [
+      // On an unmerged branch: even when that branch is the commit under test.
+      [named(unmerged), unmerged, `eosa commit ${unmerged}, .* history of eosa main`],
+      [named(nowhere), release, `eosa commit ${nowhere}, .* history of eosa main`],
+      [named(accepted), before, `eosa commit ${accepted}, .* the eosa commit under test`],
+      [named(accepted), nowhere, `has no commit ${nowhere}`],
+      [undefined, release, "^cannot read fixtures/exchange-contract/eosa-acceptance\\.json$"],
+      ["not json", release, "^fixtures/exchange-contract/eosa-acceptance\\.json is not JSON"],
+      ["null", release, "unknown schema"],
+      ["{}", release, "unknown schema.*commit must be 40 lowercase hex characters"],
+      [named(accepted.slice(1)), release, "commit must be 40 lowercase hex characters"],
+      // eosa accepted another contract than the one of this tree.
+      [
+        JSON.stringify({ ...recorded, commit: accepted, contract_sha256: "0".repeat(64) }),
+        release,
+        `^eosa accepted contract ${"0".repeat(64)}, not sha256:`,
+      ],
+    ]) {
+      const found = await check(text, ref)
+      assert.equal(found.status, "failed", found.reason)
+      assert.match(found.reason, new RegExp(reason))
+    }
+
+    const unread = await check(named(accepted), release, join(root, "no-such-repository"))
+    assert.equal(unread.status, "not_checked", unread.reason)
+    assert.match(unread.reason, /^cannot read eosa main; git fetch exited 128/)
+
+    // eosa main is readable, then the connection fails on the commit under test.
+    const bin = join(root, "bin")
+    await mkdir(bin)
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
+    // Each Git command that can fail without an answer from eosa. No failure is a pass or a FAIL.
+    for (const [pattern, reason] of [
+      ["*' init --quiet'", /^git init exited 128/],
+      ["*' refs/heads/main'", /^cannot read eosa main; git fetch exited 128/],
+      [`*' ${release}'`, /^cannot read the eosa commit under test; git fetch exited 128/],
+      ["*' rev-list FETCH_HEAD'", /^cannot read eosa main; git rev-list exited 128/],
+    ]) {
+      await writeFile(
+        join(bin, "git"),
+        `#!/bin/sh\ncase "$*" in ${pattern}) echo "prompt=$GIT_TERMINAL_PROMPT" >&2; exit 128 ;; esac\nexec "${realGit}" "$@"\n`,
+      )
+      await chmod(join(bin, "git"), 0o755)
+      const stopped = await check(named(accepted), release, eosa, bin)
+      assert.equal(stopped.status, "not_checked", stopped.reason)
+      assert.match(stopped.reason, reason)
+      const log = await readFile(
+        join(root, `out-${runs}`, stopped.reason.split("; see ")[1]),
+        "utf8",
+      )
+      assert.match(log, /^prompt=0$/m)
+    }
+
+    await writeFile(join(contract, "contract.json"), "not json")
+    const badContract = await check(named(accepted), release)
+    assert.equal(badContract.status, "failed", badContract.reason)
+    assert.match(badContract.reason, /^fixtures\/exchange-contract\/contract\.json is not JSON/)
+  })
+})
+
+test("merge needs the acceptance check from one run and keeps its failure", () => {
+  const merged = (...statuses) =>
+    mergeResults(statuses.map((status) => run({ "eosa-acceptance": status }))).verdict
+  assert.equal(merged("passed", "not_checked"), "pass")
+  assert.equal(merged("not_checked", "not_checked"), "incomplete")
+  assert.equal(merged("passed", "failed"), "fail")
 })
 
 /**

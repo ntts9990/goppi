@@ -13,6 +13,7 @@ import type { ExternalVerifierOutcome } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { frozenCopy } from "../../contracts/frozen-copy.js"
+import type { ResponseModelRecord } from "../../contracts/response-model.js"
 import type { EvalTrace } from "../../contracts/trace.js"
 import { calculateCandidateJsonCallDigest } from "../../evalset/candidate-call-contracts.js"
 import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
@@ -25,16 +26,22 @@ import type {
   AgentRunnerProviderOutage,
   AgentRunnerTransportFailure,
   AgentRunnerUsage,
+  RunnerProcessEnd,
 } from "../../runner/agent-runner.js"
 import {
+  CLAUDE_API_KEY_VARIABLE,
   CLAUDE_CODE_OUTPUT_SCHEMA,
   claudeCodeAgentRunner,
   claudeCodeNativeAgentRunner,
   createClaudeAgentExecutionPlan,
   createClaudeNativeExecutionPlan,
+  isClaudeProgressLine,
 } from "../../runner/claude-agent-runner.js"
+import { CLAUDE_CODE_MAX_EXECUTABLE_BYTES } from "../../runner/claude-code-native-versions.js"
 import { pi180AgentRunner } from "../../runner/pi-agent-runner.js"
+import { type RunnerReport, runnerStopLimitation, stopsRun } from "../../runner/runner-report.js"
 import type { CapturedOutput, CapturedStream } from "../../runtime/captured-stream.js"
+import type { ProcessOutcome } from "../../runtime/process-executor.js"
 import type { CredentialLeakScanResult } from "../../security/credential-leak-scan.js"
 import { scanForCredentialLeak } from "../../security/credential-leak-scan.js"
 import {
@@ -44,6 +51,7 @@ import {
   parseFinalVerifierResponseV2,
   parseLocalVerifierResponseV2,
 } from "../../verifier/local-protocol.js"
+import { type AnswerStop, recordedAnswerStop } from "./answer-stop.js"
 import type {
   AnyArmExecutionInput,
   ArmExecutionInput,
@@ -58,7 +66,9 @@ import type {
   RecordedRunnerAttempt,
   RunnerReportedUsage,
   RunnerUnknownAttemptCost,
+  TransportAttemptCost,
   UnknownAttemptCost,
+  UnreportedAttemptCost,
 } from "./arm-execution-contracts.js"
 import {
   candidateOutputRequest,
@@ -87,6 +97,10 @@ import {
   prepareFinalArmVerifierRequests,
 } from "./arm-verifier-preflight.js"
 import {
+  type RecordedUnknownAttemptCost,
+  recordedProviderError,
+} from "./attempt-accounting-contracts.js"
+import {
   composedExecutionSignal,
   reportLocalExecutionProgress,
   throwAfterLocalCancellation,
@@ -106,7 +120,7 @@ import {
   type LocalProcessReceipt,
 } from "./execution-port.js"
 import { candidateCodeStarted, fixedProgramOutputBytes } from "./fixed-programs.js"
-import { claudeAccountEnvironment } from "./native-claude-account.js"
+import { CLAUDE_NATIVE_ENVIRONMENT } from "./native-claude-account.js"
 import { claudePreviewPublicEnvironment } from "./native-claude-preview.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
 import { aggregateCaseTraces, createLocalObservationTrace } from "./observation.js"
@@ -119,11 +133,13 @@ import {
   processDisposition,
   readerRejection,
   receiptDisposition,
+  runnerReportedFailure,
   unknownTransportCost,
 } from "./paired-attempt-classification.js"
 import { LocalDockerStageError } from "./paired-errors.js"
 import { type Executed, executeFreshOnly, executeOrRecover } from "./paired-process.js"
 import {
+  compareCostWithLimit,
   maxConsecutiveTransportFailures,
   maxTransportFailures,
   reserveRollout,
@@ -136,6 +152,7 @@ import {
   transportWaitSeconds,
   transportWaitTotalSeconds,
 } from "./paired-transport-policy.js"
+import { settlePiUsage } from "./pi-declared-model.js"
 import {
   assertExecutablePiRunnerProfile,
   isPiRunnerProfile,
@@ -203,6 +220,8 @@ type CaseRun = Readonly<{
    */
   detail?: RunnerAnswerDetail
   usage?: RunnerReportedUsage
+  /** Instead of `usage`, when the provider did not report the attempt's tokens or its cost. */
+  unknownCost?: UnreportedAttemptCost
 }>
 
 type AgentRuntime = Readonly<{
@@ -211,6 +230,8 @@ type AgentRuntime = Readonly<{
   argv: readonly string[]
   privateEnvironmentNames: readonly string[]
   environment?: Readonly<Record<string, string>>
+  maxExecutableBytes?: number
+  dropStdoutLine?: (line: string) => boolean
   parseContext: unknown
 }>
 
@@ -670,9 +691,8 @@ async function persistIsolatedPreparedCase<A extends string, P extends number>(
   ) {
     throw new LocalDockerStageError("PRIVATE_CASE_IDENTITY_MISMATCH")
   }
-  const usage = run.usage
-  const piUsage = isolatedPiUsage(usage)
-  if (run.origin === "pi_lifecycle" && piUsage === undefined)
+  const piUsage = isolatedPiUsage(run.usage)
+  if (run.origin === "pi_lifecycle" && (piUsage === undefined) === (run.unknownCost === undefined))
     throw new LocalDockerStageError("EXECUTION_CONFLICT")
   const payload = PreparedCasePayloadSchema.parse({
     schema: "goppi.isolated_json_prepared_case.v1",
@@ -690,6 +710,7 @@ async function persistIsolatedPreparedCase<A extends string, P extends number>(
     ...(run.answer === undefined ? {} : { answer: run.answer }),
     ...(run.detail === undefined ? {} : { detail: run.detail }),
     ...(piUsage === undefined ? {} : { usage: piUsage }),
+    ...(run.unknownCost === undefined ? {} : { unknown_cost: run.unknownCost }),
   })
   return evidence.port.writePrepared(payload, run.runnerRequest)
 }
@@ -1059,6 +1080,7 @@ function isolatedPiUsage(usage: RunnerReportedUsage | undefined) {
     output_tokens: usage.output_tokens,
     total_tokens: usage.total_tokens,
     pi_reported_cost_usd: usage.pi_reported_cost_usd,
+    ...(usage.cost_source === undefined ? {} : { cost_source: usage.cost_source }),
     ...(usage.cache_tokens === undefined ? {} : { cache_tokens: usage.cache_tokens }),
   }
 }
@@ -1199,15 +1221,9 @@ async function executeVerifierProcess<
   if (execution.kind === "unavailable")
     return armStop<A, never>(input.arm, "partial", "verifier unavailable")
   if (recordReceipt !== undefined) await recordReceipt(execution.receipt)
-  await record(
-    input,
-    privateCase.case_id,
-    "verifier",
-    request,
-    execution.receipt,
-    undefined,
-    identity.expectedPublicIdentity,
-  )
+  await record(input, privateCase.case_id, "verifier", request, execution.receipt, {
+    expectedPublicIdentity: identity.expectedPublicIdentity,
+  })
   throwAfterLocalCancellation(input.signal, execution.cleanup)
   if (
     !execution.outputAvailable ||
@@ -1442,13 +1458,16 @@ function agentRuntime<A extends string, P extends number>(
       adapter: claudeCodeNativeAgentRunner,
       executable: input.runner.executable,
       argv: execution.argv,
-      privateEnvironmentNames: [],
-      environment: claudeAccountEnvironment(input.runner.config_directory),
+      privateEnvironmentNames: [CLAUDE_API_KEY_VARIABLE],
+      environment: CLAUDE_NATIVE_ENVIRONMENT,
+      maxExecutableBytes: CLAUDE_CODE_MAX_EXECUTABLE_BYTES,
+      dropStdoutLine: isClaudeProgressLine,
       parseContext: {
         ...traceContext,
         claude_session_id: sessionId,
         claude_model: input.runner.model,
         claude_support_scope: "native_claude",
+        claude_cli_version: input.runner.cli_version,
       },
     }
   }
@@ -1482,6 +1501,14 @@ function claudeSystemPromptPath<A extends string, P extends number>(
     input.harness.reference.source_leaf_relative,
     ...profile.system_prompt_control.path.split("/"),
   )
+}
+
+function runnerProcessEnd(process: ProcessOutcome): RunnerProcessEnd {
+  if (process.kind === "signaled") return { kind: "failed", signal: process.signal }
+  if (process.kind !== "completed") return { kind: "stopped" }
+  return process.exitCode === 0
+    ? { kind: "succeeded" }
+    : { kind: "failed", exitCode: process.exitCode }
 }
 
 function deterministicSessionId(attemptId: string): string {
@@ -1597,13 +1624,25 @@ async function executeRunner<A extends string, P extends number>(
       ...(runtime.environment === undefined ? {} : { environment: runtime.environment }),
     },
   )
-  if (recorded !== undefined)
-    return replayOrRestoreRecordedRunner(input, privateCase, traceContext, dockerRequest, recorded)
+  if (recorded !== undefined) {
+    const run = await replayOrRestoreRecordedRunner(
+      input,
+      privateCase,
+      traceContext,
+      dockerRequest,
+      recorded,
+    )
+    return stopsRun(recorded.runnerReport) ? runnerStop(input.arm, recorded.runnerReport) : run
+  }
   const executionSignal = composedExecutionSignal(input.signal, abortController.signal)
   const execution = await executeArmProcess(input, dockerRequest, {
     ...(executionSignal === undefined ? {} : { signal: executionSignal }),
     privateEnvironment: input.privateEnvironment,
     onStdoutChunk: controller.onStdoutChunk,
+    ...(runtime.maxExecutableBytes === undefined
+      ? {}
+      : { maxExecutableBytes: runtime.maxExecutableBytes }),
+    ...(runtime.dropStdoutLine === undefined ? {} : { dropStdoutLine: runtime.dropStdoutLine }),
   })
   const captured = controller.finish()
   if (execution.kind === "unavailable") return armStop(input.arm, "partial", "runner unavailable")
@@ -1617,6 +1656,11 @@ async function executeRunner<A extends string, P extends number>(
       disposition,
     })
   }
+  const runnerReport = runtime.adapter.report?.({
+    context: runtime.parseContext,
+    capture: captured,
+    end: runnerProcessEnd(execution.process),
+  })
   const disposition = processDisposition(execution, captured.controllerCause)
   if (disposition !== "completed") {
     /**
@@ -1628,28 +1672,27 @@ async function executeRunner<A extends string, P extends number>(
     const credentialScan = await outputCredentialScan(input, undefined, execution.output)
     if (credentialScan.status !== "clean")
       throw credentialScanStop(input, execution.cleanup, credentialScan.status)
-    const transport = exitedTransportFailure(
+    const exited = exitedRunnerFailure(
       runtime.adapter,
       runtime.parseContext,
       privateCase.instruction,
       execution.receipt,
       captured,
     )
+    const transport = exited?.disposition === "agent_transport" ? exited.transport : undefined
     // Built before anything is persisted, so the trace's cause guard refuses a misrouted
     // failure while nothing durable has been written yet.
     const run = receiptFailure(
       traceContext,
       dockerRequest,
       execution.receipt,
-      transport === undefined
-        ? {
-            disposition,
-            ...(captured.controllerCause === undefined
-              ? {}
-              : { controllerCause: captured.controllerCause }),
-            ...readerRejection(disposition, captured),
-          }
-        : { disposition: "agent_transport", transport },
+      exited ?? {
+        disposition,
+        ...(captured.controllerCause === undefined
+          ? {}
+          : { controllerCause: captured.controllerCause }),
+        ...readerRejection(disposition, captured),
+      },
     )
     await chargeFailedAttempt(input, {
       attemptId,
@@ -1658,10 +1701,13 @@ async function executeRunner<A extends string, P extends number>(
       receipt: execution.receipt,
       capture: captured,
       adapter: runtime.adapter,
+      outputLimit: evalCase.budget.max_tokens,
+      disposition: run.disposition,
       ...(transport === undefined ? {} : { transport }),
+      ...(runnerReport === undefined ? {} : { runnerReport }),
     })
     throwAfterLocalCancellation(input.signal, execution.cleanup)
-    return run
+    return stopsRun(runnerReport) ? runnerStop(input.arm, runnerReport) : run
   }
   const parsed = runtime.adapter.parse({
     context: runtime.parseContext,
@@ -1699,25 +1745,34 @@ async function executeRunner<A extends string, P extends number>(
       receipt: execution.receipt,
       capture: captured,
       adapter: runtime.adapter,
+      outputLimit: evalCase.budget.max_tokens,
+      disposition: run.disposition,
       ...(classification.transport === undefined ? {} : { transport: classification.transport }),
       ...(outage === undefined ? {} : { outage }),
+      ...(runnerReport === undefined ? {} : { runnerReport }),
     })
     throwAfterLocalCancellation(input.signal, execution.cleanup)
-    return run
+    return stopsRun(runnerReport) ? runnerStop(input.arm, runnerReport) : run
   }
-  const usage = runnerReportedUsage(input.runner.profile, parsed.usage)
-  if (!input.budgetLedger.usageKnownAttemptIds.has(attemptId)) {
-    input.budgetLedger.piReportedCostUsd += reportedCostUsd(usage)
-    input.budgetLedger.usageKnownAttemptIds.add(attemptId)
-  }
-  settleTransportStreak(input.budgetLedger, "usage_observed")
+  const { chargedUsd, ...cost } = chargeReportedUsage(input, attemptId, parsed.usage)
   const credentialScan = await outputCredentialScan(input, parsed.answer, execution.output)
   if (credentialScan.status !== "clean")
     throw credentialScanStop(input, execution.cleanup, credentialScan.status)
-  await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt, usage)
+  const { responseModel } = parsed.usage
+  const answerStop = recordedAnswerStop(parsed.usage.answerEnd, evalCase.budget.max_tokens)
+  await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt, {
+    ...cost,
+    ...(runnerReport === undefined ? {} : { runnerReport }),
+    ...(answerStop === undefined ? {} : { answerStop }),
+    ...(responseModel === undefined ? {} : { responseModel }),
+  })
   throwAfterLocalCancellation(input.signal, execution.cleanup)
-  const overCaseBudget = reportedCostUsd(usage) > evalCase.budget.max_cost_usd
-  const overRolloutBudget = input.budgetLedger.piReportedCostUsd > input.budget.maxCostUsd
+  // The answer of an attempt that stops the run is not used: the CLI that gave it is not the one
+  // the plan names, or it does not behave as Goppi tested it.
+  if (stopsRun(runnerReport)) return runnerStop(input.arm, runnerReport)
+  const overCaseBudget = compareCostWithLimit(chargedUsd, evalCase.budget.max_cost_usd) === "above"
+  const overRolloutBudget =
+    compareCostWithLimit(input.budgetLedger.piReportedCostUsd, input.budget.maxCostUsd) === "above"
   return {
     trace: parsed.trace,
     origin: "pi_lifecycle",
@@ -1727,7 +1782,7 @@ async function executeRunner<A extends string, P extends number>(
     ...(overCaseBudget || overRolloutBudget
       ? { disposition: "agent_budget" as const }
       : { disposition: "completed" as const, answer: parsed.answer }),
-    usage,
+    ...cost,
   }
 }
 
@@ -1792,77 +1847,85 @@ async function chargeFailedAttempt<A extends string, P extends number>(
     readonly adapter: AgentRunnerAdapter
     readonly transport?: AgentRunnerTransportFailure
     readonly outage?: AgentRunnerProviderOutage
+    readonly outputLimit: number
+    readonly disposition: CaseRun["disposition"]
+    readonly runnerReport?: RunnerReport
   }>,
 ): Promise<void> {
-  const observed = endpointFailureUsage(input, attempt.adapter, attempt.capture)
+  const reported = attempt.runnerReport === undefined ? {} : { runnerReport: attempt.runnerReport }
+  // Lower-bound usage: `undefined` when no assistant message completed, which is unknown cost and
+  // never zero.
+  const observed = attempt.adapter.estimateCompletedUsage(attempt.capture)
   if (observed !== undefined) {
     // The request reached the provider and was billed, so neither failure counter moves: both
-    // exist to close a run whose spend it can no longer bound, and this spend is measured.
-    settleTransportStreak(input.budgetLedger, "usage_observed")
-    if (!input.budgetLedger.usageKnownAttemptIds.has(attempt.attemptId)) {
-      input.budgetLedger.piReportedCostUsd += reportedCostUsd(observed)
-      input.budgetLedger.usageKnownAttemptIds.add(attempt.attemptId)
-    }
+    // exist to close a run whose spend it can no longer bound, and this spend is measured or, when
+    // the provider did not report it, already stops the run.
+    const { chargedUsd: _chargedUsd, ...settled } = chargeReportedUsage(
+      input,
+      attempt.attemptId,
+      observed,
+    )
     // The connection is still what ended this attempt, and the next one is about to start into
     // the same network. Waiting for the endpoint to answer first is what stops a single outage
     // from consuming a unit per attempt for as long as it lasts.
     if (attempt.outage !== undefined) input.budgetLedger.pendingTransportOutage = attempt.attemptId
-    await record(
-      input,
-      attempt.caseId,
-      "runner",
-      attempt.request,
-      attempt.receipt,
-      observed,
-      undefined,
-      undefined,
-      attempt.outage,
+    const { responseModel } = observed
+    const answerStop = recordedAnswerStop(
+      observed.answerEnd,
+      attempt.outputLimit,
+      attempt.receipt.termination_reason === "output_limit"
+        ? "output_size_limit"
+        : attempt.disposition,
     )
+    await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt, {
+      ...reported,
+      ...settled,
+      ...(attempt.outage === undefined ? {} : { providerOutage: attempt.outage }),
+      ...(answerStop === undefined ? {} : { answerStop }),
+      ...(responseModel === undefined ? {} : { responseModel }),
+    })
     return
   }
   if (attempt.transport !== undefined) {
     input.budgetLedger.pendingTransportOutage = attempt.attemptId
     settleTransportStreak(input.budgetLedger, "transport_failure")
     input.budgetLedger.transportFailures += 1
-    await record(
-      input,
-      attempt.caseId,
-      "runner",
-      attempt.request,
-      attempt.receipt,
-      undefined,
-      undefined,
-      unknownTransportCost(attempt.transport),
-    )
+    await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt, {
+      ...reported,
+      unknownCost: unknownTransportCost(attempt.transport),
+    })
     return
   }
   input.budgetLedger.consecutiveTransportFailures = 0
   markUnknownCost(input, attempt.attemptId)
-  await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt)
+  await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt, reported)
 }
 
 /**
- * The transport failure hidden behind a container that exited on its own with a non-zero
- * code. Pi has so far exited 0 on "Connection error.", but nothing in its contract promises
- * that, and a release that exits non-zero still needs the same transport classification. Only a
- * container that settled by itself qualifies: a timeout, an output limit, a controller abort or
- * any other runtime kill is the explanation for its own error text, so those keep their
- * existing path, and the trace guard refuses any other routing.
+ * The failure hidden behind a process that exited on its own with a non-zero code: a failed
+ * provider request, or an end of the agent that the runner named (`runnerReportedFailure`). Pi has so
+ * far exited 0 on "Connection error.", but nothing in its contract promises that, and a release that
+ * exits non-zero still needs the same transport classification. Only a process that settled by
+ * itself qualifies: a timeout, an output limit, a controller abort or any other runtime kill is the
+ * explanation for its own error text, so those keep their existing path, and the trace guard refuses
+ * any other routing.
  */
-function exitedTransportFailure(
+function exitedRunnerFailure(
   adapter: AgentRunnerAdapter,
   parseContext: unknown,
   instruction: string,
   receipt: LocalProcessReceipt,
   captured: AgentRunnerCapture,
-): AgentRunnerTransportFailure | undefined {
+): AttemptFailure | undefined {
   if (!endedOnItsOwn(receipt, captured)) return undefined
   const parsed = adapter.parse({
     context: parseContext,
     instruction,
     capture: captured,
   })
-  return parsed.disposition === "agent_transport" ? parsed.transport : undefined
+  return parsed.disposition === "agent_transport"
+    ? { disposition: "agent_transport", transport: parsed.transport }
+    : runnerReportedFailure(parsed)
 }
 
 /**
@@ -1927,7 +1990,7 @@ async function restoreIsolatedPreparedCase<A extends string, P extends number>(
     checkpoint.evalset_digest !== input.approved.evalset.content_digest ||
     checkpoint.candidate_call_digest !== approvedCase.candidate_call_digest ||
     checkpoint.verifier_digest !== privateCase.verifier_digest ||
-    (checkpoint.disposition === "completed" && recorded.unknownCost !== undefined) ||
+    (checkpoint.disposition === "completed" && transportCost(recorded.unknownCost) !== undefined) ||
     // A candidate code failure needs the end its receipt records to be one that code chose.
     (checkpoint.detail === "candidate_code_failed" &&
       !candidateCodeFailureReceipt(recorded.receipt, request.operation))
@@ -1935,9 +1998,13 @@ async function restoreIsolatedPreparedCase<A extends string, P extends number>(
     throw new LocalDockerStageError("EXECUTION_CONFLICT")
   }
   if (checkpoint.origin === "pi_lifecycle") {
-    const projected = isolatedPiUsage(recorded.usage)
-    if (projected === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
-    if (canonicalJson(projected) !== canonicalJson(checkpoint.usage))
+    const usage = isolatedPiUsage(recorded.usage)
+    const unknownCost = unreportedCost(recorded.unknownCost)
+    if (
+      (usage === undefined) === (unknownCost === undefined) ||
+      canonicalJson(usage ?? null) !== canonicalJson(checkpoint.usage ?? null) ||
+      canonicalJson(unknownCost ?? null) !== canonicalJson(checkpoint.unknown_cost ?? null)
+    )
       throw new LocalDockerStageError("EXECUTION_CONFLICT")
   }
   settleRecordedRunnerAccounting(input, recorded)
@@ -1951,6 +2018,7 @@ async function restoreIsolatedPreparedCase<A extends string, P extends number>(
     ...(checkpoint.answer === undefined ? {} : { answer: checkpoint.answer }),
     ...(checkpoint.detail === undefined ? {} : { detail: checkpoint.detail }),
     ...(checkpoint.usage === undefined ? {} : { usage: checkpoint.usage }),
+    ...(checkpoint.unknown_cost === undefined ? {} : { unknownCost: checkpoint.unknown_cost }),
   }
 }
 
@@ -1962,12 +2030,13 @@ async function replayRecordedRunner<A extends string, P extends number>(
 ): Promise<CaseRun> {
   assertLocalReceiptMatchesRequest(request, recorded.receipt)
   settleRecordedRunnerAccounting(input, recorded)
-  if (recorded.unknownCost !== undefined) {
+  const transport = transportCost(recorded.unknownCost)
+  if (transport !== undefined) {
     return receiptFailure(traceContext, request, recorded.receipt, {
       disposition: "agent_transport",
       transport: {
-        errorMessage: recorded.unknownCost.error_message,
-        completedAssistantMessages: recorded.unknownCost.completed_assistant_messages,
+        providerError: recordedProviderError(transport),
+        completedAssistantMessages: transport.completed_assistant_messages,
       },
     })
   }
@@ -1981,9 +2050,11 @@ function settleRecordedRunnerAccounting<A extends string, P extends number>(
   input: AnyArmExecutionInput<A, P>,
   recorded: RecordedRunnerAttempt,
 ): void {
-  if (recorded.unknownCost !== undefined)
+  if (transportCost(recorded.unknownCost) !== undefined)
     settleTransportStreak(input.budgetLedger, "transport_failure")
-  else if (recorded.usage !== undefined) settleTransportStreak(input.budgetLedger, "usage_observed")
+  else if (recorded.usage !== undefined || recorded.unknownCost !== undefined)
+    // An unreported cost already stops the run: `resumeBudgetLedger` read the same record.
+    settleTransportStreak(input.budgetLedger, "usage_observed")
   else if (
     isPiRunnerProfile(input.runner.profile) ||
     input.runner.profile === "claude_code_2_1_341_native"
@@ -1991,43 +2062,65 @@ function settleRecordedRunnerAccounting<A extends string, P extends number>(
     markUnknownCost(input, recorded.receipt.attempt_id)
 }
 
-/**
- * Lower-bound usage for an attempt that failed. `undefined` when no assistant
- * message completed, which the caller must treat as unknown cost, never as zero.
- */
-function endpointFailureUsage<A extends string, P extends number>(
-  input: AnyArmExecutionInput<A, P>,
-  adapter: AgentRunnerAdapter,
-  capture: AgentRunnerCapture,
-): RunnerReportedUsage | undefined {
-  const observed = adapter.estimateCompletedUsage(capture)
-  if (observed === undefined) return undefined
-  return runnerReportedUsage(input.runner.profile, observed)
+/** The recorded cost of a request that never landed, whichever runner made it. */
+function transportCost(
+  unknownCost: RecordedRunnerAttempt["unknownCost"],
+): Extract<RecordedUnknownAttemptCost, { kind: "transport_error" }> | undefined {
+  return unknownCost?.kind === "transport_error" ? unknownCost : undefined
 }
 
-function runnerReportedUsage(
-  profile: AnyArmExecutionInput["runner"]["profile"],
+/** The recorded cost of an answered attempt that the provider did not report in full. */
+function unreportedCost(
+  unknownCost: RecordedRunnerAttempt["unknownCost"],
+): UnreportedAttemptCost | undefined {
+  return unknownCost === undefined || unknownCost.kind === "transport_error"
+    ? undefined
+    : unknownCost
+}
+
+/**
+ * Charges what a provider reported for an attempt it answered. When the provider did not report
+ * the tokens or the cost, only the lower bound is charged and no later paid attempt starts.
+ */
+function chargeReportedUsage<A extends string, P extends number>(
+  input: AnyArmExecutionInput<A, P>,
+  attemptId: string,
   observed: AgentRunnerUsage,
-): RunnerReportedUsage {
-  const tokens = {
+): Readonly<{
+  usage?: RunnerReportedUsage
+  unknownCost?: UnreportedAttemptCost
+  chargedUsd: number
+}> {
+  const { runner, budgetLedger } = input
+  settleTransportStreak(budgetLedger, "usage_observed")
+  const settled =
+    runner.profile === "claude_code_2_1_283_preview" ||
+    runner.profile === "claude_code_2_1_341_native"
+      ? { usage: claudeReportedUsage(observed) }
+      : settlePiUsage(runner, observed)
+  const chargedUsd =
+    "usage" in settled
+      ? reportedCostUsd(settled.usage)
+      : settled.unknownCost.lower_bound.pi_reported_cost_usd
+  if (!budgetLedger.usageKnownAttemptIds.has(attemptId)) {
+    budgetLedger.piReportedCostUsd += chargedUsd
+    if ("usage" in settled) budgetLedger.usageKnownAttemptIds.add(attemptId)
+    else budgetLedger.costUnknown = true
+  }
+  return { ...settled, chargedUsd }
+}
+
+function claudeReportedUsage(observed: AgentRunnerUsage): RunnerReportedUsage {
+  return {
     input_tokens: observed.inputTokens,
     output_tokens: observed.outputTokens,
     total_tokens: observed.totalTokens,
+    runner_reported_cost_usd: observed.reportedCostUsd,
+    cost_source: "claude_cli_reported",
+    provider_authentication_verified: false,
+    provider_billing_verified: false,
+    cache_tokens: observed.cacheTokens,
   }
-  return profile === "claude_code_2_1_283_preview" || profile === "claude_code_2_1_341_native"
-    ? {
-        ...tokens,
-        runner_reported_cost_usd: observed.reportedCostUsd,
-        cost_source: "claude_cli_reported",
-        provider_authentication_verified: false,
-        provider_billing_verified: false,
-        cache_tokens: observed.cacheTokens,
-      }
-    : {
-        ...tokens,
-        pi_reported_cost_usd: observed.reportedCostUsd,
-        cache_tokens: observed.cacheTokens,
-      }
 }
 
 function reportedCostUsd(usage: RunnerReportedUsage): number {
@@ -2164,7 +2257,14 @@ function receiptFailure(
         failure.disposition === "agent_transport"
           ? { kind: "failure", disposition: "agent_transport", transport: failure.transport }
           : failure.disposition === "agent_answer"
-            ? { kind: "failure", disposition: "agent_answer", detail: failure.detail }
+            ? {
+                kind: "failure",
+                disposition: "agent_answer",
+                detail: failure.detail,
+                ...(failure.processCause === undefined
+                  ? {}
+                  : { processCause: failure.processCause }),
+              }
             : {
                 kind: "failure",
                 disposition: failure.disposition,
@@ -2318,11 +2418,25 @@ async function record<A extends string, P extends number>(
   operation: "runner" | "verifier",
   request: AnyLocalProcessRequest,
   receipt: LocalProcessReceipt,
-  usage?: RunnerReportedUsage,
-  expectedPublicIdentity?: ArmExpectedPublicIdentity<A, P> | FinalVerifierExpectedV2,
-  unknownCost?: UnknownAttemptCost,
-  providerOutage?: AgentRunnerProviderOutage,
+  facts: Readonly<{
+    usage?: RunnerReportedUsage
+    expectedPublicIdentity?: ArmExpectedPublicIdentity<A, P> | FinalVerifierExpectedV2
+    unknownCost?: UnknownAttemptCost
+    providerOutage?: AgentRunnerProviderOutage
+    answerStop?: AnswerStop
+    runnerReport?: RunnerReport
+    responseModel?: ResponseModelRecord
+  }> = {},
 ): Promise<void> {
+  const {
+    usage,
+    expectedPublicIdentity,
+    unknownCost,
+    providerOutage,
+    answerStop,
+    runnerReport,
+    responseModel,
+  } = facts
   const common = {
     arm: input.arm,
     armPosition: input.armPosition,
@@ -2335,11 +2449,15 @@ async function record<A extends string, P extends number>(
         : { runnerUsage: usage }),
     ...(unknownCost === undefined
       ? {}
-      : input.runner.profile === "claude_code_2_1_283_preview" ||
-          input.runner.profile === "claude_code_2_1_341_native"
+      : unknownCost.kind === "transport_error" &&
+          (input.runner.profile === "claude_code_2_1_283_preview" ||
+            input.runner.profile === "claude_code_2_1_341_native")
         ? { runnerUnknownCost: claudeUnknownCost(unknownCost) }
         : { unknownCost }),
     ...(providerOutage === undefined ? {} : { providerOutage }),
+    ...(answerStop === undefined ? {} : { answerStop }),
+    ...(runnerReport === undefined ? {} : { runnerReport }),
+    ...(responseModel === undefined ? {} : { responseModel }),
   }
   switch (input.backend) {
     case "native":
@@ -2428,10 +2546,10 @@ function collectTrajectoryVerifierObservation<A extends string, P extends number
   })
 }
 
-function claudeUnknownCost(value: UnknownAttemptCost): RunnerUnknownAttemptCost {
+function claudeUnknownCost(value: TransportAttemptCost): RunnerUnknownAttemptCost {
   return {
     kind: value.kind,
-    error_message: value.error_message,
+    provider_error: value.provider_error,
     completed_assistant_messages: value.completed_assistant_messages,
     lower_bound: {
       input_tokens: 0,
@@ -2466,6 +2584,14 @@ function armStop<
     limitation,
     partialOutcomes,
   }
+}
+
+/** Ends the arm, and so the run, at an attempt whose CLI cannot serve any later case. */
+function runnerStop<A extends string>(
+  arm: A,
+  report: Parameters<typeof runnerStopLimitation>[0],
+): EmptyArmStop<A> {
+  return armStop(arm, "partial", runnerStopLimitation(report))
 }
 
 function partialRunnerOutcomes<A extends string, P extends number>(

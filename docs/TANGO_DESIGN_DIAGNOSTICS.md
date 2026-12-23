@@ -42,6 +42,9 @@ with its existing request and output format.
 }
 ```
 
+The result uses `goppi.tango_design_diagnostics.v2`. Version 2 adds `worst_case_pass_probability` to
+each criterion. The request format does not change.
+
 All fields are required and unknown fields are rejected. Up to 32 designs, each with 1–200
 complete primary pairs, are accepted. These bounds control computation; they do not indicate a
 sufficient sample. Designs preserve their order, including duplicates.
@@ -71,13 +74,15 @@ McNemar discordance floor. When `planned_cases < minimum_pairs`, `information_fl
 and computed probabilities are zero. This represents an unmet information prerequisite, not an
 observed failed workload.
 
-Each criterion reports `threshold`, `stage`, `probability_at_specified_effect`, and `null_boundary`.
+Each criterion reports `threshold`, `stage`, `probability_at_specified_effect`, `null_boundary` and
+`worst_case_pass_probability`.
 The first probability uses the design's declared effect. The boundary calculation instead uses
 `+minimum_meaningful_improvement` for improvement and `-non_inferiority_margin` for NI:
 
 - If the boundary effect lies in `[-q, q]`, `null_boundary.status` is `computed`, with its effect
   and probability. This is one boundary point at the specified `q`, **not the maximum over the
-  composite null** and not a guaranteed nominal error bound.
+  composite null** and not a guaranteed nominal error bound. `worst_case_pass_probability` gives
+  that maximum for independent, identically distributed pairs.
 - If it lies outside that support, status is `outside_discordance_support` and probability is
   `null`. The tool does not substitute zero or change the discordance assumption. This remains
   true even if the information floor is unmet.
@@ -107,6 +112,105 @@ For the first row, the modeled improvement-boundary probability is about 5.36% a
 probability about 5.12%, despite nominal alpha 5%. The tool reports these values directly and does
 not turn them into an approved policy or a calibration certificate.
 
+## Worst-case pass probability
+
+`worst_case_pass_probability` is an upper bound on the pass probability when the true difference
+does not meet the criterion **and all pairs are independent and identically distributed**. Within
+this assumption, it covers every discordance probability. The declared `discordance_probability` and
+`effect` do not change it. It is zero when `information_floor_met` is false.
+[Measurement profiles](MEASUREMENT_PROFILES.md#worst-case-pass-probability) gives a table and
+explains how to choose a pair count.
+
+### The assumption: all pairs have the same probabilities
+
+The assumption is correct when the cases are a random sample from one large population. Independence
+is not sufficient. In a fixed set of cases, each case can have its own probabilities, and the pass
+probability can then be higher than this value.
+
+This example uses alpha 0.05 and improvement 0.05. There are 23 independent pairs, and the two arms
+run separately:
+
+- In 8 pairs, the success probability is 0.428125 for the baseline and 0.571875 for the candidate.
+  One of these pairs is favorable with probability `u = 0.571875^2` and unfavorable with probability
+  `v = 0.428125^2`.
+- In the other 15 pairs, the two arms always give the same result.
+- The average improvement is `8(0.571875 - 0.428125)/23 = 0.05`. It does not meet the criterion.
+- With at most 8 discordant pairs, the criterion passes in two situations: 4 or more favorable and 0
+  unfavorable pairs, or 7 favorable pairs and 1 unfavorable pair.
+- The probability of these results is 8.11%. `worst_case_pass_probability` for 23 pairs is 7.12%.
+
+This is an example and not the maximum. The tool does not calculate the maximum for a fixed set of
+cases. The value can also be below alpha when the probability for a fixed set of cases is above
+alpha.
+
+The next sections apply only to independent, identically distributed pairs.
+
+### The maximum is at the threshold
+
+Let `n` be the pairs, `b` the favorable discordant pairs, `c` the unfavorable discordant pairs and
+`D` the threshold. Let `z` be the critical value, which is positive because alpha is below 0.5. The
+lower endpoint is above `D` when the score at `D` is above `z`. That is when `N > 0` and
+`N^2 / V > z^2`, where `N = b - c - nD` and `V = n(s - D^2)`.
+Here `s` is the constrained estimate of the discordance probability. With `X = b(1 + D)/n` and
+`Y = c(1 - D)/n`, it is:
+
+```text
+2s = X + Y + R,  R = sqrt((X - Y - 2D)^2 + 4XY)
+```
+
+Treat `b` and `c` as real numbers and differentiate `N^2 / V`:
+
+- It does not decrease with one more favorable and one fewer concordant pair if `R >= W/3`, where
+  `W = X - 2D - (3 + D)c/n`. This is always true. If `W > 0`, then `R >= X - Y - 2D >= W`, because
+  `3 + D >= 1 - D`.
+- It does not decrease with one fewer unfavorable and one more concordant pair if `R >= W/3`, where
+  `W = Y + 2D - (3 - D)b/n`. This is always true. If `W > 0`, then `R >= Y + 2D - X >= W`, because
+  `3 - D >= 1 + D`.
+
+`N` increases in both cases. Thus, a more favorable result never stops a pass. This has two effects:
+
+- The passing results have the shape of a staircase. The calculation follows its edge and uses at
+  most `2n + 2` intervals.
+- Assume that the true difference is below `D`. Change outcomes to more favorable ones, with the same
+  probabilities in each pair, until the difference is `D`. The pass probability does not decrease.
+  Thus, the maximum is at `D`.
+
+### The bound covers every discordance probability that all pairs share
+
+At difference `D`, the discordance probability is `|D|(1 - t) + t` for a weight `t` from 0 to 1.
+Each pair then comes from full discordance with probability `t`, and from discordance `|D|` with
+probability `1 - t`. The pass probability is a polynomial in `t`:
+
+```text
+P(t) = sum over k of C(n, k) t^k (1 - t)^(n - k) B[k]
+```
+
+`B[k]` is the pass probability when exactly `k` pairs come from full discordance. These values are
+Bernstein coefficients. `P(t)` is a weighted average of them, so it is never above the largest one.
+The first and the last coefficient are values that `P(t)` reaches.
+
+The calculation divides the range of `t` into halves with de Casteljau's algorithm. It drops a part
+when its largest coefficient is not above the highest reached value by more than 5 parts in 10^10.
+[Farouki (2012)](https://doi.org/10.1016/j.cagd.2012.03.001) describes these properties.
+
+A grid of discordance probabilities gives no such bound. For 80 pairs and improvement 0.10, a grid
+with 500 steps gives 5.6879%. The maximum is 5.6881%.
+
+### Error and time limits
+
+- The result is the highest reached value times `1 + 1e-9`. One half of this margin covers the end of
+  the search. The other half covers rounding.
+- The probability steps only add, multiply, divide and average values that are not negative. Their
+  relative rounding error is approximately 1e-12, which is far below the margin.
+- Thus, the result is not below the true maximum for independent, identically distributed pairs. It
+  is above that maximum by approximately one part in 10^9.
+- The work has fixed limits: 200 pairs and 1,000 examined parts. A scan of 2,685 designs with alpha
+  from 1e-12 to 0.49 examined at most 145 parts for one design.
+- If a search reaches 1,000 parts, the result uses the largest remaining coefficient. It is less
+  precise, but it is still an upper bound.
+- One calculation with 200 pairs used approximately 20 ms on the development host. A test limits
+  each design from 1 to 200 pairs to 500 ms of processor time.
+
 ## Calculation and verification
 
 To reproduce the example family, edit `examples/measurement/tango-design.json` with additional
@@ -131,5 +235,10 @@ the model does not establish independence, customer effects or general finite-sa
 Tests use independent small-sample sequence enumeration and numerical constrained-likelihood
 optimization to evaluate the score at each threshold, rather than copying the implementation's
 closed-form nuisance estimate and interval inversion. Existing pinned Tango values and the
-80-pair NI boundary vector supply separate compatibility checks. The result retains explicit false
+80-pair NI boundary vector supply separate compatibility checks. For the worst case, a separate
+search uses the same independent score, sums the trinomial probabilities directly and refines the
+best point of a grid. Other tests check the staircase for every result with 1 to 60, 100, 150 and
+200 pairs, and check true differences below the threshold. One test calculates the example with 23
+fixed cases, and a second example where the worst case is below alpha. In both examples, the pass
+probability is above the worst case and above alpha. The result retains explicit false
 confirmation, merge and revert authority and carries these scope limitations in machine-readable form.

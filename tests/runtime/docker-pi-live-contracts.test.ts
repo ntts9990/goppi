@@ -167,11 +167,14 @@ describe("Docker request v6 (live Pi profile)", () => {
       })
       const providers = JSON.parse(controls.models).providers as Record<
         string,
-        { models: { id: string; maxTokens: number }[] }
+        { models: { id: string; maxTokens: number; contextWindow: number }[] }
       >
       // The only provider Pi is given is the container-local gateway; the model is operator-chosen.
       expect(Object.keys(providers)).toEqual(["goppi_gateway"])
-      expect(providers["goppi_gateway"]?.models).toMatchObject([{ id: model, maxTokens: 64 }])
+      // Pi lowers the output limit when it knows a context length that the input can fill.
+      expect(providers["goppi_gateway"]?.models).toMatchObject([
+        { id: model, maxTokens: 64, contextWindow: 1_000_000_000 },
+      ])
       expect(() => taskWorldPiCandidateArgv("bad model!" as TaskWorldLivePolicyModel)).toThrow(
         "TASK_WORLD_PI_CANDIDATE_MODEL_INVALID",
       )

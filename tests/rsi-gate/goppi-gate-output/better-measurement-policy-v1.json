@@ -1,0 +1,96 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "gate",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.local_run_view.v6",
+    "action": "gate",
+    "backend": "native",
+    "run_id": "sha256:748ecf18da05b39147b36087fe2e42800881e16017a67f583233961aa3dbca6a",
+    "run_alias": "try-1",
+    "command_completed": true,
+    "classification": "improvement_observed",
+    "quality_exit_code": 4,
+    "profile": "synthetic_conformance",
+    "observed_change": "better",
+    "comparison_result": "better",
+    "comparison_result_reason": "improvement_rule_met",
+    "hard_failures": [],
+    "accounting": {
+      "paired": 36,
+      "missing": 0,
+      "effects": [
+        {
+          "stage": "held_out",
+          "claim_digest": "sha256:25c0b0653801cca422191466219d5f219f9587f79e4362ae35b295b7d4471404",
+          "read": "pass",
+          "estimate": 1,
+          "interval": { "level": 0.9, "low": 0.6320376105050503, "high": 1 }
+        }
+      ],
+      "cost": { "status": "not_measured" },
+      "duration": { "status": "measured", "milliseconds": 48402.34174799997 },
+      "observed_effect": {
+        "status": "observed",
+        "stage": "held_out",
+        "complete_pairs": 12,
+        "estimate": 1
+      }
+    },
+    "evidence_scope": {
+      "schema": "goppi.local_evidence_scope.v1",
+      "subject": {
+        "run_id": "sha256:748ecf18da05b39147b36087fe2e42800881e16017a67f583233961aa3dbca6a",
+        "reservation_digest": "sha256:d7b5420911d2048f3e74bee46aaa3594bb2c36b3ffa5bdcc41e78c54c17e967a",
+        "cycle_digest": "sha256:b57c74a51bea9bff1ba20a78bb4885595a348d026127385c72fc52a858136177",
+        "result_payload_digest": "sha256:f811e5016cb5257f98523be05ff2fa9080d1d33bbd71d7c46c20539121d4594a"
+      },
+      "result_authentication": "checked",
+      "stages": [
+        {
+          "stage": "same_batch",
+          "artifact_digest": "sha256:807a18dd9416a1c69ff01ff42d8497c8439fab77c181046bea02864ab451dc50",
+          "source_binding": "unavailable",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["unsupported_profile"]
+        },
+        {
+          "stage": "held_in",
+          "artifact_digest": "sha256:3d44023e79aa72a6c667122a9e5fd322c778f52c27b1a1764e3b765429593d48",
+          "source_binding": "unavailable",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["unsupported_profile"]
+        },
+        {
+          "stage": "held_out",
+          "artifact_digest": "sha256:60853b526854b3a74c23b232b438d50d12d5cf6ad1647cd3268027ffd208209d",
+          "source_binding": "unavailable",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["unsupported_profile"]
+        }
+      ],
+      "producer_origin": "not_established",
+      "limits": {
+        "verifier_validity": "not_established",
+        "statistical_independence": "not_established",
+        "operator_independence": "not_established",
+        "container_identity_separation": "not_compared"
+      }
+    },
+    "limitations": [
+      "Synthetic conformance only; this is not model efficacy or customer ROI evidence.",
+      "Sealed classifications and matching content digests do not independently establish producer origin, verifier correctness, or scorer separation; review the approved evaluation method and local execution evidence.",
+      "Held-out confirmation evidence is disabled in this plan."
+    ],
+    "next_action": "Run goppi report --run try-1 --human; a person must review the observed improvement. It is not confirmed and it authorizes no merge."
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "sha256:ef0f685b92d70dfae8ddd68cb3747a3970c8b07f111aa7b1884c4202f3c8f806"
+}

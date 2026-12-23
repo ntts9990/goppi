@@ -5,6 +5,7 @@ import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-p
 import { DigestSchema } from "../../contracts/common.js"
 import { HarnessPathSchema } from "../../contracts/harness-path.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { PiDeclaredModelSchema } from "../../contracts/pi-declared-model.js"
 import {
   OPENAI_COMPATIBLE_PROVIDER,
   OpenAiCompatibleEndpointSchema,
@@ -26,7 +27,7 @@ import { type ReadProjectFileOptions, readProjectFile } from "../../project/arti
 import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { DOCKER_LIMIT_CEILINGS } from "../../runtime/docker-contracts.js"
 import type { LocalDockerCycleCaseImage } from "./case-images.js"
-import { PI_THINKING_LEVELS } from "./pi-profile.js"
+import { assertPiModelDeclaration, PI_THINKING_LEVELS } from "./pi-declared-model.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
@@ -132,6 +133,9 @@ const PiRunnerFields = {
     .default({ extension_entrypoints: [] }),
 } as const
 
+/** Optional and never defaulted: a plan sealed before the user could declare a model has none. */
+const DeclaredModelField = { declared_model: PiDeclaredModelSchema.optional() } as const
+
 function validatePiRunnerOptionals(
   runner: Readonly<Record<string, unknown>>,
   context: z.RefinementCtx,
@@ -139,6 +143,7 @@ function validatePiRunnerOptionals(
   const optionalFields = [
     ["endpoint", "endpoint must be omitted entirely rather than set to undefined"],
     ["thinking_level", "thinking level must be omitted entirely rather than set to undefined"],
+    ["declared_model", "declared model must be omitted entirely rather than set to undefined"],
     [
       "transport_wait_seconds",
       "transport wait budget must be omitted entirely rather than set to undefined",
@@ -180,6 +185,13 @@ function validatePiRunnerOptionals(
       path: ["endpoint"],
     })
   }
+  if (runner["declared_model"] !== undefined && runner["provider"] !== OPENAI_COMPATIBLE_PROVIDER) {
+    context.addIssue({
+      code: "custom",
+      message: "a model is declared only for openai_compatible; Pi knows its built-in models",
+      path: ["declared_model"],
+    })
+  }
 }
 
 /** Historical Docker evidence remains readable, but upgraded Goppi cannot author or execute it. */
@@ -206,6 +218,7 @@ export const HistoricalPi13DockerRunnerSchema = z
 export const PiDockerRunnerSchema = z
   .object({
     ...PiRunnerFields,
+    ...DeclaredModelField,
     profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
   })
   .strict()
@@ -216,6 +229,7 @@ export const PiDockerRunnerSchema = z
 export const PiDockerAuthoringRunnerSchema = z
   .object({
     ...PiRunnerFields,
+    ...DeclaredModelField,
     profile: z.literal(PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile),
     provider: PiProviderIdSchema,
   })
@@ -482,6 +496,7 @@ export function createLocalDockerCyclePlan(
   },
 ): LocalDockerCyclePlan {
   const authoring = LocalDockerCyclePlanAuthoringSchema.parse(input)
+  assertPiModelDeclaration(authoring.runner)
   const policy = sealGateClaimPolicy(authoring.gate_policy)
   const sealed = SEALED_PAYLOAD_BY_AUTHORING[authoring.schema]
   const payload = sealed.payload.parse({

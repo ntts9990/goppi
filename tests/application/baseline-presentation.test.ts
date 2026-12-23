@@ -1,6 +1,10 @@
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  BaselinePreparationOutputSchema,
+  createBaselinePrepareOutput,
+} from "../../src/application/baseline-discovery/command-output.js"
 import { sealBaselineResult } from "../../src/application/baseline-discovery/contracts.js"
 import { BaselineDiscoveryError } from "../../src/application/baseline-discovery/errors.js"
 import {
@@ -87,6 +91,7 @@ function result(
   version: 1 | 2 = 1,
   counts = { passed: 1, failed: 1, missing: 1 },
   lowerBound = true,
+  attemptCounts: Readonly<Record<string, unknown>> = {},
 ) {
   const observed = counts.passed + counts.failed,
     planned = observed + counts.missing
@@ -116,6 +121,7 @@ function result(
             runner_reported_cost_usd: 0.012,
             provider_authentication_verified: false,
             provider_billing_verified: false,
+            ...attemptCounts,
           }),
       observation_refs: Array.from({ length: observed }, (_, i) => ({
         observation_id: digest(10 + i),
@@ -149,6 +155,35 @@ function view(
   } as const
 }
 
+describe("the cut answers and the provider errors of a stored baseline result", () => {
+  const NO_CUT = {
+    stopped_before_answer: 0,
+    output_limit: 0,
+    before_output_limit: 0,
+    limit_unknown: 0,
+    other_cut_responses: 0,
+  }
+  const refusal = { kind: "request_rejected", status_code: 400 }
+
+  it("accepts counts that fit the plan and the attempts", () => {
+    const counts = {
+      cut_answers: { ...NO_CUT, checked: 1, not_checked: 2, output_limit: 1 },
+      provider_errors: [{ ...refusal, attempts: 2 }],
+    }
+    expect(result(2, undefined, true, counts)).toMatchObject(counts)
+    expect(result(2)).not.toHaveProperty("cut_answers")
+    expect(result(2)).not.toHaveProperty("provider_errors")
+  })
+
+  it.each([
+    [{ cut_answers: { ...NO_CUT, checked: 1, not_checked: 1 } }],
+    [{ cut_answers: { ...NO_CUT, checked: 1, not_checked: 2, stopped_before_answer: 1 } }],
+    [{ provider_errors: [{ ...refusal, attempts: 3 }] }],
+  ])("refuses counts that the plan or the attempts cannot have: %j", (counts) => {
+    expect(() => result(2, undefined, true, counts)).toThrow()
+  })
+})
+
 describe("first baseline human outcomes", () => {
   it("renders a real prepared binding and an explicitly unapproved usable grant template", () => {
     const before = JSON.stringify(prepared)
@@ -176,6 +211,29 @@ describe("first baseline human outcomes", () => {
     expect(text).not.toContain("baseline execute")
     expect(text).not.toContain(fixture.root)
     expect(JSON.stringify(prepared)).toBe(before)
+  })
+  it("names the explore cases that allow more time than the plan", async () => {
+    const spec = ".goppi/authoring/short.json"
+    const plan = JSON.parse(
+      await readFile(join(fixture.root, ".goppi/authoring/human.json"), "utf8"),
+    )
+    plan.resources.workload_timeout_ms = 1
+    await writeFile(join(fixture.root, spec), JSON.stringify(plan), { mode: 0o600 })
+    const { data } = await port(request(["prepare", "--spec", spec, "--run", "short-plan"]))
+    const cases = fixture.approved.partition.explore_case_ids.length
+    const longest = Math.max(
+      ...fixture.approved.evalset.cases.map((item) => item.budget.timeout_ms),
+    )
+    expect(data).toMatchObject({
+      shorter_plan_time_limit: { workload_timeout_ms: 1, cases, max_case_timeout_ms: longest },
+    })
+    expect(render(data)).toContain(
+      `Time limit: the plan stops each attempt after 1 ms (resources.workload_timeout_ms), but a longer limit is set in ${cases} of ${cases} explore cases, up to ${longest} ms (timeout_ms).`,
+    )
+    const { preparation } = BaselinePreparationOutputSchema.parse(data)
+    expect(createBaselinePrepareOutput(preparation, plan, [1, 2, 3])).toMatchObject({
+      shorter_plan_time_limit: { cases: 2, max_case_timeout_ms: 3 },
+    })
   })
   it("keeps exact prepare, execute, and inspect command data with one human result body", async () => {
     const preparation = (prepared as { preparation: { input_binding_digest: string } }).preparation
@@ -238,6 +296,16 @@ describe("first baseline human outcomes", () => {
       schema: "goppi.local_command_output.v1",
       action: "baseline_execute",
       result: stored,
+      // This result has no counts, so all its planned answers are not checked.
+      cut_answers: {
+        checked: 0,
+        not_checked: 2,
+        stopped_before_answer: 0,
+        output_limit: 0,
+        before_output_limit: 0,
+        limit_unknown: 0,
+        other_cut_responses: 0,
+      },
       next_discovery: next,
     }
     const expectedInspected = { ...inspectedView, next_discovery: next }
@@ -264,7 +332,11 @@ describe("first baseline human outcomes", () => {
       const text = render(data)
       expect(text).toContain("Baseline partial: first-baseline")
       expect(text).toContain("3 planned; 2 observed; 1 passed; 1 failed; 1 missing")
-      expect(text).toContain("total unknown; recorded lower bound")
+      expect(text).toContain(
+        version === 1
+          ? "Reported cost: unknown. Goppi does not count an unknown cost as 0."
+          : "total unknown; recorded lower bound $0.012",
+      )
       expect(text).toContain("stored total, not a count of new calls from this command")
       expect(text).toContain("candidate improvement and held-out confirmation are not measured")
       expect(text).toContain("goppi run export-baseline --run first-baseline --output")

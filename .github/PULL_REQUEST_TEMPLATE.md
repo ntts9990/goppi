@@ -1,3 +1,11 @@
+High risk: <!-- yes or no, with the reason -->
+
+<!-- Keep the line above first. The answer is yes if the change touches: conclusions, statistics or
+     grading rules; formats that goppi and eosa exchange; security, secrets, deletion or
+     recovery; a release or the public snapshot.
+     Sections 3 and 4 are optional if the change is not high risk and has at most 100
+     changed lines, counting tests and documentation. -->
+
 ## What changed
 
 <!-- One or two sentences. Link the roadmap item or the issue when there is one. -->
@@ -10,9 +18,12 @@
 - Source: `W#` / `P#` plan item, or `newly discovered` with the observed evidence:
 - Track: `A correctness` / `B structure` / `C evolution` / `D verification and evidence`:
 
-## Evidence
+## 1. Evidence for each completion condition
 
-<!-- The commands you ran and what they returned. For a behaviour change, show red -> green. -->
+<!-- For each condition: the command you ran and what it returned. For a behaviour change,
+     show red -> green. For a high-risk change, include these inputs: a small sample, no
+     difference, missing values, a submitter who can pick favorable values or see the
+     answers, input at the size limit, old records read by the new code. -->
 
 For code changes, keep this map short and specific to the touched boundary:
 
@@ -26,6 +37,11 @@ For code changes, keep this map short and specific to the touched boundary:
 - Selected failure, effect and resource witnesses; important exclusions:
 - Actual entry-point result and evidence limit:
 
+## 2. Checks on this commit
+
+- Finished, with results:
+- Pending, skipped or not run (none of these is a pass):
+
 - [ ] Verification scope selected using `docs/LOCAL_CI.md`; record the affected
       behavior/callers, selected commands, exit codes, skipped checks and exclusions.
       Prose-only and bounded changes do not require full product tests by default.
@@ -38,6 +54,15 @@ For code changes, keep this map short and specific to the touched boundary:
       `test:e2e:task-run:docker`)
 - [ ] A regression test accompanies each behaviour change
 
+## 3. Documentation compared with actual output
+
+<!-- What you compared, and the result. -->
+
+## 4. What did I miss?
+
+<!-- What you found when you asked this again, and what you did about it. For a high-risk
+     change, ask a person or a new agent that sees only the original request and the diff. -->
+
 ## Scope and limits
 
 <!-- State what this change does NOT claim. -->
@@ -45,7 +70,7 @@ For code changes, keep this map short and specific to the touched boundary:
 For cross-repository integration claims, name the other repo's branch and commit;
 state separately whether the claimed command or contract exists on its public `main`.
 
-- [ ] No new dependency, or the dependency is justified above
+- [ ] No new dependency, or the maintainer approved the dependency (reason and approval above)
 - [ ] No change to approval, merge, revert or release authority
 - [ ] Support matrix and docs updated if the supported surface changed
 - [ ] No credential, private evalset, or customer data in the diff or the evidence

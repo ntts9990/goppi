@@ -7,11 +7,15 @@ import TestTimingReporter from "./scripts/vitest-timing-reporter.js"
 export default defineConfig({
   test: {
     include: ["tests/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
+    globalSetup: ["tests/support/native-temporary-root.ts"],
     // Filesystem and child-process tests can exceed Vitest's 5 s default on a shared host.
     // Keep the deadline finite without failing an otherwise completed run under contention:
     // tests that take about 2 s on a fast workstation took 7-10 s on a GitHub-hosted 2-vCPU
     // runner (December 2026).
     testTimeout: 30_000,
+    // Hooks start processes too. Vitest's 10 s default ended a full run on a busy Mac in a hook that
+    // takes about 2 s alone and gives the process it starts 20 s.
+    hookTimeout: 120_000,
     ...(process.env["GOPPI_VITEST_TIMING"] === "1"
       ? {
           reporters: [

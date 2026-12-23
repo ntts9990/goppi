@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
@@ -12,11 +11,12 @@ import {
   ProjectReadBudgetExceededError,
 } from "../../src/project/artifacts.js"
 import { DIGEST_A, DIGEST_B } from "../contracts/fixtures.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("file stage artifact store", () => {
   it("stores and reads the same sealed artifact by stage input digest", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-"))
+    const root = await temporaryDirectory("goppi-artifacts-")
     const store = createFileStageArtifactStore(root)
     const artifact = closedArtifact()
 
@@ -30,7 +30,7 @@ describe("file stage artifact store", () => {
 
   it("rejects a tampered sealed artifact instead of repairing it", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-tamper-"))
+    const root = await temporaryDirectory("goppi-artifacts-tamper-")
     const store = createFileStageArtifactStore(root)
     const artifact = closedArtifact()
     await store.put(artifact)
@@ -46,7 +46,7 @@ describe("file stage artifact store", () => {
 
   it("rejects a conflicting immutable reference", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-conflict-"))
+    const root = await temporaryDirectory("goppi-artifacts-conflict-")
     const store = createFileStageArtifactStore(root)
     const artifact = closedArtifact()
     await store.put(artifact)
@@ -60,7 +60,7 @@ describe("file stage artifact store", () => {
 
   it("allows exactly one concurrent writer for a stage input reference", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-race-"))
+    const root = await temporaryDirectory("goppi-artifacts-race-")
     const store = createFileStageArtifactStore(root)
     const first = closedArtifact()
     const second = closedArtifact("competing result")
@@ -76,7 +76,7 @@ describe("file stage artifact store", () => {
   })
 
   it("applies independent reference and artifact limits to the bytes it parses", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-bounds-"))
+    const root = await temporaryDirectory("goppi-artifacts-bounds-")
     const writer = createFileStageArtifactStore(root)
     const artifact = closedArtifact()
     await writer.put(artifact)
@@ -104,7 +104,7 @@ describe("file stage artifact store", () => {
   })
 
   it("shares one aggregate budget across the reference and artifact without changing missingness", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-budget-"))
+    const root = await temporaryDirectory("goppi-artifacts-budget-")
     const writer = createFileStageArtifactStore(root)
     const artifact = closedArtifact()
     await writer.put(artifact)
@@ -140,7 +140,7 @@ describe("file stage artifact store", () => {
 
 describe("artifact stage store immutable writer compatibility", () => {
   it("preserves generic bytes and typed stage validation", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifacts-compat-"))
+    const root = await temporaryDirectory("goppi-artifacts-compat-")
     const store = createFileStageArtifactStore(root)
     const artifact = closedArtifact()
 
@@ -152,7 +152,7 @@ describe("artifact stage store immutable writer compatibility", () => {
     expect(await readFile(artifactPath, "utf8")).toBe(originalBytes)
 
     for (const bytes of ['{"different":true}\n', "not-json\n"]) {
-      const conflictRoot = await mkdtemp(join(tmpdir(), "goppi-artifacts-compat-conflict-"))
+      const conflictRoot = await temporaryDirectory("goppi-artifacts-compat-conflict-")
       const conflictStore = createFileStageArtifactStore(conflictRoot)
       const referencePath = conflictStore.referencePath(DIGEST_A, "same_batch", DIGEST_B)
       await mkdir(dirname(referencePath), { recursive: true, mode: 0o700 })

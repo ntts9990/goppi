@@ -21,6 +21,7 @@ import { type LocalDockerCycleCaseImage, requiredCaseImage } from "./case-images
 import type { AnyLocalProcessRequest, AnyPreparedLocalInvocation } from "./execution-port.js"
 import type { FixedProgramVersion } from "./fixed-program-version.js"
 import {
+  CONFORMANCE_RUNNER_PATH,
   candidateOutputProgram,
   conformanceRunnerProgram,
   DOCKER_CONFORMANCE_RUNNER_URL,
@@ -94,7 +95,7 @@ export function conformanceRunnerArgv(
           resolve(
             input.projectRoot,
             input.harness.reference.source_leaf_relative,
-            "tools/task-runner.mjs",
+            CONFORMANCE_RUNNER_PATH,
           ),
         ).href
   return ["--input-type=module", "-e", conformanceRunnerProgram(runner, version)]

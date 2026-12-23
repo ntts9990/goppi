@@ -274,8 +274,8 @@ export function runView(
       run_id: `sha256:${"a".repeat(64)}`,
       run_alias: "try-1",
       command_completed: true,
-      classification: "indeterminate",
-      quality_exit_code: 2,
+      classification: "improvement_observed",
+      quality_exit_code: 4,
       profile: "synthetic_conformance",
       observed_change: "better",
       accounting: {

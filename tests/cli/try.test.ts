@@ -70,14 +70,19 @@ const APPROVAL = ".goppi/examples/local/better/evalset-approval.json"
 const AUTHORING = ".goppi/examples/local/better/evalset-authoring.json"
 
 describe("goppi try: arguments", () => {
-  it.each(["native", "docker"] as const)(
-    "refuses unsupported Node before %s prerequisites or directory claim",
-    async (backend) => {
+  it.each([
+    ["native", "25.2.0"],
+    ["docker", "25.2.0"],
+    ["native", "26.15.0"],
+    ["docker", "26.15.0"],
+  ] as const)(
+    "refuses unsupported Node before %s prerequisites or directory claim (%s)",
+    async (backend, version) => {
       const cwd = await directory()
       const output = capture()
       const original = Object.getOwnPropertyDescriptor(process.versions, "node")
       try {
-        Object.defineProperty(process.versions, "node", { value: "25.2.0", configurable: true })
+        Object.defineProperty(process.versions, "node", { value: version, configurable: true })
         const exitCode = await runTryImplementation(
           ["--backend", backend, "--json"],
           context(output, cwd),
@@ -86,6 +91,7 @@ describe("goppi try: arguments", () => {
         expect(exitCode).toBe(3)
         expect(JSON.parse(output.stdout)).toMatchObject({
           failure_code: "NODE_VERSION_UNSUPPORTED",
+          remediation: "Use Node.js 24.x or 26.x (26.15.1 or later). Nothing was written.",
         })
         expect(await readdir(cwd)).toEqual([])
       } finally {
@@ -131,7 +137,7 @@ describe("goppi try: arguments", () => {
         )
 
         expect(exitCode).toBe(3)
-        const remediation = `This Node.js (${node}) loads @rpath/libnode.147.dylib from a path relative to its own location, as Homebrew's node does. Native execution runs a private copy of the Node.js executable, so that the bytes that run are the bytes goppi checked, and that copy cannot load the library. Run goppi with a self-contained Node.js 24 or 26 binary from nodejs.org, nvm or fnm.`
+        const remediation = `This Node.js (${node}) loads @rpath/libnode.147.dylib from a path relative to its own location, as Homebrew's node does. Native execution runs a private copy of the Node.js executable, so that the bytes that run are the bytes goppi checked, and that copy cannot load the library. Run goppi with a self-contained Node.js 24.x or 26.x (26.15.1 or later) binary from nodejs.org, nvm or fnm.`
         if (format === "--json") {
           expect(JSON.parse(output.stdout)).toMatchObject({
             schema: "goppi.try_result.v1",
@@ -617,7 +623,7 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
         schema: "goppi.command_result.v1",
         command: "report",
         status: "success",
-        data: { classification: "indeterminate", observed_change: "better" },
+        data: { classification: "improvement_observed", observed_change: "better" },
       },
       next_commands: [
         "goppi report --run try-1 --human",
@@ -725,7 +731,7 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
       "[7/7] report",
     ])
     expect(output.stdout.trimEnd().split("\n")).toEqual([
-      "Result: classification indeterminate; observed change better; 36 paired / 0 missing (synthetic example, not model or harness evidence)",
+      "Result: classification improvement_observed; observed change better; 36 paired / 0 missing (synthetic example, not model or harness evidence)",
       "Authority: human_review required; merge authorized false; revert authorized false",
       `Approval: filled by goppi try (reviewer_id ${TRY_APPROVAL.reviewer_id}, decided_at ${TRY_APPROVAL.decided_at}) for a generated synthetic fixture. It is not a human leakage review; real evaluation sets require a human approval.`,
       `Approved synthetic evalset: alias synthetic-local-better-v1; draft digest ${approvedDraftDigest} (digest identifies the approved draft; alias is a convenience reference).`,
@@ -735,7 +741,7 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
       "  '/runtime with space/node' '/checkout with space/dist/cli.mjs' report --run try-1 --human",
       "  '/runtime with space/node' '/checkout with space/dist/cli.mjs' gate --run try-1 --human",
       "  '/runtime with space/node' '/checkout with space/dist/cli.mjs' run show --run try-1 --human",
-      "Gate exit codes: 0 screened/confirmed; 2 indeterminate/incomplete; 3 rejected.",
+      "Gate exit codes: 0 screened/confirmed; 2 indeterminate/incomplete; 3 rejected; 4 improvement_observed (not confirmed).",
       "Documentation: '/checkout with space/docs/QUICKSTART.md'",
     ])
     expect(output.stdout).not.toMatch(/\b(?:PASS|FAIL|HOLD|improved|improvement)\b/u)
@@ -762,7 +768,7 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
     ).toBe(0)
     expect(output.stderr).toContain("goppi cycle: same-batch stage started (run try-1)")
     expect(output.stderr).toContain("goppi cycle: same-batch stage completed (run try-1)")
-    expect(output.stdout).toContain("Result: classification indeterminate")
+    expect(output.stdout).toContain("Result: classification improvement_observed")
     expect(output.stdout).toContain("Documentation: docs/QUICKSTART.en.md")
   })
 

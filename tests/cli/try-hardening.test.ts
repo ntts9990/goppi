@@ -585,7 +585,7 @@ describe("goppi try: what a rerun finds", { timeout: 30_000 }, () => {
   it.each([
     ["STORAGE_CORRUPT", "start fresh with goppi try --dir <path>"],
     ["EXECUTION_BUSY", "Another goppi command appears to be writing in this directory"],
-    // An unsettled Docker create: wait, then the same goppi try, which resumes its alias (#356).
+    // An unsettled Docker create: wait, then the same goppi try, which resumes its alias.
     [
       "EXECUTION_RECOVERY_REQUIRED",
       "Wait for any goppi command still using this directory to finish, then run the same goppi try again",

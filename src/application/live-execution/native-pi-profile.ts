@@ -12,11 +12,9 @@ import {
 import {
   assertValidPiProviderSelection,
   buildPiControlContents,
-  PI_DEFAULT_THINKING_LEVEL,
-  PI_THINKING_LEVELS,
-  type PiModel,
   PiProfileError,
-  type PiThinkingLevel,
+  type PiProviderSelection,
+  selectedLaunchThinkingLevel,
 } from "./pi-profile.js"
 import {
   type KnownPiProfileDescriptor,
@@ -31,34 +29,26 @@ export const NATIVE_PI_1_8_0_PROFILE_ID = PI_1_8_0_PROFILE_DESCRIPTOR.nativeProf
 export type AnyNativePiProfileMaterialization =
   | Awaited<ReturnType<typeof materializeNativePiProfile>>
   | Awaited<ReturnType<typeof materializeNativePiProfileForDescriptor>>
-export type NativePiProfileInput = Readonly<{
-  harnessRoot: string
-  provider?: string | undefined
-  model: PiModel
-  credentialEnvName: string
-  endpoint?: string
-  thinkingLevel?: PiThinkingLevel
-  maxTokens: number
-  systemPromptPaths: readonly string[]
-  extensionPaths: readonly string[]
-  skillPaths: readonly string[]
-  launcherPath?: string
-  controlId?: string
-  unsupportedResources?: readonly Readonly<{ component: string; path: string }>[]
-}>
+export type NativePiProfileInput = PiProviderSelection &
+  Readonly<{
+    harnessRoot: string
+    maxTokens: number
+    systemPromptPaths: readonly string[]
+    extensionPaths: readonly string[]
+    skillPaths: readonly string[]
+    launcherPath?: string
+    controlId?: string
+    unsupportedResources?: readonly Readonly<{ component: string; path: string }>[]
+  }>
 
 export type NativePiControlFiles = Readonly<{
   models: Readonly<{ content: string; sha256: string }>
   settings: Readonly<{ content: string; sha256: string }>
 }>
 
-export function createNativePiControlFiles(input: {
-  provider?: string | undefined
-  model: PiModel
-  credentialEnvName: string
-  endpoint?: string
-  maxTokens: number
-}): NativePiControlFiles {
+export function createNativePiControlFiles(
+  input: PiProviderSelection & Readonly<{ maxTokens: number }>,
+): NativePiControlFiles {
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1)
     throw new PiProfileError("INVALID_MODEL_LIMIT", "Pi maxTokens must be a positive safe integer")
   const { modelsContent, settingsContent } = buildPiControlContents(input)
@@ -98,9 +88,7 @@ async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiPro
   const input: NativePiProfileInput & Readonly<{ provider: string }> = selection
   if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1)
     throw new PiProfileError("INVALID_MODEL_LIMIT", "Pi maxTokens must be a positive safe integer")
-  const thinkingLevel = input.thinkingLevel ?? PI_DEFAULT_THINKING_LEVEL
-  if (!PI_THINKING_LEVELS.includes(thinkingLevel))
-    throw new PiProfileError("INVALID_THINKING_LEVEL", "Unsupported Pi thinking level")
+  const thinkingLevel = selectedLaunchThinkingLevel(input)
   if (input.unsupportedResources?.length)
     throw new PiProfileError("UNSUPPORTED_RESOURCE", "Unsupported Pi resource")
   if (!isAbsolute(input.harnessRoot))
@@ -133,13 +121,7 @@ async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiPro
     throw new TypeError("NATIVE_PI_PROFILE_IDENTITY_MISMATCH")
   }
   const launcherPath = base.launcherPath
-  const controlFiles = createNativePiControlFiles({
-    provider: input.provider,
-    model: input.model,
-    credentialEnvName: input.credentialEnvName,
-    ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
-    maxTokens: input.maxTokens,
-  })
+  const controlFiles = createNativePiControlFiles(input)
   const modelsContent = controlFiles.models.content
   const settingsContent = controlFiles.settings.content
   const material = {
@@ -155,7 +137,7 @@ async function materializeNativePiProfileUnchecked<Descriptor extends KnownPiPro
     extensionPaths: input.extensionPaths,
     skillPaths: input.skillPaths,
   }
-  const argv = Object.freeze([launcherPath, canonicalJson(material)])
+  const argv = Object.freeze([launcherPath, canonicalJson(material), base.sdkEntryPath])
   const inspectedExecutable = await inspectNativeExecutable(process.execPath)
   return Object.freeze({
     profile: descriptor.nativeProfile,

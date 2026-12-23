@@ -9,13 +9,13 @@
 
 ## 실행 준비
 
-Node 24.x 또는 26.x와 설치된 Goppi 패키지가 필요하다(검증 기준 26.14.0, 24.20.0). macOS/Linux의 trusted-local native 실행이 기본이며 모델 키를 요청하지 않는다.
+Node 24.x 또는 26.15.1 이상의 26.x와 설치된 Goppi 패키지가 필요하다(24.20.0에서 검증했다. 26.14.0 검증은 하한을 올리기 전의 기록이다). macOS/Linux의 trusted-local native 실행이 기본이며 모델 키를 요청하지 않는다.
 [native 평가 가이드](LOCAL_NATIVE_EVALUATION.md)의 `policy-better` 예제로 프로젝트와 평가셋을
 만들고 **평가셋 승인까지** 완료하면 아래 예제를 사용할 수 있다. A/A에는 proposal 가져오기나
 ManualCycle 실행이 필요하지 않다. 기존 하네스를 같은 스냅숏으로 두 번 실행한다.
 
 새 예제 프로젝트에서 다음 명령으로 하네스, 평가셋 초안과 A/A authoring 파일을 생성한다.
-Pi는 패키지 의존성으로 포함되며 이 conformance 예제는 모델 API를 호출하지 않는다.
+이 conformance 예제에는 Pi가 필요하지 않으며 모델 API를 호출하지 않는다.
 
 ```sh
 goppi init --target harness --human

@@ -1,21 +1,15 @@
-import { createHash, createHmac } from "node:crypto"
-import {
-  chmod,
-  cp,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { createHmac } from "node:crypto"
+import { cp, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { loadRunSummarySource } from "../../../scripts/run-summary-table/load.js"
 import { buildRunSummaryTable, renderMarkdown } from "../../../scripts/run-summary-table/table.js"
-import type { ApplicationCommandRequest } from "../../../src/application/command-contracts.js"
+import {
+  type ApplicationCommandRequest,
+  sealApplicationCommandResult,
+} from "../../../src/application/command-contracts.js"
+import { renderApplicationCommand } from "../../../src/application/command-presentation.js"
 import { projectExecutionState } from "../../../src/application/execution-state.js"
 import { initializeProject } from "../../../src/application/init.js"
 import type { RunAttemptDiagnostics } from "../../../src/application/live-execution/attempt-diagnostics.js"
@@ -33,7 +27,10 @@ import {
   deriveLocalRunInventoryPresencePaths,
   readLocalRunInventoryPresenceMarker,
 } from "../../../src/application/live-execution/inventory-presence.js"
-import { createClaudeAccountRunner } from "../../../src/application/live-execution/native-claude-account.js"
+import {
+  type ClaudeAccountRunner,
+  createClaudeAccountRunner,
+} from "../../../src/application/live-execution/native-claude-account.js"
 import {
   LocalNativeCyclePlanAuthoringSchema,
   loadLocalNativeCyclePlan,
@@ -52,9 +49,11 @@ import {
   assertLocalRunUnclaimed,
   claimLocalRun,
 } from "../../../src/application/live-execution/run-claim.js"
+import { comparedNothing } from "../../../src/application/live-execution/run-classification.js"
 import * as runStore from "../../../src/application/live-execution/run-store.js"
 import {
   CurrentLocalRunReservationSchema,
+  LocalRunResultSchema,
   loadLocalRunReservation,
   loadLocalRunResult,
   verifyLocalExecutionScopeResult,
@@ -73,7 +72,31 @@ import { enrollProjectDataIdentity } from "../../../src/project/project-identity
 import * as authorityStore from "../../../src/project/workspace-authority-store.js"
 import { activateWorkspaceAuthority } from "../../../src/project/workspace-authority-store.js"
 import { PROCESS_HOST } from "../../../src/runtime/docker-store.js"
-import { createClaudeLoopbackProvider } from "../fixtures/claude-loopback-provider.js"
+import {
+  commandOutput,
+  filesWithProviderText,
+  providerTextIn,
+  QUOTED_KEY_ERROR,
+} from "../../support/provider-text-scan.js"
+import {
+  CLAUDE_LOOPBACK_ISOLATED,
+  createClaudeLoopbackProvider,
+  REAL_CLAUDE_CASE_TIMEOUT_MS,
+} from "../fixtures/claude-loopback-provider.js"
+import {
+  claudeLoginRunner,
+  FAKE_CLAUDE_BEHAVIOR_FILE,
+  FAKE_CLAUDE_KEY,
+  FAKE_CLAUDE_KEY_VARIABLE,
+  FAKE_CLAUDE_PROMPTS_FILE,
+  FAKE_CLAUDE_STARTED_FILE,
+  type FakeClaudeBehavior,
+  OTHER_MODEL_ANSWERS,
+  PASSING_PROVIDER_ERRORS,
+  setFakeClaudeBehavior,
+  writeFakeClaudeAccount,
+  writeRealSizeFakeClaudeAccount,
+} from "../fixtures/fake-claude-account.js"
 import { claimRecords, exitedPid, writeClaimRecord } from "./run-claim-fixtures.js"
 
 const inventoryCapacity = vi.hoisted(() => vi.fn())
@@ -99,6 +122,21 @@ vi.mock("../../../src/application/live-execution/run-inventories.js", async (imp
     },
   }
 })
+
+const claudeEnvironment = vi.hoisted((): Record<string, string> => ({}))
+
+// The same values, in an object to which a loopback test can add the address of its provider.
+vi.mock(
+  "../../../src/application/live-execution/native-claude-account.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../src/application/live-execution/native-claude-account.js")
+      >()
+    Object.assign(claudeEnvironment, actual.CLAUDE_NATIVE_ENVIRONMENT)
+    return { ...actual, CLAUDE_NATIVE_ENVIRONMENT: claudeEnvironment }
+  },
+)
 
 const roots = new Set<string>()
 afterEach(async () => {
@@ -139,14 +177,16 @@ async function fixture(
   repeats = 1,
   holdout = false,
   candidateReplacement?: string,
-  claudeAccount = false,
-  realLoopback = false,
+  claudeAccount: boolean | "real_size" = false,
+  realClaude = false,
   claudeCaseCost = 0.5,
   claudeRolloutCost = 10,
+  claudeTimeoutMs = REAL_CLAUDE_CASE_TIMEOUT_MS,
 ) {
   const root = await mkdtemp(join(tmpdir(), "native-cycle-"))
   roots.add(root)
-  const resolveCredential = vi.fn(async () => {
+  const resolveCredential = vi.fn(async (): Promise<Readonly<Record<string, string>>> => {
+    if (claudeAccount) return { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY }
     throw new Error("synthetic credential access")
   })
   const execute = createLocalDockerCommandPort({
@@ -182,7 +222,16 @@ async function fixture(
   )
   if (explore === undefined || confirm === undefined) throw new Error("fixture needs both splits")
   const cases = [explore, confirm].map((item) =>
-    claudeAccount ? { ...item, budget: { ...item.budget, max_cost_usd: claudeCaseCost } } : item,
+    claudeAccount
+      ? {
+          ...item,
+          budget: {
+            ...item.budget,
+            max_cost_usd: claudeCaseCost,
+            timeout_ms: REAL_CLAUDE_CASE_TIMEOUT_MS,
+          },
+        }
+      : item,
   )
   await writeFile(evalsetPath, JSON.stringify({ ...evalset, cases }))
   const approvalPath = join(root, base, "evalset-approval.json")
@@ -229,35 +278,34 @@ async function fixture(
   const authoring = LocalNativeCyclePlanAuthoringSchema.parse(
     JSON.parse(await readFile(planPath, "utf8")),
   )
-  let accountRunner: ReturnType<typeof createClaudeAccountRunner> | undefined
+  let accountRunner: ClaudeAccountRunner | undefined
   let loopbackProvider: Awaited<ReturnType<typeof createClaudeLoopbackProvider>> | undefined
   if (claudeAccount) {
-    if (realLoopback) {
-      loopbackProvider = await createClaudeLoopbackProvider(root)
-      roots.add(loopbackProvider.configDirectory)
-    }
-    const executablePath = join(root, "claude-paired-fixture")
-    const executableBody = realLoopback ? undefined : fakeClaudeAccountCycleExecutable()
-    if (executableBody !== undefined) {
-      await writeFile(executablePath, executableBody, { mode: 0o700 })
-      await chmod(executablePath, 0o700)
-    }
-    accountRunner = createClaudeAccountRunner({
-      executable: loopbackProvider?.executable ?? {
-        path: executablePath,
-        content_digest: `sha256:${createHash("sha256")
-          .update(executableBody ?? "")
-          .digest("hex")}`,
-      },
-      model: "claude-sonnet-4-20250514",
-      configDirectory: loopbackProvider?.configDirectory ?? (await realpath(root)),
-    })
+    if (realClaude) loopbackProvider = await createClaudeLoopbackProvider(claudeEnvironment)
+    accountRunner =
+      loopbackProvider?.runner ??
+      createClaudeAccountRunner({
+        executable: await (claudeAccount === "real_size"
+          ? writeRealSizeFakeClaudeAccount
+          : writeFakeClaudeAccount)(root),
+        cliVersion: "2.1.341",
+        model: "claude-sonnet-4-20250514",
+        credentialEnvName: FAKE_CLAUDE_KEY_VARIABLE,
+      })
   }
   await writeFile(
     planPath,
     JSON.stringify({
       ...authoring,
       ...(accountRunner === undefined ? {} : { runner: accountRunner }),
+      ...(claudeAccount
+        ? {
+            resources: {
+              ...authoring.resources,
+              workload_timeout_ms: claudeTimeoutMs,
+            },
+          }
+        : {}),
       measurement_policy: {
         ...authoring.measurement_policy,
         fixed_horizon: {
@@ -335,10 +383,21 @@ async function fixture(
   }
   return { root, plan: original, resolveCredential, execute, loopbackProvider }
 }
+/** Project files, stored records included, that hold a text. The private CLI copy is left out. */
+async function projectFilesContaining(root: string, text: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true })
+  const found: string[] = []
+  for (const entry of entries) {
+    const path = join(entry.parentPath, entry.name)
+    if (!entry.isFile() || path.includes("/.goppi/native-runtime/executables/")) continue
+    if ((await readFile(path)).includes(text)) found.push(path)
+  }
+  return found
+}
 describe("native cycle", () => {
   it("cancels a started Claude account process and preserves its run alias", async () => {
     const project = await fixture(1, false, undefined, true)
-    await writeFile(join(project.root, "claude-hang-mode"), "")
+    await setFakeClaudeBehavior(project.root, { run: { hang: true } })
     const controller = new AbortController()
     const pending = runLocalNativeCycle({
       projectRoot: project.root,
@@ -348,8 +407,8 @@ describe("native cycle", () => {
       signal: controller.signal,
     })
     let started = false
-    for (let attempt = 0; attempt < 500; attempt += 1) {
-      started = await stat(join(project.root, "claude-model-started")).then(
+    for (let attempt = 0; attempt < 2_500; attempt += 1) {
+      started = await stat(join(project.root, FAKE_CLAUDE_STARTED_FILE)).then(
         () => true,
         () => false,
       )
@@ -361,10 +420,69 @@ describe("native cycle", () => {
     await expect(pending).rejects.toMatchObject({ code: "LOCAL_EXECUTION_CANCELLED" })
     const reservation = await loadLocalRunReservation(project.root, "claude-cancel")
     expect(reservation.alias).toBe("claude-cancel")
-    expect(project.resolveCredential).not.toHaveBeenCalled()
-  }, 20_000)
+    expect(project.resolveCredential).toHaveBeenCalledTimes(1)
+  }, 90_000)
+  it("keeps the text of a provider error out of every file of a Claude account cycle", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, { run: { providerError: QUOTED_KEY_ERROR } })
+    const result = await project.execute(
+      request(project.root, "cycle", [
+        "--plan",
+        project.plan.plan_id,
+        "--run",
+        "claude-provider-error",
+      ]),
+    )
+    expect(result).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message: expect.stringContaining("(rate_limit, HTTP 429)"),
+      },
+    })
+    const screens = [
+      JSON.stringify(result),
+      renderApplicationCommand(
+        sealApplicationCommandResult({
+          schema: "goppi.command_result.v1",
+          command: "cycle",
+          ...result,
+          human_review: "required",
+          merge_authorized: false,
+          revert_authorized: false,
+        }),
+      ),
+      ...(await Promise.all([
+        commandOutput(project.root, "run", [
+          "show",
+          "--run",
+          "claude-provider-error",
+          "--include-attempts",
+        ]),
+        commandOutput(project.root, "report", ["--run", "claude-provider-error"]),
+      ]).then((outputs) => outputs.map(({ text }) => text))),
+    ]
+    expect(screens.flatMap(providerTextIn)).toEqual([])
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, "claude-provider-error", key)
+    expect(stored.cycle.status).toBe("stopped")
+    // One attempt names its error once: in the report of the CLI, not also as a provider error.
+    const attempts = stored.observations.filter((item) => item.operation === "runner")
+    expect(attempts.length).toBeGreaterThan(0)
+    for (const attempt of attempts) {
+      expect(attempt.runner_report).toMatchObject({ error: "rate_limit", http_status: 429 })
+      expect(attempt).not.toHaveProperty("runner_unknown_cost")
+      expect(attempt).not.toHaveProperty("provider_outage")
+    }
+    // This file is the test's own. It holds the text that the fake CLI printed.
+    await rm(join(project.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+    const files = await filesWithProviderText(project.root)
+    expect(files.scanned).toBeGreaterThan(10)
+    expect(files.found).toEqual([])
+  })
   it("stops the Claude account cycle when CLI-reported case cost exceeds its budget", async () => {
-    const project = await fixture(1, false, undefined, true, false, 0.5, 0.001)
+    const project = await fixture(1, false, undefined, true, undefined, 0.5, 0.001)
     const result = await project.execute(
       request(project.root, "cycle", [
         "--plan",
@@ -373,14 +491,26 @@ describe("native cycle", () => {
         "claude-budget-stop",
       ]),
     )
-    expect(result.status).toBe("success")
+    // The only attempt gave an answer, but no case has an outcome on both sides.
+    expect(result).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message:
+          "No finished stage of this comparison has a case with an outcome on both sides (the run stopped at its budget).",
+        remediation: expect.stringContaining("larger budget"),
+        accounting: { paired: 0 },
+      },
+    })
     const key = await loadLocalIntegrityKey(project.root, { create: false })
     const stored = await loadLocalRunResult(project.root, "claude-budget-stop", key)
     expect(stored.cycle.status).toBe("stopped")
     const attempts = stored.observations.filter((item) => item.operation === "runner")
     expect(attempts).toHaveLength(1)
     expect(attempts[0]?.runner_usage?.runner_reported_cost_usd).toBeGreaterThan(0.001)
-    expect(project.resolveCredential).not.toHaveBeenCalled()
+    expect(comparedNothing(stored)).toBe(true)
+    expect(project.resolveCredential).toHaveBeenCalledTimes(1)
     const canonicalRoot = await realpath(project.root)
     const output = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-budget-v2`)
     const salt = join(dirname(canonicalRoot), `${basename(canonicalRoot)}-claude-budget-salt`)
@@ -416,7 +546,7 @@ describe("native cycle", () => {
     expect(reread).toEqual(verified)
     await captureClaudeExchange("cost-stop", output)
   })
-  it.skipIf(process.platform !== "darwin" && process.env["GOPPI_CLAUDE_LOOPBACK_ISOLATED"] !== "1")(
+  it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
     "runs the installed Claude CLI through the paired cycle against a sandboxed loopback provider",
     async () => {
       const project = await fixture(1, false, undefined, true, true)
@@ -431,7 +561,7 @@ describe("native cycle", () => {
             "claude-real-paired",
           ]),
         )
-        expect(result.status).toBe("success")
+        if (result.status !== "success") throw new Error(JSON.stringify(result.data))
         const key = await loadLocalIntegrityKey(project.root, { create: false })
         const stored = await loadLocalRunResult(project.root, "claude-real-paired", key)
         expect(stored.profile).toBe("claude_code_2_1_341_native")
@@ -443,19 +573,631 @@ describe("native cycle", () => {
             (item) => item.operation === "runner" && item.runner_usage !== undefined,
           ).length,
         ).toBeGreaterThan(1)
+        const reports = stored.observations
+          .filter((item) => item.operation === "runner")
+          .map((item) => ({ variant: item.variant, ...item.runner_report }))
+        expect(new Set(reports.map((report) => report.variant))).toEqual(
+          new Set(["baseline", "candidate"]),
+        )
+        expect(
+          reports.every(
+            (report) =>
+              report.cli_version === provider.runner.cli_version &&
+              report.authentication === "api_key",
+          ),
+        ).toBe(true)
+        expect(await projectFilesContaining(project.root, FAKE_CLAUDE_KEY)).toEqual([])
         expect(provider.requests.length).toBeGreaterThan(1)
-        expect(project.resolveCredential).not.toHaveBeenCalled()
+        expect(project.resolveCredential).toHaveBeenCalledTimes(1)
       } finally {
         await provider.close()
       }
     },
+    // Goppi copies the CLI, more than 300 MB, into the project before its first run.
+    300_000,
   )
-  it("runs both Claude account arms through the cycle command and seals v4 evidence", async () => {
+  it("refuses a missing key and a 0.0.5 login plan before it uses the run alias", async () => {
     const project = await fixture(1, false, undefined, true)
+    const alias = "claude-no-key"
+    const args = ["--plan", project.plan.plan_id, "--run", alias]
+    project.resolveCredential.mockResolvedValueOnce({})
+    expect(await project.execute(request(project.root, "cycle", args))).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: "CLAUDE_API_KEY_MISSING",
+        message: `The variable ${FAKE_CLAUDE_KEY_VARIABLE} that this plan names has no API key for Claude Code.`,
+        remediation: expect.stringContaining("goppi assessment"),
+      },
+    })
+    // A plan that 0.0.5 sealed for a claude.ai login stays readable, but starts no run.
+    const { content_digest: _digest, ...spec } = project.plan
+    const { content_digest: _gate, ...gate } = spec.gate_policy
+    const { measurement_policy_digest: _measurement, gate_policy_digest: _policy, ...rest } = spec
+    const { createLocalNativeCyclePlan, storeLocalNativeCyclePlan } = await import(
+      "../../../src/application/live-execution/native-plan.js"
+    )
+    const authoring = {
+      ...rest,
+      schema: "goppi.local_native_cycle_plan_authoring.v1",
+      runner: claudeLoginRunner(project.plan.runner.executable, await realpath(project.root)),
+      gate_policy: gate,
+    }
+    const login = createLocalNativeCyclePlan(authoring, {
+      approvedDraftDigest: spec.approved_draft,
+      proposalDigest: spec.proposal,
+    })
+    await storeLocalNativeCyclePlan(project.root, login)
+    expect((await loadLocalNativeCyclePlan(project.root, login.content_digest)).runner).toEqual(
+      authoring.runner,
+    )
+    const spec005 = ".goppi/examples/local/better/login-plan.json"
+    await writeFile(join(project.root, spec005), JSON.stringify(authoring), { mode: 0o600 })
+    for (const [command, refused] of [
+      ["cycle", ["--plan", login.content_digest, "--run", alias]],
+      ["config", ["plan", "seal", "--spec", spec005]],
+    ] as const)
+      expect(await project.execute(request(project.root, command, refused)), command).toMatchObject(
+        {
+          status: "refused",
+          data: {
+            failure_code: "CLAUDE_LOGIN_UNSUPPORTED",
+            message: "Goppi does not run Claude Code with a claude.ai login yet.",
+            remediation: expect.stringContaining("--credential-env <ENV_NAME>"),
+          },
+        },
+      )
+    await expect(stat(join(project.root, FAKE_CLAUDE_PROMPTS_FILE))).rejects.toMatchObject({
+      code: "ENOENT",
+    })
+    // No run was reserved, so the same alias still works once the key is there.
+    await expect(
+      stat(join(project.root, ".goppi/runs/by-alias", `${alias}.json`)),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+  })
+  it("names Claude Code as the source of a cost that no case reported", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, { run: { result: null, exitCode: 7 } })
+    const alias = "claude-no-cost"
+    const failed = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+    )
+    expect(failed.data).toMatchObject({
+      failure_code: "CLAUDE_CLI_FAILED",
+      accounting: { cost: { status: "not_measured" } },
+    })
+    const report = await project.execute(request(project.root, "report", ["--run", alias]))
+    const { markdown } = report.data as { markdown: string }
+    for (const text of [
+      renderApplicationCommand(
+        sealApplicationCommandResult({
+          schema: "goppi.command_result.v1",
+          command: "cycle",
+          ...failed,
+          human_review: "required",
+          merge_authorized: false,
+          revert_authorized: false,
+        }),
+      ),
+      markdown,
+    ]) {
+      expect(text).toContain("Claude CLI-reported cost estimate: not measured")
+      expect(text).not.toContain("Pi-reported")
+    }
+  })
+  it.each(PASSING_PROVIDER_ERRORS)(
+    "does not call a Claude comparison worse for HTTP $status in one late case",
+    async ({ kind, status }) => {
+      const project = await fixture(1, false, undefined, true)
+      // The candidate is better until the last stage. There the baseline is correct, and the
+      // candidate gets no answer.
+      await setFakeClaudeBehavior(project.root, {
+        addsNumbers: { exceptRuns: [1, 3] },
+        whenPrompt: "Use addition.",
+        whenRuns: [3],
+        run: { providerError: { kind, status } },
+      })
+      const alias = "claude-busy-provider"
+      const result = await project.execute(
+        request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+      )
+      expect(result).toMatchObject({
+        status: "success",
+        data: { classification: "incomplete", observed_change: "incomplete" },
+      })
+      const human = renderApplicationCommand(
+        sealApplicationCommandResult({
+          schema: "goppi.command_result.v1",
+          command: "cycle",
+          ...result,
+          human_review: "required",
+          merge_authorized: false,
+          revert_authorized: false,
+        }),
+      )
+      const report = await project.execute(request(project.root, "report", ["--run", alias]))
+      const { markdown } = report.data as { markdown: string }
+      // Claude Code does not say whether an answer was cut, and nothing may read like "none".
+      expect(human).not.toMatch(/cut answers/iu)
+      expect(markdown).toContain("Cut answers: not checked.")
+      for (const text of [human, markdown]) {
+        expect(text).toContain(
+          `Claude Code reported an error in 1 attempt (${kind}, HTTP ${status}).`,
+        )
+        expect(text).not.toMatch(/Pass to fail: 1|: worse/u)
+      }
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const stored = await loadLocalRunResult(project.root, alias, key)
+      expect(stored.observations.filter((item) => item.operation === "runner")).toHaveLength(6)
+    },
+    90_000,
+  )
+  it.each([
+    { subtype: "error_max_turns", reason: "agent_budget" },
+    { subtype: "error_max_budget_usd", reason: "agent_budget" },
+    { subtype: "error_max_structured_output_retries", reason: "agent_answer" },
+    { subtype: "success", reason: "agent_answer" },
+    { subtype: "max_output_tokens", reason: "agent_answer" },
+  ] as const)(
+    "counts a Claude case that ends with $subtype as a failure on either side",
+    async ({ subtype, reason }) => {
+      const run = async (behavior: FakeClaudeBehavior, alias: string) => {
+        const project = await fixture(1, false, undefined, true)
+        await setFakeClaudeBehavior(project.root, behavior)
+        const result = await project.execute(
+          request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+        )
+        const key = await loadLocalIntegrityKey(project.root, { create: false })
+        const stored = await loadLocalRunResult(project.root, alias, key)
+        const report = await project.execute(request(project.root, "report", ["--run", alias]))
+        return { result, stored, markdown: (report.data as { markdown: string }).markdown }
+      }
+      // Both sides are correct in the last stage, but the candidate gives no answer there.
+      const candidate = await run(
+        {
+          addsNumbers: { exceptRuns: [1, 3] },
+          whenPrompt: "Use addition.",
+          whenRuns: [3],
+          run: { unanswered: { subtype } },
+        },
+        "claude-candidate-limit",
+      )
+      expect(candidate.markdown).toContain("pass to fail 1;")
+      expect(candidate.result.data).toMatchObject({ observed_change: "worse" })
+      // The baseline gives no answer in its first case, and a wrong one in the others.
+      const baseline = await run(
+        {
+          addsNumbers: { exceptRuns: [3, 5] },
+          whenPrompt: "Use subtraction.",
+          whenRuns: [1],
+          run: { unanswered: { subtype } },
+        },
+        "claude-baseline-limit",
+      )
+      expect(baseline.result.data).toMatchObject({ observed_change: "better" })
+      expect(candidate.markdown).toContain("endpoint failures: 1 (baseline 0, candidate 1)")
+      expect(baseline.markdown).toContain("endpoint failures: 1 (baseline 1, candidate 0)")
+      for (const { result, stored, markdown } of [candidate, baseline]) {
+        expect(result.data).toMatchObject({
+          accounting: { missing: 0 },
+        })
+        expect(markdown).toContain("in 1 attempt")
+        expect(markdown).toContain("Cut answers: not checked.")
+        expect(markdown).toContain("counts as a failure of the agent.")
+        expect(markdown).not.toContain("It is not a failure of the agent")
+        expect(
+          stored.observations.flatMap((item) => item.runner_report?.agent_failure ?? []),
+        ).toEqual([reason === "agent_answer" ? "no_answer" : reason])
+      }
+    },
+    120_000,
+  )
+  it.each([
+    [
+      "time",
+      { hang: true },
+      "the lower value of resources.workload_timeout_ms in the plan (5000 ms) and timeout_ms in the case",
+    ],
+    ["stdout", { stdout: "x".repeat(100_000) }, "resources.stdout_bytes in the plan (65536 bytes)"],
+  ] as const)(
+    "says below a wrong worse that the %s limit stopped Claude Code",
+    async (name, run, limit) => {
+      const project = await fixture(1, false, undefined, true, false, 0.5, 10, 5_000)
+      // Both sides are correct in the last stage, but Goppi stops the candidate there.
+      await setFakeClaudeBehavior(project.root, {
+        addsNumbers: { exceptRuns: [1, 3] },
+        whenPrompt: "Use addition.",
+        whenRuns: [3],
+        run,
+      })
+      const alias = "claude-limit-stop"
+      const result = await project.execute(
+        request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+      )
+      const human = renderApplicationCommand(
+        sealApplicationCommandResult({
+          schema: "goppi.command_result.v1",
+          command: "cycle",
+          ...result,
+          human_review: "required",
+          merge_authorized: false,
+          revert_authorized: false,
+        }),
+      )
+      const report = await project.execute(request(project.root, "report", ["--run", alias]))
+      const { markdown } = report.data as { markdown: string }
+      expect(markdown).toContain("endpoint failures: 1 (baseline 0, candidate 1)")
+      for (const text of [human, markdown]) {
+        const lines = text.split("\n").map((line) => line.replace(/^- /u, ""))
+        const at = lines.findIndex((line) => line.startsWith("Comparison result: worse"))
+        expect(lines[at + 1]).toBe(
+          `Stopped by the ${name} limit: baseline 0 attempts, candidate 1 attempt. The limit is ${limit}.`,
+        )
+        expect(lines[at + 2]).toMatch(/counts them as failed.*can change the comparison result\.$/u)
+      }
+    },
+    90_000,
+  )
+  it("sees no difference when only the last answer of the candidate has a thinking block", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, {
+      addsNumbers: { exceptRuns: [] },
+      blocks: ["tool_use"],
+      whenPrompt: "Use addition.",
+      whenRuns: [2],
+      run: { blocks: ["thinking", "tool_use"] },
+    })
+    const alias = "claude-one-thinking"
+    const result = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+    )
+    const report = await project.execute(request(project.root, "report", ["--run", alias]))
+    const { markdown } = report.data as { markdown: string }
+    expect(result.data).toMatchObject({ observed_change: "unchanged", accounting: { missing: 0 } })
+    expect(markdown).toContain("endpoint failures: 0 (baseline 0, candidate 0)")
+    expect(markdown).not.toMatch(/pass to fail [1-9]/u)
+    const prompts = await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+    expect(prompts.match(/Use addition\./gu)).toHaveLength(2)
+  })
+  it.each([
+    [
+      "a limit after a provider error",
+      {
+        unanswered: {
+          subtype: "error_max_turns",
+          afterError: { kind: "overloaded", status: 529 },
+        },
+      },
+      "incomplete",
+    ],
+    [
+      "a stream that Goppi cannot read",
+      { result: { structured_output: { answer: "other" } } },
+      "CLAUDE_OUTPUT_CHANGED",
+    ],
+  ] as const)("does not count %s as a failure of either side", async (_label, run, expected) => {
+    for (const [side, prompt] of [
+      ["candidate", "Use addition."],
+      ["baseline", "Use subtraction."],
+    ] as const) {
+      const project = await fixture(1, false, undefined, true)
+      await setFakeClaudeBehavior(project.root, {
+        addsNumbers: { exceptRuns: [] },
+        whenPrompt: prompt,
+        whenRuns: [1],
+        run,
+      })
+      const alias = `claude-unread-${side}`
+      const result = await project.execute(
+        request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+      )
+      expect(JSON.stringify(result.data)).toContain(expected)
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const stored = await loadLocalRunResult(project.root, alias, key)
+      expect(stored.observations.some((item) => item.runner_report?.agent_failure)).toBe(false)
+      expect(result.data).toMatchObject({ classification: "incomplete" })
+      const report = await project.execute(request(project.root, "report", ["--run", alias]))
+      expect((report.data as { markdown: string }).markdown).not.toMatch(
+        /endpoint failures: [1-9]/u,
+      )
+    }
+  })
+  it.each(OTHER_MODEL_ANSWERS)(
+    "stops a Claude comparison at an answer with $label",
+    async ({ model, report, message, fix }) => {
+      const project = await fixture(1, false, undefined, true)
+      await setFakeClaudeBehavior(project.root, { run: { model } })
+      const alias = "claude-other-model"
+      const stopped = await project.execute(
+        request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+      )
+      expect(stopped).toMatchObject({
+        status: "refused",
+        exit_code: 3,
+        data: {
+          failure_code: "CLAUDE_MODEL_CHANGED",
+          message,
+          remediation: expect.stringContaining(fix),
+        },
+      })
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const stored = await loadLocalRunResult(project.root, alias, key)
+      const runs = stored.observations.filter((item) => item.operation === "runner")
+      expect(runs.map((item) => item.runner_report)).toEqual([
+        {
+          cli_version: "2.1.341",
+          authentication: "api_key",
+          stop: "model_changed",
+          ...report,
+        },
+      ])
+      // The report of the CLI holds the name. The model names of a Pi run are another record.
+      expect(runs.every((item) => item.response_model === undefined)).toBe(true)
+      expect(stopped.data).not.toHaveProperty("response_model")
+      const shown = await project.execute(request(project.root, "report", ["--run", alias]))
+      expect(JSON.stringify([stopped, shown])).not.toContain("MODELCANARY")
+      await rm(join(project.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+      expect(await projectFilesContaining(project.root, "MODELCANARY")).toEqual([])
+    },
+  )
+  it.each([
+    ["at a printed key", { leakKey: "stderr", result: null, exitCode: 7 }],
+    ["at a key in the model name of its answer", { model: `claude-${FAKE_CLAUDE_KEY}` }],
+  ] as const)(
+    "tells why a Claude comparison stopped %s, and that its alias is used",
+    async (_label, behavior) => {
+      const project = await fixture(1, false, undefined, true)
+      await setFakeClaudeBehavior(project.root, { run: behavior })
+      const args = ["--plan", project.plan.plan_id, "--run", "claude-printed-key"]
+      const stopped = await project.execute(request(project.root, "cycle", args))
+      expect(stopped).toMatchObject({
+        status: "refused",
+        exit_code: 3,
+        data: {
+          failure_code: "CREDENTIAL_LEAK_DETECTED",
+          message: expect.stringContaining("did not store that output"),
+          remediation: expect.stringMatching(
+            /^Do not run the same command again: .*new run alias/u,
+          ),
+        },
+      })
+      const human = renderApplicationCommand(
+        sealApplicationCommandResult({
+          schema: "goppi.command_result.v1",
+          command: "cycle",
+          ...stopped,
+          human_review: "required",
+          merge_authorized: false,
+          revert_authorized: false,
+        }),
+      )
+      expect(human).toMatch(/^ERROR: The output of a case contained the provider key\./u)
+      expect(human).not.toContain("then retry")
+      expect(JSON.stringify(stopped)).not.toContain(FAKE_CLAUDE_KEY)
+      const again = await project.execute(request(project.root, "cycle", args))
+      expect(again.status).toBe("refused")
+      await rm(join(project.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+      expect(await projectFilesContaining(project.root, FAKE_CLAUDE_KEY)).toEqual([])
+    },
+  )
+  it("refuses a comparison whose candidate side ran with another Claude Code version", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, {
+      whenPrompt: "Use addition.",
+      run: { init: { claude_code_version: "2.1.354" } },
+    })
+    const alias = "claude-mixed-versions"
+    const result = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+    )
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, alias, key)
+    expect(stored.cycle).toMatchObject({ status: "stopped", classification: "indeterminate" })
+    const runs = stored.observations.filter((item) => item.operation === "runner")
+    expect(Object.fromEntries(runs.map((item) => [item.variant, item.runner_report]))).toEqual({
+      baseline: { cli_version: "2.1.341", authentication: "api_key" },
+      candidate: {
+        cli_version: "2.1.354",
+        authentication: "api_key",
+        stop: "cli_version_changed",
+      },
+    })
+    expect(runs).toHaveLength(2)
+    // No pair is scored, and no later stage starts.
+    expect(stored.cycle.stage_artifacts).toHaveLength(1)
+    expect(result).toMatchObject({ status: "refused", exit_code: 3 })
+    expect(result.data).toMatchObject({
+      failure_code: "CLAUDE_CLI_VERSION_CHANGED",
+      classification: "incomplete",
+      claude_code: { version: "2.1.341", authentication: "api_key" },
+      accounting: { paired: 0 },
+      limitations: expect.arrayContaining([
+        expect.stringContaining("another version than the one this plan names (observed 2.1.354)"),
+      ]),
+    })
+    // A record that hides the difference cannot be stored or read either.
+    const hidden = LocalRunResultSchema.safeParse({
+      ...stored,
+      observations: stored.observations.map((item) =>
+        item.runner_report === undefined
+          ? item
+          : { ...item, runner_report: { cli_version: item.runner_report.cli_version } },
+      ),
+    })
+    expect(hidden.error?.issues.map((issue) => issue.message)).toContain(
+      "the two sides of a comparison must use one Claude Code version",
+    )
+  })
+  it("fails a comparison when every case of one side is missing", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, {
+      whenPrompt: "Use addition.",
+      run: { providerError: { kind: "server_error", status: 500 } },
+    })
+    const alias = "claude-one-side"
+    const result = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+    )
+    expect(result).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message:
+          "No finished stage of this comparison has a case with an outcome on both sides (server_error, HTTP 500).",
+        classification: "incomplete",
+        accounting: { paired: 0 },
+      },
+    })
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, alias, key)
+    const sides = stored.observations.filter((item) => item.operation === "verifier")
+    expect(new Set(sides.map((item) => item.variant))).toEqual(new Set(["baseline"]))
+  }, 60_000)
+  it("fails a comparison at the first case when the provider refuses the key", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, {
+      run: { providerError: { kind: "authentication_failed", status: 403 } },
+    })
+    const alias = "claude-refused-key"
+    const args = ["--plan", project.plan.plan_id, "--run", alias]
+    const failed = await project.execute(request(project.root, "cycle", args))
+    expect(failed).toMatchObject({
+      status: "refused",
+      code: "COMMAND_FAILED",
+      exit_code: 3,
+      data: {
+        failure_code: "CLAUDE_API_KEY_REFUSED",
+        message:
+          "The provider refused the API key that Goppi gave to Claude Code (authentication_failed, HTTP 403). Goppi started no later case.",
+        remediation: expect.stringContaining("use a new run alias"),
+        run_alias: alias,
+        classification: "incomplete",
+        accounting: { paired: 0 },
+      },
+    })
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, alias, key)
+    expect(stored.observations.map((item) => item.runner_report)).toEqual([
+      {
+        cli_version: "2.1.341",
+        authentication: "api_key",
+        error: "authentication_failed",
+        http_status: 403,
+        stop: "api_key_refused",
+      },
+    ])
+    const human = renderApplicationCommand(
+      sealApplicationCommandResult({
+        schema: "goppi.command_result.v1",
+        command: "cycle",
+        ...failed,
+        human_review: "required",
+        merge_authorized: false,
+        revert_authorized: false,
+      }),
+    )
+    expect(human).toMatch(/^ERROR: The provider refused the API key.*\nRemediation: /u)
+    expect(human).toContain(`Run: ${alias}`)
+    // The stored run stays readable, and a new alias works once the key does.
+    expect((await project.execute(request(project.root, "report", ["--run", alias]))).status).toBe(
+      "success",
+    )
+    await setFakeClaudeBehavior(project.root, {})
+    const again = ["--plan", project.plan.plan_id, "--run", "claude-working-key"]
+    expect((await project.execute(request(project.root, "cycle", again))).status).toBe("success")
+  }, 60_000)
+  it("does not start a case again when it resumes a Claude run that a changed CLI stopped", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, { run: { init: { tools: ["Bash"] } } })
+    const alias = "claude-resumed-stop"
+    const input = { ...project, projectRoot: project.root, runAlias: alias }
+    const stopped = await runLocalNativeCycle(input)
+    const reports = stopped.observations.map((item) => item.runner_report)
+    expect(reports).toEqual([
+      { cli_version: "2.1.341", authentication: "api_key", stop: "tools_changed" },
+    ])
+    // As if the controller died after it stored the attempt and before it closed the stage.
+    const directory = join(project.root, ".goppi/runs", stopped.reservation.run_id.slice(7))
+    for (const name of ["local-result.json", "artifacts", "local-stages", "stages"])
+      await rm(join(directory, name), { recursive: true })
+    await setFakeClaudeBehavior(project.root, {})
+    // No model call remains, so the key is not needed any more.
+    project.resolveCredential.mockClear().mockRejectedValue(new Error("no key is needed"))
+    const resumed = await runLocalNativeCycle(input)
+    expect(project.resolveCredential).not.toHaveBeenCalled()
+    expect(resumed.cycle.status).toBe("stopped")
+    expect(resumed.observations.map((item) => item.runner_report)).toEqual(reports)
+    const prompts = await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+    expect(prompts.match(/Arithmetic task/gu)).toHaveLength(1)
+  })
+  it("does not call an attempt a failure when the resumed run counts it as missing", async () => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, {
+      run: { unanswered: { subtype: "error_max_turns" } },
+    })
+    const alias = "claude-resumed-limit"
+    const input = { ...project, projectRoot: project.root, runAlias: alias }
+    const screens = async () => {
+      const shown = await executeApplicationCommand({
+        ...request(project.root, "run", ["show", "--run", alias]),
+        host: { kind: "cli", trusted: true, has_ui: false },
+      })
+      const report = await project.execute(request(project.root, "report", ["--run", alias]))
+      return [JSON.stringify(shown.data), (report.data as { markdown: string }).markdown]
+    }
+    const first = await runLocalNativeCycle(input)
+    expect(first.observations.map((item) => item.stage)).toEqual(
+      expect.arrayContaining(["same_batch", "held_in"]),
+    )
+    for (const text of await screens()) {
+      expect(text).toContain(
+        "used up a limit of the case in 4 attempts (error_max_turns). Each one",
+      )
+      expect(text).not.toContain("from before the interruption")
+    }
+    // As if the controller died after it stored the last attempts and before it closed their stage.
+    const directory = join(project.root, ".goppi/runs", first.reservation.run_id.slice(7))
+    for (const name of ["local-result.json", "local-stages/held_in", "stages/held_in"])
+      await rm(join(directory, name), { recursive: true })
+    const resumed = await runLocalNativeCycle(input)
+    expect(resumed.resume_replays).toHaveLength(2)
+    for (const text of await screens()) {
+      expect(text).toContain(
+        "used up a limit of the case in 2 attempts (error_max_turns). Each one",
+      )
+      expect(text).toContain(
+        "In 2 attempts from before the interruption, the model used up a limit of the case or gave no answer (error_max_turns). This run counts them as missing, not as failures of the agent.",
+      )
+    }
+  }, 60_000)
+  it("resumes a Claude run without a key until a new model call needs one", async () => {
+    const project = await fixture(1, false, undefined, true)
+    const input = { ...project, projectRoot: project.root, runAlias: "claude-late-key" }
+    // One side has its answer, and the other side has not started.
+    const onSettledAnswer = async () => {
+      throw new Error("the controller died")
+    }
+    await expect(runLocalNativeCycle({ ...input, onSettledAnswer })).rejects.toThrow(
+      "the controller died",
+    )
+    project.resolveCredential.mockClear().mockResolvedValueOnce({})
+    await expect(runLocalNativeCycle(input)).rejects.toMatchObject({
+      code: "CLAUDE_API_KEY_MISSING",
+    })
+    expect(project.resolveCredential).toHaveBeenCalledTimes(1)
+    const resumed = await runLocalNativeCycle(input)
+    const runs = resumed.observations.filter((item) => item.operation === "runner")
+    expect(runs.map((item) => item.variant).toSorted()).toEqual(["baseline", "candidate"])
+    const prompts = await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+    expect(prompts.match(/Arithmetic task/gu)).toHaveLength(2)
+  }, 60_000)
+  it("runs both Claude account arms through the cycle command and seals v4 evidence", async () => {
+    const project = await fixture(1, false, undefined, "real_size")
     const result = await project.execute(
       request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", "claude-paired"]),
     )
-    expect(result.status).toBe("success")
+    if (result.status !== "success") throw new Error(JSON.stringify(result))
     const key = await loadLocalIntegrityKey(project.root, { create: false })
     const stored = await loadLocalRunResult(project.root, "claude-paired", key)
     expect(stored?.profile).toBe("claude_code_2_1_341_native")
@@ -464,10 +1206,11 @@ describe("native cycle", () => {
         (item) => item.operation === "runner" && item.runner_usage !== undefined,
       ).length,
     ).toBeGreaterThan(1)
-    const prompts = await readFile(join(project.root, "claude-prompt-observations.txt"), "utf8")
+    expect(await projectFilesContaining(project.root, FAKE_CLAUDE_KEY)).toEqual([])
+    const prompts = await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
     expect(prompts).toContain("Use subtraction.")
     expect(prompts).toContain("Use addition.")
-    expect(project.resolveCredential).not.toHaveBeenCalled()
+    expect(project.resolveCredential).toHaveBeenCalledTimes(1)
     const view = await executeApplicationCommand({
       ...request(project.root, "run", ["show", "--run", "claude-paired"]),
       host: { kind: "cli", trusted: true, has_ui: false },
@@ -525,18 +1268,16 @@ describe("native cycle", () => {
     })
     expect(v2Reread).toEqual(verifiedV2)
     await captureClaudeExchange("normal", v2Output)
-    const promptsBeforeReplay = await readFile(
-      join(project.root, "claude-prompt-observations.txt"),
-      "utf8",
-    )
+    const promptsBeforeReplay = await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
     const replay = await project.execute(
       request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", "claude-paired"]),
     )
     expect(replay.status).toBe("success")
-    expect(await readFile(join(project.root, "claude-prompt-observations.txt"), "utf8")).toBe(
+    expect(await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")).toBe(
       promptsBeforeReplay,
     )
-  })
+    // Two arms, four exchange commands and a replay take longer than the default on a busy machine.
+  }, 60_000)
   it("rejects an oversized reachable inventory before reservation or process dispatch", async () => {
     const project = await fixture()
     inventoryCapacity.mockImplementationOnce(() => {
@@ -568,7 +1309,7 @@ describe("native cycle", () => {
     )
     expect(nativeAttempts).toEqual([])
     expect(project.resolveCredential).not.toHaveBeenCalled()
-  })
+  }, 120_000)
 
   it("returns preservation guidance when a reserved run's inventory exceeds the byte allowance", async () => {
     const project = await fixture()
@@ -887,7 +1628,7 @@ describe("native cycle", () => {
     expect(view.data).toMatchObject({
       storage_state: "complete",
       view: {
-        schema: "goppi.local_run_view.v5",
+        schema: "goppi.local_run_view.v6",
         evidence_scope: {
           result_authentication: "checked",
         },
@@ -1678,29 +2419,6 @@ describe("native cycle", () => {
     ])
   }, 120000)
 })
-
-function fakeClaudeAccountCycleExecutable(): string {
-  return `#!${process.execPath}
-const fs=require("node:fs");const args=process.argv.slice(2);
-if(args.includes("--bare")&&args.includes("--version")){process.stdout.write("2.1.341 (Claude Code)\\n");process.exit(0)}
-if(args[0]==="auth"&&args[1]==="status"){process.stdout.write(JSON.stringify({loggedIn:true,authMethod:"claude.ai",configDirectory:process.env.CLAUDE_CONFIG_DIR})+"\\n");process.exit(0)}
-if(!process.env.CLAUDE_CONFIG_DIR||process.env.ANTHROPIC_API_KEY)process.exit(9);
-const session=args[args.indexOf("--session-id")+1];const prompt=fs.readFileSync(args[args.indexOf("--system-prompt-file")+1],"utf8");
-fs.appendFileSync(process.env.CLAUDE_CONFIG_DIR+"/claude-prompt-observations.txt",prompt+"\\n");
-if(fs.existsSync(process.env.CLAUDE_CONFIG_DIR+"/claude-hang-mode")){
-  fs.writeFileSync(process.env.CLAUDE_CONFIG_DIR+"/claude-model-started","");
-  setInterval(()=>{},1000);
-}else{
-const output={answer:"yes"};const id="toolu_claude_native";
-const events=[
-{type:"system",subtype:"init",session_id:session,tools:["StructuredOutput"]},
-{type:"assistant",message:{model:"claude-sonnet-4-20250514",content:[{type:"tool_use",id,name:"StructuredOutput",input:output}]}},
-{type:"user",message:{content:[{type:"tool_result",tool_use_id:id,content:"formatter accepted"}]}},
-{type:"result",subtype:"success",is_error:false,num_turns:2,session_id:session,total_cost_usd:0.0125,usage:{input_tokens:11,output_tokens:7,cache_read_input_tokens:2,cache_creation_input_tokens:3},structured_output:output}
-];process.stdout.write(events.map((event)=>JSON.stringify(event)).join("\\n")+"\\n");
-}
-`
-}
 
 async function treeBytes(root: string): Promise<ReadonlyMap<string, string>> {
   const files: string[] = []

@@ -6,9 +6,11 @@ import {
 import {
   isSupportedPairedExchangeSchemaBytes,
   isSupportedPairedExchangeSchemaBytesV2,
+  isSupportedPairedExchangeSchemaBytesV3,
   PAIRED_ALL_FILES,
   PAIRED_EXECUTION_SCHEMA,
   PAIRED_EXECUTION_SCHEMA_V2,
+  PAIRED_EXECUTION_SCHEMA_V3,
   PAIRED_MANIFEST_SCHEMA,
   PAIRED_MAX_EXECUTION_BYTES,
   PAIRED_MAX_MANIFEST_BYTES,
@@ -18,11 +20,13 @@ import {
   type PairedExchangeBytes,
   PairedRunExchangeExecutionSchema,
   PairedRunExchangeExecutionV2Schema,
+  PairedRunExchangeExecutionV3Schema,
   PairedRunExchangeManifestSchema,
   PairedRunExchangeRowSchema,
   PairedRunExchangeRowV2Schema,
   validatePairedExchangeClosure,
   validatePairedExchangeClosureV2,
+  validatePairedExchangeClosureV3,
 } from "./paired-run-exchange.js"
 
 const DEFAULT_READ_MS = 30_000
@@ -69,13 +73,14 @@ export async function readPairedRunExchange(
     const executionValue = parseJson(bytes["execution.json"])
     const executionSchema = schemaId(executionValue)
     // The exact installed contract is chosen from both schema IDs and the schema.json bytes.
-    if (
-      schemaId(manifestValue) !== PAIRED_MANIFEST_SCHEMA ||
-      (executionSchema === PAIRED_EXECUTION_SCHEMA
-        ? !isSupportedPairedExchangeSchemaBytes(bytes["schema.json"])
-        : executionSchema !== PAIRED_EXECUTION_SCHEMA_V2 ||
-          !isSupportedPairedExchangeSchemaBytesV2(bytes["schema.json"]))
-    )
+    const schemaBytesSupported =
+      executionSchema === PAIRED_EXECUTION_SCHEMA
+        ? isSupportedPairedExchangeSchemaBytes(bytes["schema.json"])
+        : executionSchema === PAIRED_EXECUTION_SCHEMA_V2
+          ? isSupportedPairedExchangeSchemaBytesV2(bytes["schema.json"])
+          : executionSchema === PAIRED_EXECUTION_SCHEMA_V3 &&
+            isSupportedPairedExchangeSchemaBytesV3(bytes["schema.json"])
+    if (schemaId(manifestValue) !== PAIRED_MANIFEST_SCHEMA || !schemaBytesSupported)
       throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
     const closureBytes = bytes as PairedExchangeBytes
     const common = {
@@ -85,7 +90,20 @@ export async function readPairedRunExchange(
       assertUnchanged: read.assertUnchanged,
       assertWithinDeadline,
     }
-    // Both formats keep v1's refusal precedence: rows, then execution, then manifest.
+    // Every format keeps v1's refusal precedence: rows, then execution, then manifest.
+    if (executionSchema === PAIRED_EXECUTION_SCHEMA_V3) {
+      const rows = parseRows(
+        bytes["rows.jsonl"],
+        maxRows,
+        assertWithinDeadline,
+        PairedRunExchangeRowV2Schema,
+      )
+      assertWithinDeadline()
+      const execution = PairedRunExchangeExecutionV3Schema.parse(executionValue)
+      const manifest = PairedRunExchangeManifestSchema.parse(manifestValue)
+      validatePairedExchangeClosureV3({ rows, execution, manifest, bytes: closureBytes })
+      return { format: "v3" as const, rows, execution, manifest, ...common }
+    }
     if (executionSchema === PAIRED_EXECUTION_SCHEMA_V2) {
       const rows = parseRows(
         bytes["rows.jsonl"],

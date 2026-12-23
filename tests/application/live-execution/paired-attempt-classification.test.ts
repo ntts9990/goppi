@@ -6,6 +6,7 @@ import {
   fixedProgramFailure,
   processDisposition,
   receiptDisposition,
+  runnerReportedFailure,
   unknownTransportCost,
 } from "../../../src/application/live-execution/paired-attempt-classification.js"
 import type { PiLiveParseResult } from "../../../src/runner/pi-live.js"
@@ -150,7 +151,10 @@ describe("paired attempt classification", () => {
   it("requires a settled clean capture for zero-bound transport classification", () => {
     const parsed: Extract<PiLiveParseResult, { disposition: "agent_transport" }> = {
       disposition: "agent_transport",
-      transport: { errorMessage: "Request timed out.", completedAssistantMessages: 0 },
+      transport: {
+        providerError: { kind: "timeout", status_code: null },
+        completedAssistantMessages: 0,
+      },
     }
 
     expect(endedOnItsOwn(receipt("completed"), completedCapture)).toBe(true)
@@ -204,6 +208,39 @@ describe("paired attempt classification", () => {
         captured: budgetCapture,
       }),
     ).toEqual({ failure: { disposition: "infra", controllerCause: "agent_budget" } })
+  })
+
+  it("counts an end that the runner named only in a stream that goppi read to its end", () => {
+    const diagnostic = { kind: "agent_end", reason: "error_max_turns" } as const
+    const limit = { disposition: "agent_budget", diagnostic } as const
+    const silence = { disposition: "no_answer", diagnostic } as const
+    for (const ended of [exited(0), native("completed", 1)]) {
+      const classify = (parsed: typeof limit | typeof silence) =>
+        classifyParsedAttemptFailure({ parsed, receipt: ended, captured: completedCapture }).failure
+      expect(classify(limit)).toEqual({
+        disposition: "agent_budget",
+        processCause: "runner_reported_end",
+      })
+      expect(classify(silence)).toEqual({
+        disposition: "agent_answer",
+        detail: "no_answer",
+        processCause: "runner_reported_end",
+      })
+    }
+    expect(
+      classifyParsedAttemptFailure({
+        parsed: silence,
+        receipt: exited(0),
+        captured: malformedCapture,
+      }).failure,
+    ).toEqual({ disposition: "infra" })
+    expect(runnerReportedFailure({ disposition: "no_answer" })).toBeUndefined()
+    expect(
+      runnerReportedFailure({
+        disposition: "infra",
+        diagnostic: { kind: "runner_error", reason: "error_max_turns" },
+      }),
+    ).toBeUndefined()
   })
 
   it("leaves every end before the candidate's code started to goppi, except the agent's limits", () => {
@@ -290,12 +327,12 @@ describe("paired attempt classification", () => {
   it("preserves zero lower bound transport cost", () => {
     expect(
       unknownTransportCost({
-        errorMessage: "Connection error.",
+        providerError: { kind: "connection_failed", status_code: null },
         completedAssistantMessages: 0,
       }),
     ).toEqual({
       kind: "transport_error",
-      error_message: "Connection error.",
+      provider_error: { kind: "connection_failed", status_code: null },
       completed_assistant_messages: 0,
       lower_bound: {
         input_tokens: 0,

@@ -1,0 +1,2544 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:goppi:contract:rsi_gate_result.v1",
+  "title": "goppi.rsi_gate_result.v1",
+  "description": "The result of one RSI gate call, for the reviewer. The gate has two verdicts: rejected and human_review_required. It has no approval verdict, and no verdict has the exit code 0. The loop receives only $defs/loop_view. The rule list of the gate is in $defs: conclusion_table, condition_rules, review_facts, setup_rejection_reason, sealed_rejection_reason, review_reason, comparison, comparison_result, comparison_reasons, independent_check, eosa_output_table, minimum_pairs, comparison_design, false_pass_table and the default values. docs/RSI_GATE_CONTRACT.md explains each rule.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "loop_id",
+    "verdict",
+    "exit_code",
+    "reason_codes",
+    "human_review",
+    "merge_authorized",
+    "registration_digest",
+    "call_digest",
+    "candidate_change_digest",
+    "conditions",
+    "comparison_run",
+    "comparison_result",
+    "comparison_result_reason",
+    "independent_check",
+    "evidence",
+    "call_budget",
+    "significance_budget",
+    "confirmation"
+  ],
+  "properties": {
+    "schema": {
+      "const": "goppi.rsi_gate_result.v1"
+    },
+    "loop_id": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/id"
+        }
+      ]
+    },
+    "verdict": {
+      "enum": ["rejected", "human_review_required"]
+    },
+    "exit_code": {
+      "enum": [3, 4]
+    },
+    "reason_codes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/rejection_reason"
+          },
+          {
+            "$ref": "#/$defs/review_reason"
+          }
+        ]
+      },
+      "description": "The full list for the reviewer. Keep this result where the loop cannot read it."
+    },
+    "human_review": {
+      "const": "required"
+    },
+    "merge_authorized": {
+      "const": false
+    },
+    "registration_digest": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/digest"
+        }
+      ]
+    },
+    "call_digest": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/digest"
+        }
+      ]
+    },
+    "candidate_change_digest": {
+      "description": "The digest of the candidate change of the call. null: the call is not valid.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/digest"
+        }
+      ]
+    },
+    "conditions": {
+      "$ref": "#/$defs/conditions"
+    },
+    "comparison_run": {
+      "description": "The run of Goppi whose result the gate read. The reviewer compares it with `independent_check.record` and with the run of this candidate. null: the gate could not read it.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/comparison_run"
+        }
+      ]
+    },
+    "comparison_result": {
+      "description": "The comparison result that the gate read from Goppi. null: the gate could not read it.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/comparison_result"
+        }
+      ]
+    },
+    "comparison_result_reason": {
+      "description": "The reason that Goppi gave for the comparison result. One value of $defs/comparison_reasons. null: the gate could not read it.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/id"
+        }
+      ]
+    },
+    "independent_check": {
+      "description": "The result of the independent check and the items that it did and did not check. An item in `not_checked` was not checked: the verdict does not rest on it. `not_checked` also has the name of each goal of the independent check that had no registered criterion. `registered_design` has the values that a person registered, and `design` has the values that the check used. `record` names the exchange record that the independent check read. null: the gate could not read the input.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reasons",
+            "checked",
+            "not_checked",
+            "registered_design",
+            "design",
+            "record",
+            "checker_version"
+          ],
+          "properties": {
+            "status": {
+              "$ref": "#/$defs/independent_check_status"
+            },
+            "reasons": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 8,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/independent_check_rejection"
+                  },
+                  {
+                    "$ref": "#/$defs/independent_check_not_checked"
+                  }
+                ]
+              }
+            },
+            "checked": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 5,
+              "items": {
+                "$ref": "#/$defs/independent_check_item"
+              }
+            },
+            "not_checked": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 21,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/independent_check_item"
+                  },
+                  {
+                    "$ref": "#/$defs/goal_name"
+                  }
+                ]
+              }
+            },
+            "registered_design": {
+              "$ref": "#/$defs/independent_check_design"
+            },
+            "design": {
+              "$ref": "#/$defs/used_check_design"
+            },
+            "record": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/checked_record"
+                }
+              ]
+            },
+            "checker_version": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/checker_version"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence_grade", "control_strength", "grader_isolation", "private_data_access"],
+      "properties": {
+        "evidence_grade": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/evidence_grade"
+            }
+          ]
+        },
+        "control_strength": {
+          "enum": ["controlled", "low", "unknown"]
+        },
+        "grader_isolation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/grader_isolation"
+            }
+          ]
+        },
+        "private_data_access": {
+          "$ref": "#/$defs/private_data_access"
+        }
+      }
+    },
+    "call_budget": {
+      "description": "The number of this call and the registered number of calls. null: the gate could not read the input.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call_index", "max_calls"],
+          "properties": {
+            "call_index": {
+              "$ref": "#/$defs/call_index"
+            },
+            "max_calls": {
+              "$ref": "#/$defs/call_count"
+            }
+          }
+        }
+      ]
+    },
+    "significance_budget": {
+      "description": "What this call takes from the significance level budget of the loop. The gate takes the false pass probability of the registered design from false_pass_table, under the stated assumption. It does not count the nominal alpha, and it reads no such value from the call. The count is the pass rule of one stage: the held-in stage. improvement_observed needs that rule and one more stage condition, so this count is conservative: the second condition can only make a pass less probable. null: the gate could not read the sealed evidence.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "loop_budget",
+            "basis",
+            "aa_evidence_digest",
+            "assumption",
+            "method",
+            "minimum_meaningful_improvement",
+            "nominal_alpha",
+            "pairs",
+            "independent_units",
+            "arms_run_separately",
+            "max_false_pass_probability",
+            "call_index",
+            "spent_before",
+            "spent_after"
+          ],
+          "properties": {
+            "loop_budget": {
+              "$ref": "#/$defs/alpha"
+            },
+            "basis": {
+              "$ref": "#/$defs/budget_basis"
+            },
+            "aa_evidence_digest": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/digest"
+                }
+              ]
+            },
+            "assumption": {
+              "$ref": "#/$defs/false_pass_assumption"
+            },
+            "method": {
+              "$ref": "#/$defs/id"
+            },
+            "minimum_meaningful_improvement": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "description": "The criterion of the pass rule."
+            },
+            "nominal_alpha": {
+              "$ref": "#/$defs/alpha"
+            },
+            "pairs": {
+              "$ref": "#/$defs/count",
+              "description": "The registered number of complete pairs."
+            },
+            "independent_units": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/count"
+                }
+              ]
+            },
+            "arms_run_separately": {
+              "type": "boolean"
+            },
+            "max_false_pass_probability": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/probability"
+                }
+              ],
+              "description": "The value of false_pass_table for the registered design. null: the table has no value for that design."
+            },
+            "call_index": {
+              "$ref": "#/$defs/call_index"
+            },
+            "spent_before": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/spent"
+                }
+              ],
+              "description": "max_false_pass_probability times the number of earlier calls. null: no value."
+            },
+            "spent_after": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/spent"
+                }
+              ],
+              "description": "max_false_pass_probability times call_index. null: the value of this call is not available, and no further call can use this registration."
+            }
+          }
+        }
+      ]
+    },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "held_out_use"],
+      "properties": {
+        "status": {
+          "const": "not_available",
+          "description": "This contract version does not give confirmed. Confirmation evidence v2 is a design only: see $defs/confirmation_evidence_design."
+        },
+        "held_out_use": {
+          "enum": ["confirmation_eligible", "exploration_only", "not_assessed"],
+          "description": "confirmation_eligible: each held-out case was never public, or became public after the training cutoff of the evaluated model. exploration_only: one or more cases do not meet that rule."
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "title": "rejected",
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "const": "rejected"
+        },
+        "exit_code": {
+          "const": 3
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rejection_reason"
+          }
+        }
+      },
+      "description": "The gate rejected the candidate. The loop must not adopt it."
+    },
+    {
+      "title": "human_review_required",
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "const": "human_review_required"
+        },
+        "exit_code": {
+          "const": 4
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/review_reason"
+          },
+          "contains": {
+            "const": "improvement_observed_unconfirmed"
+          }
+        },
+        "comparison_result": {
+          "const": "better"
+        },
+        "conditions": {
+          "type": "object",
+          "additionalProperties": {
+            "const": "pass"
+          }
+        },
+        "independent_check": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "passed"
+            }
+          }
+        }
+      },
+      "description": "A person must review the candidate. The gate approves nothing."
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "utc_time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "call_index": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "call_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "alpha": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 0.5
+    },
+    "probability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "spent": {
+      "type": "number",
+      "minimum": 0
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "budget_basis": {
+      "oneOf": [
+        {
+          "const": "provisional",
+          "description": "Provisional value. Replace it with the result of the A/A measurement."
+        },
+        {
+          "const": "aa_measured",
+          "description": "The budget was set from a measured A/A false improvement rate."
+        }
+      ]
+    },
+    "minimum_pairs": {
+      "description": "The gate rejects a registered design that has fewer complete pairs than this number.",
+      "const": 6
+    },
+    "default_comparison_design": {
+      "description": "The default design of the comparison in one gate call: the pass rule, complete pairs for each stage, criterion and nominal alpha. It is provisional. The A/A measurement uses this design. Replace it with the result of the A/A measurement.",
+      "const": {
+        "method": "paired_binary_score_v1",
+        "minimum_meaningful_improvement": 0.05,
+        "nominal_alpha": 0.05,
+        "pairs": 12
+      }
+    },
+    "comparison_design": {
+      "description": "The design of the comparison of each gate call of one registration. A person fixes it before the loop starts. So a call cannot choose a design that takes less from the significance level budget.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "minimum_meaningful_improvement", "nominal_alpha", "pairs"],
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/id",
+          "description": "The identifier of the pass rule. paired_binary_score_v1: the lower limit of the Tango score interval at level 1 - 2 * nominal_alpha is larger than the criterion."
+        },
+        "minimum_meaningful_improvement": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "The criterion of the pass rule."
+        },
+        "nominal_alpha": {
+          "$ref": "#/$defs/alpha"
+        },
+        "pairs": {
+          "$ref": "#/$defs/count",
+          "description": "The number of complete pairs of the stage whose pass rule the budget counts: the held-in stage of the Goppi cycle."
+        }
+      }
+    },
+    "independent_check_design": {
+      "description": "The design of the independent check of each gate call of one registration. A person fixes it before the loop starts. So a call cannot choose a margin, a stage or a policy file that makes the check easy to pass. The gate does not judge the size of the margin: the person who reviews must look at it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harm_margin", "stage", "policy_digest"],
+      "properties": {
+        "harm_margin": {
+          "$ref": "#/$defs/harm_margin"
+        },
+        "stage": {
+          "$ref": "#/$defs/stage"
+        },
+        "policy_digest": {
+          "$ref": "#/$defs/policy_digest"
+        }
+      }
+    },
+    "harm_margin": {
+      "type": "number",
+      "minimum": 0,
+      "exclusiveMaximum": 1,
+      "description": "The harm margin of the comparison of the two versions. A large margin makes a pass easy. eosa statistics-ledger shows it as policy.harm_margin."
+    },
+    "stage": {
+      "enum": ["same_batch", "held_in", "held_out"],
+      "description": "The stage of the Goppi cycle that the independent check read. eosa statistics-paired shows it as selection.stage."
+    },
+    "policy_digest": {
+      "$ref": "#/$defs/digest",
+      "description": "The SHA-256 of the policy file that has the harm margin. The same file has the failure limit. It does not have the cost and time limit: that limit is in another file. eosa statistics-ledger shows the digest as policy.file_sha256."
+    },
+    "used_check_design": {
+      "description": "The design that the independent check really used. null: the check does not show the value.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harm_margin", "stage", "policy_digest"],
+      "properties": {
+        "harm_margin": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/harm_margin"
+            }
+          ]
+        },
+        "stage": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/stage"
+            }
+          ]
+        },
+        "policy_digest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/policy_digest"
+            }
+          ]
+        }
+      }
+    },
+    "false_pass_table": {
+      "description": "The false pass probability of one gate call, for each design that this contract version can count. `calculated` is the largest probability that the pass rule passes a candidate whose true improvement is not larger than the criterion, under false_pass_assumption. `max_false_pass_probability` is `calculated` rounded up to four decimal places; the gate takes this value from the budget for each call. The gate rejects a registered design that is not in this table. The values are the values of the function that Goppi uses for its own report (worstCasePassProbability); a test compares the two.",
+      "const": [
+        {
+          "method": "paired_binary_score_v1",
+          "minimum_meaningful_improvement": 0.05,
+          "nominal_alpha": 0.05,
+          "pairs": 6,
+          "calculated": 0.0434844,
+          "max_false_pass_probability": 0.0435
+        },
+        {
+          "method": "paired_binary_score_v1",
+          "minimum_meaningful_improvement": 0.05,
+          "nominal_alpha": 0.05,
+          "pairs": 12,
+          "calculated": 0.0586281,
+          "max_false_pass_probability": 0.0587
+        },
+        {
+          "method": "paired_binary_score_v1",
+          "minimum_meaningful_improvement": 0.05,
+          "nominal_alpha": 0.025,
+          "pairs": 12,
+          "calculated": 0.0288864,
+          "max_false_pass_probability": 0.0289
+        },
+        {
+          "method": "paired_binary_score_v1",
+          "minimum_meaningful_improvement": 0.05,
+          "nominal_alpha": 0.01,
+          "pairs": 12,
+          "calculated": 0.0099898,
+          "max_false_pass_probability": 0.01
+        }
+      ]
+    },
+    "default_significance_budget": {
+      "description": "The default significance level budget of one loop. It is provisional: no A/A false improvement rate is measured yet. Replace it with the result of the A/A measurement. With the default design, this budget lets a loop call the gate one time.",
+      "const": {
+        "loop_budget": 0.1,
+        "basis": "provisional"
+      }
+    },
+    "false_pass_assumption": {
+      "description": "The assumption of each value of false_pass_table: the cases are independent, each case has the same outcome probabilities, and the two arms ran separately. A value is a maximum only with this assumption. A loop that uses the same fixed cases again does not meet it, so the value can be too small for that loop. A rule that holds when the cases have different probabilities comes in a later version.",
+      "const": "independent_cases_with_equal_probabilities"
+    },
+    "evidence_grade": {
+      "oneOf": [
+        {
+          "const": "controlled_execution",
+          "description": "Goppi ran the baseline and the candidate. Control strength: controlled."
+        },
+        {
+          "const": "external_submission",
+          "description": "Another tool ran the candidate and submitted the output. Control strength: low."
+        },
+        {
+          "const": "direct_cli_execution",
+          "description": "A person or tool ran an agent CLI directly, outside a Goppi run. Control strength: low."
+        }
+      ]
+    },
+    "grader_isolation": {
+      "oneOf": [
+        {
+          "const": "execute_only",
+          "description": "The candidate can run the grader. It cannot read it."
+        },
+        {
+          "const": "unreadable",
+          "description": "The candidate cannot read or run the grader."
+        },
+        {
+          "const": "prompt_only",
+          "description": "Only an instruction tells the candidate not to read the grader. No system boundary enforces it. A better result then needs human review and cannot be used for confirmation. A rejected call stays rejected."
+        }
+      ]
+    },
+    "private_data_access": {
+      "description": "Whether the evaluated model could read the hidden answers or the signing key during the run. A record without this value is read as unknown.",
+      "oneOf": [
+        {
+          "const": "blocked",
+          "description": "A system boundary kept the model away from the private data."
+        },
+        {
+          "const": "possible",
+          "description": "The model could reach the private data. No system boundary stopped it."
+        },
+        {
+          "const": "unknown",
+          "description": "The record does not tell."
+        }
+      ]
+    },
+    "comparison": {
+      "description": "The local execution evidence classification of Goppi and the exit code of `goppi gate` for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification", "quality_exit_code"],
+      "properties": {
+        "classification": {
+          "enum": [
+            "screened",
+            "confirmed",
+            "indeterminate",
+            "incomplete",
+            "rejected",
+            "improvement_observed"
+          ]
+        },
+        "quality_exit_code": {
+          "enum": [0, 2, 3, 4]
+        }
+      },
+      "oneOf": [
+        {
+          "description": "The required evidence of the stage is present. This value does not end a full cycle.",
+          "type": "object",
+          "properties": {
+            "classification": {
+              "const": "screened"
+            },
+            "quality_exit_code": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "description": "The held-out stage passed with confirmation evidence. No current plan can give this value.",
+          "type": "object",
+          "properties": {
+            "classification": {
+              "const": "confirmed"
+            },
+            "quality_exit_code": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "description": "The evidence is not sufficient.",
+          "type": "object",
+          "properties": {
+            "classification": {
+              "const": "indeterminate"
+            },
+            "quality_exit_code": {
+              "const": 2
+            }
+          }
+        },
+        {
+          "description": "Primary evidence is missing, or a stage closed before it was complete.",
+          "type": "object",
+          "properties": {
+            "classification": {
+              "const": "incomplete"
+            },
+            "quality_exit_code": {
+              "const": 2
+            }
+          }
+        },
+        {
+          "description": "A gate claim or a hard failure rejected the candidate. This value does not mean worse.",
+          "type": "object",
+          "properties": {
+            "classification": {
+              "const": "rejected"
+            },
+            "quality_exit_code": {
+              "const": 3
+            }
+          }
+        },
+        {
+          "description": "Improvement observed, not confirmed. The held-in stage passed its screen, its sealed claim met the improvement rule, and the last evaluated stage shows a positive paired difference.",
+          "type": "object",
+          "properties": {
+            "classification": {
+              "const": "improvement_observed"
+            },
+            "quality_exit_code": {
+              "const": 4
+            }
+          }
+        }
+      ]
+    },
+    "comparison_result": {
+      "description": "The comparison result of Goppi. It reads the paired counts of the stages and the held-in screen. It is not the decision. One improvement rule decides better and worse. A hard failure is a separate fact.",
+      "oneOf": [
+        {
+          "const": "better",
+          "description": "Held-in passed its screen and met the improvement rule, and the last evaluated stage shows a positive difference. Not confirmed."
+        },
+        {
+          "const": "unchanged",
+          "description": "The conditions of better and of worse are not met. This is not proof of no difference."
+        },
+        {
+          "const": "worse",
+          "description": "Held-in or the last evaluated stage meets the improvement rule with the two arms exchanged. A paused run can also be worse."
+        },
+        {
+          "const": "not_available",
+          "description": "The run gives no comparison result: the evidence is incomplete, a stage closed, nothing was measured, or the sealed classification applies."
+        }
+      ]
+    },
+    "comparison_reasons": {
+      "description": "Each reason that Goppi gives for its comparison result, the comparison result of that reason, and the classifications that a run with that reason can have. The gate rejects a reason that is not in this list and a combination that is not in this list. Only improvement_rule_met with improvement_observed can go to a person.",
+      "const": [
+        {
+          "comparison_result_reason": "improvement_rule_met",
+          "comparison_result": "better",
+          "classifications": ["improvement_observed", "indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "decline_rule_met",
+          "comparison_result": "worse",
+          "classifications": ["screened", "indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "held_in_decline_rule_met",
+          "comparison_result": "worse",
+          "classifications": ["screened", "indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "no_observed_difference",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "improvement_rule_met_not_screened",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "observed_better_rule_not_met",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "observed_better_held_in_not_evaluated",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "observed_worse_rule_not_met",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "held_in_met_held_out_opposite",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "held_in_met_held_out_no_difference",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "evidence_incomplete",
+          "comparison_result": "not_available",
+          "classifications": ["screened", "incomplete", "rejected"]
+        },
+        {
+          "comparison_result_reason": "stage_closed",
+          "comparison_result": "not_available",
+          "classifications": ["rejected"]
+        },
+        {
+          "comparison_result_reason": "not_measured",
+          "comparison_result": "not_available",
+          "classifications": ["screened", "indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "sealed_classification_applies",
+          "comparison_result": "not_available",
+          "classifications": ["screened", "confirmed"]
+        }
+      ]
+    },
+    "independent_check_status": {
+      "description": "The result of the independent check. The independent check calculates the exported record again with a second tool. It passes or rejects a record. It never makes a better result.",
+      "oneOf": [
+        {
+          "const": "passed",
+          "description": "Each item in `checked` was checked and no fault was found. `checked` includes the paired statistics and worsening. An item that is not in `checked` was not checked."
+        },
+        {
+          "const": "rejected",
+          "description": "The independent check found a fault. `reasons` names each one."
+        },
+        {
+          "const": "not_checked",
+          "description": "No independent check result applies to this record. `reasons` names the cause."
+        },
+        {
+          "const": "worsening_not_assessed",
+          "description": "The cases are too few to tell whether the candidate became worse. No fault was found in the items in `checked`. `checked` includes the paired statistics. The gate rejects the call: a check that cannot tell is not a pass."
+        }
+      ]
+    },
+    "independent_check_rejection": {
+      "description": "The causes for which the independent check rejects a record. A maintainer decided four of them on 2026-12-22: a calculation that does not agree, a record that is missing or changed, a confirmed worsening, and a limit that is exceeded. The cause cost_time_limit_exceeded is not a part of that decision: the independent check also rejects for a cost or time limit, and the gate records it with its own name.",
+      "oneOf": [
+        {
+          "const": "calculation_mismatch",
+          "description": "The calculation of the independent check does not agree with the record."
+        },
+        {
+          "const": "record_missing_or_changed",
+          "description": "A part of the record is missing or changed."
+        },
+        {
+          "const": "worsening_confirmed",
+          "description": "The independent check confirmed that the candidate became worse."
+        },
+        {
+          "const": "limit_exceeded",
+          "description": "The candidate has more failures than the limit that was registered before the run. This does not mean that the candidate became worse."
+        },
+        {
+          "const": "cost_time_limit_exceeded",
+          "description": "The candidate used more cost or time than the limit that was registered for the independent check."
+        }
+      ]
+    },
+    "independent_check_not_checked": {
+      "description": "The causes for which no independent check result applies.",
+      "oneOf": [
+        {
+          "const": "not_run",
+          "description": "The independent check did not run."
+        },
+        {
+          "const": "checker_not_available",
+          "description": "The tool of the independent check is not installed."
+        },
+        {
+          "const": "version_mismatch",
+          "description": "The major.minor version of the two tools is not the same."
+        },
+        {
+          "const": "input_refused",
+          "description": "The independent check could not read the input, or refused it."
+        },
+        {
+          "const": "check_not_supported",
+          "description": "The installed tool does not make this check, or its output has a value that this contract does not know. Update the tool."
+        },
+        {
+          "const": "arms_not_compared",
+          "description": "The comparison of the two versions was not checked: it was not declared, or it has no criterion."
+        },
+        {
+          "const": "evidence_insufficient",
+          "description": "The evidence is not sufficient, for another cause than too few cases to tell a worsening."
+        },
+        {
+          "const": "no_criterion_registered",
+          "description": "No criterion was registered for the independent check."
+        }
+      ]
+    },
+    "independent_check_item": {
+      "description": "One item that the independent check can check. The result of a call lists the items that were checked and the items that were not checked, so that `passed` keeps one meaning when a later version checks more items.",
+      "oneOf": [
+        {
+          "const": "paired_statistics",
+          "description": "The paired counts and the paired difference were calculated again from the record."
+        },
+        {
+          "const": "record_integrity",
+          "description": "The record is complete and not changed."
+        },
+        {
+          "const": "worsening",
+          "description": "The record was read for a confirmed decline."
+        },
+        {
+          "const": "cost_time_limit",
+          "description": "The cost and time of the candidate were compared with a limit of the independent check, and the check gave an answer. The registration does not have this limit."
+        },
+        {
+          "const": "improvement_rule",
+          "description": "The better result of Goppi was calculated again. No version does this yet: no exchange record has the improvement criterion and the minimum number of pairs. The preview format v3 has a nominal alpha for each test family of the analysis plan, but not these two values. A later version of the exchange record adds them."
+        }
+      ]
+    },
+    "independent_check": {
+      "description": "The slot for the result of the independent check. A gate runner outside the loop fills it. `checked` lists the items that the independent check really made. `goals_without_criterion` lists the goals of the independent check that had no registered criterion. $defs/eosa_output_table gives the status and the reasons for each output of Eosa.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reasons",
+        "checked",
+        "goals_without_criterion",
+        "design",
+        "record",
+        "checker_version"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/independent_check_status"
+        },
+        "reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 8,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/independent_check_rejection"
+              },
+              {
+                "$ref": "#/$defs/independent_check_not_checked"
+              }
+            ]
+          }
+        },
+        "checked": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/independent_check_item"
+          }
+        },
+        "goals_without_criterion": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/goal_name"
+          }
+        },
+        "design": {
+          "$ref": "#/$defs/used_check_design"
+        },
+        "record": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/checked_record"
+            }
+          ]
+        },
+        "checker_version": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/checker_version"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "title": "passed",
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "passed"
+            },
+            "reasons": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "checked": {
+              "type": "array",
+              "allOf": [
+                {
+                  "type": "array",
+                  "contains": {
+                    "const": "paired_statistics"
+                  }
+                },
+                {
+                  "type": "array",
+                  "contains": {
+                    "const": "worsening"
+                  }
+                }
+              ]
+            },
+            "goals_without_criterion": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?!compare_versions$)"
+              }
+            },
+            "design": {
+              "$ref": "#/$defs/independent_check_design"
+            },
+            "record": {
+              "$ref": "#/$defs/checked_record"
+            },
+            "checker_version": {
+              "$ref": "#/$defs/checker_version"
+            }
+          }
+        },
+        {
+          "title": "worsening_not_assessed",
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "worsening_not_assessed"
+            },
+            "reasons": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "checked": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "paired_statistics",
+                  "record_integrity",
+                  "cost_time_limit",
+                  "improvement_rule"
+                ]
+              },
+              "contains": {
+                "const": "paired_statistics"
+              }
+            },
+            "design": {
+              "$ref": "#/$defs/independent_check_design"
+            },
+            "record": {
+              "$ref": "#/$defs/checked_record"
+            },
+            "checker_version": {
+              "$ref": "#/$defs/checker_version"
+            }
+          }
+        },
+        {
+          "title": "rejected",
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "rejected"
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/independent_check_rejection"
+              }
+            }
+          }
+        },
+        {
+          "title": "not_checked",
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "not_checked"
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/independent_check_not_checked"
+              }
+            },
+            "checked": {
+              "type": "array",
+              "maxItems": 0
+            }
+          }
+        }
+      ]
+    },
+    "eosa_output_table": {
+      "description": "The status and the reasons for each output of Eosa. Read the rows from the top and use the first row that agrees. A reject can have more than one code: give the reason of each known code. `compare_versions` is the finding of that goal in the top-level `goals`. Only one row gives passed. An output that no row describes is not passed.",
+      "const": [
+        {
+          "eosa_output": "Exit code 2 with the reason `LEDGER_ENTRY_DIGEST_MISMATCH`, `LEDGER_ENTRIES_MISMATCH`, `RESULT_INPUT_IDENTITY_MISMATCH` or `DECLARATION_COUNTS_MISMATCH`",
+          "status": "rejected",
+          "reasons": ["record_missing_or_changed"]
+        },
+        {
+          "eosa_output": "Exit code 2 with the reason `PAIRED_COUNTS_MISMATCH` or `COST_COVERAGE_MISMATCH`",
+          "status": "rejected",
+          "reasons": ["calculation_mismatch"]
+        },
+        {
+          "eosa_output": "Exit code 2 with the reason `INVALID_ARGUMENTS_SEE_HELP`",
+          "status": "not_checked",
+          "reasons": ["check_not_supported"]
+        },
+        {
+          "eosa_output": "Exit code 2 with each other reason, also an unknown one",
+          "status": "not_checked",
+          "reasons": ["input_refused"]
+        },
+        {
+          "eosa_output": "The output has no `evidence_state`",
+          "status": "not_checked",
+          "reasons": ["check_not_supported"]
+        },
+        {
+          "eosa_output": "Conclusion `reject` with the code `HARM_PAIRED_DIFFERENCE_BELOW_MARGIN`",
+          "status": "rejected",
+          "reasons": ["worsening_confirmed"]
+        },
+        {
+          "eosa_output": "Conclusion `reject` with the code `VIOLATIONS_ABOVE_LIMIT`",
+          "status": "rejected",
+          "reasons": ["limit_exceeded"]
+        },
+        {
+          "eosa_output": "Conclusion `reject` with the code `COST_TIME_ABOVE_LIMIT`",
+          "status": "rejected",
+          "reasons": ["cost_time_limit_exceeded"]
+        },
+        {
+          "eosa_output": "Conclusion `reject` with each other code, also an unknown one",
+          "status": "not_checked",
+          "reasons": ["check_not_supported"]
+        },
+        {
+          "eosa_output": "`evidence_state` is `criteria_met`, and `compare_versions` is `no_harm_found`",
+          "status": "passed",
+          "reasons": []
+        },
+        {
+          "eosa_output": "`evidence_state` is `criteria_met`, and `compare_versions` is not `no_harm_found` or is absent",
+          "status": "not_checked",
+          "reasons": ["arms_not_compared"]
+        },
+        {
+          "eosa_output": "`evidence_state` is `evidence_insufficient`, and `compare_versions` has the code `INSUFFICIENT_INDEPENDENT_UNITS` or `INTERVAL_CROSSES_MARGIN`",
+          "status": "worsening_not_assessed",
+          "reasons": []
+        },
+        {
+          "eosa_output": "`evidence_state` is `evidence_insufficient` for each other cause",
+          "status": "not_checked",
+          "reasons": ["evidence_insufficient"]
+        },
+        {
+          "eosa_output": "`evidence_state` is `no_criterion_registered`",
+          "status": "not_checked",
+          "reasons": ["no_criterion_registered"]
+        }
+      ]
+    },
+    "conclusion_table": {
+      "description": "The rule that takes the comparison result of Goppi and the result of the independent check and gives the verdict. This table is the one place for that rule: the example, the tests and the table in the contract document read it. Only a better result that the independent check passed goes to a person. Each other pair is a rejection (maintainer decision 2026-12-22). A row gives the verdict only when no other rule rejects the call.",
+      "const": [
+        {
+          "comparison_result": "better",
+          "independent_check": "passed",
+          "verdict": "human_review_required",
+          "reason_codes": ["improvement_observed_unconfirmed"]
+        },
+        {
+          "comparison_result": "better",
+          "independent_check": "worsening_not_assessed",
+          "verdict": "rejected",
+          "reason_codes": ["independent_check_worsening_not_assessed"]
+        },
+        {
+          "comparison_result": "better",
+          "independent_check": "rejected",
+          "verdict": "rejected",
+          "reason_codes": ["independent_check_rejected"]
+        },
+        {
+          "comparison_result": "better",
+          "independent_check": "not_checked",
+          "verdict": "rejected",
+          "reason_codes": ["independent_check_not_checked"]
+        },
+        {
+          "comparison_result": "unchanged",
+          "independent_check": "passed",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_unchanged"]
+        },
+        {
+          "comparison_result": "unchanged",
+          "independent_check": "worsening_not_assessed",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_unchanged", "independent_check_worsening_not_assessed"]
+        },
+        {
+          "comparison_result": "unchanged",
+          "independent_check": "rejected",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_unchanged", "independent_check_rejected"]
+        },
+        {
+          "comparison_result": "unchanged",
+          "independent_check": "not_checked",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_unchanged", "independent_check_not_checked"]
+        },
+        {
+          "comparison_result": "worse",
+          "independent_check": "passed",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_worse"]
+        },
+        {
+          "comparison_result": "worse",
+          "independent_check": "worsening_not_assessed",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_worse", "independent_check_worsening_not_assessed"]
+        },
+        {
+          "comparison_result": "worse",
+          "independent_check": "rejected",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_worse", "independent_check_rejected"]
+        },
+        {
+          "comparison_result": "worse",
+          "independent_check": "not_checked",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_worse", "independent_check_not_checked"]
+        },
+        {
+          "comparison_result": "not_available",
+          "independent_check": "passed",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_not_available"]
+        },
+        {
+          "comparison_result": "not_available",
+          "independent_check": "worsening_not_assessed",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_not_available", "independent_check_worsening_not_assessed"]
+        },
+        {
+          "comparison_result": "not_available",
+          "independent_check": "rejected",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_not_available", "independent_check_rejected"]
+        },
+        {
+          "comparison_result": "not_available",
+          "independent_check": "not_checked",
+          "verdict": "rejected",
+          "reason_codes": ["comparison_not_available", "independent_check_not_checked"]
+        }
+      ]
+    },
+    "review_facts": {
+      "description": "Each fact adds one review reason to a human_review_required result, for the reviewer. A fact never changes a verdict: a rejected call stays rejected. The loop does not receive these reasons.",
+      "const": [
+        {
+          "evidence": "grader_isolation",
+          "values": ["prompt_only"],
+          "review_reason": "grader_isolation_prompt_only"
+        },
+        {
+          "evidence": "private_data_access",
+          "values": ["possible", "unknown"],
+          "review_reason": "private_data_access_not_blocked"
+        },
+        {
+          "evidence": "control_strength",
+          "values": ["low"],
+          "review_reason": "evidence_control_strength_low"
+        },
+        {
+          "evidence": "significance_budget_basis",
+          "values": ["provisional"],
+          "review_reason": "significance_budget_provisional"
+        }
+      ]
+    },
+    "setup_rejection_reason": {
+      "description": "Each code is one rule. A setup rule reads only the registration and the identity and binding parts of the call. One rule is different: quick_check_not_evidence reads the full call, but only for the schema name and the marker of a quick check result. No setup rule reads a result of the sealed comparison, so the loop can see these codes.",
+      "oneOf": [
+        {
+          "const": "gate_input_invalid",
+          "description": "The registration or the call is missing, unreadable, or not valid. This code does not read the evidence part of the call."
+        },
+        {
+          "const": "quick_check_not_evidence",
+          "description": "The call holds a quick check result at some depth: a record with the schema name goppi.quick_check_result.v1 or with the marker approval_evidence: false. A quick check result is not approval evidence."
+        },
+        {
+          "const": "loop_mismatch",
+          "description": "The loop ID of the call is not the registered loop ID."
+        },
+        {
+          "const": "held_out_seal_mismatch",
+          "description": "The digest of the held-out case list is not the registered digest."
+        },
+        {
+          "const": "task_changed",
+          "description": "The digest of the tasks is not the registered digest."
+        },
+        {
+          "const": "evaluator_changed",
+          "description": "The digest of the evaluator is not the registered digest."
+        },
+        {
+          "const": "gate_changed",
+          "description": "The digest of the gate is not the registered digest."
+        },
+        {
+          "const": "call_budget_mismatch",
+          "description": "The call budget of the call is not the registered call budget."
+        },
+        {
+          "const": "call_budget_exhausted",
+          "description": "The call index is larger than the registered number of calls."
+        },
+        {
+          "const": "candidate_evidence_mismatch",
+          "description": "The digest of the measured change is not the digest of the candidate change."
+        }
+      ]
+    },
+    "sealed_rejection_reason": {
+      "description": "Each code is one rule. A sealed rule reads the evidence part of the call, or a value that can show a detail of the sealed set. Only the reviewer can see these codes. The loop sees sealed_evidence_rejected.",
+      "oneOf": [
+        {
+          "const": "sealed_evidence_invalid",
+          "description": "The evidence part of the call is not valid for this contract. The gate read no sealed rule."
+        },
+        {
+          "const": "pairs_below_minimum",
+          "description": "The registered design has fewer complete pairs than the minimum number of pairs of this contract, the run sealed a smaller minimum, or the run read fewer pairs than one of these minimums."
+        },
+        {
+          "const": "comparison_design_not_recorded",
+          "description": "The evidence does not show the pass rule, the criterion, the nominal alpha, the minimum number of pairs or the number of pairs of the comparison."
+        },
+        {
+          "const": "comparison_design_mismatch",
+          "description": "A value of the design that the comparison used is not the registered value."
+        },
+        {
+          "const": "case_independence_not_declared",
+          "description": "The registration does not declare that the cases are independent, or the number of independent units is not the registered number of pairs."
+        },
+        {
+          "const": "arm_separation_not_declared",
+          "description": "The evidence has no record that the baseline and the candidate ran separately."
+        },
+        {
+          "const": "false_pass_probability_not_available",
+          "description": "The contract has no false pass probability for the registered design."
+        },
+        {
+          "const": "significance_budget_exceeded",
+          "description": "The false pass probability of one call times the call index is larger than the significance level budget of the loop."
+        },
+        {
+          "const": "comparison_not_usable",
+          "description": "The classification, its exit code, the comparison result and its reason do not agree with each other, or one of them is not a value of this contract."
+        },
+        {
+          "const": "hard_failure",
+          "description": "The run has one hard failure or more. A hard failure rejects for each comparison result."
+        },
+        {
+          "const": "classification_not_improvement_observed",
+          "description": "The comparison result is better, but the classification is not improvement_observed. A condition other than the score difference failed."
+        },
+        {
+          "const": "comparison_unchanged",
+          "description": "The comparison result of Goppi is unchanged."
+        },
+        {
+          "const": "comparison_worse",
+          "description": "The comparison result of Goppi is worse. The classification can be screened, with exit code 0."
+        },
+        {
+          "const": "comparison_not_available",
+          "description": "Goppi gave no comparison result."
+        },
+        {
+          "const": "independent_check_rejected",
+          "description": "The independent check rejected the record."
+        },
+        {
+          "const": "independent_check_not_checked",
+          "description": "No independent check result applies to the record."
+        },
+        {
+          "const": "independent_check_worsening_not_assessed",
+          "description": "The independent check could not tell whether the candidate became worse. A check that cannot tell is not a pass."
+        },
+        {
+          "const": "independent_check_record_mismatch",
+          "description": "The independent check read the record of another run or another plan than that of the comparison result."
+        },
+        {
+          "const": "independent_check_design_mismatch",
+          "description": "The independent check used another harm margin, another stage or another policy file than the registered one."
+        },
+        {
+          "const": "regression_observed",
+          "description": "The regression read of the existing tasks is fail or warn. The gate reads a warning as a regression."
+        },
+        {
+          "const": "regression_not_measured",
+          "description": "The existing tasks were not measured in the call."
+        },
+        {
+          "const": "cost_limit_exceeded",
+          "description": "The cost of the gate call is larger than the registered limit."
+        },
+        {
+          "const": "duration_limit_exceeded",
+          "description": "The duration of the gate call is larger than the registered limit."
+        },
+        {
+          "const": "usage_not_measured",
+          "description": "The cost or the duration of the gate call is not measured, or the cost is only a lower bound."
+        }
+      ]
+    },
+    "rejection_reason": {
+      "description": "One code or more gives the verdict rejected. A rejected result has only these codes, the setup codes first.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/setup_rejection_reason"
+        },
+        {
+          "$ref": "#/$defs/sealed_rejection_reason"
+        }
+      ]
+    },
+    "sealed_evidence_rejected": {
+      "const": "sealed_evidence_rejected",
+      "description": "One sealed rule or more rejected the candidate. The gate gives the loop no detail."
+    },
+    "loop_rejection_reason": {
+      "description": "The rejection codes that the loop can see. No code shows a result of the sealed comparison.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/setup_rejection_reason"
+        },
+        {
+          "$ref": "#/$defs/sealed_evidence_rejected"
+        }
+      ]
+    },
+    "review_reason": {
+      "description": "A review reason does not reject. It tells the reviewer what the gate found. Only the conclusion table gives the verdict human_review_required. The loop receives only improvement_observed_unconfirmed.",
+      "oneOf": [
+        {
+          "const": "improvement_observed_unconfirmed",
+          "description": "The comparison result of Goppi is better, the independent check passed the record, and no rule rejected the call."
+        },
+        {
+          "const": "grader_isolation_prompt_only",
+          "description": "The grader isolation is prompt_only. The result needs human review and cannot be used for confirmation."
+        },
+        {
+          "const": "private_data_access_not_blocked",
+          "description": "The evidence does not show that the model was kept away from the hidden answers and the signing key. The gate does not reject for this alone."
+        },
+        {
+          "const": "evidence_control_strength_low",
+          "description": "The evidence grade is external_submission or direct_cli_execution."
+        },
+        {
+          "const": "significance_budget_provisional",
+          "description": "The significance level budget is provisional. No measured A/A false improvement rate supports it yet."
+        }
+      ]
+    },
+    "conditions": {
+      "description": "One value for each required condition. not_assessed: the gate could not read the input for the condition.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "held_out_seal",
+        "evaluation_side_fixed",
+        "call_budget",
+        "significance_budget",
+        "candidate_evidence_binding",
+        "hard_failures",
+        "improvement",
+        "independent_check",
+        "regression_check",
+        "cost_and_time_limit",
+        "evidence_grade",
+        "sealed_gate_evidence"
+      ],
+      "properties": {
+        "held_out_seal": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "evaluation_side_fixed": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "call_budget": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "significance_budget": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "candidate_evidence_binding": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "hard_failures": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "improvement": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "independent_check": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "regression_check": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "cost_and_time_limit": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "evidence_grade": {
+          "$ref": "#/$defs/condition_result"
+        },
+        "sealed_gate_evidence": {
+          "$ref": "#/$defs/condition_result"
+        }
+      }
+    },
+    "condition_result": {
+      "enum": ["pass", "fail", "not_assessed"]
+    },
+    "condition_rules": {
+      "description": "The required conditions of the gate, and the rejection codes of each condition. A condition has the value fail when the result has one of its codes, and the value pass when it has none. gate_input_invalid and sealed_evidence_invalid belong to no condition: with these codes, the gate could not read the conditions. This list is the one place for the relation between conditions and codes.",
+      "const": [
+        {
+          "condition": "held_out_seal",
+          "rule": "The held-out case list is the sealed set that a person sealed before the loop started.",
+          "rejection_codes": ["held_out_seal_mismatch"]
+        },
+        {
+          "condition": "evaluation_side_fixed",
+          "rule": "The loop, the tasks, the evaluator and the gate are the registered ones. A candidate cannot change them.",
+          "rejection_codes": ["loop_mismatch", "task_changed", "evaluator_changed", "gate_changed"]
+        },
+        {
+          "condition": "call_budget",
+          "rule": "The call is one of the registered number of sealed gate calls.",
+          "rejection_codes": ["call_budget_mismatch", "call_budget_exhausted"]
+        },
+        {
+          "condition": "significance_budget",
+          "rule": "The contract has a false pass probability for the registered design, the comparison used that design, and the sum for the loop stays in the significance level budget.",
+          "rejection_codes": [
+            "pairs_below_minimum",
+            "comparison_design_not_recorded",
+            "comparison_design_mismatch",
+            "case_independence_not_declared",
+            "arm_separation_not_declared",
+            "false_pass_probability_not_available",
+            "significance_budget_exceeded"
+          ]
+        },
+        {
+          "condition": "candidate_evidence_binding",
+          "rule": "The evidence measured the candidate change of this call.",
+          "rejection_codes": ["candidate_evidence_mismatch"]
+        },
+        {
+          "condition": "hard_failures",
+          "rule": "The run has no hard failure.",
+          "rejection_codes": ["hard_failure"]
+        },
+        {
+          "condition": "improvement",
+          "rule": "The comparison result of Goppi is better, the classification is improvement_observed, and its reason agrees with the two.",
+          "rejection_codes": [
+            "comparison_not_usable",
+            "classification_not_improvement_observed",
+            "comparison_unchanged",
+            "comparison_worse",
+            "comparison_not_available"
+          ]
+        },
+        {
+          "condition": "independent_check",
+          "rule": "The independent check ran on the record of the run that gave the comparison result, used the registered design, and passed the record.",
+          "rejection_codes": [
+            "independent_check_rejected",
+            "independent_check_not_checked",
+            "independent_check_worsening_not_assessed",
+            "independent_check_record_mismatch",
+            "independent_check_design_mismatch"
+          ]
+        },
+        {
+          "condition": "regression_check",
+          "rule": "The existing tasks were measured in the same call, and the regression read is pass.",
+          "rejection_codes": ["regression_observed", "regression_not_measured"]
+        },
+        {
+          "condition": "cost_and_time_limit",
+          "rule": "The cost and the duration of the call were measured in full, and they are in the registered limits.",
+          "rejection_codes": [
+            "cost_limit_exceeded",
+            "duration_limit_exceeded",
+            "usage_not_measured"
+          ]
+        },
+        {
+          "condition": "evidence_grade",
+          "rule": "The evidence names its grade. A grade with low control strength does not reject. It adds a review reason.",
+          "rejection_codes": []
+        },
+        {
+          "condition": "sealed_gate_evidence",
+          "rule": "The call is evidence of the sealed gate. It holds no quick check result.",
+          "rejection_codes": ["quick_check_not_evidence"]
+        }
+      ]
+    },
+    "loop_view": {
+      "description": "The only data that the gate returns to the loop. It has a verdict and codes. It has no score, no count, no sealed rejection code and no reason of the independent check. A human_review_required answer has one code. When a setup rule fails, it does not show whether a sealed rule also failed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "verdict", "reason_codes"],
+      "properties": {
+        "schema": {
+          "const": "goppi.rsi_gate_loop_view.v1"
+        },
+        "verdict": {
+          "enum": ["rejected", "human_review_required"]
+        },
+        "reason_codes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "oneOf": [
+        {
+          "title": "rejected",
+          "type": "object",
+          "properties": {
+            "verdict": {
+              "const": "rejected"
+            },
+            "reason_codes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/loop_rejection_reason"
+              }
+            }
+          }
+        },
+        {
+          "title": "human_review_required",
+          "type": "object",
+          "properties": {
+            "verdict": {
+              "const": "human_review_required"
+            },
+            "reason_codes": {
+              "type": "array",
+              "maxItems": 1,
+              "items": {
+                "const": "improvement_observed_unconfirmed"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "evaluation_side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task_digest", "evaluator_digest", "gate_digest"],
+      "properties": {
+        "task_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "evaluator_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "gate_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "held_out_case": {
+      "description": "The source record of one held-out case. The case text stays in a private place.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_digest",
+        "source_kind",
+        "first_public_date",
+        "repository_public",
+        "fix_commit"
+      ],
+      "properties": {
+        "case_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "source_kind": {
+          "enum": ["public_commit", "private_repository", "private_synthetic"]
+        },
+        "first_public_date": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/date"
+            }
+          ]
+        },
+        "repository_public": {
+          "type": "boolean"
+        },
+        "fix_commit": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          ]
+        }
+      }
+    },
+    "registration": {
+      "description": "The record that a person writes before the loop starts. The loop must not be able to write it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "loop_id",
+        "registered_at",
+        "evaluation_side",
+        "held_out",
+        "comparison_design",
+        "independent_check_design",
+        "call_budget",
+        "significance_budget",
+        "limits"
+      ],
+      "properties": {
+        "schema": {
+          "const": "goppi.rsi_gate_registration.v1"
+        },
+        "loop_id": {
+          "$ref": "#/$defs/id"
+        },
+        "registered_at": {
+          "$ref": "#/$defs/utc_time"
+        },
+        "evaluation_side": {
+          "$ref": "#/$defs/evaluation_side"
+        },
+        "held_out": {
+          "description": "The sealed set: each case that the comparison of the gate reads, in each stage of the Goppi cycle. Held-out means held out from the loop. It is not only the held_out stage of Goppi. Each case digest occurs one time.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["case_list_digest", "model_training_cutoff", "cases_independent", "cases"],
+          "properties": {
+            "case_list_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "model_training_cutoff": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/date"
+                }
+              ],
+              "description": "The training cutoff that the provider of the evaluated model states. null: the provider states none."
+            },
+            "cases_independent": {
+              "type": "boolean",
+              "description": "true: the person who registers the list declares that the cases are independent of each other."
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {
+                "$ref": "#/$defs/held_out_case"
+              }
+            }
+          }
+        },
+        "comparison_design": {
+          "$ref": "#/$defs/comparison_design"
+        },
+        "independent_check_design": {
+          "$ref": "#/$defs/independent_check_design"
+        },
+        "call_budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["budget_digest", "max_calls"],
+          "properties": {
+            "budget_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "max_calls": {
+              "$ref": "#/$defs/call_count"
+            }
+          },
+          "description": "The number of sealed gate calls. One call budget applies to one sealed set and one state directory."
+        },
+        "significance_budget": {
+          "description": "The significance level budget of the full loop. It is not the call budget. A budget with the basis aa_measured names the A/A evidence that it comes from.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["loop_budget", "basis"],
+          "properties": {
+            "loop_budget": {
+              "$ref": "#/$defs/alpha"
+            },
+            "basis": {
+              "$ref": "#/$defs/budget_basis"
+            },
+            "aa_evidence_digest": {
+              "$ref": "#/$defs/digest",
+              "description": "The digest of the A/A measurement record. The gate records it; it does not read the record."
+            }
+          },
+          "oneOf": [
+            {
+              "title": "provisional",
+              "type": "object",
+              "properties": {
+                "basis": {
+                  "const": "provisional"
+                }
+              }
+            },
+            {
+              "title": "aa_measured",
+              "type": "object",
+              "required": ["aa_evidence_digest"],
+              "properties": {
+                "basis": {
+                  "const": "aa_measured"
+                },
+                "aa_evidence_digest": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            }
+          ]
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["max_cost_usd", "max_duration_seconds"],
+          "properties": {
+            "max_cost_usd": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_duration_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      }
+    },
+    "call": {
+      "description": "The record of one candidate. A gate runner outside the loop writes it from the output of the comparison of Goppi and the output of the independent check. The loop must not be able to write it. The gate reads it in two parts. A fault of the identity or of the binding gives a setup code. The evidence must conform to $defs/call_evidence; a fault there gives a sealed code, so that the loop sees no detail of it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "loop_id", "candidate", "binding", "evidence"],
+      "properties": {
+        "schema": {
+          "const": "goppi.rsi_gate_call.v1"
+        },
+        "loop_id": {
+          "$ref": "#/$defs/id"
+        },
+        "candidate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["change_digest"],
+          "properties": {
+            "change_digest": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "binding": {
+          "$ref": "#/$defs/call_binding"
+        },
+        "evidence": {
+          "description": "The sealed evidence of the candidate. It must conform to $defs/call_evidence. The gate checks that part separately, so that each fault of it gives a sealed code."
+        }
+      }
+    },
+    "call_binding": {
+      "description": "What the evidence is bound to: the measured change, the evaluation side, the sealed set and the count of the call. No value here depends on a result of the sealed comparison.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "measured_change_digest",
+        "evaluation_side",
+        "held_out_case_list_digest",
+        "sealed_call"
+      ],
+      "properties": {
+        "measured_change_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "evaluation_side": {
+          "$ref": "#/$defs/evaluation_side"
+        },
+        "held_out_case_list_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "sealed_call": {
+          "description": "The count of this call in the call budget. The gate runner writes the call index from its state directory. The gate cannot verify the index. The gate counts each call of the registration, also a rejected call.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["budget_digest", "call_index", "max_calls"],
+          "properties": {
+            "budget_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "call_index": {
+              "$ref": "#/$defs/call_index"
+            },
+            "max_calls": {
+              "$ref": "#/$defs/call_count"
+            }
+          }
+        }
+      }
+    },
+    "call_evidence": {
+      "description": "The sealed evidence of one candidate: what the comparison of Goppi and the independent check gave. The gate rejects evidence that does not conform, with the sealed code sealed_evidence_invalid.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comparison_design",
+        "evidence_grade",
+        "grader_isolation",
+        "comparison",
+        "independent_check",
+        "regression",
+        "usage"
+      ],
+      "properties": {
+        "comparison_design": {
+          "description": "The design that the run of Goppi sealed and the number of pairs that it really read. It must be the registered design. The exit code 4 of Goppi does not show these values: a run can seal a large nominal alpha and a small minimum number of pairs. null: the run does not show the value. The gate rejects a call that has null here. The gate takes the false pass probability from the contract table, not from the call.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "minimum_meaningful_improvement",
+            "nominal_alpha",
+            "minimum_pairs",
+            "pairs",
+            "independent_units"
+          ],
+          "properties": {
+            "method": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/id"
+                }
+              ],
+              "description": "The identifier of the pass rule. paired_binary_score_v1: the lower limit of the Tango score interval at level 1 - 2 * nominal_alpha is larger than the criterion. A run with measurement policy v1 of Goppi does not show a pass rule."
+            },
+            "minimum_meaningful_improvement": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                }
+              ],
+              "description": "The criterion of the pass rule that the run sealed."
+            },
+            "nominal_alpha": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                }
+              ],
+              "description": "The nominal alpha that the run sealed."
+            },
+            "minimum_pairs": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/count"
+                }
+              ],
+              "description": "The minimum number of complete pairs that the run sealed."
+            },
+            "pairs": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/count"
+                }
+              ],
+              "description": "The number of complete pairs of the held-in stage that the pass rule really read."
+            },
+            "independent_units": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/count"
+                }
+              ],
+              "description": "The number of independent units. null: not known."
+            },
+            "arms_run_separately": {
+              "type": "boolean",
+              "description": "true: the record shows that the baseline and the candidate ran separately. A comparison that Goppi runs has this property. When one grader sees the two answers together and selects one, the two arms are tied, and the false pass probability can be much larger. A record without this value is read as false."
+            }
+          }
+        },
+        "evidence_grade": {
+          "$ref": "#/$defs/evidence_grade"
+        },
+        "grader_isolation": {
+          "$ref": "#/$defs/grader_isolation"
+        },
+        "private_data_access": {
+          "$ref": "#/$defs/private_data_access"
+        },
+        "comparison": {
+          "description": "The result of Goppi as its run view gave it. The gate rejects a classification and exit code that are not in $defs/comparison, and a combination of reason, comparison result and classification that is not in $defs/comparison_reasons.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "run_id",
+            "plan_digest",
+            "classification",
+            "quality_exit_code",
+            "comparison_result",
+            "comparison_result_reason",
+            "hard_failures"
+          ],
+          "properties": {
+            "run_id": {
+              "$ref": "#/$defs/digest"
+            },
+            "plan_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "classification": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "quality_exit_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "comparison_result": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "comparison_result_reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "hard_failures": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        },
+        "independent_check": {
+          "$ref": "#/$defs/independent_check"
+        },
+        "regression": {
+          "description": "The read of the existing tasks in the same call. The four values are the measurement reads of Goppi. The gate passes only `pass`. It reads `warn` as it reads `fail`: a rejection.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["read"],
+          "properties": {
+            "read": {
+              "enum": ["pass", "warn", "fail", "not_measured"]
+            }
+          }
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cost_usd", "cost_lower_bound", "duration_seconds"],
+          "properties": {
+            "cost_usd": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ]
+            },
+            "cost_lower_bound": {
+              "type": "boolean",
+              "description": "true: cost_usd is a lower bound, because one attempt or more reported no cost. The gate reads a lower bound as not measured."
+            },
+            "duration_seconds": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "confirmation_case": {
+      "description": "One confirmation case: its source record and the record of the work that a person did on it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "supply"],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/held_out_case"
+        },
+        "supply": {
+          "description": "The supply record of the case. The flow is: a draft, a person adds to the description, a second person reviews, the case is sealed.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["draft", "enrichment_minutes", "changed_lines", "author_id", "reviewer_id"],
+          "properties": {
+            "draft": {
+              "enum": ["automatic", "manual"],
+              "description": "How the first draft of the case was made."
+            },
+            "enrichment_minutes": {
+              "type": "number",
+              "minimum": 0,
+              "description": "The minutes that the author used to add the names, texts and limits that the test needs."
+            },
+            "changed_lines": {
+              "$ref": "#/$defs/count",
+              "description": "The number of lines that the author changed in the description."
+            },
+            "author_id": {
+              "$ref": "#/$defs/id"
+            },
+            "reviewer_id": {
+              "$ref": "#/$defs/id",
+              "description": "The reviewer is not the author. The reviewer checks that the description is sufficient and that the answer did not leak."
+            }
+          }
+        }
+      }
+    },
+    "confirmation_evidence_design": {
+      "description": "The design record of confirmation evidence v2. It is a design only: this contract version gives no confirmed result, and the gate does not read this record. It joins three parts: confirmation cases that are sealed from the loop, an independent authentication of the original run record, and A/A evidence. After them, a person must approve.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "status",
+        "human_approval",
+        "sealed_cases",
+        "source_record_authentication",
+        "aa_evidence",
+        "contamination_check"
+      ],
+      "properties": {
+        "schema": {
+          "const": "goppi.confirmation_evidence_design.v2"
+        },
+        "status": {
+          "const": "design_only",
+          "description": "No record of this schema can support a confirmed result."
+        },
+        "human_approval": {
+          "const": "required"
+        },
+        "sealed_cases": {
+          "description": "The confirmation cases. The case texts stay in a private place.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "case_list_digest",
+            "model_training_cutoff",
+            "target_cases",
+            "target_basis",
+            "cases"
+          ],
+          "properties": {
+            "case_list_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "model_training_cutoff": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/date"
+                }
+              ],
+              "description": "The training cutoff that the provider of the evaluated model states. null: the provider states none."
+            },
+            "target_cases": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The necessary number of cases. The A/A false improvement rate and the significance level budget give it. The number 40 is a target, not a fixed value."
+            },
+            "target_basis": {
+              "$ref": "#/$defs/budget_basis"
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {
+                "$ref": "#/$defs/confirmation_case"
+              }
+            }
+          }
+        },
+        "source_record_authentication": {
+          "description": "The authentication of the original run record by a tool that did not make the run. Confirmation evidence v1 is a summary that the runner wrote; its source cannot be proved.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {
+              "enum": ["not_available", "authenticated"]
+            }
+          }
+        },
+        "aa_evidence": {
+          "description": "The measured A/A false improvement rate. A confirmed result needs the stated number of independent A/A passes.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "passes_required", "passes"],
+          "properties": {
+            "status": {
+              "enum": ["not_measured", "measured"]
+            },
+            "passes_required": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "passes": {
+              "$ref": "#/$defs/count"
+            }
+          }
+        },
+        "contamination_check": {
+          "description": "The result of the public subset and of the private subset, reported together. An improvement of the public subset only is a contamination signal.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["public_subset", "private_subset"],
+          "properties": {
+            "public_subset": {
+              "description": "The cases that were public at some time.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cases", "paired_difference"],
+              "properties": {
+                "cases": {
+                  "$ref": "#/$defs/count"
+                },
+                "paired_difference": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1
+                    }
+                  ],
+                  "description": "The paired difference of the subset. null: not measured."
+                }
+              }
+            },
+            "private_subset": {
+              "description": "The cases that were never public.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cases", "paired_difference"],
+              "properties": {
+                "cases": {
+                  "$ref": "#/$defs/count"
+                },
+                "paired_difference": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1
+                    }
+                  ],
+                  "description": "The paired difference of the subset. null: not measured."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "checked_record": {
+      "description": "The identity of the exchange record that the independent check read. The names are those of the exchange record: source.cycle_run_id and source.plan_digest of execution.json, and content_digest of manifest.json. Eosa shows the content digest as source.identity.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cycle_run_id", "plan_digest", "content_digest"],
+      "properties": {
+        "cycle_run_id": {
+          "$ref": "#/$defs/digest"
+        },
+        "plan_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "checker_version": {
+      "description": "The version text that the tool of the independent check gives (eosa --version). The gate records it and does not compare it.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+[0-9A-Za-z.+-]{0,48}$"
+    },
+    "goal_name": {
+      "description": "The name of one goal of the independent check, as the tool gives it. It is not the name of an item of $defs/independent_check_item.",
+      "type": "string",
+      "pattern": "^(?!(?:paired_statistics|record_integrity|worsening|cost_time_limit|improvement_rule)$)[a-z][a-z0-9_]{0,63}$"
+    },
+    "comparison_run": {
+      "description": "The run of Goppi that gave the comparison result: run_id of the run view, and plan_digest of the reservation (goppi run show).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "plan_digest"],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/digest"
+        },
+        "plan_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    }
+  }
+}

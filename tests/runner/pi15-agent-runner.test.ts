@@ -27,6 +27,10 @@ describe("Pi 1.8.0 agent runner usage", () => {
       totalTokens: 23,
       reportedCostUsd: total,
       cacheTokens: { read: 2, write: 3 },
+      completedMessages: 1,
+      tokensReported: true,
+      costFromProvider: flag,
+      answerEnd: { last: "answer", outputTokens: 7, cutResponses: 0 },
     }
 
     expect(captured.malformed).toBe(false)
@@ -42,19 +46,21 @@ describe("Pi 1.8.0 agent runner usage", () => {
     expect(pi180AgentRunner.estimateCompletedUsage(captured)).toEqual(reported)
   })
 
-  it("keeps the trace digest and normalized usage whatever the flag says", () => {
+  it("keeps the trace digest and the amounts whatever the flag says", () => {
     const read = (cost: Readonly<Record<string, unknown>>) => {
       const usage = pricedUsage(cost)
       const parsed = pi180AgentRunner.parse(
         parseInput(captureWithPi180(pi15Events(usage, usage), new AbortController())),
       )
       if (parsed.disposition !== "completed") throw new Error("expected a completed parse")
-      return { digest: calculateTraceDigest(parsed.trace), usage: parsed.usage }
+      const { costFromProvider, ...amounts } = parsed.usage
+      return { digest: calculateTraceDigest(parsed.trace), amounts, costFromProvider }
     }
 
     const absent = read({})
+    expect(absent.costFromProvider).toBe(false)
     expect(read({ totalFromProvider: false })).toEqual(absent)
-    expect(read({ totalFromProvider: true })).toEqual(absent)
+    expect(read({ totalFromProvider: true })).toEqual({ ...absent, costFromProvider: true })
   })
 
   it.each([

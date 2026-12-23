@@ -1,6 +1,12 @@
 import { z } from "zod"
+import { PiCostSourceSchema } from "../contracts/pi-declared-model.js"
+import { ProviderErrorCountsSchema, providerErrorLines } from "../contracts/provider-error.js"
+import { BaselineResponseModelSchema, RunResponseModelSchema } from "../contracts/response-model.js"
+import { DevelopmentStageSchema } from "../contracts/stage.js"
 import { type SplitSaltView, SplitSaltViewSchema } from "../evalset/split-salt.js"
 import { printableJsonString, printableText } from "../project/display-text.js"
+import { runCliLine } from "../runner/runner-report.js"
+import { isPiInstallationCode, type PiInstallationCode } from "../runtime/pi-installation.js"
 import { BaselineDiscoveryPlanAuthoringV2Schema } from "./baseline-discovery/contracts.js"
 import {
   BASELINE_CASE_EXCHANGE_ERROR_CODES,
@@ -18,12 +24,20 @@ import { CodexSkillSetupResultSchema } from "./codex-skill-setup.js"
 import { type ApplicationCommandResult, ApplicationHelpDataSchema } from "./command-contracts.js"
 import { commandUsage, storedEvidenceRoutingGuide } from "./command-usage.js"
 import { ExecutionStateSchema } from "./execution-state.js"
+import { cutAnswerLines, PairedCutAnswerCountsSchema } from "./live-execution/answer-stop.js"
 import type { RunAttemptDiagnosticsSchema } from "./live-execution/attempt-diagnostics.js"
+import {
+  costReporter,
+  costSourceText,
+  costText,
+  thinkingLevelText,
+} from "./live-execution/cost-coverage.js"
 import { formatDeclaredCriteria } from "./live-execution/criteria.js"
 import {
   formatHoldoutExposureSummary,
   HoldoutExposureSummarySchema,
 } from "./live-execution/holdout-exposure-contracts.js"
+import { limitStopLines, PairedLimitStopsSchema } from "./live-execution/limit-stops.js"
 import { LocalEvidenceScopeSchema } from "./live-execution/local-evidence-scope-contract.js"
 import { localEvidenceScopeLines } from "./live-execution/local-evidence-scope-presentation.js"
 import { NativePiRunnerSchema } from "./live-execution/native-plan-profiles.js"
@@ -41,10 +55,22 @@ import {
   type PairedPlanDraftResult,
   PairedPlanDraftResultSchema,
 } from "./live-execution/paired-plan-authoring.js"
+import { SentThinkingLevelSchema, sentThinkingLevel } from "./live-execution/pi-declared-model.js"
 import {
   type ProposalDraftResult,
   ProposalDraftResultSchema,
 } from "./live-execution/proposal-authoring.js"
+import {
+  LOCAL_RUN_COMPARISON_RESULT_REASONS,
+  LocalRunClassificationSchema,
+  LocalRunComparisonResultReasonSchema,
+  LocalRunComparisonResultSchema,
+  LocalRunPairOutcomesSchema,
+  LocalRunQualityExitCodeSchema,
+  localRunComparisonLines,
+  localRunPairOutcomeLines,
+  showsObservedComparison,
+} from "./local-run-classification.js"
 import { LegacyTerminalClosureOutputSchema } from "./observations/legacy-terminal-closure.js"
 import {
   AssessmentAuthoringCommandOutputSchema,
@@ -59,6 +85,7 @@ import {
 } from "./offline-assessment/comparison.js"
 import { OperatorAnswerExchangeExportResultSchema } from "./offline-assessment/exchange-export.js"
 import { OperatorAnswerExchangeVerifyResultSchema } from "./offline-assessment/exchange-verify.js"
+import { externalToolComparisonLines } from "./offline-assessment/external-paired-tools.js"
 import {
   type AnyOfflineAssessmentCommandOutput,
   parseOfflineAssessmentCommandOutput,
@@ -69,6 +96,12 @@ import {
   PairedRunExportResultSchema,
   PairedRunVerificationResultSchema,
 } from "./paired-run-handoff.js"
+import {
+  baselineResponseModelLines,
+  RESPONSE_MODEL_EXPORT_NOTE,
+  responseModelExportRefusalReason,
+  runResponseModelLines,
+} from "./response-model-text.js"
 import {
   DiagnoseRunResultDataSchema,
   EvalsetInspectionDataSchema,
@@ -111,6 +144,7 @@ const HumanLocalOutputSchema = z
     case_ids: z.array(z.string()).optional(),
     decision: z.string().optional(),
     split_salt: SplitSaltViewSchema.optional(),
+    limitations: z.array(z.string()).optional(),
     next_action_limitation: z.literal("case_id_not_cli_addressable").optional(),
     next_command: z.string().min(1).optional(),
   })
@@ -142,26 +176,49 @@ export const HumanLocalRunViewSchema = z
       "goppi.local_run_view.v3",
       "goppi.local_run_view.v4",
       "goppi.local_run_view.v5",
+      "goppi.local_run_view.v6",
     ]),
     action: z.enum(["cycle", "report", "measure", "gate"]),
     backend: z.literal("native").optional(),
     run_id: z.string(),
     run_alias: z.string(),
+    claude_code: z
+      .object({ version: z.string(), authentication: z.literal("api_key").optional() })
+      .strict()
+      .optional(),
     command_completed: z.literal(true),
-    classification: z.enum(["screened", "confirmed", "indeterminate", "rejected", "incomplete"]),
-    quality_exit_code: z.union([z.literal(0), z.literal(2), z.literal(3)]),
+    profile: z.string().optional(),
+    classification: LocalRunClassificationSchema,
+    quality_exit_code: LocalRunQualityExitCodeSchema,
     observed_change: z.enum(["better", "worse", "unchanged", "incomplete", "not_measured"]),
+    comparison_result: LocalRunComparisonResultSchema.optional(),
+    comparison_result_reason: LocalRunComparisonResultReasonSchema.optional(),
+    hard_failures: z.array(z.string().min(1)).optional(),
     accounting: z
       .object({
         paired: z.number().int().nonnegative(),
         missing: z.number().int().nonnegative(),
         effects: z.array(z.object({ estimate: z.number() }).passthrough()),
+        observed_effect: z
+          .discriminatedUnion("status", [
+            z.object({ status: z.literal("not_measured") }).passthrough(),
+            z
+              .object({
+                status: z.literal("observed"),
+                stage: DevelopmentStageSchema,
+                estimate: z.number(),
+              })
+              .passthrough(),
+          ])
+          .optional(),
+        pair_outcomes: LocalRunPairOutcomesSchema.optional(),
         cost: z
           .object({
             status: z.enum(["measured", "not_measured"]),
             pi_reported_estimate_usd: z.number().optional(),
             runner_reported_estimate_usd: z.number().optional(),
             lower_bound: z.boolean().optional(),
+            cost_source: PiCostSourceSchema.optional(),
             usage_coverage: z
               .object({
                 runner_attempts: z.number().int().nonnegative(),
@@ -183,6 +240,11 @@ export const HumanLocalRunViewSchema = z
           .passthrough(),
       })
       .passthrough(),
+    thinking_level_sent: SentThinkingLevelSchema.optional(),
+    limit_stops: PairedLimitStopsSchema.optional(),
+    cut_answers: PairedCutAnswerCountsSchema.optional(),
+    provider_errors: ProviderErrorCountsSchema.optional(),
+    response_model: RunResponseModelSchema.optional(),
     limitations: z.array(z.string()),
     next_action: z.string(),
     markdown: z.string().optional(),
@@ -211,13 +273,26 @@ export const HumanLocalRunViewSchema = z
   })
   .passthrough()
   .refine(
-    (view) => (view.schema === "goppi.local_run_view.v5") === (view.evidence_scope !== undefined),
+    (view) =>
+      (view.schema === "goppi.local_run_view.v5" || view.schema === "goppi.local_run_view.v6") ===
+      (view.evidence_scope !== undefined),
     "only the current local view carries typed evidence scope",
+  )
+  .refine(
+    (view) =>
+      view.schema !== "goppi.local_run_view.v6" ||
+      (view.comparison_result_reason !== undefined &&
+        view.comparison_result ===
+          LOCAL_RUN_COMPARISON_RESULT_REASONS[view.comparison_result_reason].result &&
+        view.hard_failures !== undefined),
+    "the v6 local view carries its comparison result, the reason of that result and its hard failures",
   )
 
 const HumanLocalFailureSchema = z
   .object({
     failure_code: z.string(),
+    /** One line that says why, for a refusal whose code alone does not. */
+    message: z.string().min(1).optional(),
     invalid_fields: z.array(z.string().min(1).max(128)).max(8).optional(),
     remediation: z.string(),
   })
@@ -237,6 +312,7 @@ const BaselineRunExportResultSchema = z.union([
       rows: z.number().int().nonnegative(),
       manifest: BaselineCaseExchangeManifestV2Schema,
       split_salt: SplitSaltViewSchema,
+      response_model: BaselineResponseModelSchema.optional(),
     })
     .strict(),
 ])
@@ -248,6 +324,13 @@ const BaselineExchangeStorageFailureSchema = z
 /** Only the v2 salt refusal has guidance; the v1 paired export codes keep their earlier output. */
 const PairedExportSaltFailureSchema = z
   .object({ storage_code: z.literal("PAIRED_EXPORT_SALT_OUTPUT_INVALID") })
+  .strict()
+const PairedExportResponseModelsFailureSchema = z
+  .object({
+    storage_code: z.literal("PAIRED_EXPORT_RESPONSE_MODELS_DIFFER"),
+    response_model: RunResponseModelSchema,
+    remediation: z.string().min(1),
+  })
   .strict()
 const PAIRED_EXPORT_SALT_OUTPUT_REMEDIATION =
   "Use a fresh normalized absolute --assignment-salt-output directory outside the source project, under an existing writable parent and different from --output. Goppi writes the private salt there before the exchange and never overwrites a path; preserve any salt directory an interrupted export left and choose fresh paths for both."
@@ -275,6 +358,34 @@ const BASELINE_EXCHANGE_REMEDIATION = {
   BASELINE_EXCHANGE_OUTPUT_INVALID:
     "Choose a fresh absolute output outside the project with an existing writable parent.",
 } as const satisfies Readonly<Record<BaselineCaseExchangeErrorCode, string>>
+
+const LOCAL_RUN_VIEW_SCHEMA_PREFIX = "goppi.local_run_view."
+
+/**
+ * The text for a successful command whose data is a local run view that this version cannot read,
+ * or `undefined` for each other result. A view is known by its schema name, or by the quality exit
+ * code that no other result of a command carries.
+ */
+export function unreadableLocalRunView(result: ApplicationCommandResult): string | undefined {
+  const { data } = result
+  if (result.status !== "success" || typeof data !== "object" || data === null) return undefined
+  const schema: unknown = Reflect.get(data, "schema")
+  const isView =
+    (typeof schema === "string" && schema.startsWith(LOCAL_RUN_VIEW_SCHEMA_PREFIX)) ||
+    Reflect.has(data, "quality_exit_code")
+  if (!isView) return undefined
+  const parsed = HumanLocalRunViewSchema.safeParse(data)
+  if (parsed.success) return undefined
+  const causes = parsed.error.issues.map(({ path, message }) =>
+    path.length === 0 ? message : `${path.join(".")}: ${message}`,
+  )
+  return [
+    `goppi ${result.command}: the local run view cannot be read (command completed; quality exit 3)`,
+    `Cause: ${printableText([...new Set(causes)].slice(0, 8).join("; "))}`,
+    "Decision: none. No classification was read, so this output does not show a passed run.",
+    "Next: read the stored run with the goppi version that wrote this view.",
+  ].join("\n")
+}
 
 export function renderApplicationCommand(result: ApplicationCommandResult): string {
   if (result.code === "COMMAND_HELP") {
@@ -396,6 +507,31 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     if (fixtureApproval.success) return renderFixtureApproval(fixtureApproval.data)
   }
   if (result.command === "assessment") {
+    const paired = z
+      .object({
+        schema: z.enum([
+          "goppi.external_paired_seal_result.v1",
+          "goppi.external_paired_capture_result.v1",
+          "goppi.external_paired_report.v1",
+        ]),
+      })
+      .passthrough()
+      .safeParse(result.data)
+    if (paired.success) {
+      const data = paired.data
+      if (data.schema === "goppi.external_paired_seal_result.v1")
+        return `External paired plan sealed: ${printableText(String(data["id"]))}. Submit each planned answer before grading. Evidence grade: external submission. Human review required.\n`
+      if (data.schema === "goppi.external_paired_capture_result.v1")
+        return `External answer captured: ${printableText(String(data["case_id"]))}, ${printableText(String(data["arm"]))}, repeat ${data["repeat_index"]}. No verdict disclosed.\n`
+      const counts = data["counts"] as Record<string, number>
+      const costs = data["cost_declarations"] as Record<string, number>
+      return (
+        `External paired grading complete. Evidence grade: external submission. Grader isolation: ${data["grader_isolation"]}. Observed: ${counts["observed"]}; missing: ${counts["missing"]}; format errors: ${counts["format_error"]}; grader failures: ${counts["grader_failure"]}. Submitted slots with a declared cost: ${costs["declared"]}; with no cost: ${costs["no_cost"]}. Human review required. Use the JSON report's common_input with eosa statistics-paired.\n` +
+        externalToolComparisonLines(data["tool_comparison"])
+          .map((line) => `${line}\n`)
+          .join("")
+      )
+    }
     const reviewedExport = ReviewedAnswerExchangeExportResultSchema.safeParse(result.data)
     if (reviewedExport.success) {
       const data = reviewedExport.data
@@ -496,6 +632,10 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     const activity = renderBaselineVerifierActivity(result.data)
     if (activity !== undefined) return activity
   }
+  if (result.command === "baseline" && result.status === "refused") {
+    const record = renderBaselineDiscovery(result.data)
+    if (record !== undefined) return `${finishedRunFailure(result)}${record}`
+  }
   if (result.command === "baseline" && result.status === "success") {
     const baseline = renderBaselineDiscovery(result.data)
     return (
@@ -529,6 +669,13 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
         `goppi run: refused (PAIRED_EXPORT_SALT_OUTPUT_INVALID, exit ${result.exit_code})`,
         `Next: ${PAIRED_EXPORT_SALT_OUTPUT_REMEDIATION}`,
       ].join("\n")}\n`
+    const modelsDiffer = PairedExportResponseModelsFailureSchema.safeParse(result.data)
+    if (modelsDiffer.success)
+      return `${[
+        `goppi run: refused (${modelsDiffer.data.storage_code}, exit ${result.exit_code})`,
+        responseModelExportRefusalReason(modelsDiffer.data.response_model),
+        `Next: ${modelsDiffer.data.remediation}`,
+      ].join("\n")}\n`
   }
   const pairedExport = PairedRunExportResultSchema.safeParse(result.data)
   if (pairedExport.success) {
@@ -543,12 +690,14 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
       `Rows: ${data.row_count}`,
       `Manifest: ${data.manifest_digest}`,
       ...splitSaltLines(data.split_salt, "export"),
-      ...(data.format === "v2"
-        ? [
+      ...(data.format === "v1"
+        ? []
+        : [
             `Assignment commitment: ${data.assignment_binding.assignment_commitment}`,
             "Assignment salt: written outside the exchange. Keep it private and never send it with the exchange; with the exchange it lets its holder test guesses about unexported case IDs.",
-          ]
-        : []),
+          ]),
+      ...(data.format === "v3" ? [`Analysis plan: ${data.analysis_plan_digest}`] : []),
+      ...withExportNote(runResponseModelLines(data.response_model)),
       "Private review artifact: case and verifier identifiers may be sensitive.",
       "Human review remains required; merge and revert are not authorized.",
     ].join("\n")}\n`
@@ -613,7 +762,7 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
       ...(statistical.interval === null
         ? []
         : [
-            `Percentile interval (${statistical.interval.level}): [${statistical.interval.low}, ${statistical.interval.high}]`,
+            `Percentile interval (${statistical.interval.level}): [${statistical.interval.low}, ${statistical.interval.high}]. With few cases, it does not guarantee the stated level.`,
           ]),
       ...(statistical.test === null
         ? []
@@ -680,9 +829,15 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
   if (planCheck.success) {
     const data = planCheck.data
     const evaluate = data.next_actions.find((next) => next.action === "evaluate")
+    const piCode = data.reason_codes.find(isPiInstallationCode)
     return `${[
-      `Plan ${data.requested_plan}: valid=${data.valid}; execution readiness ${data.execution_readiness}. Reasons: ${data.reason_codes.join(", ")}.`,
+      piCode === undefined
+        ? `Plan ${data.requested_plan}: valid=${data.valid}; execution readiness ${data.execution_readiness}. Reasons: ${data.reason_codes.join(", ")}.`
+        : piCode === "NATIVE_PI_RUNTIME_CHANGED"
+          ? `Plan ${data.requested_plan}: not checked, because a Pi file changed while Goppi read it (${piCode}). Wait until other package installations are complete, then make the same call again.`
+          : `Plan ${data.requested_plan}: not checked, because Goppi cannot use a Pi installation (${piCode}). A person must install Pi.`,
       ...data.checks.map((check) => `${check.status.toUpperCase()} ${check.code}`),
+      ...(data.remediation === undefined ? [] : [`Remediation: ${data.remediation}`]),
       ...(evaluate === undefined
         ? []
         : [
@@ -756,7 +911,16 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     }
     lines.push(...resumeLines(data.next_actions, data.reservation?.backend))
     if (data.schema === "goppi.run_get_result.v2") {
-      lines.push(...renderAttemptDiagnostics(data.attempt_diagnostics))
+      const { attempt_diagnostics: diagnostics } = data
+      // The run above already shows the same provider errors.
+      const shown = view.success && view.data.provider_errors !== undefined
+      lines.push(
+        ...renderAttemptDiagnostics(
+          shown && diagnostics.status === "available"
+            ? { ...diagnostics, provider_errors: undefined }
+            : diagnostics,
+        ),
+      )
     }
     return `${lines.join("\n")}\n`
   }
@@ -778,7 +942,9 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
     return `${lines.join("\n")}\n`
   }
   const localRun = HumanLocalRunViewSchema.safeParse(result.data)
-  if (localRun.success) return renderLocalRun(localRun.data)
+  if (localRun.success) return `${finishedRunFailure(result)}${renderLocalRun(localRun.data)}`
+  const unreadable = result.command === "gate" ? unreadableLocalRunView(result) : undefined
+  if (unreadable !== undefined) return `${unreadable}\n`
   const proposalDraft = ProposalDraftResultSchema.safeParse(result.data)
   if (proposalDraft.success) return renderProposalDraft(proposalDraft.data)
   const pairedPlanDraft = PairedPlanDraftResultSchema.safeParse(result.data)
@@ -789,7 +955,12 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
   if (localFailure.success) {
     const fields = localFailure.data.invalid_fields
     const lines = [
-      `goppi ${result.command}: ${result.status} (${localFailure.data.failure_code})`,
+      ...(localFailure.data.message === undefined
+        ? []
+        : [`ERROR: ${printableText(localFailure.data.message)}`]),
+      isPiInstallationCode(localFailure.data.failure_code)
+        ? `ERROR: ${localFailure.data.failure_code}`
+        : `goppi ${result.command}: ${result.status} (${localFailure.data.failure_code})`,
       ...(fields === undefined || fields.length === 0
         ? []
         : [`Invalid fields: ${fields.map(printableText).join(", ")}`]),
@@ -806,6 +977,25 @@ export function renderApplicationCommand(result: ApplicationCommandResult): stri
       : undefined
   const remediation = typeof remediationCandidate === "string" ? remediationCandidate : undefined
   return `goppi ${result.command}: ${result.status} (${result.code}, exit ${result.exit_code})\n${remediation === undefined ? "" : `Remediation: ${remediation}\n`}`
+}
+
+/** Why a run that is finished and recorded failed, printed before the record. */
+function finishedRunFailure(result: ApplicationCommandResult): string {
+  const failure =
+    result.status === "refused" ? HumanLocalFailureSchema.safeParse(result.data) : undefined
+  if (failure?.success !== true) return ""
+  const { failure_code: code, message, remediation } = failure.data
+  return `ERROR: ${printableText(message ?? code)}\nRemediation: ${remediation}\n`
+}
+
+/** The refusal of a command that found no usable Pi, which the CLI also reports as an error. */
+export function piInstallationRefusal(
+  result: ApplicationCommandResult,
+): Readonly<{ code: PiInstallationCode; remediation: string }> | undefined {
+  const failure = HumanLocalFailureSchema.safeParse(result.data)
+  return failure.success && isPiInstallationCode(failure.data.failure_code)
+    ? { code: failure.data.failure_code, remediation: failure.data.remediation }
+    : undefined
 }
 
 function renderProposalDraft(data: ProposalDraftResult): string {
@@ -1035,6 +1225,11 @@ function renderLegacyTerminalClosure(
   ].join("\n")}\n`
 }
 
+/** The exchange files cannot carry the names, so the person who sends them must. */
+function withExportNote(lines: readonly string[]): readonly string[] {
+  return lines.length === 0 ? [] : [...lines, RESPONSE_MODEL_EXPORT_NOTE]
+}
+
 function renderBaselineRunExport(data: z.infer<typeof BaselineRunExportResultSchema>): string {
   const scope =
     data.manifest.schema === "goppi.baseline_case_exchange.manifest.v2"
@@ -1047,6 +1242,9 @@ function renderBaselineRunExport(data: z.infer<typeof BaselineRunExportResultSch
     `Manifest: ${data.manifest.content_digest}`,
     ...("split_salt" in data ? splitSaltLines(data.split_salt, "export") : []),
     scope,
+    ...("response_model" in data
+      ? withExportNote(baselineResponseModelLines(data.response_model))
+      : []),
     "Inspect export.json to determine whether private answer bodies were included.",
   ].join("\n")}\n`
 }
@@ -1076,6 +1274,7 @@ function renderBaselinePlanDraft(
     "goppi config baseline-plan draft: success (read-only)",
     `Plan: ${data.plan_id}; approved draft reference: ${data.approved_draft}`,
     `Model: ${runner.data.model}; verifier digest: ${data.verifier.profile_identity_digest}`,
+    ...declaredModelLines(runner.data),
     `Runner attempts: ${data.rollout_budget.max_fresh_runner_attempts}; Pi-reported cost limit: $${data.rollout_budget.max_reported_cost_usd} (not a provider billing cap)`,
     `Resources: timeout ${data.resources.workload_timeout_ms} ms; termination grace ${data.resources.termination_grace_ms} ms; stdout ${data.resources.stdout_bytes} bytes; stderr ${data.resources.stderr_bytes} bytes`,
     `Retention: ${data.retention_profile}; explicit extension entrypoints: ${runner.data.pi_resources.extension_entrypoints.length}`,
@@ -1083,6 +1282,20 @@ function renderBaselinePlanDraft(
     "Drafting did not inspect the harness, approve or resolve the evalset, prepare a run, create authority, load credentials, execute code, contact a model, or establish billing.",
     "Next: save successful --json output under umask 077, review it privately, then run goppi baseline prepare --spec <private-plan.json> --run <new-alias> --human.",
   ].join("\n")}\n`
+}
+
+function declaredModelLines(runner: z.infer<typeof NativePiRunnerSchema>): readonly string[] {
+  const prices =
+    "declared_model" in runner ? runner.declared_model?.token_prices_usd_per_million : undefined
+  const level = sentThinkingLevel(runner)
+  return [
+    ...(prices === undefined
+      ? []
+      : [
+          `Declared token prices (US dollars for one million tokens): input ${prices.input}; output ${prices.output}; cache read ${prices.cache_read}; cache write ${prices.cache_write}`,
+        ]),
+    ...(level === undefined ? [] : [thinkingLevelText(level)]),
+  ]
 }
 
 function renderAttemptDiagnostics(
@@ -1123,6 +1336,7 @@ function renderAttemptDiagnostics(
     }
     lines.push(`  Recorded transport markers: ${facts.transport_marker_count}.`)
   }
+  lines.push(...providerErrorLines(diagnostics.provider_errors))
   if (diagnostics.evaluated_evidence.status === "unavailable") {
     lines.push("Evaluated evidence accounting: unavailable; no evaluated stages were recorded.")
   } else {
@@ -1182,6 +1396,7 @@ function renderLocalOutput(data: z.infer<typeof HumanLocalOutputSchema>): string
     lines.push(`Split salt record: ${data.split_salt_record.replace("_", " ")}`)
   if (data.decision !== undefined) lines.push(`Decision: ${data.decision}`)
   if (data.split_salt !== undefined) lines.push(...splitSaltLines(data.split_salt, "approval"))
+  lines.push(...(data.limitations ?? []).map((limitation) => `Limitation: ${limitation}`))
   if (data.next_action_limitation === "case_id_not_cli_addressable")
     lines.push(
       "No plan-draft command is available: this stored case ID cannot round-trip through the CLI. No plan was sealed.",
@@ -1204,19 +1419,31 @@ function renderFixtureApproval(data: z.infer<typeof FixtureApprovalOutputSchema>
 
 function renderLocalRun(data: z.infer<typeof HumanLocalRunViewSchema>): string {
   if (data.action === "report" && data.markdown !== undefined) return data.markdown
+  // `effects` holds interval evidence only, which most runs do not have.
+  const observed = data.accounting.observed_effect
+  // The pairs that are complete can give the best value there is while most pairs are missing.
+  const partial =
+    data.observed_change === "incomplete" ? "evidence_incomplete" : data.comparison_result_reason
   const effect =
-    data.accounting.effects.length === 0
-      ? "not measured"
-      : data.accounting.effects.map(({ estimate }) => String(estimate)).join(", ")
+    partial === "evidence_incomplete" || partial === "stage_closed"
+      ? LOCAL_RUN_COMPARISON_RESULT_REASONS[partial].text
+      : observed?.status === "observed"
+        ? `${Number(observed.estimate.toPrecision(4))} (share of passed pairs, candidate minus baseline, in ${observed.stage})`
+        : "not measured"
+  const compared = showsObservedComparison(data.observed_change)
+  const costUsd =
+    data.accounting.cost.runner_reported_estimate_usd ??
+    data.accounting.cost.pi_reported_estimate_usd
   const costValue =
-    data.accounting.cost.status === "measured"
-      ? `${data.accounting.cost.lower_bound === true ? "at least " : ""}$${data.accounting.cost.runner_reported_estimate_usd ?? data.accounting.cost.pi_reported_estimate_usd}`
+    data.accounting.cost.status === "measured" && costUsd !== undefined
+      ? `${data.accounting.cost.lower_bound === true ? "at least " : ""}${costText(costUsd)}`
       : "not measured"
   const coverage = data.accounting.cost.usage_coverage
   const cost =
     coverage === undefined
       ? costValue
       : `${costValue} (runner usage ${coverage.runner_attempts_with_usage}/${coverage.runner_attempts} observed; ${coverage.runner_attempts_with_unknown_cost} unknown cost; verifier usage ${coverage.verifier_attempts_with_usage}/${coverage.verifier_attempts} observed; ${coverage.partial_usage_attempts} partial usage)`
+  const costSource = costSourceText(data.accounting.cost.cost_source)
   const duration =
     data.accounting.duration.status === "measured"
       ? `${data.accounting.duration.milliseconds} ms`
@@ -1224,6 +1451,7 @@ function renderLocalRun(data: z.infer<typeof HumanLocalRunViewSchema>): string {
   return `${[
     `goppi ${data.action}: ${data.classification} (command completed; quality exit ${data.quality_exit_code})`,
     `Run: ${data.run_alias} (${data.run_id})`,
+    ...(data.claude_code === undefined ? [] : [printableText(runCliLine(data.claude_code))]),
     `Pairs: ${data.accounting.paired}; missing: ${data.accounting.missing}`,
     ...(data.repeat_accounting === undefined
       ? []
@@ -1231,13 +1459,24 @@ function renderLocalRun(data: z.infer<typeof HumanLocalRunViewSchema>): string {
           `Runs per task: ${data.repeat_accounting.runs_per_task}; all-repeat pairs: ${data.repeat_accounting.all_complete_pairs}; runner attempts: ${data.repeat_accounting.runner_attempts}; verifier attempts: ${data.repeat_accounting.verifier_attempts}`,
           "Primary inference uses repeat 0 only; additional repeats do not establish confirmation.",
         ]),
+    ...localRunPairOutcomeLines(data.accounting.pair_outcomes, {
+      observed_change: data.observed_change,
+      repeated: data.repeat_accounting !== undefined,
+    }),
     `Observed change: ${data.observed_change}`,
+    ...localRunComparisonLines(data),
+    ...limitStopLines(data.limit_stops, { compared }),
+    ...cutAnswerLines(data.cut_answers, "screen", { compared }),
+    ...providerErrorLines(data.provider_errors),
     `Observed effect: ${effect}`,
     ...(data.criteria === undefined ? [] : formatDeclaredCriteria(data.criteria)),
     ...(data.holdout_exposure === undefined
       ? []
       : formatHoldoutExposureSummary(data.holdout_exposure)),
-    `${data.accounting.cost.runner_reported_estimate_usd === undefined ? "Pi-reported" : "Claude CLI-reported"} cost estimate: ${cost}`,
+    `${costReporter(data.profile)} cost estimate: ${cost}${costSource === "" ? "" : `; ${costSource}`}`,
+    ...(data.thinking_level_sent === undefined
+      ? []
+      : [thinkingLevelText(data.thinking_level_sent)]),
     `${data.backend === "native" ? "Native" : "Docker"}-observed duration: ${duration}`,
     ...(data.evidence_scope === undefined ? [] : localEvidenceScopeLines(data.evidence_scope)),
     ...data.limitations.map((limitation) => `Limitation: ${limitation}`),

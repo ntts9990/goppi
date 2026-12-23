@@ -34,11 +34,12 @@ export const nativeAcceptanceScenarios = Object.freeze([
 const commands = {
   "format:check": 2 * 60_000,
   typecheck: 2 * 60_000,
-  "quality:test": 2 * 60_000,
+  // Stops a stage that hangs. On two cores the tests alone take over two minutes.
+  "quality:test": 5 * 60_000,
   "architecture:check": 2 * 60_000,
   build: 5 * 60_000,
   "test:e2e": 30 * 60_000,
-  "test:native": 5 * 60_000,
+  "test:native": 15 * 60_000,
   "test:e2e:preview": 10 * 60_000,
   "test:e2e:native": 10 * 60_000,
   "test:e2e:pi-install": 10 * 60_000,
@@ -47,7 +48,7 @@ const commands = {
   "test:e2e:pi-host": 10 * 60_000,
 }
 
-const localProductShardCount = 8
+const localProductShardCount = 9
 const localProductReportRoot = "qa-evidence/local-vitest-shards"
 
 function pnpmScript(script) {
@@ -76,9 +77,16 @@ function localProductShard(index) {
   }
 }
 
-const quickStages = ["format:check", "typecheck", "architecture:check", "quality:test"].map(
-  pnpmScript,
-)
+const quickStages = [
+  ...["format:check", "typecheck", "architecture:check", "quality:test"].map(pnpmScript),
+  {
+    // The full gate runs this file in its product test shards.
+    label: "test:exchange-contract",
+    command: "pnpm",
+    args: ["exec", "vitest", "run", "tests/contracts/exchange-contract.test.ts"],
+    timeoutMs: 3 * 60_000,
+  },
+]
 const fullStages = [
   pnpmScript("quality:test"),
   pnpmScript("architecture:check"),
@@ -314,15 +322,7 @@ export async function runStages(stages, options = {}) {
     log(`→ ${stage.label} (${Math.ceil(stage.timeoutMs / 60_000)} min limit)`)
     const started = Date.now()
     await new Promise((resolve, reject) => {
-      const child = spawn(stage.command, stage.args, {
-        cwd,
-        stdio,
-        shell: false,
-        detached: process.platform !== "win32",
-        ...(stage.environment === undefined
-          ? {}
-          : { env: { ...process.env, ...stage.environment } }),
-      })
+      let child
       let timedOut = false
       let interruptedBy
       let forceKill
@@ -371,7 +371,6 @@ export async function runStages(stages, options = {}) {
         if (settled) return
         rejectOnce(new Error(`${stage.label} could not start: ${error.message}`, { cause: error }))
       }
-      child.on("error", onChildError)
       const failCleanup = (trigger, phase, attempt, allowFallback) => {
         let fallback
         if (allowFallback && process.platform !== "win32") {
@@ -400,8 +399,25 @@ export async function runStages(stages, options = {}) {
         }, forceDelayMs)
         forceKill.unref?.()
       }
+      // Listen before the stage exists. A signal that arrives while it starts would otherwise end
+      // this process alone and leave the detached stage running.
       signalSource.once("SIGINT", onSigint)
       signalSource.once("SIGTERM", onSigterm)
+      try {
+        child = spawn(stage.command, stage.args, {
+          cwd,
+          stdio,
+          shell: false,
+          detached: process.platform !== "win32",
+          ...(stage.environment === undefined
+            ? {}
+            : { env: { ...process.env, ...stage.environment } }),
+        })
+      } catch (error) {
+        rejectOnce(error)
+        return
+      }
+      child.on("error", onChildError)
       timeout = setTimeout(() => {
         timedOut = true
         beginTermination("timeout", "SIGTERM")

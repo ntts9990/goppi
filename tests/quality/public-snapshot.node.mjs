@@ -10,6 +10,7 @@ import {
   checkMarkers,
   checkWorkflow,
   decodeText,
+  formatFinding,
   main,
   parseArguments,
   parseManifest,
@@ -190,10 +191,8 @@ test("the CLI exits non-zero for internal markers and accepts only exact reviewe
     ["local-path: /workstation/someone"],
   )
   assert.deepEqual(
-    checkMarkers([{ path: "quokkabot/README.md", text: "" }], reviewed).map(
-      (finding) => finding.line,
-    ),
-    [0],
+    checkMarkers([{ path: "quokkabot/README.md", text: "" }], reviewed).map(formatFinding),
+    ["marker\tquokkabot/README.md\tagent-name: quokkabot in the path"],
   )
   assert.deepEqual(
     checkMarkers(
@@ -347,10 +346,16 @@ test("public workflows must use hosted runners, read-only tokens and safe trigge
   assert.deepEqual(check(job("    permissions:\n      contents: write\n")), [
     "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
   ])
-  const approvedReadback = `${hostedWorkflow}  publish:\n    needs: [verify, plan]\n    if: github.event_name == 'push'\n    environment: npm\n    permissions:\n      id-token: write\n  readback:\n    needs: [verify, publish]\n    if: github.event_name == 'push'\n    permissions:\n      contents: write\n`
+  const approvedReadback = `${hostedWorkflow}  publish:\n    needs: [verify, plan, candidate-pairs]\n    if: github.event_name == 'push'\n    environment: npm\n    permissions:\n      id-token: write\n  readback:\n    needs: [verify, publish]\n    if: github.event_name == 'push'\n    permissions:\n      contents: write\n`
   const releaseCheck = (text) =>
     checkWorkflow({ path: ".github/workflows/release.yml", text }).map((finding) => finding.detail)
   assert.deepEqual(releaseCheck(approvedReadback), [])
+  assert.deepEqual(
+    releaseCheck(approvedReadback.replace("[verify, plan, candidate-pairs]", "[verify, plan]")),
+    [
+      "write permission contents: write is allowed only as id-token: write or contents: write in a job with an environment",
+    ],
+  )
   assert.deepEqual(
     releaseCheck(approvedReadback.replace("needs: [verify, publish]", "needs: verify")),
     [

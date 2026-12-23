@@ -82,7 +82,10 @@ import {
   type SplitPolicy,
   SplitPolicySchema,
 } from "./types.js"
-import { prepareLocalEvalsetAuthoringSpec } from "./verifier-preparation.js"
+import {
+  assertNewJsonExpectedKeys,
+  prepareLocalEvalsetAuthoringSpec,
+} from "./verifier-preparation.js"
 
 export const PRIVATE_CONFIRM_INSTRUCTION_PLACEHOLDER =
   "Private confirmation instruction withheld until held-out evaluation."
@@ -254,6 +257,7 @@ export async function authorLocalEvalset(
   ports: LocalEvalsetAuthoringPorts,
 ): Promise<AuthoredLocalEvalset> {
   const authored = LocalEvalsetAuthoringSpecSchema.parse(specInput)
+  assertNewJsonExpectedKeys(authored)
   const caseIds = authored.cases.map(({ case_id: caseId }) => caseId)
   const earlier = await enforceSplitAssignmentBoundary(projectRoot, {
     evalsetId: authored.evalset_id,

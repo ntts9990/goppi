@@ -1,0 +1,95 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "gate",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.local_run_view.v6",
+    "action": "gate",
+    "run_id": "sha256:897aacf3a5de874adc6a44c956f49cfdc793c5b27313f83be43fb79eecbb5239",
+    "run_alias": "split",
+    "command_completed": true,
+    "classification": "indeterminate",
+    "quality_exit_code": 2,
+    "profile": "synthetic_conformance",
+    "observed_change": "worse",
+    "comparison_result": "worse",
+    "comparison_result_reason": "held_in_decline_rule_met",
+    "hard_failures": [],
+    "accounting": {
+      "paired": 10,
+      "missing": 0,
+      "effects": [
+        {
+          "stage": "held_out",
+          "claim_digest": "sha256:25c0b0653801cca422191466219d5f219f9587f79e4362ae35b295b7d4471404",
+          "read": "not_measured",
+          "estimate": -0.5,
+          "interval": { "level": 0.9, "low": -0.8791336805777255, "high": 0.3624540864904754 }
+        }
+      ],
+      "cost": { "status": "not_measured" },
+      "duration": { "status": "not_measured" },
+      "observed_effect": {
+        "status": "observed",
+        "stage": "held_out",
+        "complete_pairs": 2,
+        "estimate": -0.5
+      }
+    },
+    "evidence_scope": {
+      "schema": "goppi.local_evidence_scope.v1",
+      "subject": {
+        "run_id": "sha256:897aacf3a5de874adc6a44c956f49cfdc793c5b27313f83be43fb79eecbb5239",
+        "reservation_digest": "sha256:0cca10a748abe1f61f693129be60aa8385e136d1198efc452a9c4e528ce02b55",
+        "cycle_digest": "sha256:201f798a7cdb00fd7c5b928277c5ecbe5576e9dffed144a1589d287780c1be42",
+        "result_payload_digest": "sha256:3c88504914c873b58b5133e929838ce51c2430b02f7deed0b05ef66efdb0012e"
+      },
+      "result_authentication": "checked",
+      "stages": [
+        {
+          "stage": "same_batch",
+          "artifact_digest": "sha256:e417f0611f127ef7a707785a97f6a56e0d6b671a740929a44e522ae8e8817d05",
+          "source_binding": "not_captured",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["historical_source_not_captured"]
+        },
+        {
+          "stage": "held_in",
+          "artifact_digest": "sha256:6316aec41fce48ee281efd868cd5f4ef15432c9630eb648ac5b4fec9f8fb950d",
+          "source_binding": "not_captured",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["historical_source_not_captured"]
+        },
+        {
+          "stage": "held_out",
+          "artifact_digest": "sha256:030592343decbb4af2a31b21a7d69337852327428af1edd784df45906439652c",
+          "source_binding": "not_captured",
+          "coverage": { "status": "not_measured", "unit": "case_arm_repeat" },
+          "scorer_attempt_separation": "not_established",
+          "reason_codes": ["historical_source_not_captured"]
+        }
+      ],
+      "producer_origin": "not_established",
+      "limits": {
+        "verifier_validity": "not_established",
+        "statistical_independence": "not_established",
+        "operator_independence": "not_established",
+        "container_identity_separation": "not_compared"
+      }
+    },
+    "limitations": [
+      "Synthetic conformance only; this is not model efficacy or customer ROI evidence.",
+      "Sealed classifications and matching content digests do not independently establish producer origin, verifier correctness, or scorer separation; review the approved evaluation method and local execution evidence.",
+      "Held-out confirmation evidence is disabled in this plan."
+    ],
+    "next_action": "Run goppi report --run split --human; review its gate reasons, confirmation readiness, and local execution limitations. If the evaluation design changes, seal new inputs and a new plan, then run under a new alias."
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "sha256:2f1e2a6f154474a2884175fb6ac6c3eb786da7c0b45e5c3972e433b49e779337"
+}

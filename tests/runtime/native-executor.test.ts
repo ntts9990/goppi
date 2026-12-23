@@ -84,6 +84,7 @@ describe("durable native executor", () => {
   afterEach(() => {
     vi.doUnmock("node:os")
     vi.doUnmock("../../src/runtime/native-material.js")
+    vi.doUnmock("../../src/runtime/native-run-directory.js")
     vi.resetModules()
   })
   it.each<readonly [NativeErrorCode, NativeInvocationStart]>([
@@ -96,6 +97,7 @@ describe("durable native executor", () => {
     ["ABORTED", "observed_not_started"],
     ["PRIVATE_ENVIRONMENT_INVALID", "observed_not_started"],
     ["EXECUTABLE_LOCATION_DEPENDENT", "observed_not_started"],
+    ["RUN_DIRECTORY_UNAVAILABLE", "observed_not_started"],
     ["STATE_TOO_LARGE", "unresolved"],
     ["STORAGE_FAILED", "unresolved"],
   ])("classifies unavailable %s for this call", (code, expected) => {
@@ -362,8 +364,15 @@ describe("durable native executor", () => {
         private_environment_names: [],
       })
       // Then
-      expect(result.kind).not.toBe("unavailable")
-      await access(join(root, ".goppi/native-runtime/executables"))
+      expect(result).toMatchObject({
+        kind: "observed",
+        cleanup: "complete",
+        receipt: { executable_source: "private_content_snapshot" },
+      })
+      // The copy stands outside the project.
+      await expect(access(join(root, ".goppi/native-runtime"))).rejects.toMatchObject({
+        code: "ENOENT",
+      })
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -484,6 +493,83 @@ describe("durable native executor", () => {
       await expect(
         access(join(root, ".goppi/native-attempts/attempt/reservation.json")),
       ).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it.each([
+    ["is outside the project", false],
+    ["permits execution", true],
+  ])("reserves no attempt when no directory for the run %s", async (_label, noexec) => {
+    // Given: the one place for run directories is the project itself, or access(2) refuses to
+    // execute there, but not in the directory of the executable copies
+    const { root, request, executor: ordinary } = await fixture()
+    const marker = join(root, "process-dispatched")
+    const argv = ["-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`]
+    try {
+      vi.resetModules()
+      vi.doMock("../../src/runtime/native-run-directory.js", async (importOriginal) => {
+        const actual =
+          await importOriginal<typeof import("../../src/runtime/native-run-directory.js")>()
+        return {
+          ...actual,
+          locateNativeRunRoot: (projectRoot: string) =>
+            actual.locateNativeRunRoot(projectRoot, [noexec ? tmpdir() : projectRoot]),
+        }
+      })
+      if (noexec)
+        vi.doMock("node:fs/promises", async (importOriginal) => {
+          const actual = await importOriginal<typeof import("node:fs/promises")>()
+          return {
+            ...actual,
+            access: async (path: string, mode: number) => {
+              if (/\/goppi-\d+\/probe-/u.test(path))
+                throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+              return actual.access(path, mode)
+            },
+          }
+        })
+      const { createLocalNativeExecutor: createConfinedExecutor } = await import(
+        "../../src/runtime/native-executor.js"
+      )
+      const executor = createConfinedExecutor({
+        projectRoot: root,
+        snapshotValidator: async () => ({ sourcePath: root }),
+      })
+      // When
+      const result = await executor.execute({ ...request, argv, private_environment_names: [] })
+      // Then: nothing ran in the project, and the attempt is still free for a later run
+      expect(result).toEqual({
+        kind: "unavailable",
+        code: "RUN_DIRECTORY_UNAVAILABLE",
+        retryable: false,
+      })
+      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(access(join(root, ".goppi/native-attempts/attempt"))).rejects.toMatchObject({
+        code: "ENOENT",
+      })
+      expect((await readdir(root)).filter((name) => name.startsWith("goppi-"))).toEqual([])
+      await expect(
+        ordinary.execute({ ...request, argv, private_environment_names: [] }),
+      ).resolves.toMatchObject({ kind: "observed", cleanup: "complete" })
+      expect(await readFile(marker, "utf8")).toBe("ran")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("gives the process the package type of the project, and nothing else of its package.json", async () => {
+    const { root, request, executor } = await fixture()
+    try {
+      await writeFile(join(root, "package.json"), '{"name":"secret-project","type":"module"}')
+      const observed = await executor.execute({
+        ...request,
+        argv: ["-e", "process.stdout.write(require('node:fs').readFileSync('../package.json'))"],
+        private_environment_names: [],
+      })
+      expect(observed).toMatchObject({
+        kind: "observed",
+        process: { exitCode: 0, stdout: '{"type":"module"}\n' },
+      })
     } finally {
       await rm(root, { recursive: true, force: true })
     }

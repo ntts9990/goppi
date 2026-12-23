@@ -7,6 +7,8 @@ export type DependencyEdge = Readonly<{
   specifier: string
   kind: "import" | "export" | "dynamic" | "import_type"
   typeOnly: boolean
+  /** The module is loaded from a path chosen at run time; `specifier` is its declared package. */
+  userInstalled?: true
 }>
 
 export type ImportedBinding = Readonly<{

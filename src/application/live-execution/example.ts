@@ -31,6 +31,24 @@ const NODE_24_IMAGE = "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504
 /** The one image every generated example pins for both its runner and its verifier. */
 export const LOCAL_EXAMPLE_IMAGE = NODE_24_IMAGE
 const CASE_COUNT = 24
+
+type ExampleTimeLimits = Readonly<{ process_ms: number; docker_cli_ms: number }>
+/**
+ * How long one runner or judge process, and one Docker CLI call, of the example may take. Each ends
+ * within a second or two, so these have to outlast a computer that stops for a while: goppi's
+ * timers count that pause too, and a due one stops the process even if it has answered. A judge
+ * stopped so leaves its pair missing; a runner stopped so counts as a wrong answer. The limits
+ * also bound the first command a new user runs: when no judge ever ends, the first stage waits
+ * the whole limit 24 times before the run is reported incomplete, 8 minutes of waiting at 20
+ * seconds and 24 at 60.
+ */
+const TIME_LIMITS: ExampleTimeLimits = { process_ms: 20_000, docker_cli_ms: 20_000 }
+/**
+ * The limits goppi 0.0.3 to 0.0.5 wrote, the only difference between their generated files and
+ * this version's. A file that still holds them is the generated example, not an edit: it is
+ * accepted and runs as it is on disk, under the limits it names.
+ */
+const EARLIER_TIME_LIMITS: ExampleTimeLimits = { process_ms: 10_000, docker_cli_ms: 5_000 }
 /**
  * Where the editable harness file is written before it is linked into place. Its temporaries are
  * mode 0644, not the private writers' 0600, so a private writer publishing straight into this
@@ -101,7 +119,7 @@ export async function initLocalExample(
   const scenario = LocalExampleScenarioSchema.parse(input.scenario)
   const paths = localExamplePaths(scenario)
   await assertCompatibleActiveScenario(projectRoot, scenario)
-  const templates = await jsonTemplates(scenario)
+  const templates = await jsonTemplates(scenario, TIME_LIMITS)
   const outcomes = await Promise.all(
     templates.map(([path, value]) => ensurePrivateProjectJsonTemplate(projectRoot, path, value)),
   )
@@ -134,29 +152,29 @@ function localExamplePaths(scenario: LocalExampleScenario): LocalExampleResult["
   }
 }
 
-async function jsonTemplates(scenario: LocalExampleScenario) {
+async function jsonTemplates(scenario: LocalExampleScenario, limits: ExampleTimeLimits) {
   const paths = localExamplePaths(scenario)
   const evalsetId = `synthetic-local-${scenario}-v1`
   const proposalId = `synthetic-local-${scenario}-proposal-v1`
   return [
-    [paths.evalset_authoring, evalsetAuthoringTemplate(scenario)],
+    [paths.evalset_authoring, evalsetAuthoringTemplate(scenario, limits)],
     [paths.evalset_approval, evalsetApprovalTemplate()],
     [paths.synthetic_evidence, syntheticEvidence(scenario)],
     [paths.proposal_import, proposalSpec(scenario, proposalId, paths.synthetic_evidence)],
-    [paths.docker_plan_authoring, dockerPlanSpec(evalsetId, proposalId, scenario)],
-    [paths.native_plan_authoring, await nativePlanSpec(evalsetId, proposalId, scenario)],
-    [paths.aa_plan_authoring, await nativeAaPlanSpec(evalsetId, proposalId, scenario)],
+    [paths.docker_plan_authoring, dockerPlanSpec(evalsetId, proposalId, scenario, limits)],
+    [paths.native_plan_authoring, await nativePlanSpec(evalsetId, proposalId, scenario, limits)],
+    [paths.aa_plan_authoring, await nativeAaPlanSpec(evalsetId, proposalId, scenario, limits)],
   ] as const
 }
 
-function evalsetAuthoringTemplate(scenario: LocalExampleScenario) {
+function evalsetAuthoringTemplate(scenario: LocalExampleScenario, limits: ExampleTimeLimits) {
   return {
     schema: "goppi.evalset_authoring_spec.v1",
     evalset_id: `synthetic-local-${scenario}-v1`,
     created_at: "2026-09-10T00:00:00Z",
     classification: "synthetic_fixture",
     split_policy: PUBLIC_SYNTHETIC_EXAMPLE_SPLIT_POLICY,
-    cases: createCases(),
+    cases: createCases(limits),
   }
 }
 
@@ -185,10 +203,10 @@ export type LocalExampleApproval = Readonly<{ reviewer_id: string; decided_at: s
  * what this writes is a mechanical fill for a generated fixture, not a human leakage review.
  *
  * It only ever fills the scenario's own generated files. Both the evalset authoring file and the
- * approval template must still be byte-for-byte what `initLocalExample` writes — the approval
- * may also already carry exactly this fill, so a replay is a no-op — and anything else is refused
- * with `EXAMPLE_TEMPLATE_CHANGED`. An evalset somebody wrote, or edited, is therefore never
- * approved here, whatever directory it sits in.
+ * approval template must still be what `initLocalExample` writes, or wrote in 0.0.3 to 0.0.5
+ * (`EARLIER_TIME_LIMITS`) — the approval may also already carry exactly this fill, so a replay is
+ * a no-op — and anything else is refused with `EXAMPLE_TEMPLATE_CHANGED`. An evalset somebody
+ * wrote, or edited, is therefore never approved here, whatever directory it sits in.
  */
 export async function fillLocalExampleApproval(
   projectRoot: string,
@@ -200,8 +218,11 @@ export async function fillLocalExampleApproval(
     .strict()
     .parse(input.approval)
   const paths = localExamplePaths(scenario)
-  const authoring = await readProjectJson(projectRoot, paths.evalset_authoring)
-  if (canonicalJson(authoring) !== canonicalJson(evalsetAuthoringTemplate(scenario))) {
+  const authoring = canonicalJson(await readProjectJson(projectRoot, paths.evalset_authoring))
+  const generated = [TIME_LIMITS, EARLIER_TIME_LIMITS].map((limits) =>
+    canonicalJson(evalsetAuthoringTemplate(scenario, limits)),
+  )
+  if (!generated.includes(authoring)) {
     throw new LocalExampleError("EXAMPLE_TEMPLATE_CHANGED")
   }
   const template = evalsetApprovalTemplate()
@@ -231,11 +252,12 @@ function filledApproval(approval: LocalExampleApproval) {
 
 /**
  * Refuses with `EXAMPLE_TEMPLATE_CHANGED` unless every file `initLocalExample` generated for the
- * scenario is still exactly what it wrote: the evalset, the synthetic evidence, the proposal, the
- * Docker plan authoring file and the harness task runner, which is also the harness's only file.
- * The approval may be the template or the template carrying exactly `approval`'s fill. A caller
- * that reports its run as "the synthetic example" (`goppi try`) checks this before sealing, so an
- * edited plan or runner is never sealed and reported under that name.
+ * scenario is still exactly what it wrote, in this version or in 0.0.3 to 0.0.5
+ * (`EARLIER_TIME_LIMITS`): the evalset, the synthetic evidence, the proposal, the plan authoring
+ * files and the harness task runner, which is also the harness's only file. The approval may be
+ * the template or the template carrying exactly `approval`'s fill. A caller that reports its run
+ * as "the synthetic example" (`goppi try`) checks this before sealing, so an edited plan or runner
+ * is never sealed and reported under that name.
  */
 export async function assertLocalExampleUnchanged(
   projectRoot: string,
@@ -243,13 +265,18 @@ export async function assertLocalExampleUnchanged(
 ): Promise<void> {
   const scenario = LocalExampleScenarioSchema.parse(input.scenario)
   const paths = localExamplePaths(scenario)
-  for (const [path, template] of await jsonTemplates(scenario)) {
+  let earlier: Awaited<ReturnType<typeof jsonTemplates>> | undefined
+  for (const [index, [path, template]] of (await jsonTemplates(scenario, TIME_LIMITS)).entries()) {
     const current = canonicalJson(await readProjectJson(projectRoot, path))
     const accepted =
       path === paths.evalset_approval
         ? [canonicalJson(template), canonicalJson(filledApproval(input.approval))]
         : [canonicalJson(template)]
-    if (!accepted.includes(current)) throw new LocalExampleError("EXAMPLE_TEMPLATE_CHANGED")
+    if (accepted.includes(current)) continue
+    // File by file, because `initLocalExample` completes a set an earlier version left unfinished.
+    earlier ??= await jsonTemplates(scenario, EARLIER_TIME_LIMITS)
+    if (canonicalJson(earlier[index]?.[1]) !== current)
+      throw new LocalExampleError("EXAMPLE_TEMPLATE_CHANGED")
   }
   const expectedTaskRunner = taskRunnerSource(scenario)
   if (
@@ -321,7 +348,7 @@ async function readProjectJson(projectRoot: string, path: string): Promise<unkno
   }
 }
 
-function createCases() {
+function createCases(limits: ExampleTimeLimits = TIME_LIMITS) {
   return Array.from({ length: CASE_COUNT }, (_, index) => {
     const position = index + 1
     const caseId = `synthetic-arithmetic-${String(position).padStart(3, "0")}`
@@ -342,7 +369,7 @@ function createCases() {
         max_steps: 1,
         max_tokens: 256,
         max_cost_usd: 0,
-        timeout_ms: 10_000,
+        timeout_ms: limits.process_ms,
       },
       source: { kind: "synthetic", reference: `synthetic-conformance/${caseId}` },
       verifier_body: JSON.stringify({
@@ -395,7 +422,12 @@ function proposalSpec(scenario: LocalExampleScenario, proposalId: string, eviden
   }
 }
 
-function dockerPlanSpec(evalsetId: string, proposalId: string, scenario: LocalExampleScenario) {
+function dockerPlanSpec(
+  evalsetId: string,
+  proposalId: string,
+  scenario: LocalExampleScenario,
+  limits: ExampleTimeLimits,
+) {
   const plan = {
     schema: "goppi.local_docker_cycle_plan_authoring.v1",
     plan_id: `${proposalId}-plan`,
@@ -417,8 +449,8 @@ function dockerPlanSpec(evalsetId: string, proposalId: string, scenario: LocalEx
       network: "none",
     },
     resources: {
-      workload_timeout_ms: 10_000,
-      docker_cli_timeout_ms: 5_000,
+      workload_timeout_ms: limits.process_ms,
+      docker_cli_timeout_ms: limits.docker_cli_ms,
       output_bytes: 65_536,
       memory_bytes: 134_217_728,
       cpu_count: 1,
@@ -680,7 +712,7 @@ export type LocalExampleErrorCode =
   | "NODE_VERSION_UNSUPPORTED"
   | "SCENARIO_CONFLICT"
 
-/** The remediation for `NODE_VERSION_UNSUPPORTED`, naming the supported Node.js majors. */
+/** The remediation for `NODE_VERSION_UNSUPPORTED`, naming the supported Node.js releases. */
 export const LOCAL_EXAMPLE_NODE_REMEDIATION = `Use ${SUPPORTED_NODE_TEXT}.`
 
 export class LocalExampleError extends Error {
@@ -697,8 +729,9 @@ async function nativePlanSpec(
   evalsetId: string,
   proposalId: string,
   scenario: LocalExampleScenario,
+  limits: ExampleTimeLimits,
 ) {
-  const docker = dockerPlanSpec(evalsetId, proposalId, scenario)
+  const docker = dockerPlanSpec(evalsetId, proposalId, scenario, limits)
   const inspectedExecutable = await inspectNativeExecutable(process.execPath)
   const nodeDigest = inspectedExecutable.contentDigest
   const executable = { path: process.execPath, content_digest: nodeDigest }
@@ -722,7 +755,7 @@ async function nativePlanSpec(
       protocol: "json_stdio_v2",
     },
     resources: {
-      workload_timeout_ms: 10000,
+      workload_timeout_ms: limits.process_ms,
       termination_grace_ms: 1000,
       stdout_bytes: 65536,
       stderr_bytes: 65536,
@@ -737,8 +770,9 @@ async function nativeAaPlanSpec(
   evalsetId: string,
   proposalId: string,
   scenario: LocalExampleScenario,
+  limits: ExampleTimeLimits,
 ) {
-  const native = await nativePlanSpec(evalsetId, proposalId, scenario)
+  const native = await nativePlanSpec(evalsetId, proposalId, scenario, limits)
   const measurement = native.measurement_policy
   return {
     schema: "goppi.local_aa_pair_plan_authoring.v2",

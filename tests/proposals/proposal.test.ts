@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
@@ -14,12 +13,13 @@ import {
 } from "../../src/proposals/providers.js"
 import { proposeReviewArtifact } from "../../src/proposals/service.js"
 import { createFileProposalStore } from "../../src/proposals/store.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { createProposalRequest, importedOutput } from "./fixtures.js"
 
 describe("proposeReviewArtifact", () => {
   it("creates a review-only proposal without changing the target or Git", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     await mkdir(join(root, "harness", "skills", "verification"), { recursive: true })
     await writeFile(
       join(root, "harness", "skills", "verification", "SKILL.md"),
@@ -66,7 +66,7 @@ describe("proposeReviewArtifact", () => {
     const stored = JSON.parse(await readFile(result.artifactPath, "utf8"))
     expect(stored.content_digest).toBe(result.artifact.content_digest)
     expect(await readFile(result.diffPath, "utf8")).toBe(result.artifact.unified_diff)
-    const applyRoot = await mkdtemp(join(tmpdir(), "goppi-proposal-apply-"))
+    const applyRoot = await temporaryDirectory("goppi-proposal-apply-")
     const applyTarget = join(applyRoot, "harness", "skills", "verification", "SKILL.md")
     await mkdir(join(applyRoot, "harness", "skills", "verification"), { recursive: true })
     await writeFile(applyTarget, beforeFile, "utf8")
@@ -98,7 +98,7 @@ describe("proposeReviewArtifact", () => {
     ["ambiguous evidence", { evidence_strength: "ambiguous" }, "ambiguous_attribution"],
   ] as const)("returns no proposal for %s", async (_label, summaryPatch, reason) => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     const request = createProposalRequest({ failure_summary: summaryPatch })
 
     // When
@@ -114,7 +114,7 @@ describe("proposeReviewArtifact", () => {
 
   it("requires an ablation for multi-component attribution", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-proposal-"))
+    const root = await temporaryDirectory("goppi-proposal-")
     const request = createProposalRequest({
       failure_summary: {
         attributions: [

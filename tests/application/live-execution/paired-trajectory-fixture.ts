@@ -12,6 +12,7 @@ import {
   loadLocalNativeCyclePlan,
   storeLocalNativeCyclePlan,
 } from "../../../src/application/live-execution/native-plan.js"
+import type { PiThinkingLevel } from "../../../src/application/live-execution/pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { LocalProposalImportSpecSchema } from "../../../src/application/live-execution/proposal-import.js"
 import { resolveLocalReference } from "../../../src/application/live-execution/references.js"
@@ -24,8 +25,12 @@ import {
 } from "../../../src/runtime/native-contracts.js"
 import { inspectNativeExecutable } from "../../../src/runtime/native-material.js"
 import { capturedOutput } from "../../runtime/captured-output.js"
+import { exampleDeclaredModel } from "../../support/provider-selection.js"
 import { generatedFormSalt, keepSplitSalt } from "../split-salt-canary.js"
-import { piToolLifecycleStream } from "./paired-trajectory-tool-events.js"
+import {
+  type PiToolLifecycleOptions,
+  piToolLifecycleStream,
+} from "./paired-trajectory-tool-events.js"
 
 /**
  * A salt in the generated form that splits the 24 example cases exactly as the example's published
@@ -35,6 +40,10 @@ const EXAMPLE_SPLIT_GENERATED_FORM_SALT = generatedFormSalt(
   "goppi-test-example-partition-salt-8520951",
 )
 
+/** The example's published salt puts 12 of its 24 cases in each split. */
+const EXAMPLE_CASES_PER_SPLIT = 12
+const DEFAULT_REPEATS = 2
+
 export async function preparePairedTrajectoryCycleFixture(
   root: string,
   options: Readonly<{
@@ -43,13 +52,33 @@ export async function preparePairedTrajectoryCycleFixture(
     runnerUnavailableAfter?: number
     /** Baseline passes and candidate fails, so held_in's target improvement fails. */
     candidateRegresses?: boolean
-    /** Keeps only this many confirm cases, so the confirm count differs from explore's 12. */
+    /** Keeps only this many explore cases. The example has 12. */
+    exploreCases?: number
+    /** Keeps only this many confirm cases. The example has 12. */
     confirmCases?: number
+    /** Runs of each case in each arm. The default is 2. */
+    repeats?: number
     /**
      * Drafts the example without its published salt, reusing a kept salt as for one goppi
      * generated. That salt splits the cases as the published one does, so the run is the same.
      */
     generatedSplitSalt?: boolean
+    /** Seals this analysis plan with the native plan. */
+    analysisPlan?: unknown
+    /** Replaces fields of the Pi runner that the native plan seals; `undefined` removes a field. */
+    runner?: Readonly<Record<string, unknown>>
+    /** Replaces the approved rollout cost cap of the paired run. */
+    rolloutCostUsd?: number
+    /** Replaces the time limit of one attempt. The example has 10 seconds. */
+    attemptTimeoutMs?: number
+    /** Replaces `resources.stdout_bytes`. The example has 65,536. */
+    stdoutBytes?: number
+    /** Replaces the smallest number of pairs and the error rate of the improvement rule. */
+    improvementRule?: Readonly<{ minimum_pairs: number; alpha: number }>
+    /** Declares this thinking level in the plan, and the request field that carries it. */
+    thinkingLevel?: PiThinkingLevel
+    /** What the messages of a runner call say about the API and the model that answered. */
+    answeredBy?: AnsweredBy
   }> = {},
 ) {
   const command = createLocalDockerCommandPort({
@@ -69,15 +98,15 @@ export async function preparePairedTrajectoryCycleFixture(
   const base = ".goppi/examples/local/better"
   const evalsetPath = join(root, base, "evalset-authoring.json")
   const evalset = JSON.parse(await readFile(evalsetPath, "utf8"))
-  let confirmKept = 0
+  const repeats = options.repeats ?? DEFAULT_REPEATS
+  const remaining = {
+    explore: options.exploreCases ?? EXAMPLE_CASES_PER_SPLIT,
+    confirm: options.confirmCases ?? EXAMPLE_CASES_PER_SPLIT,
+  }
   const cases = evalset.cases.filter((item: { case_id: string }) => {
-    if (
-      options.confirmCases === undefined ||
-      assignSplit(item.case_id, evalset.split_policy) === "explore"
-    )
-      return true
-    confirmKept += 1
-    return confirmKept <= options.confirmCases
+    const split = assignSplit(item.case_id, evalset.split_policy)
+    remaining[split] -= 1
+    return remaining[split] >= 0
   })
   const { salt: publishedSalt, ...generatedSplitPolicy } = evalset.split_policy
   if (options.generatedSplitSalt) {
@@ -98,11 +127,18 @@ export async function preparePairedTrajectoryCycleFixture(
       split_policy: options.generatedSplitSalt ? generatedSplitPolicy : evalset.split_policy,
       cases: cases.map((item: { budget: Record<string, unknown> }) => ({
         ...item,
-        budget: { ...item.budget, max_steps: 4, max_cost_usd: 1 },
+        budget: {
+          ...item.budget,
+          max_steps: 4,
+          max_cost_usd: 1,
+          ...(options.attemptTimeoutMs === undefined
+            ? {}
+            : { timeout_ms: options.attemptTimeoutMs }),
+        },
       })),
     }),
   )
-  if (options.confirmCases !== undefined) {
+  if (cases.length < evalset.cases.length) {
     const approvalPath = join(root, base, "evalset-approval.json")
     const approval = JSON.parse(await readFile(approvalPath, "utf8"))
     const kept = new Set(cases.map((item: { case_id: string }) => item.case_id))
@@ -122,7 +158,11 @@ export async function preparePairedTrajectoryCycleFixture(
     proposalPath,
     JSON.stringify({
       ...proposal,
-      rollout_budget: { ...proposal.rollout_budget, max_runs: 200, max_cost_usd: 200 },
+      rollout_budget: {
+        ...proposal.rollout_budget,
+        max_runs: 200,
+        max_cost_usd: options.rolloutCostUsd ?? 200,
+      },
     }),
   )
   const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
@@ -137,6 +177,8 @@ export async function preparePairedTrajectoryCycleFixture(
     ordinary_environment_names: [],
     credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
     pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
+    declared_model: exampleDeclaredModel({ reasoning: options.thinkingLevel !== undefined }),
+    ...(options.thinkingLevel === undefined ? {} : { thinking_level: options.thinkingLevel }),
   } as const
   for (const [name, args] of [
     ["evalset", ["draft", "--spec", `${base}/evalset-authoring.json`]],
@@ -173,10 +215,26 @@ export async function preparePairedTrajectoryCycleFixture(
     {
       ...stored,
       schema: "goppi.local_native_cycle_plan_authoring.v1",
-      runner: piRunner,
-      repeats: 2,
-      measurement_policy: { ...stored.measurement_policy, expected_repeats: 2 },
+      runner: Object.fromEntries(
+        Object.entries({ ...piRunner, ...options.runner }).filter(
+          ([, value]) => value !== undefined,
+        ),
+      ),
+      repeats,
+      measurement_policy: {
+        ...stored.measurement_policy,
+        expected_repeats: repeats,
+        fixed_horizon: { ...stored.measurement_policy.fixed_horizon, ...options.improvementRule },
+      },
       gate_policy: gate,
+      resources: {
+        ...stored.resources,
+        ...(options.attemptTimeoutMs === undefined
+          ? {}
+          : { workload_timeout_ms: options.attemptTimeoutMs }),
+        ...(options.stdoutBytes === undefined ? {} : { stdout_bytes: options.stdoutBytes }),
+      },
+      ...(options.analysisPlan === undefined ? {} : { analysis_plan: options.analysisPlan }),
     },
     { approvedDraftDigest: stored.approved_draft, proposalDigest: stored.proposal },
   )
@@ -186,7 +244,11 @@ export async function preparePairedTrajectoryCycleFixture(
     credentialCallCount += 1
     return { EXAMPLE_PROVIDER_API_KEY: "synthetic-only" }
   }
-  const controlled = controlledExecutor(options.runnerUnavailableAfter, options.candidateRegresses)
+  const controlled = controlledExecutor(
+    options.runnerUnavailableAfter,
+    options.candidateRegresses,
+    options.answeredBy,
+  )
   return {
     root,
     plan,
@@ -216,6 +278,7 @@ function request(
 function controlledExecutor(
   runnerUnavailableAfter?: number,
   candidateRegresses = false,
+  answeredBy?: AnsweredBy,
 ): {
   executor: LocalNativeExecutor
   calls: () => number
@@ -226,6 +289,7 @@ function controlledExecutor(
   let firstInstruction: string | undefined
   let baselineSnapshot: string | undefined
   const firstCaseIds: string[] = []
+  const armCalls = { baseline: 0, candidate: 0 }
   const executor: LocalNativeExecutor = {
     execute: async (raw, options) => {
       calls += 1
@@ -239,9 +303,11 @@ function controlledExecutor(
           return { kind: "unavailable", code: "NATIVE_PLATFORM_UNSUPPORTED", retryable: false }
         firstInstruction ??= request.stdin.content
         baselineSnapshot ??= request.harness_snapshot.source_digest
+        const isBaseline = request.harness_snapshot.source_digest === baselineSnapshot
+        const arm = isBaseline ? "baseline" : "candidate"
         stdout = piStream(
-          request.stdin.content === firstInstruction &&
-            request.harness_snapshot.source_digest === baselineSnapshot,
+          request.stdin.content === firstInstruction && isBaseline,
+          answeredBy?.(arm, armCalls[arm]++),
         )
         options?.onStdoutChunk?.(new TextEncoder().encode(stdout), String(1_000 + calls))
       } else {
@@ -304,9 +370,15 @@ function controlledExecutor(
   return { executor, calls: () => calls, caseIds: () => firstCaseIds }
 }
 
-function piStream(isError: boolean): string {
+type AnsweredBy = (
+  arm: "baseline" | "candidate",
+  callIndex: number,
+) => NonNullable<PiToolLifecycleOptions["answeredBy"]>
+
+function piStream(isError: boolean, answeredBy?: PiToolLifecycleOptions["answeredBy"]): string {
   return piToolLifecycleStream({
     isError,
+    ...(answeredBy === undefined ? {} : { answeredBy }),
     finalText: isError ? "synthetic first answer" : "synthetic answer",
   })
 }
@@ -378,12 +450,32 @@ export async function createHeldInClosedPairedTrajectoryFixture(
     alias?: string
     generatedSplitSalt?: boolean
     packageMeasurement?: PackageMeasurement
+    analysisPlan?: unknown
+    thinkingLevel?: PiThinkingLevel
+    /**
+     * Runs one case per split, twice in each arm: the smallest source with the same stages. The
+     * second repeat keeps the row values that only a repeated run has.
+     */
+    smallest?: boolean
+    /** Runs this many explore cases, once in each arm, so that each pair is another case. */
+    exploreCasesOnce?: number
+    answeredBy?: AnsweredBy
   }>,
 ) {
-  const sameBatchRunnerCalls = 12 * 2 * 2
+  const size =
+    input.exploreCasesOnce !== undefined
+      ? { exploreCases: input.exploreCasesOnce, confirmCases: 1, repeats: 1 }
+      : input.smallest
+        ? { exploreCases: 1, confirmCases: 1, repeats: 2 }
+        : { exploreCases: EXAMPLE_CASES_PER_SPLIT, repeats: DEFAULT_REPEATS }
+  const sameBatchRunnerCalls = size.exploreCases * 2 * size.repeats
   const fixture = await preparePairedTrajectoryCycleFixture(input.projectRoot, {
+    ...size,
     runnerUnavailableAfter: sameBatchRunnerCalls,
     ...(input.generatedSplitSalt ? { generatedSplitSalt: true } : {}),
+    ...(input.analysisPlan === undefined ? {} : { analysisPlan: input.analysisPlan }),
+    ...(input.thinkingLevel === undefined ? {} : { thinkingLevel: input.thinkingLevel }),
+    ...(input.answeredBy === undefined ? {} : { answeredBy: input.answeredBy }),
   })
   const alias = input.alias ?? "trajectory-held-in-closed"
   const result = await runLocalNativeCycle({
@@ -407,7 +499,12 @@ export async function createHeldInClosedPairedTrajectoryFixture(
   return {
     projectRoot: fixture.root,
     alias,
-    expectedCounts: { units: 4, rows: 48, stages: 2, repeats: 2 },
+    expectedCounts: {
+      units: 2 * size.repeats,
+      rows: sameBatchRunnerCalls,
+      stages: 2,
+      repeats: size.repeats,
+    },
     executorCalls: fixture.calls(),
   }
 }

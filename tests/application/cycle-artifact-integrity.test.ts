@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -19,11 +18,12 @@ import {
   calculateRepeatRunId,
   calculateRepeatSetDigest,
 } from "../../src/measurement/repeat-evidence.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { createFixture, stoppedStage } from "./cycle-fixtures.js"
 
 describe("runManualCycle", () => {
   it("rejects valid v2 nested contracts under the v1 artifact version", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-v1-nested-version-"))
+    const root = await temporaryDirectory("goppi-v1-nested-version-")
     const fixture = createFixture(root)
     const result = await runManualCycle(
       { ...fixture.input, pause_after_stage: "same_batch" },
@@ -79,7 +79,7 @@ describe("runManualCycle", () => {
 
   it("does not auto-repair a protected file after a protected-write hard failure", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-protected-"))
+    const root = await temporaryDirectory("goppi-cycle-protected-")
     const protectedPath = join(root, "protected-evalset.json")
     await writeFile(protectedPath, "sealed\n")
     const fixture = createFixture(root)
@@ -101,7 +101,7 @@ describe("runManualCycle", () => {
 
   it("re-derives a stored gate decision before resuming", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-forged-decision-"))
+    const root = await temporaryDirectory("goppi-cycle-forged-decision-")
     const fixture = createFixture(root)
     const paused = await runManualCycle(
       { ...fixture.input, pause_after_stage: "same_batch" },
@@ -165,7 +165,7 @@ describe("runManualCycle", () => {
 
   it("rejects a resealed closed artifact that lacks trusted local attestation", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-closed-tamper-"))
+    const root = await temporaryDirectory("goppi-cycle-closed-tamper-")
     const fixture = createFixture(root)
     const stopped = await runManualCycle(fixture.input, {
       ...fixture.ports,

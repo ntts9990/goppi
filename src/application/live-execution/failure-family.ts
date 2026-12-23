@@ -8,7 +8,8 @@
  *   may have run and charged, so its state is read before anything else.
  * - `cancelled`: the evaluation was cancelled; the same run alias recovers its durable work once
  *   owned cleanup is reconciled.
- * - `infrastructure`: Docker, the Node runtime, the platform, a runner or storage is unavailable.
+ * - `infrastructure`: Docker, the Node runtime, the platform, the user's Pi, a runner or storage is
+ *   unavailable.
  * - `integrity`: stored evidence, its key or a bounded record could not be read or verified;
  *   nothing is repaired or retried, and the evidence is preserved.
  * - `in_progress`: another evaluation holds the same run alias; waiting for it and reading its
@@ -43,13 +44,17 @@ const FAMILY_CODES: Readonly<Record<LocalFailureFamily, readonly string[]>> = {
     "GATEWAY_UNAVAILABLE",
     "IMAGE_UNAVAILABLE",
     "LEGACY_PI_RUNTIME_UNAVAILABLE",
+    "NATIVE_PI_INSTALLATION_INVALID",
     "NATIVE_PI_MODEL_UNAVAILABLE",
-    "NATIVE_PI_RUNTIME_PACKAGE_MISSING",
+    "NATIVE_PI_NOT_FOUND",
+    "NATIVE_PI_RUNTIME_CHANGED",
+    "NATIVE_PI_VERSION_UNSUPPORTED",
     "NATIVE_PLATFORM_UNSUPPORTED",
     "NODE_VERSION_UNSUPPORTED",
     "PAIRED_TRAJECTORY_STORAGE_FAILED",
     "PI_HOST_CAPABILITY_UNAVAILABLE",
     "PI_PROFILE_UNAVAILABLE",
+    "RUN_DIRECTORY_UNAVAILABLE",
     "SPAWN_FAILED",
     "STORAGE_FAILED",
     "WINDOWS_UNSUPPORTED",

@@ -237,6 +237,45 @@ A baseline export still contains no candidate or paired effect. The repository's
 the bundle and gives descriptive counts. Its eosa mapper declares candidate
 slots `not_started`; it cannot turn a baseline-only run into a completed comparison.
 
+## Number of files in one directory
+
+Each baseline session adds 3 or 4 files to `.goppi/observations/private/objects/sha256/`.
+Each cycle adds files to `.goppi/evidence/verifier/`. Goppi does not delete these files.
+There is no limit on the number of ordinary files in these directories.
+
+Before each read and each write, goppi examines the directory for leftover temporary files.
+It reads the directory in small parts, so memory use does not increase with the number of files.
+The time increases with the number of files. On one macOS computer, one examination of
+20,000 files took approximately 0.05 seconds.
+
+Goppi refuses the read or the write in these conditions:
+
+- A temporary file has an incorrect name, type, permission or owner. A symbolic link is an
+  incorrect type.
+- The examination finds more than 256 different temporary files from other processes.
+- The examination does not finish in 30 seconds, or another process does not finish its write.
+  The code is `PUBLICATION_SCAN_BUDGET_EXHAUSTED`. This code does not mean that a file is damaged.
+  Some read commands show `OBSERVATION_ARTIFACT_INVALID`, `BASELINE_EXCHANGE_SOURCE_INVALID` or
+  `PAIRED_EXPORT_SOURCE_INVALID` instead. Run the command again after the other process stops.
+
+Goppi 0.0.5 and earlier refused a directory that held 4,096 or more entries. The code was
+`PATH_INVALID`, or a code such as `OBSERVATION_ARTIFACT_INVALID` that did not show the cause.
+Do not move or delete the files. A version later than 0.0.5 opens the same project.
+
+- If a baseline run stopped for this cause, its execution grant is consumed. Read its state with
+  `goppi baseline inspect`. If the project holds more than 1,000 stored answers, this command can
+  show the state without the list of answers. Then prepare a new run.
+- If a cycle stopped for this cause, run the same `goppi cycle` command again with the same alias.
+  Goppi does not start the recorded sessions again, so they have no additional cost. The result can
+  be `incomplete`, because goppi did not store the answers of the stopped stage. To compare the
+  two versions, run the plan with a new alias. The new run starts all sessions and can have a cost.
+
+Some commands have their own limits. `run export-baseline`, `run archive` and
+`run pin-observation` stop after 30 seconds. More files and more cases increase the time of the
+first two commands. With 20,000 files and 12 cases, `run export-baseline` took 5 to 9 seconds
+and `run archive` took 11 to 16 seconds on a busy macOS computer. The next sections give the
+limits of `run storage-check` and `run archive-store`.
+
 ## Inspect storage without deleting
 
 ```sh

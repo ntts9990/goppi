@@ -2,7 +2,10 @@ import { createHash } from "node:crypto"
 import { join } from "node:path"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
-import { TASK_WORLD_PI_GATEWAY_PROVIDER_ID } from "../../contracts/pi-provider.js"
+import {
+  PI_UNKNOWN_CONTEXT_TOKENS,
+  TASK_WORLD_PI_GATEWAY_PROVIDER_ID,
+} from "../../contracts/pi-provider.js"
 import {
   type TaskWorldExecutionPolicy,
   taskWorldExecutionInstructionText,
@@ -89,7 +92,7 @@ export function taskWorldPiControls(
                 reasoning: false,
                 input: ["text"],
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-                contextWindow: 128_000,
+                contextWindow: PI_UNKNOWN_CONTEXT_TOKENS,
                 maxTokens: policy.max_output_tokens,
                 compat: { supportsStore: false, maxTokensField: "max_tokens" },
               },

@@ -343,10 +343,10 @@ describe("portable paired exchange verification", () => {
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" })
   }, 30_000)
 
-  test("advertises v1 as the default paired format and v2 only as an explicit choice", () => {
+  test("advertises v1 as the default paired format and v2 or v3 only as an explicit choice", () => {
     const usage = commandUsage("run")
     expect(usage).toContain(
-      "goppi run export-paired --run <safe-alias> --output <new-absolute-directory> [--exchange-format v1 | --exchange-format v2 --assignment-salt-output <new-absolute-directory>] [--json|--human|--json-envelope]",
+      "goppi run export-paired --run <safe-alias> --output <new-absolute-directory> [--exchange-format v1 | --exchange-format <v2|v3> --assignment-salt-output <new-absolute-directory>] [--json|--human|--json-envelope]",
     )
     expect(usage).toContain(
       "goppi run export-baseline --run <baseline-alias> --output <new-absolute-directory> [--include-answers] [--json|--human|--json-envelope]",

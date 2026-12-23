@@ -3,8 +3,18 @@ import { z } from "zod"
 import { ExternalVerifierOutcomeSchema, VerifierEvidenceBundleSchema } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { ResponseModelRecordSchema } from "../../contracts/response-model.js"
 import type { ReadProjectByteBudget } from "../../project/artifacts.js"
 import { NativeProcessReceiptSchema } from "../../runtime/native-contracts.js"
+import { AnswerStopSchema } from "../live-execution/answer-stop.js"
+import { hasCompletedMessage } from "../live-execution/answered-attempts.js"
+import {
+  ObservedUsageSchema,
+  ProviderOutageSchema,
+  RecordedProviderErrorFields,
+  requireOneProviderError,
+  UnknownAttemptCostSchema,
+} from "../live-execution/attempt-accounting-contracts.js"
 import { LocalAaCaseIdSchema } from "../local-aa/identity-contracts.js"
 import {
   readBaselineObservationEvidence,
@@ -12,21 +22,6 @@ import {
 } from "../observations/store.js"
 import { type BaselineCaseExchangeScope, createBaselineCaseExchangeScope } from "./scope.js"
 import { loadAuthenticatedBaselineDiscoveryControlSource } from "./service.js"
-
-const PiUsageSchema = z
-  .object({
-    input_tokens: z.number().int().nonnegative(),
-    output_tokens: z.number().int().nonnegative(),
-    total_tokens: z.number().int().nonnegative(),
-    pi_reported_cost_usd: z.number().finite().nonnegative(),
-    cache_tokens: z
-      .object({ read: z.number().int().nonnegative(), write: z.number().int().nonnegative() })
-      .strict()
-      .readonly()
-      .optional(),
-  })
-  .strict()
-  .readonly()
 
 const ClaudeUsageSchema = z
   .object({
@@ -46,28 +41,10 @@ const ClaudeUsageSchema = z
   .strict()
   .readonly()
 
-const PiUnknownCostSchema = z
-  .object({
-    kind: z.literal("transport_error"),
-    error_message: z.string().min(1),
-    completed_assistant_messages: z.literal(0),
-    lower_bound: z
-      .object({
-        input_tokens: z.literal(0),
-        output_tokens: z.literal(0),
-        total_tokens: z.literal(0),
-        pi_reported_cost_usd: z.literal(0),
-      })
-      .strict()
-      .readonly(),
-  })
-  .strict()
-  .readonly()
-
 const ClaudeUnknownCostSchema = z
   .object({
     kind: z.literal("transport_error"),
-    error_message: z.string().min(1),
+    ...RecordedProviderErrorFields,
     completed_assistant_messages: z.literal(0),
     lower_bound: z
       .object({
@@ -83,6 +60,7 @@ const ClaudeUnknownCostSchema = z
   })
   .strict()
   .readonly()
+  .superRefine(requireOneProviderError)
 
 export const BaselineRunnerContextSchema = z
   .object({
@@ -106,23 +84,37 @@ export const BaselineRunnerContextSchema = z
   .strict()
   .readonly()
 
+/** goppi 0.0.5 and earlier wrote the outage of a baseline attempt in this form. */
+const LegacyProviderOutageSchema = z
+  .object({
+    errorMessage: z.string().min(1),
+    completedAssistantMessages: z.number().int().positive(),
+  })
+  .strict()
+  .readonly()
+
+export const BaselineProviderOutageSchema = z.union([
+  ProviderOutageSchema,
+  LegacyProviderOutageSchema,
+])
+
 export const BaselineReceiptArtifactSchema = z
   .object({
     runner: NativeProcessReceiptSchema,
     verifier: NativeProcessReceiptSchema.optional(),
-    runner_usage: z.union([PiUsageSchema, ClaudeUsageSchema]).optional(),
-    runner_unknown_cost: z.union([PiUnknownCostSchema, ClaudeUnknownCostSchema]).optional(),
-    runner_provider_outage: z
-      .object({
-        errorMessage: z.string().min(1),
-        completedAssistantMessages: z.number().int().positive(),
-      })
-      .strict()
-      .readonly()
-      .optional(),
+    runner_usage: z.union([ObservedUsageSchema, ClaudeUsageSchema]).optional(),
+    runner_unknown_cost: z.union([UnknownAttemptCostSchema, ClaudeUnknownCostSchema]).optional(),
+    runner_provider_outage: BaselineProviderOutageSchema.optional(),
+    /** How the last model message ended. Never defaulted: a record without it was not checked. */
+    answer_stop: AnswerStopSchema.optional(),
+    runner_response_model: ResponseModelRecordSchema.optional(),
   })
   .strict()
   .readonly()
+  .refine(
+    (receipt) => receipt.runner_response_model === undefined || hasCompletedMessage(receipt),
+    "model names require a completed message",
+  )
 
 export type BaselineFailureProjection = Readonly<{
   source_result_digest: string

@@ -10,6 +10,7 @@ export declare function exerciseNativePiTransport(
     settingsContent?: string
     launcherPath?: string
     bindInstalledEvents?: boolean
+    thinkingLevel?: string
   }>,
 ): Promise<
   Readonly<{

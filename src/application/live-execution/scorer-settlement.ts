@@ -198,7 +198,7 @@ export function validateScorerSettlementContext(
   }
   let program: ReturnType<typeof createIsolatedScorerProgram>
   try {
-    program = createIsolatedScorerProgram(parsedRequest.material.verifierBody)
+    program = createIsolatedScorerProgram(parsedRequest.material.verifierBody, request)
   } catch {
     throw new TypeError("SCORER_SETTLEMENT_CONTEXT_MISMATCH")
   }

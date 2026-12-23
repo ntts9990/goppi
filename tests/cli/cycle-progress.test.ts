@@ -30,6 +30,7 @@ import {
   validateDockerProcessRequest,
 } from "../../src/runtime/docker-contracts.js"
 import { capturedOutput } from "../runtime/captured-output.js"
+import { exampleDeclaredModel } from "../support/provider-selection.js"
 
 const PLAN_IMAGE = "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e"
 const CREDENTIAL = "cycle-progress-key-0123456789"
@@ -423,6 +424,8 @@ describe("cycle progress through the CLI", () => {
       const off = await runCycleOnce(project, "cli-progress-off", { isTTY: false })
       const on = await runCycleOnce(project, "cli-progress-on", { isTTY: true })
 
+      // A cycle that compared nothing exits with 3, so this one has to compare cases.
+      expect(JSON.parse(off.stdout).data.accounting.paired).toBeGreaterThan(0)
       expect(off.exitCode).toBe(0)
       expect(on.exitCode).toBe(0)
       expect(off.stdout.endsWith("\n")).toBe(true)
@@ -445,7 +448,8 @@ describe("cycle progress through the CLI", () => {
   /** Run-bound identity digests differ between aliases; the remaining facts must stay identical
    * whether progress is printed or not. */
   function normalizeRunIdentity(stdout: string): unknown {
-    const parsed = JSON.parse(stdout) as {
+    // The next action names the alias in a command.
+    const parsed = JSON.parse(stdout.replaceAll(/cli-progress-(?:on|off)/g, "<alias>")) as {
       data: Record<string, unknown>
       content_digest: unknown
     }
@@ -605,6 +609,10 @@ describe("cycle progress through the CLI", () => {
         model: "example-model-1",
         credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"],
         pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
+        // The example gives each case a cost limit of 0, which only a free model can keep.
+        declared_model: exampleDeclaredModel({
+          prices: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+        }),
       },
     }
     const plan = createLocalDockerCyclePlan(spec, {

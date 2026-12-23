@@ -1,0 +1,1339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ntts9990/goppi/blob/main/experiments/aa-rate/schemas/analysis.v1.schema.json",
+  "title": "A/A rate study analysis report",
+  "description": "The report that `analyze.mjs` makes from the frozen values, the assignment table and the result file of one study. Decimal values are strings.",
+  "oneOf": [
+    {
+      "description": "The report of a main measurement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "evidence",
+        "measurement",
+        "preregistration_digest",
+        "assignment_digest",
+        "result_digest",
+        "analysis",
+        "campaign",
+        "sessions",
+        "purpose",
+        "judgement",
+        "tasks",
+        "bundles",
+        "bundle_counts",
+        "conclusion",
+        "false_improvement",
+        "false_worsening",
+        "order",
+        "estimate_sign",
+        "gate_budget"
+      ],
+      "properties": {
+        "schema": {
+          "const": "goppi.aa_rate_analysis.v1"
+        },
+        "study_id": {
+          "$ref": "#/$defs/name"
+        },
+        "evidence": {
+          "enum": ["synthetic", "fake_provider", "local_model", "paid_provider"]
+        },
+        "measurement": {
+          "description": "True for `local_model` and `paid_provider`. A report with false tests the tools and gives no rate of goppi.",
+          "type": "boolean"
+        },
+        "preregistration_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "assignment_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "result_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "analysis": {
+          "description": "The analysis code and the pre-registration document of the checkout that made the report. `frozen`: the two are the files of the frozen values. `checkout`: one of them is different.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "sources", "document"],
+          "properties": {
+            "code": {
+              "enum": ["frozen", "checkout"]
+            },
+            "sources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "files", "sha256"],
+              "properties": {
+                "path": {
+                  "const": "experiments/aa-rate"
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            },
+            "document": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {
+                  "const": "experiments/aa-rate/PREREGISTRATION.md"
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            }
+          }
+        },
+        "campaign": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stop_reason",
+            "totals",
+            "clock_duration_ms",
+            "clock_mismatch",
+            "sessions_without_time"
+          ],
+          "properties": {
+            "clock_duration_ms": {
+              "description": "The time by the system clock from the start of the first run to the end of the last run. It counts the time that the runner waited and the time between two runs. `totals.duration_ms` is larger only when the timers of the runs give more.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "sessions_without_time": {
+              "description": "The sessions that started and whose record gives neither a timer value nor an end time. No limit of one session and no sum can see their time.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "clock_mismatch": {
+              "description": "The sessions and the runs whose `duration_ms` does not agree with their two clock times. The two times come from the system clock and `duration_ms` comes from a timer, so a change of the system clock or a computer that slept gives such a record. A sum and a comparison with a limit use the larger value.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessions", "runs"],
+              "properties": {
+                "sessions": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "stop_reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "totals": {
+              "description": "A copy of `totals` in the result file.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessions", "turns", "duration_ms", "cost"],
+              "properties": {
+                "sessions": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "turns": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "const": "unknown"
+                    }
+                  ]
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cost": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["amount", "currency"],
+                  "properties": {
+                    "amount": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32
+                    },
+                    "currency": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "sessions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["planned", "passed", "failed", "without_outcome"],
+          "properties": {
+            "planned": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "passed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "without_outcome": {
+              "$ref": "#/$defs/without_outcome"
+            }
+          }
+        },
+        "purpose": {
+          "const": "main"
+        },
+        "judgement": {
+          "description": "The judgement code that gave the comparisons: the judgement source files of the checkout that made the report. `frozen`: they are the files of the frozen values. `checkout`: they are different files, for example the files of a release.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rule", "sources"],
+          "properties": {
+            "rule": {
+              "enum": ["frozen", "checkout"]
+            },
+            "sources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "files", "sha256"],
+              "properties": {
+                "path": {
+                  "const": "src/measurement"
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            }
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["task_id", "a", "b"],
+            "properties": {
+              "task_id": {
+                "$ref": "#/$defs/name"
+              },
+              "a": {
+                "$ref": "#/$defs/task_counts"
+              },
+              "b": {
+                "$ref": "#/$defs/task_counts"
+              }
+            }
+          }
+        },
+        "bundles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bundle_id",
+              "first_arm",
+              "pairs",
+              "sessions_without_outcome",
+              "comparison"
+            ],
+            "properties": {
+              "bundle_id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "first_arm": {
+                "enum": ["a", "b"]
+              },
+              "pairs": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["planned", "complete"],
+                "properties": {
+                  "planned": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "complete": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "sessions_without_outcome": {
+                "$ref": "#/$defs/without_outcome"
+              },
+              "comparison": {
+                "description": "The judgement of the bundle. The analysis calculated it with the measurement code of goppi; the runner did not. `better`: goppi read an improvement of arm `b` over arm `a`. `worse`: goppi read an improvement of arm `a` over arm `b`. `not_available`: a pair has no two outcomes, and goppi judged nothing.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["computed_by", "comparison_result"],
+                    "properties": {
+                      "computed_by": {
+                        "const": "analysis"
+                      },
+                      "comparison_result": {
+                        "const": "not_available"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["computed_by", "comparison_result", "improvement", "worsening"],
+                    "properties": {
+                      "computed_by": {
+                        "const": "analysis"
+                      },
+                      "comparison_result": {
+                        "enum": ["better", "unchanged", "worse"]
+                      },
+                      "improvement": {
+                        "description": "What goppi gave for one direction: the read of `target_improvement`, the estimate, the interval and the transition table.",
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["target_improvement", "estimate", "interval", "transitions"],
+                        "properties": {
+                          "target_improvement": {
+                            "enum": ["pass", "fail"]
+                          },
+                          "estimate": {
+                            "$ref": "#/$defs/number_text"
+                          },
+                          "interval": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["level", "low", "high"],
+                            "properties": {
+                              "level": {
+                                "$ref": "#/$defs/number_text"
+                              },
+                              "low": {
+                                "$ref": "#/$defs/number_text"
+                              },
+                              "high": {
+                                "$ref": "#/$defs/number_text"
+                              }
+                            }
+                          },
+                          "transitions": {
+                            "description": "The pairs by the outcome of the baseline role and then of the candidate role.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["pass_pass", "pass_fail", "fail_pass", "fail_fail"],
+                            "properties": {
+                              "pass_pass": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "pass_fail": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "fail_pass": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "fail_fail": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "worsening": {
+                        "description": "What goppi gave for one direction: the read of `target_improvement`, the estimate, the interval and the transition table.",
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["target_improvement", "estimate", "interval", "transitions"],
+                        "properties": {
+                          "target_improvement": {
+                            "enum": ["pass", "fail"]
+                          },
+                          "estimate": {
+                            "$ref": "#/$defs/number_text"
+                          },
+                          "interval": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["level", "low", "high"],
+                            "properties": {
+                              "level": {
+                                "$ref": "#/$defs/number_text"
+                              },
+                              "low": {
+                                "$ref": "#/$defs/number_text"
+                              },
+                              "high": {
+                                "$ref": "#/$defs/number_text"
+                              }
+                            }
+                          },
+                          "transitions": {
+                            "description": "The pairs by the outcome of the baseline role and then of the candidate role.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["pass_pass", "pass_fail", "fail_pass", "fail_fail"],
+                            "properties": {
+                              "pass_pass": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "pass_fail": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "fail_pass": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "fail_fail": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "bundle_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["planned", "judged", "not_available", "not_available_with"],
+          "properties": {
+            "planned": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "judged": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_available": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_available_with": {
+              "description": "For each state, the bundles that have a session in that state. A bundle with two states counts in each of them, so the counts can add up to more than `not_available`. One late session that ends its run gives `unknown` for the sessions before it and `session_time_cap` for the sessions after it: one cause in two counts.",
+              "$ref": "#/$defs/without_outcome"
+            }
+          }
+        },
+        "conclusion": {
+          "description": "`no_conclusion`: the share of `not_available` bundles is above the frozen maximum, and the report supports no statement about a rate.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "not_available_share", "maximum_not_available_share"],
+          "properties": {
+            "status": {
+              "enum": ["available", "no_conclusion"]
+            },
+            "not_available_share": {
+              "$ref": "#/$defs/rate"
+            },
+            "maximum_not_available_share": {
+              "$ref": "#/$defs/rate"
+            }
+          }
+        },
+        "false_improvement": {
+          "description": "The rate of one kind of signal. `rate` divides by the judged bundles. The two `rate_if` values divide by the planned bundles. With no judged bundle there is no rate, interval or test.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "signals",
+            "judged_bundles",
+            "rate_if_not_available_are_signals",
+            "rate_if_not_available_are_not_signals"
+          ],
+          "properties": {
+            "signals": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "judged_bundles": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rate": {
+              "$ref": "#/$defs/rate"
+            },
+            "interval": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "confidence", "low", "high"],
+              "properties": {
+                "method": {
+                  "const": "clopper_pearson"
+                },
+                "confidence": {
+                  "enum": ["0.90", "0.95", "0.99"]
+                },
+                "low": {
+                  "$ref": "#/$defs/rate"
+                },
+                "high": {
+                  "$ref": "#/$defs/rate"
+                }
+              }
+            },
+            "rate_if_not_available_are_signals": {
+              "$ref": "#/$defs/rate"
+            },
+            "rate_if_not_available_are_not_signals": {
+              "$ref": "#/$defs/rate"
+            },
+            "excess_test": {
+              "description": "The exact one-sided binomial test of the signal count against the theoretical maximum. `critical_signals` is the smallest count that gives `excess`.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "maximum_signal_probability",
+                "level",
+                "critical_signals",
+                "p_value",
+                "excess"
+              ],
+              "properties": {
+                "maximum_signal_probability": {
+                  "$ref": "#/$defs/rate"
+                },
+                "level": {
+                  "$ref": "#/$defs/rate"
+                },
+                "critical_signals": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "p_value": {
+                  "$ref": "#/$defs/rate"
+                },
+                "excess": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "excess_test_if_not_available_are_signals": {
+              "description": "The same test over the planned bundles, with each bundle that is not judged as a signal. When this test and `excess_test` give different answers, the bundles that are not judged can change the decision.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["signals", "bundles", "critical_signals", "p_value", "excess"],
+              "properties": {
+                "signals": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bundles": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical_signals": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "p_value": {
+                  "$ref": "#/$defs/rate"
+                },
+                "excess": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "false_worsening": {
+          "description": "The rate of one kind of signal. `rate` divides by the judged bundles. The two `rate_if` values divide by the planned bundles. With no judged bundle there is no rate, interval or test.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "signals",
+            "judged_bundles",
+            "rate_if_not_available_are_signals",
+            "rate_if_not_available_are_not_signals"
+          ],
+          "properties": {
+            "signals": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "judged_bundles": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rate": {
+              "$ref": "#/$defs/rate"
+            },
+            "interval": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "confidence", "low", "high"],
+              "properties": {
+                "method": {
+                  "const": "clopper_pearson"
+                },
+                "confidence": {
+                  "enum": ["0.90", "0.95", "0.99"]
+                },
+                "low": {
+                  "$ref": "#/$defs/rate"
+                },
+                "high": {
+                  "$ref": "#/$defs/rate"
+                }
+              }
+            },
+            "rate_if_not_available_are_signals": {
+              "$ref": "#/$defs/rate"
+            },
+            "rate_if_not_available_are_not_signals": {
+              "$ref": "#/$defs/rate"
+            },
+            "excess_test": {
+              "description": "The exact one-sided binomial test of the signal count against the theoretical maximum. `critical_signals` is the smallest count that gives `excess`.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "maximum_signal_probability",
+                "level",
+                "critical_signals",
+                "p_value",
+                "excess"
+              ],
+              "properties": {
+                "maximum_signal_probability": {
+                  "$ref": "#/$defs/rate"
+                },
+                "level": {
+                  "$ref": "#/$defs/rate"
+                },
+                "critical_signals": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "p_value": {
+                  "$ref": "#/$defs/rate"
+                },
+                "excess": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "excess_test_if_not_available_are_signals": {
+              "description": "The same test over the planned bundles, with each bundle that is not judged as a signal. When this test and `excess_test` give different answers, the bundles that are not judged can change the decision.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["signals", "bundles", "critical_signals", "p_value", "excess"],
+              "properties": {
+                "signals": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bundles": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical_signals": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "p_value": {
+                  "$ref": "#/$defs/rate"
+                },
+                "excess": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "order": {
+          "description": "The signals by the arm that ran first. `better` is a signal for arm `b`, and `worse` is a signal for arm `a`. The sign test compares the signals for the first arm with the signals for the second arm.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "by_first_arm",
+            "signals_for_first_arm",
+            "signals_for_second_arm",
+            "sign_test_p_value"
+          ],
+          "properties": {
+            "by_first_arm": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["first_arm", "judged_bundles", "better", "worse"],
+                "properties": {
+                  "first_arm": {
+                    "enum": ["a", "b"]
+                  },
+                  "judged_bundles": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "better": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "worse": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "signals_for_first_arm": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "signals_for_second_arm": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sign_test_p_value": {
+              "$ref": "#/$defs/rate"
+            }
+          }
+        },
+        "estimate_sign": {
+          "description": "The judged bundles by the sign of the estimate of arm `b` minus arm `a`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["above_zero", "zero", "below_zero"],
+          "properties": {
+            "above_zero": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "zero": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "below_zero": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "label_exchange": {
+          "description": "The number of improvement signals that the judged bundles give on average when the arm names are exchanged at random inside each pair.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["expected_signals", "expected_rate"],
+          "properties": {
+            "expected_signals": {
+              "$ref": "#/$defs/rate"
+            },
+            "expected_rate": {
+              "$ref": "#/$defs/rate"
+            }
+          }
+        },
+        "gate_budget": {
+          "description": "The default significance budget of the improvement gate that the frozen procedure gives. The procedure sets a default only when neither `excess_test` nor `excess_test_if_not_available_are_signals` of the false improvement signals gives `excess`.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reason", "per_call_charge"],
+              "properties": {
+                "status": {
+                  "const": "not_set"
+                },
+                "reason": {
+                  "enum": [
+                    "not_a_measurement",
+                    "not_the_frozen_rule",
+                    "not_the_frozen_analysis",
+                    "no_conclusion",
+                    "rate_above_theory",
+                    "rate_above_theory_if_not_available_are_signals",
+                    "no_budget_holds_the_minimum_calls"
+                  ]
+                },
+                "per_call_charge": {
+                  "$ref": "#/$defs/rate"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "per_call_charge", "loop_budget", "gate_calls"],
+              "properties": {
+                "status": {
+                  "const": "set"
+                },
+                "per_call_charge": {
+                  "$ref": "#/$defs/rate"
+                },
+                "loop_budget": {
+                  "$ref": "#/$defs/rate"
+                },
+                "gate_calls": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "description": "The report of a pilot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "evidence",
+        "measurement",
+        "preregistration_digest",
+        "assignment_digest",
+        "result_digest",
+        "analysis",
+        "campaign",
+        "sessions",
+        "purpose",
+        "bundles",
+        "tasks",
+        "task_selection",
+        "main_size"
+      ],
+      "properties": {
+        "schema": {
+          "const": "goppi.aa_rate_analysis.v1"
+        },
+        "study_id": {
+          "$ref": "#/$defs/name"
+        },
+        "evidence": {
+          "enum": ["synthetic", "fake_provider", "local_model", "paid_provider"]
+        },
+        "measurement": {
+          "description": "True for `local_model` and `paid_provider`. A report with false tests the tools and gives no rate of goppi.",
+          "type": "boolean"
+        },
+        "preregistration_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "assignment_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "result_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "analysis": {
+          "description": "The analysis code and the pre-registration document of the checkout that made the report. `frozen`: the two are the files of the frozen values. `checkout`: one of them is different.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "sources", "document"],
+          "properties": {
+            "code": {
+              "enum": ["frozen", "checkout"]
+            },
+            "sources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "files", "sha256"],
+              "properties": {
+                "path": {
+                  "const": "experiments/aa-rate"
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            },
+            "document": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {
+                  "const": "experiments/aa-rate/PREREGISTRATION.md"
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            }
+          }
+        },
+        "campaign": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stop_reason",
+            "totals",
+            "clock_duration_ms",
+            "clock_mismatch",
+            "sessions_without_time"
+          ],
+          "properties": {
+            "clock_duration_ms": {
+              "description": "The time by the system clock from the start of the first run to the end of the last run. It counts the time that the runner waited and the time between two runs. `totals.duration_ms` is larger only when the timers of the runs give more.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "sessions_without_time": {
+              "description": "The sessions that started and whose record gives neither a timer value nor an end time. No limit of one session and no sum can see their time.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "clock_mismatch": {
+              "description": "The sessions and the runs whose `duration_ms` does not agree with their two clock times. The two times come from the system clock and `duration_ms` comes from a timer, so a change of the system clock or a computer that slept gives such a record. A sum and a comparison with a limit use the larger value.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessions", "runs"],
+              "properties": {
+                "sessions": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "stop_reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "totals": {
+              "description": "A copy of `totals` in the result file.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessions", "turns", "duration_ms", "cost"],
+              "properties": {
+                "sessions": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "turns": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "const": "unknown"
+                    }
+                  ]
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cost": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["amount", "currency"],
+                  "properties": {
+                    "amount": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32
+                    },
+                    "currency": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "sessions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["planned", "passed", "failed", "without_outcome"],
+          "properties": {
+            "planned": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "passed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "without_outcome": {
+              "$ref": "#/$defs/without_outcome"
+            }
+          }
+        },
+        "purpose": {
+          "const": "pilot"
+        },
+        "bundles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["bundle_id", "complete", "sessions_without_outcome"],
+            "properties": {
+              "bundle_id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "complete": {
+                "description": "True when each session of the bundle has an outcome. The selection rule reads the complete bundles only.",
+                "type": "boolean"
+              },
+              "sessions_without_outcome": {
+                "$ref": "#/$defs/without_outcome"
+              }
+            }
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "task_id",
+              "sessions",
+              "outcomes",
+              "passed",
+              "limit_reached",
+              "passed_in_complete_bundles",
+              "range",
+              "selected"
+            ],
+            "properties": {
+              "task_id": {
+                "$ref": "#/$defs/name"
+              },
+              "sessions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outcomes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "passed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit_reached": {
+                "$ref": "#/$defs/limit_reached"
+              },
+              "passed_in_complete_bundles": {
+                "description": "The value `k` of the selection rule.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "range": {
+                "description": "The range of the selection rule that holds the pass rate of the task. `none`: outside the two ranges, or too few bundles are complete.",
+                "enum": ["first", "fallback", "none"]
+              },
+              "selected": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "task_selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "complete_bundles",
+            "minimum_complete_bundles",
+            "tasks_needed",
+            "in_first_range",
+            "in_fallback_range",
+            "tasks"
+          ],
+          "properties": {
+            "status": {
+              "enum": ["selected", "too_few_complete_bundles", "too_few_tasks"]
+            },
+            "complete_bundles": {
+              "description": "The value `n` of the selection rule.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "minimum_complete_bundles": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tasks_needed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in_first_range": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in_fallback_range": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tasks": {
+              "description": "The selected tasks in the order of the task list. Empty when the rule selects no task list.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/name"
+              }
+            }
+          }
+        },
+        "main_size": {
+          "description": "The bundle count of the main measurement that the frozen rule gives. `planned_duration_ms` is two runs for each bundle at the mean session time, plus two runs at the session time limit. The mean reads the sessions of the selected tasks. A session that started and whose record gives neither a timer value nor an end time counts as the time limit of one session plus 5 seconds, and `sessions_with_assumed_duration` counts these sessions. `longest_session_duration_ms` is the longest known time. The reason `session_time_unknown`: no session of the pilot has a known time.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reason"],
+              "properties": {
+                "status": {
+                  "const": "not_set"
+                },
+                "reason": {
+                  "enum": [
+                    "no_task_selection",
+                    "session_time_unknown",
+                    "session_time_above_review_limit",
+                    "time_limit_too_small"
+                  ]
+                },
+                "mean_session_duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "longest_session_duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sessions_with_assumed_duration": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "bundle_count",
+                "sessions",
+                "planned_duration_ms",
+                "mean_session_duration_ms",
+                "longest_session_duration_ms",
+                "sessions_with_assumed_duration"
+              ],
+              "properties": {
+                "status": {
+                  "const": "set"
+                },
+                "bundle_count": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sessions": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "planned_duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "mean_session_duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "longest_session_duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sessions_with_assumed_duration": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "rate": {
+      "description": "A decimal string that is not negative.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+    },
+    "number_text": {
+      "description": "A number of goppi as decimal text. It can be negative.",
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+    },
+    "without_outcome": {
+      "description": "Counts by the state that gives a task no outcome. `session_time_cap`: the session reached the time limit of one session and has no outcome, or it did not start because a session before it in its arm run reached that limit. `arm_run_ended`: the session did not start because its arm run ended early for a different cause. `infra`: the infrastructure failed. `unknown`: the session ended and no outcome can be given. `started_not_finished`: no end is recorded. `not_started`: the session did not start because the campaign stopped or because the preparation of its arm run failed. `configuration_mismatch`: the session did not run the frozen goppi build, agent CLI, model, sampling settings or harness.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_time_cap",
+        "arm_run_ended",
+        "infra",
+        "unknown",
+        "started_not_finished",
+        "not_started",
+        "configuration_mismatch"
+      ],
+      "properties": {
+        "session_time_cap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "arm_run_ended": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "infra": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "started_not_finished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_started": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "configuration_mismatch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "limit_reached": {
+      "description": "The sessions that ended at each limit of one session.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_output_cap",
+        "session_time_cap",
+        "session_turn_cap",
+        "session_cost_cap"
+      ],
+      "properties": {
+        "session_output_cap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "session_time_cap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "session_turn_cap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "session_cost_cap": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "task_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessions", "outcomes", "passed", "limit_reached"],
+      "properties": {
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outcomes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit_reached": {
+          "$ref": "#/$defs/limit_reached"
+        }
+      }
+    }
+  }
+}

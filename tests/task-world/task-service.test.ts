@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createTaskWorldCandidateScope } from "../../src/application/task-world/candidate-scope.js"
 import {
   createTaskWorldTask,
@@ -25,9 +25,11 @@ import {
   resumeTaskWorldTask,
 } from "../../src/application/task-world/task-service.js"
 import { runTaskCli } from "../../src/cli/task.js"
+import { ownTemporaryRoot } from "../support/temporary-directory.js"
 
 const roots: string[] = []
 
+beforeEach(ownTemporaryRoot)
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -206,8 +208,11 @@ describe("one durable coding-task owner", () => {
         { cwd: fixture.root, stdout: (text) => human.push(text), stderr: () => undefined },
       ),
     ).toBe(3)
-    expect(human.join("")).toContain("declared_stale")
-    expect(human.join("")).toContain("identity and content safety are unverified")
+    expect(human.join("").trimEnd().split("\n")).toHaveLength(3)
+    const firstRecord = human.join("").match(/^Record: (.+)$/mu)?.[1] ?? ""
+    const firstLog = JSON.parse(await readFile(firstRecord, "utf8"))
+    expect(firstLog.stdout).toContain("declared_stale")
+    expect(firstLog.full_text).toContain("identity and content safety are unverified")
   })
 
   it("refuses a wrong manifest and changed workspace, and keeps a hold immutable", async () => {
@@ -253,8 +258,11 @@ describe("one durable coding-task owner", () => {
         { cwd: fixture.root, stdout: (text) => human.push(text), stderr: () => undefined },
       ),
     ).toBe(3)
-    expect(human.join("")).toContain("declared_hold")
-    expect(human.join("")).toContain("identity and content safety are unverified")
+    expect(human.join("").trimEnd().split("\n")).toHaveLength(3)
+    const secondRecord = human.join("").match(/^Record: (.+)$/mu)?.[1] ?? ""
+    const secondLog = JSON.parse(await readFile(secondRecord, "utf8"))
+    expect(secondLog.stdout).toContain("declared_hold")
+    expect(secondLog.full_text).toContain("identity and content safety are unverified")
     expect((await recordTaskWorldFileReview(input)).content_review).toBe(held.content_review)
     await expect(
       recordTaskWorldFileReview({ ...input, decision: "acceptable" }),

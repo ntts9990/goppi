@@ -130,7 +130,10 @@ function receiptDerivedTrace(input: {
         ? ({
             kind: "failure",
             disposition: "agent_transport",
-            transport: { errorMessage: "fixture transport", completedAssistantMessages: 0 },
+            transport: {
+              providerError: { kind: "connection_failed", status_code: null },
+              completedAssistantMessages: 0,
+            },
           } as const)
         : input.disposition === "agent_answer"
           ? ({

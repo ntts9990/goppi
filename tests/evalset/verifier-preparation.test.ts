@@ -98,6 +98,32 @@ describe("evalset verifier preparation", () => {
     await expect(readdir(join(root, commitmentDirectory))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("refuses NFC-colliding expected keys before authoring writes", async () => {
+    const root = await createRoot()
+    const source = createSpec()
+    const colliding = LocalEvalsetAuthoringSpecSchema.parse({
+      ...source,
+      cases: source.cases.map((evalCase, index) =>
+        index === 0
+          ? {
+              ...evalCase,
+              verifier_body: canonicalJson({
+                schema: "goppi.compare_expected.v1",
+                kind: "json",
+                expected_file: "expected.json",
+                expected: '{"caf\u00e9":1,"cafe\u0301":2}',
+              }),
+            }
+          : evalCase,
+      ),
+    })
+
+    await expect(prepareLocalEvalsetAuthoringSpec(root, colliding)).rejects.toMatchObject({
+      code: "EVALSET_VERIFIER_PREPARATION_INPUT_INVALID",
+    })
+    await expect(readdir(join(root, ".goppi"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("returns a non-isolated spec without creating authoring storage", async () => {
     const root = await createRoot()
     const source = createNonIsolatedSpec()

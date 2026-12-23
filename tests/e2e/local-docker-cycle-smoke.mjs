@@ -130,7 +130,7 @@ async function runScenario(bin, scenario) {
     ])
   }
   const cycle = successful(cycleInvocation)
-  assert.equal(cycle.data.schema, "goppi.local_run_view.v5")
+  assert.equal(cycle.data.schema, "goppi.local_run_view.v6")
   assert.equal(cycle.data.action, "cycle")
   assert.equal(cycle.data.command_completed, true)
   assert.equal(cycle.data.profile, "synthetic_conformance")
@@ -167,8 +167,9 @@ async function runScenario(bin, scenario) {
     cycle.data.limitations.some((limitation) => limitation.includes("Synthetic conformance only")),
   )
   if (expectedChange === "better") {
-    assert.equal(cycle.data.classification, "indeterminate")
-    assert.equal(cycle.data.quality_exit_code, 2)
+    assert.equal(cycle.data.classification, "improvement_observed")
+    assert.equal(cycle.data.quality_exit_code, 4)
+    assert.equal(cycle.data.comparison_result, "better")
     assert.equal(cycle.data.accounting.paired, 36)
     assert.equal(cycle.data.accounting.missing, 0)
     if (repeats === 2) {
@@ -554,7 +555,7 @@ async function runHoldoutReceiptScenario(bin) {
       "--json",
     ]),
   )
-  assert.equal(first.data.schema, "goppi.local_run_view.v5")
+  assert.equal(first.data.schema, "goppi.local_run_view.v6")
   await reportMissingUnits(root, first.data, "holdout-first")
   assert.equal(first.data.observed_change, "better")
   const firstExposure = first.data.holdout_exposure
@@ -851,7 +852,7 @@ async function runSignalScenario(bin, scenario) {
       "00000000-released.json",
     ])
 
-    const recovered = successful(
+    const recovered = finishedCycle(
       invoke(bin, root, environment, [
         "cycle",
         "--docker-plan",
@@ -864,7 +865,7 @@ async function runSignalScenario(bin, scenario) {
     assert.equal(recovered.data.classification, "incomplete")
     assert.ok(recovered.data.accounting.missing > 0)
     const observations = await observationCount(root, recovered.data.run_id)
-    const replayed = successful(
+    const replayed = finishedCycle(
       invoke(bin, root, { ...environment, GOPPI_DOCKER_EXECUTABLE: "/missing-docker" }, [
         "cycle",
         "--docker-plan",
@@ -996,7 +997,7 @@ async function interruptAndRecover(bin, root, environment, planDigest) {
     assert.notEqual(ownerInstance, undefined, "owned controller must reach a durable start marker")
     child.kill("SIGKILL")
     assert.equal((await closed).signal, "SIGKILL")
-    const recovered = successful(invoke(bin, root, environment, args))
+    const recovered = finishedCycle(invoke(bin, root, environment, args))
     assert.equal(recovered.data.classification, "incomplete")
     const count = await observationCount(root, recovered.data.run_id)
     if (recovered.data.accounting.missing === 0) {
@@ -1026,7 +1027,7 @@ async function interruptAndRecover(bin, root, environment, planDigest) {
       assert.ok(recovered.data.accounting.missing > 0)
       assert.ok(count > 0)
     }
-    const replayed = successful(
+    const replayed = finishedCycle(
       invoke(bin, root, { ...environment, GOPPI_DOCKER_EXECUTABLE: "/missing-docker" }, args),
     )
     assert.deepEqual(replayed.data, recovered.data)
@@ -1113,6 +1114,18 @@ function successful(invocation) {
   )
   assert.equal(invocation.json.status, "success")
   assert.equal(invocation.json.exit_code, 0)
+  return invocation.json
+}
+
+/**
+ * A finished cycle, also one that a kill left without a single complete pair: that one is recorded
+ * but measured nothing, so it exits with 3 and says so. The moment of the kill decides which.
+ */
+function finishedCycle(invocation) {
+  if (invocation.json.data.accounting?.paired !== 0) return successful(invocation)
+  assert.equal(invocation.status, 3, `${invocation.stdout}\n${invocation.stderr}`)
+  assert.equal(invocation.json.status, "refused")
+  assert.equal(invocation.json.data.failure_code, "RUN_MEASURED_NOTHING")
   return invocation.json
 }
 

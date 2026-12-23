@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
+import { hasDuplicateJsonKey } from "../contracts/strict-json-text.js"
 import { ensurePrivateProjectJsonTemplate, readProjectFile } from "../project/artifacts.js"
 import {
   CANDIDATE_JSON_SCORER_ID,
@@ -60,6 +61,21 @@ export class EvalsetVerifierPreparationError extends Error {
   }
 }
 
+/** Rejects newly authored JSON key collisions before salt or commitment publication. */
+export function assertNewJsonExpectedKeys(spec: LocalEvalsetAuthoringSpec): void {
+  for (const evalCase of spec.cases) {
+    if (evalCase.candidate_call === undefined) continue
+    try {
+      const body = parseCanonicalCandidateJsonExpectedBody(evalCase.verifier_body)
+      if (hasDuplicateJsonKey(body.expected, (key) => key.normalize("NFC"))) {
+        throw new Error("NFC_DUPLICATE_KEY")
+      }
+    } catch {
+      throw new EvalsetVerifierPreparationError("EVALSET_VERIFIER_PREPARATION_INPUT_INVALID")
+    }
+  }
+}
+
 /**
  * Binds new isolated JSON cases to private commitments before draft authoring.
  *
@@ -75,6 +91,7 @@ export async function prepareLocalEvalsetAuthoringSpec(
   spec: LocalEvalsetAuthoringSpec,
 ): Promise<PreparedLocalEvalsetAuthoringSpec> {
   if (hasNoCandidateCall(spec)) return spec
+  assertNewJsonExpectedKeys(spec)
 
   const cases = [] as Array<PreparedLocalEvalsetAuthoringSpec["cases"][number]>
   for (const { candidate_call: invocation, ...evalCase } of spec.cases) {

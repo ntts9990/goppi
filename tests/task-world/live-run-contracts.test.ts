@@ -136,8 +136,24 @@ describe("task run exit status and outcome dimensions", () => {
       ["a run that timed out", { ...recorded(), outcome: "timeout", exit_code: null }],
       ["an attempt still awaiting recovery", { ...recorded(), gate: "attempt_recovery_needed" }],
     ]
-    for (const [row, attempt] of rows)
+    const expectedReasons = [
+      "contact_unknown_after_forward",
+      "http_302",
+      "http_429",
+      "http_503",
+      "sse_malformed",
+      "credential_withheld",
+      "scan_failed",
+      "settlement_missing",
+      "timeout",
+      "attempt_recovery_needed",
+    ]
+    for (const [index, [row, attempt]] of rows.entries()) {
       expect(taskWorldLiveRunStatus(dispatched(attempt)), row).toBe(3)
+      const report = taskWorldLiveRunReport(dispatched(attempt), null)
+      expect(report.failure_reason, row).toBe(expectedReasons[index])
+      expect(JSON.parse(report.json)).not.toHaveProperty("failure_reason")
+    }
     // No dispatch: the grant may be consumed, but nothing ran.
     expect(
       taskWorldLiveRunStatus({

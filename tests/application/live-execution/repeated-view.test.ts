@@ -70,7 +70,7 @@ describe("repeated local run view", () => {
       const view = await localRunView(fixture.root, fixture.result, "report")
 
       expect(view).toMatchObject({
-        schema: "goppi.local_run_view.v5",
+        schema: "goppi.local_run_view.v6",
         classification,
         observed_change: observedChange,
         accounting: { missing: primaryMissing },
@@ -93,7 +93,7 @@ describe("repeated local run view", () => {
       const view = await localRunView(fixture.root, fixture.result, "report")
 
       expect(view).toMatchObject({
-        schema: "goppi.local_run_view.v5",
+        schema: "goppi.local_run_view.v6",
         criteria: {
           primary_metric: "paired_binary_task_success_rate",
           minimum_meaningful_improvement: 0.05,

@@ -599,9 +599,16 @@ test("GitHub-hosted CI jobs run on one pinned Linux image or one pinned macOS im
   // Linux check jobs on a self-hosted runner and its macOS check in a manual workflow of its own
   // (covered by development CI tests); the public snapshot build refuses a self-hosted
   // runner in the public one.
-  const hosted = [...workflowRunners(workflow).values()].filter(
-    (runner) => !runner?.startsWith("[self-hosted,"),
-  )
+  // One form of expression is allowed: a pull request that a repository variable moves from the
+  // self-hosted runner to a hosted image. It counts as that image; any other one fails as itself.
+  const hosted = [...workflowRunners(workflow).values()]
+    .map(
+      (runner) =>
+        /^\$\{\{ github\.event_name == 'pull_request' && vars\.\w+ == 'github' && '([\w.-]+)' \|\| fromJSON\('\["self-hosted", [^']*\]'\) \}\}$/.exec(
+          runner,
+        )?.[1] ?? runner,
+    )
+    .filter((runner) => !runner?.startsWith("[self-hosted,"))
   for (const runner of hosted) assert.ok(["macos-26", "ubuntu-26.04"].includes(runner), runner)
 })
 
@@ -662,7 +669,7 @@ test("manual packaged Docker CI runs every default scenario in its own job", asy
 
 test("manual Docker CI builds the selected packaged Pi runtime", async () => {
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
-  const version = manifest.dependencies["@earendil-works/pi-coding-agent"]
+  const version = manifest.devDependencies["@earendil-works/pi-coding-agent"]
   const context = `docker/pi-${version}`
   const workflow = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")
   const builds = [
@@ -845,9 +852,13 @@ test("a merged shard run covers every product test file exactly once", () => {
     reports: ["blob-1-2.json", "blob-2-2.json"],
   }
   assert.deepEqual(shardRunProblems(complete), [])
-  assert.deepEqual(shardRunProblems({ ...complete, reports: ["blob-1-2.json"] }), [
-    "missing shard 2/2",
-  ])
+  // Without a shard's report the merged run lacks its files too; they are not listed as not run.
+  const advice =
+    "a missing report may have expired or may not have been uploaded; in CI, re-run all jobs, not only the failed jobs"
+  assert.deepEqual(
+    shardRunProblems({ expected, reported: ["tests/b.test.ts"], reports: ["blob-2-3.json"] }),
+    ["missing shard 1/3", "missing shard 3/3", advice],
+  )
   assert.deepEqual(shardRunProblems({ ...complete, reported: expected.slice(0, 2) }), [
     "not run: tests/c.test.ts",
   ])
@@ -868,46 +879,57 @@ test("a merged shard run covers every product test file exactly once", () => {
   assert.deepEqual(shardRunProblems({ ...complete, reports: [...complete.reports, "notes.txt"] }), [
     "not a shard report: notes.txt",
   ])
-  assert.deepEqual(shardRunProblems({ ...complete, reports: [] }), ["no shard reports"])
+  assert.deepEqual(shardRunProblems({ ...complete, reports: [] }), ["no shard reports", advice])
   assert.deepEqual(shardRunProblems({ ...complete, reported: [] }), [
     "the merged report lists no test files, as when the merge runs from another checkout path than the shards",
   ])
 })
 
-test("the shard checker dynamically rejects missing reports and duplicate product files", async () => {
+test("the shard checker dynamically rejects missing reports, missing files and duplicate files", async () => {
   const root = fileURLToPath(new URL("..", import.meta.url))
   const fixture = await mkdtemp(join(tmpdir(), "goppi-shard-check-"))
   const reports = join(fixture, "reports")
   const merged = join(fixture, "merged.json")
   const expected = productTestFiles(root)
-  const report = (files) => ({ testResults: files.map((file) => ({ name: join(root, file) })) })
+  const writeMerged = (files) =>
+    writeFile(
+      merged,
+      `${JSON.stringify({ testResults: files.map((file) => ({ name: join(root, file) })) })}\n`,
+    )
+  const check = () =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../scripts/check-vitest-shards.mjs", import.meta.url)),
+        reports,
+        merged,
+      ],
+      { cwd: root, encoding: "utf8" },
+    )
+  const advice = /^goppi: a missing report may have expired .* re-run all jobs/mu
   try {
+    // When every report expired, the download leaves no directory and the merge writes no report.
+    const none = check()
+    assert.equal(none.status, 1)
+    assert.match(none.stderr, /^goppi: no shard reports$/mu)
+    assert.match(none.stderr, advice)
+
     await mkdir(reports)
     await writeFile(join(reports, "blob-1-2.json"), "{}\n")
-    await writeFile(merged, `${JSON.stringify(report(expected))}\n`)
-    const missing = spawnSync(
-      process.execPath,
-      [
-        fileURLToPath(new URL("../scripts/check-vitest-shards.mjs", import.meta.url)),
-        reports,
-        merged,
-      ],
-      { cwd: root, encoding: "utf8" },
-    )
+    await writeMerged(expected.slice(1))
+    const missing = check()
     assert.equal(missing.status, 1)
-    assert.match(missing.stderr, /missing shard 2\/2/u)
+    assert.match(missing.stderr, /^goppi: missing shard 2\/2$/mu)
+    assert.match(missing.stderr, advice)
+    assert.doesNotMatch(missing.stderr, /not run/u)
 
     await writeFile(join(reports, "blob-2-2.json"), "{}\n")
-    await writeFile(merged, `${JSON.stringify(report([...expected, expected[0]]))}\n`)
-    const duplicate = spawnSync(
-      process.execPath,
-      [
-        fileURLToPath(new URL("../scripts/check-vitest-shards.mjs", import.meta.url)),
-        reports,
-        merged,
-      ],
-      { cwd: root, encoding: "utf8" },
-    )
+    const notRun = check()
+    assert.equal(notRun.status, 1)
+    assert.equal(notRun.stderr, `goppi: not run: ${expected[0]}\n`)
+
+    await writeMerged([...expected, expected[0]])
+    const duplicate = check()
     assert.equal(duplicate.status, 1)
     assert.match(duplicate.stderr, /ran 2 times:/u)
   } finally {
@@ -1029,13 +1051,13 @@ test("a failed local product shard removes a stale receipt and never reaches mer
         run: async (stages) => {
           for (const stage of stages) {
             reached.push(stage.label)
-            if (stage.label === "test:vitest/3/8") throw new Error("fixture shard failed")
+            if (stage.label === "test:vitest/3/9") throw new Error("fixture shard failed")
           }
         },
       }),
       /fixture shard failed/u,
     )
-    assert.equal(reached.at(-1), "test:vitest/3/8")
+    assert.equal(reached.at(-1), "test:vitest/3/9")
     assert.equal(reached.includes("test:vitest/merge"), false)
     await assert.rejects(access(receiptPath), { code: "ENOENT" })
   } finally {
@@ -1052,8 +1074,15 @@ function publishFileCode(path, expression) {
   return `fs.writeFileSync(${partial}, ${expression}); fs.renameSync(${partial}, ${JSON.stringify(path)})`
 }
 
-async function waitForFile(path, attempts = 100, parse = (text) => text) {
-  for (let attempt = 0; attempt < attempts; attempt++) {
+/**
+ * Ends a test whose processes hang. It never decides a result: a test passes or fails on the state
+ * it observes, however long a busy computer takes to reach that state.
+ */
+const hangLimitMs = 60_000
+
+async function waitForFile(path, parse = (text) => text) {
+  const giveUp = performance.now() + hangLimitMs
+  while (performance.now() < giveUp) {
     try {
       const text = await readFile(path, "utf8")
       if (text !== "") return parse(text)
@@ -1062,7 +1091,7 @@ async function waitForFile(path, attempts = 100, parse = (text) => text) {
     }
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
-  assert.fail(`timed out waiting for ${path}`)
+  assert.fail(`hung before writing ${path}`)
 }
 
 /** A process ID read from a ready file; 0 or a negative value would signal a process group. */
@@ -1074,7 +1103,7 @@ function pidOf(text) {
 
 /** Wait for a child's PID file and return a positive process ID. */
 function waitForPid(path) {
-  return waitForFile(path, 100, pidOf)
+  return waitForFile(path, pidOf)
 }
 
 async function rejectionOf(promise) {
@@ -1091,7 +1120,6 @@ function closeOf(child) {
 }
 
 async function startInterruptedFixture({
-  sigtermBehavior = "ignore",
   attemptGroupSignal,
   attemptChildSignal,
   forceDelayMs = 5_000,
@@ -1101,12 +1129,9 @@ async function startInterruptedFixture({
   const signalSource = new EventEmitter()
   const childCode = [
     "const fs = require('node:fs')",
+    // Handle SIGTERM before the ready file invites it.
+    "process.on('SIGTERM', () => {})",
     publishFileCode(ready, "String(process.pid)"),
-    sigtermBehavior === "exit"
-      ? "process.on('SIGTERM', () => process.exit(0))"
-      : sigtermBehavior === "self-exit"
-        ? "process.on('SIGTERM', () => {}); setTimeout(() => process.exit(0), 100)"
-        : "process.on('SIGTERM', () => {})",
     "setInterval(() => {}, 1000)",
   ].join(";")
   const completion = runStages(
@@ -1115,7 +1140,7 @@ async function startInterruptedFixture({
         label: "controlled-interruption",
         command: process.execPath,
         args: ["-e", childCode],
-        timeoutMs: 10_000,
+        timeoutMs: hangLimitMs,
       },
     ],
     {
@@ -1147,7 +1172,7 @@ async function startInterruptedFixture({
 test("gate lists are ordered and acceptance includes native preview, Pi, A/A, answers, and paired statistics", () => {
   assert.deepEqual(
     getGate("quick").map((stage) => stage.label),
-    ["format:check", "typecheck", "architecture:check", "quality:test"],
+    ["format:check", "typecheck", "architecture:check", "quality:test", "test:exchange-contract"],
   )
   const fullLabels = [
     "quality:test",
@@ -1156,14 +1181,15 @@ test("gate lists are ordered and acceptance includes native preview, Pi, A/A, an
     "typecheck",
     "build",
     "test:vitest/prepare",
-    "test:vitest/1/8",
-    "test:vitest/2/8",
-    "test:vitest/3/8",
-    "test:vitest/4/8",
-    "test:vitest/5/8",
-    "test:vitest/6/8",
-    "test:vitest/7/8",
-    "test:vitest/8/8",
+    "test:vitest/1/9",
+    "test:vitest/2/9",
+    "test:vitest/3/9",
+    "test:vitest/4/9",
+    "test:vitest/5/9",
+    "test:vitest/6/9",
+    "test:vitest/7/9",
+    "test:vitest/8/9",
+    "test:vitest/9/9",
     "test:vitest/merge",
     "test:vitest/coverage",
     "test:e2e",
@@ -1239,14 +1265,14 @@ test("invalid arguments fail before running a command", () => {
   }
   assert.throws(
     () => assertSupportedNode("25.2.0"),
-    /Node 26, or Node 24\.11\.0 or newer is required.*\.nvmrc/,
+    /24\.x \(24\.11\.0 or later\) or 26\.x \(26\.15\.1 or later\) is required.*\.nvmrc/,
   )
-  assert.throws(() => assertSupportedNode("27.0.0"), /Node 26, or Node 24\.11\.0 or newer/)
-  assert.throws(() => assertSupportedNode("24.10.0"), /Node 24\.11\.0 or newer/)
+  assert.throws(() => assertSupportedNode("27.0.0"), /26\.15\.1 or later/)
+  assert.throws(() => assertSupportedNode("24.10.0"), /24\.11\.0 or later/)
   assert.doesNotThrow(() => assertSupportedNode("24.11.0"))
   assert.doesNotThrow(() => assertSupportedNode("24.20.0"))
-  assert.doesNotThrow(() => assertSupportedNode("26.0.0"))
-  assert.doesNotThrow(() => assertSupportedNode("26.14.0"))
+  assert.throws(() => assertSupportedNode("26.15.0"), /26\.15\.1 or later/)
+  assert.doesNotThrow(() => assertSupportedNode("26.15.1"))
 })
 
 test("--list prints planned commands without executing them", () => {
@@ -1255,7 +1281,7 @@ test("--list prints planned commands without executing them", () => {
   })
   assert.match(output, /^pnpm run format:check \(2 min\)/)
   assert.match(output, /pnpm run architecture:check \(2 min\)/)
-  assert.match(output, /pnpm run quality:test \(2 min\)/)
+  assert.match(output, /pnpm run quality:test \(5 min\)/)
   assert.doesNotMatch(output, /→|✓/)
 })
 
@@ -1266,7 +1292,7 @@ test("pnpm forwards gate options without a separator argument", () => {
     timeout: 5_000,
   })
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /pnpm run quality:test \(2 min\)/)
+  assert.match(result.stdout, /pnpm run quality:test \(5 min\)/)
   assert.doesNotMatch(result.stdout, /→|✓/)
 })
 
@@ -1589,7 +1615,7 @@ test("a failing stage prevents later commands from running", async () => {
 })
 
 test("a hanging stage is terminated at its timeout", async () => {
-  const started = Date.now()
+  const groupSignals = []
   await assert.rejects(
     runStages(
       [
@@ -1600,11 +1626,20 @@ test("a hanging stage is terminated at its timeout", async () => {
           timeoutMs: 100,
         },
       ],
-      { log: () => {}, stdio: "ignore" },
+      {
+        log: () => {},
+        stdio: "ignore",
+        forceDelayMs: hangLimitMs,
+        attemptGroupSignal(child, signal) {
+          groupSignals.push(signal)
+          return process.kill(-child.pid, signal)
+        },
+      },
     ),
     /hung timed out after 100 ms/,
   )
-  assert.ok(Date.now() - started < 4_000)
+  // SIGTERM ended the stage: only the final sweep followed, not the forced kill.
+  assert.deepEqual(groupSignals, ["SIGTERM", "SIGKILL"])
 })
 
 test("a close-time group cleanup failure rejects without escaping its callback", async () => {
@@ -1618,8 +1653,8 @@ test("a close-time group cleanup failure rejects without escaping its callback",
   try {
     const childCode = [
       "const fs = require('node:fs')",
-      publishFileCode(ready, "String(process.pid)"),
       "process.on('SIGTERM', () => process.exit(0))",
+      publishFileCode(ready, "String(process.pid)"),
       "setInterval(() => {}, 1000)",
     ].join(";")
     const completion = runStages(
@@ -1628,13 +1663,13 @@ test("a close-time group cleanup failure rejects without escaping its callback",
           label: "waiting",
           command: process.execPath,
           args: ["-e", childCode],
-          timeoutMs: 2_000,
+          timeoutMs: hangLimitMs,
         },
         {
           label: "must-not-run",
           command: process.execPath,
           args: ["-e", "require('node:fs').writeFileSync(process.argv[1], 'ran')", skipped],
-          timeoutMs: 2_000,
+          timeoutMs: hangLimitMs,
         },
       ],
       {
@@ -1679,24 +1714,16 @@ test("a close-time group cleanup failure rejects without escaping its callback",
 })
 
 test("a timeout close cleanup failure retains the timeout trigger without fallback", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "goppi-quality-timeout-cleanup-"))
-  const ready = join(directory, "ready")
   const groupSignals = []
   const exactChildSignals = []
   let childPid
   try {
-    const childCode = [
-      "const fs = require('node:fs')",
-      publishFileCode(ready, "String(process.pid)"),
-      "process.on('SIGTERM', () => process.exit(0))",
-      "setInterval(() => {}, 1000)",
-    ].join(";")
     const completion = runStages(
       [
         {
           label: "timed-cleanup",
           command: process.execPath,
-          args: ["-e", childCode],
+          args: ["-e", "setInterval(() => {}, 1000)"],
           timeoutMs: 200,
         },
       ],
@@ -1704,6 +1731,7 @@ test("a timeout close cleanup failure retains the timeout trigger without fallba
         log: () => {},
         stdio: "ignore",
         attemptGroupSignal(child, signal) {
+          childPid = child.pid
           groupSignals.push(signal)
           if (signal === "SIGKILL") {
             throw Object.assign(new Error("operation not permitted"), { code: "EPERM" })
@@ -1716,7 +1744,6 @@ test("a timeout close cleanup failure retains the timeout trigger without fallba
         },
       },
     )
-    childPid = await waitForPid(ready)
     const error = await rejectionOf(completion)
     assert.match(error.message, /timed-cleanup cleanup failed.*final-close.*timeout/)
     assert.match(error.message, /EPERM: operation not permitted/)
@@ -1732,7 +1759,6 @@ test("a timeout close cleanup failure retains the timeout trigger without fallba
         process.kill(childPid, "SIGKILL")
       } catch {}
     }
-    await rm(directory, { recursive: true, force: true })
   }
 })
 
@@ -1741,7 +1767,7 @@ test("an initial group signal failure rejects immediately after one exact-child 
   const groupSignals = []
   const exactChildSignals = []
   let fallbackClose
-  const started = Date.now()
+  let childClosed = false
   const fixture = await startInterruptedFixture({
     attemptGroupSignal(_child, signal) {
       groupSignals.push(signal)
@@ -1749,12 +1775,15 @@ test("an initial group signal failure rejects immediately after one exact-child 
     },
     attemptChildSignal(child, signal) {
       exactChildSignals.push({ pid: child.pid, signal })
-      fallbackClose = closeOf(child)
+      fallbackClose = closeOf(child).then(() => {
+        childClosed = true
+      })
       return child.kill(signal)
     },
   })
   try {
     const error = await rejectionOf(fixture.completion)
+    assert.equal(childClosed, false, "the rejection waited for the child")
     assert.match(error.message, /controlled-interruption cleanup failed.*initial.*SIGTERM/)
     assert.equal(error.cleanupPhase, "initial")
     assert.equal(error.cleanupTrigger, "SIGTERM")
@@ -1764,7 +1793,6 @@ test("an initial group signal failure rejects immediately after one exact-child 
     assert.equal(Object.hasOwn(error, "signal"), false)
     assert.deepEqual(groupSignals, ["SIGTERM"])
     assert.deepEqual(exactChildSignals, [{ pid: fixture.childPid, signal: "SIGKILL" }])
-    assert.ok(Date.now() - started < 1_000)
     await fallbackClose
     assert.deepEqual(groupSignals, ["SIGTERM"])
     assert.deepEqual(exactChildSignals, [{ pid: fixture.childPid, signal: "SIGKILL" }])
@@ -1849,10 +1877,10 @@ test("ESRCH cleanup attempts remain benign and preserve ordinary interruption", 
   const groupSignals = []
   const exactChildSignals = []
   const fixture = await startInterruptedFixture({
-    sigtermBehavior: "self-exit",
-    forceDelayMs: 1_000,
-    attemptGroupSignal(_child, signal) {
+    forceDelayMs: hangLimitMs,
+    attemptGroupSignal(child, signal) {
       groupSignals.push(signal)
+      child.kill("SIGKILL")
       throw Object.assign(new Error("already gone"), { code: "ESRCH" })
     },
     attemptChildSignal(_child, signal) {
@@ -1901,13 +1929,13 @@ for (const [runnerSignal, expectedExitCode] of [
     const stopped = join(directory, "stopped")
     const childCode = [
       "const fs = require('node:fs')",
-      publishFileCode(ready, "String(process.pid)"),
       `process.on(${JSON.stringify(runnerSignal)}, () => { fs.writeFileSync(${JSON.stringify(stopped)}, ${JSON.stringify(runnerSignal)}); process.exit(0) })`,
+      publishFileCode(ready, "String(process.pid)"),
       "setInterval(() => {}, 1000)",
     ].join(";")
     const parentCode = [
       `import { runStages } from ${JSON.stringify(pathToFileURL(qualityScript).href)}`,
-      `await runStages([{label:'waiting',command:process.execPath,args:['-e',${JSON.stringify(childCode)}],timeoutMs:10000}],{log:()=>{},stdio:'ignore'}).catch(error => { process.exitCode = error.signal === 'SIGINT' ? 130 : error.signal === 'SIGTERM' ? 143 : 1 })`,
+      `await runStages([{label:'waiting',command:process.execPath,args:['-e',${JSON.stringify(childCode)}],timeoutMs:${hangLimitMs}}],{log:()=>{},stdio:'ignore'}).catch(error => { process.exitCode = error.signal === 'SIGINT' ? 130 : error.signal === 'SIGTERM' ? 143 : 1 })`,
     ].join("\n")
     const parent = spawn(process.execPath, ["--input-type=module", "-e", parentCode], {
       stdio: "ignore",
@@ -1974,7 +2002,7 @@ test("gate interruption lets the native supervisor clean its detached workload g
     }
   }
   try {
-    owned = await waitForFile(ready, 250, JSON.parse)
+    owned = await waitForFile(ready, JSON.parse)
     assert.equal(owned.length, 2)
     assert.ok(owned.every((pid) => Number.isSafeInteger(pid) && pid > 0 && running(pid)))
     signalSource.emit("SIGTERM")

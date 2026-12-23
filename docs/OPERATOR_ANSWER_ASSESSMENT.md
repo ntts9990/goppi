@@ -103,7 +103,9 @@ goppi assessment prepare \
 
 This spec uses `goppi.case_inventory_authoring_spec.v1` with exactly one case, binary
 `json_stdio_assessment_v1` verifier, and true/false controls. It must be one canonical JSON value
-followed by one newline. `prepare` refuses noncanonical, multi-case, or scalar input. Both routes
+followed by one newline. `prepare` refuses noncanonical, multi-case, or scalar input. The spec file
+must have mode `0600` and its folder mode `0700`, as `.goppi/authoring` has; otherwise `prepare`
+refuses with `PATH_INVALID`. The declaration file that you give to `review` has the same rule. Both routes
 produce the same private worksheet and declaration template under `.goppi/authoring/` and bind
 the selected answer and fixed resource limits without a verifier or model call.
 

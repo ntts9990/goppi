@@ -20,6 +20,25 @@ const STAGE_ARTIFACT_DOMAIN = "goppi:cycle-stage-artifact:v1"
 const STAGE_ARTIFACT_V2_DOMAIN = "goppi:cycle-stage-artifact:v2"
 const STAGE_REFERENCE_DOMAIN = "goppi:cycle-stage-reference:v1"
 
+export const StageExecutionTimeSchema = z
+  .object({
+    source: z.literal("local_monotonic_clock"),
+    boundary: z.literal("execute_stage_call"),
+    unit: z.literal("microseconds"),
+    started_us: z.number().int().nonnegative().safe(),
+    finished_us: z.number().int().nonnegative().safe(),
+    elapsed_us: z.number().int().nonnegative().safe(),
+  })
+  .strict()
+  .refine(
+    (time) =>
+      time.finished_us >= time.started_us && time.elapsed_us === time.finished_us - time.started_us,
+    {
+      message: "stage execution time boundary mismatch",
+    },
+  )
+  .readonly()
+
 export const CycleAuthoritySchema = z
   .object({
     human_review: z.literal("required"),
@@ -36,6 +55,7 @@ const StageArtifactBaseShape = {
   stage_input_digest: DigestSchema,
   from_state: PatchLifecycleStateSchema,
   next_state: PatchLifecycleStateSchema,
+  execution_time: StageExecutionTimeSchema.optional(),
 } as const
 
 const EvaluatedStageArtifactV1ObjectSchema = z

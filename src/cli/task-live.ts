@@ -70,7 +70,10 @@ export async function runTaskGrantCli(
  * a complete provider turn was read, never acceptance or a billed amount; 3 anything else.
  */
 export async function runTaskRunCli(
-  context: WorldCliContext,
+  context: WorldCliContext & {
+    fullText?: (text: string) => void
+    failureReason?: (reason: string) => void
+  },
   values: Values,
   human: boolean,
   signal: AbortSignal,
@@ -90,6 +93,8 @@ export async function runTaskRunCli(
     { signal, ...(live === undefined ? {} : { live }) },
   )
   const write = report.stream === "stdout" ? context.stdout : context.stderr
+  context.fullText?.(report.text)
+  if (report.failure_reason !== undefined) context.failureReason?.(report.failure_reason)
   write(`${human ? report.text : report.json}\n`)
   return report.status
 }

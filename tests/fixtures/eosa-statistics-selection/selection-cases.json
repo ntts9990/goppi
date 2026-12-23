@@ -1,0 +1,340 @@
+{
+  "source": {
+    "repository": "https://github.com/ntts9990/eosa",
+    "commit": "1aa40c1ae0db0be0cdeb6464c730e9efcb0a5afa",
+    "license": "Apache-2.0",
+    "paths": [
+      "fixtures/examples/statistics/selection-input.json",
+      "tests/unit/pure/measurement/test_statistics_selection.py",
+      "src/eosa/instrument/evidence/statistics_selection.py"
+    ]
+  },
+  "note": "Cases from the Eosa selection tests. Each change sets a dot path in base. Accepted cases pass Eosa parse_declaration; refused cases raise the named code.",
+  "base": {
+    "schema": "statistics_selection_input.v1",
+    "goals": ["compare_versions", "violation_rate"],
+    "measurement": {
+      "kind": "binary",
+      "levels": null
+    },
+    "structure": {
+      "arms": 2,
+      "pairing": "paired_by_case",
+      "unit_of_analysis": "case",
+      "independent_units": true,
+      "planned_inventory": true
+    },
+    "counts": {
+      "planned_cases": 12,
+      "complete_cases": 11,
+      "unavailable_slots": 2,
+      "runs": 3,
+      "judges": 1,
+      "dimensions": 1,
+      "agent_configs": 2
+    }
+  },
+  "accepted": [
+    {
+      "name": "base",
+      "changes": {}
+    },
+    {
+      "name": "measurement continuous",
+      "changes": {
+        "measurement.kind": "continuous"
+      }
+    },
+    {
+      "name": "unpaired",
+      "changes": {
+        "structure.pairing": "unpaired"
+      }
+    },
+    {
+      "name": "three arms",
+      "changes": {
+        "structure.arms": 3
+      }
+    },
+    {
+      "name": "no planned inventory",
+      "changes": {
+        "structure.planned_inventory": false
+      }
+    },
+    {
+      "name": "repeat unit",
+      "changes": {
+        "structure.unit_of_analysis": "repeat"
+      }
+    },
+    {
+      "name": "dependent units",
+      "changes": {
+        "structure.independent_units": false
+      }
+    },
+    {
+      "name": "one complete pair",
+      "changes": {
+        "counts.complete_cases": 1,
+        "counts.unavailable_slots": 11
+      }
+    },
+    {
+      "name": "ordinal with levels",
+      "changes": {
+        "measurement.kind": "ordinal",
+        "measurement.levels": 5,
+        "structure.planned_inventory": false,
+        "structure.independent_units": false
+      }
+    },
+    {
+      "name": "goal judge_reliability",
+      "changes": {
+        "goals": ["judge_reliability"]
+      }
+    },
+    {
+      "name": "goal dimension_structure",
+      "changes": {
+        "goals": ["dimension_structure"]
+      }
+    },
+    {
+      "name": "goal case_difficulty",
+      "changes": {
+        "goals": ["case_difficulty"]
+      }
+    },
+    {
+      "name": "goal adjusted_effect",
+      "changes": {
+        "goals": ["adjusted_effect"]
+      }
+    },
+    {
+      "name": "goal judge_validity",
+      "changes": {
+        "goals": ["judge_validity"]
+      }
+    },
+    {
+      "name": "goal review_routing",
+      "changes": {
+        "goals": ["review_routing"]
+      }
+    },
+    {
+      "name": "three goals",
+      "changes": {
+        "goals": ["case_difficulty", "violation_rate", "compare_versions"],
+        "structure.independent_units": false
+      }
+    }
+  ],
+  "refused": [
+    {
+      "name": "complete exceeds planned",
+      "changes": {
+        "counts.complete_cases": 13
+      },
+      "eosa_code": "COMPLETE_CASES_EXCEED_PLANNED"
+    },
+    {
+      "name": "too few unavailable slots",
+      "changes": {
+        "counts.unavailable_slots": 0
+      },
+      "eosa_code": "UNAVAILABLE_SLOTS_INCONSISTENT"
+    },
+    {
+      "name": "too many unavailable slots",
+      "changes": {
+        "counts.unavailable_slots": 3
+      },
+      "eosa_code": "UNAVAILABLE_SLOTS_INCONSISTENT"
+    },
+    {
+      "name": "ordinal without levels",
+      "changes": {
+        "measurement.kind": "ordinal"
+      },
+      "eosa_code": "ORDINAL_LEVELS_INCONSISTENT"
+    },
+    {
+      "name": "binary with levels",
+      "changes": {
+        "measurement.levels": 4
+      },
+      "eosa_code": "ORDINAL_LEVELS_INCONSISTENT"
+    },
+    {
+      "name": "one paired arm",
+      "changes": {
+        "structure.arms": 1
+      },
+      "eosa_code": "PAIRING_REQUIRES_TWO_ARMS"
+    },
+    {
+      "name": "duplicate goals",
+      "changes": {
+        "goals": ["compare_versions", "compare_versions"]
+      },
+      "eosa_code": "INVALID_DECLARATION"
+    },
+    {
+      "name": "no goals",
+      "changes": {
+        "goals": []
+      },
+      "eosa_code": "INVALID_DECLARATION"
+    },
+    {
+      "name": "boolean runs",
+      "changes": {
+        "counts.runs": true
+      },
+      "eosa_code": "INVALID_DECLARATION"
+    },
+    {
+      "name": "top-level cases",
+      "changes": {
+        "cases": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested cases",
+      "changes": {
+        "counts.cases": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level rows",
+      "changes": {
+        "rows": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested rows",
+      "changes": {
+        "counts.rows": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level outcome",
+      "changes": {
+        "outcome": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested outcome",
+      "changes": {
+        "counts.outcome": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level value",
+      "changes": {
+        "value": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested value",
+      "changes": {
+        "counts.value": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level score",
+      "changes": {
+        "score": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested score",
+      "changes": {
+        "counts.score": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level effect",
+      "changes": {
+        "effect": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested effect",
+      "changes": {
+        "counts.effect": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level interval",
+      "changes": {
+        "interval": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested interval",
+      "changes": {
+        "counts.interval": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "top-level p_value",
+      "changes": {
+        "p_value": []
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    },
+    {
+      "name": "nested p_value",
+      "changes": {
+        "counts.p_value": 0
+      },
+      "eosa_code": "RESULT_VALUES_NOT_ALLOWED"
+    }
+  ],
+  "result_value_keys": [
+    "bounds",
+    "case_id",
+    "cases",
+    "direction",
+    "effect",
+    "estimate",
+    "estimates",
+    "interval",
+    "outcome",
+    "outcomes",
+    "p_value",
+    "pvalue",
+    "result",
+    "results",
+    "rows",
+    "score",
+    "scores",
+    "statistic",
+    "test",
+    "transitions",
+    "value",
+    "values",
+    "verdict"
+  ]
+}

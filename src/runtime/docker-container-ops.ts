@@ -1051,8 +1051,11 @@ export function createReceipt(input: {
   if (input.state === null && exitReported(input.reason))
     throw new TypeError("DOCKER_RECEIPT_COMPLETED_WITHOUT_STATE")
   const started = input.state?.startedAt ?? null
-  const finished = input.state?.finishedAt ?? new Date().toISOString()
-  const duration = started === null ? null : Math.max(0, Date.parse(finished) - Date.parse(started))
+  const finished = input.state?.finishedAt ?? null
+  const duration =
+    started === null || finished === null
+      ? null
+      : Math.max(0, Date.parse(finished) - Date.parse(started))
   return sealDockerProcessReceipt({
     schema: "goppi.docker_process_receipt.v1",
     evidence_class: "trusted_local_operator_observation",
@@ -1072,6 +1075,9 @@ export function createReceipt(input: {
     observed_started_at: started,
     observed_finished_at: finished,
     duration_ms: Number.isFinite(duration) ? duration : null,
+    ...(finished === null
+      ? { duration_unavailable_reason: "docker_finish_time_missing" as const }
+      : {}),
   })
 }
 

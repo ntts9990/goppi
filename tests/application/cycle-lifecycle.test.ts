@@ -1,17 +1,14 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { describe, expect, it, vi } from "vitest"
 import type { StageExecutionRequest } from "../../src/application/cycle/service.js"
 import { runManualCycle } from "../../src/application/cycle/service.js"
 import { MeasurementReceiptSchema } from "../../src/measurement/receipts.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { completedStage, createFixture, STAGES, stoppedStage } from "./cycle-fixtures.js"
 
 describe("runManualCycle", () => {
   it("reuses screened stages and preserves durable lifecycle when confirmation is not ready", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-resume-"))
+    const root = await temporaryDirectory("goppi-cycle-resume-")
     const fixture = createFixture(root)
     const storeMeasurementReceipt = vi.fn(fixture.ports.storeMeasurementReceipt)
     const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) =>
@@ -67,7 +64,7 @@ describe("runManualCycle", () => {
     "stops at the first %s stage without running later stages",
     async (reason, hardFailures, classification) => {
       // Given
-      const root = await mkdtemp(join(tmpdir(), `goppi-cycle-${reason}-`))
+      const root = await temporaryDirectory(`goppi-cycle-${reason}-`)
       const fixture = createFixture(root)
       const executeStage = vi.fn(async (request: Parameters<typeof stoppedStage>[0]) =>
         stoppedStage(request, reason, hardFailures),
@@ -89,7 +86,7 @@ describe("runManualCycle", () => {
 
   it("fails closed when trusted repeat policy is not bound to available verifier outcomes", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-repeat-binding-"))
+    const root = await temporaryDirectory("goppi-cycle-repeat-binding-")
     const fixture = createFixture(root)
     const measurementPolicy = {
       ...fixture.ports.context.measurementPolicy,

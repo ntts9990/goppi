@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
-import { EvaluationClassificationSchema } from "../lifecycle/classification.js"
+import { LocalRunClassificationSchema } from "./local-run-classification.js"
 import { GetRunResultDataSchema } from "./usability-contracts.js"
 
 /** A read projection, never a replacement for sealed run results or process inspection. */
@@ -11,7 +11,7 @@ export const ExecutionStateSchema = z
     run_alias: LocalAliasSchema,
     result_record: z.enum(["complete", "unfinished", "unavailable", "invalid"]),
     activity: z.literal("unknown"),
-    decision: z.union([EvaluationClassificationSchema, z.literal("incomplete")]).nullable(),
+    decision: LocalRunClassificationSchema.nullable(),
     fresh_attempts_started: z.literal(0),
     resume_possible: z.enum(["requires_validation", "not_applicable", "no", "unknown"]),
     cleanup_state: z.literal("unknown"),

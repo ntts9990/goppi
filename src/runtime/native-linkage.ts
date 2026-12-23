@@ -136,14 +136,6 @@ export async function inspectFileNativeLinkage(path: string): Promise<NativeLink
   }
 }
 
-/** A {@link ByteSource} over bytes already in memory. */
-export function bytesSource(bytes: Uint8Array): ByteSource {
-  return {
-    size: bytes.byteLength,
-    read: async (offset, length) => bytes.subarray(offset, offset + length),
-  }
-}
-
 /** Load commands of one thin Mach-O image. Unsupported or malformed images are refused by callers. */
 export async function readMachOLoadCommands(
   source: ByteSource,

@@ -100,7 +100,16 @@ export type ReportPayload = Readonly<{
     score: number
   }>[]
   cost: Readonly<{ status: "measured" | "not_measured"; provider_units: number }>
-  time: Readonly<{ status: "not_measured"; limitation: string }>
+  time:
+    | Readonly<{ status: "not_measured"; limitation: string }>
+    | Readonly<{
+        status: "measured"
+        source: "local_monotonic_clock"
+        boundary: "execute_stage_call"
+        unit: "microseconds"
+        elapsed_us: number
+        entries: readonly Readonly<{ stage: string; elapsed_us: number }>[]
+      }>
   hard_failures: readonly string[]
   limitations: readonly RedactedText[]
   claim_reads: readonly Readonly<{

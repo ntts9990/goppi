@@ -34,10 +34,11 @@ export type CompareVerifierRequest = Readonly<{
 export function compareVerifierRequest(
   program: CompareVerifierProgram,
   answer: string,
-  options: Readonly<{ body?: string; caseId?: string }> = {},
+  options: Readonly<{ body?: string; caseId?: string; instruction?: string }> = {},
 ): CompareVerifierRequest {
   const body = options.body ?? program.body
   const caseId = options.caseId ?? CASE_ID
+  const instruction = options.instruction ?? COMPARE_FIXTURE_INSTRUCTION
   const verifierDigest = calculateVerifierLogicDigest({
     verifier_id: program.verifierId,
     outcome: program.outcome,
@@ -85,11 +86,11 @@ export function compareVerifierRequest(
       case_id: caseId,
       run_id: expected.run_id,
       variant_id: expected.variant_id,
-      instruction: COMPARE_FIXTURE_INSTRUCTION,
+      instruction,
       assistant_output: answer,
       trace_digest: expected.trace_digest,
     },
-    material: { instruction: COMPARE_FIXTURE_INSTRUCTION, verifierBody: body },
+    material: { instruction, verifierBody: body },
   })
   return {
     argv: plan.argv,
@@ -347,10 +348,22 @@ export const COMPARE_VERIFIER_TABLE: readonly CompareVerifierRow[] = [
     want: "pass",
   },
   {
-    name: "json compares strings without Unicode normalization",
+    name: "json compares strings after NFC normalization",
     spec: json('{"s": "caf\u00e9"}'),
     answer: '{"s": "cafe\u0301"}',
-    want: "fail",
+    want: "pass",
+  },
+  {
+    name: "json compares object keys after NFC normalization",
+    spec: json('{"caf\u00e9": 1}'),
+    answer: '{"cafe\u0301": 1}',
+    want: "pass",
+  },
+  {
+    name: "json refuses keys that collide after NFC normalization",
+    spec: json('{"caf\u00e9": 1}'),
+    answer: '{"caf\u00e9": 1, "cafe\u0301": 1}',
+    want: MALFORMED,
   },
   {
     name: "json treats __proto__ as an ordinary key",
@@ -404,6 +417,12 @@ export const COMPARE_VERIFIER_TABLE: readonly CompareVerifierRow[] = [
     name: "json refuses a nested duplicate key as malformed",
     spec: json('{"a": {"b": 1}}'),
     answer: '{"a": {"b": 1, "b": 1}}',
+    want: MALFORMED,
+  },
+  {
+    name: "json refuses nested keys that collide after NFC normalization",
+    spec: json('{"a": {"caf\u00e9": 1}}'),
+    answer: '{"a": {"caf\u00e9": 1, "cafe\u0301": 1}}',
     want: MALFORMED,
   },
   {

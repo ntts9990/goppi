@@ -3,11 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  bytesSource,
   inspectFileNativeLinkage,
   inspectNativeLinkage,
   locationDependentLibrary,
 } from "../../src/runtime/native-linkage.js"
+import { bytesSource } from "../support/bytes-source.js"
 import {
   HOMEBREW_NODE_COMMANDS,
   type MachOLoadCommand,

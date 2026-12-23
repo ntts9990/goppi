@@ -19,6 +19,7 @@ import {
   inventoryHarness,
 } from "./harness-snapshot.js"
 import { createClaudePreviewSystemPromptControl } from "./native-claude-preview.js"
+import { assertHarnessImportsInside } from "./native-harness-imports.js"
 import type { NativePiBaseIdentity, NativePiRuntimePaths } from "./native-pi-identity.js"
 import { saveNativePiLogicalProfileMetadata } from "./native-pi-logical-metadata.js"
 import {
@@ -35,6 +36,8 @@ import {
   exportNativeBaselineSnapshot,
   materializeNativeCandidateSnapshot,
 } from "./native-snapshot.js"
+import { assertVerifierImportsInside } from "./native-verifier-imports.js"
+import { piRunnerSelection } from "./pi-profile.js"
 import {
   isLegacyPiRunnerProfile,
   LegacyPiRuntimeUnavailableError,
@@ -191,6 +194,18 @@ export async function prepareLocalNativeCycle(
         }
       : profileControls(candidateProfiles),
   )
+  // The account runner reads the harness as text and runs none of it.
+  if (!accountRunner)
+    await assertHarnessImportsInside(
+      [join(runRoot, "baseline"), join(runRoot, "candidate")],
+      plan.runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile
+        ? { kind: "pi_extensions", paths: nativeResourcePaths(plan, inventory).extensions }
+        : { kind: "conformance" },
+    )
+  await assertVerifierImportsInside(input.projectRoot, plan.verifier, [
+    `.goppi/workspaces/${workspaceNamespace}/baseline`,
+    `.goppi/workspaces/${workspaceNamespace}/candidate`,
+  ])
   if (!accountRunner)
     for (const [variant, snapshot, profiles] of [
       ["baseline", baseline, baselineProfiles],
@@ -278,13 +293,7 @@ async function buildNativePiProfiles(
         PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot,
-          provider: plan.runner.provider,
-          model: plan.runner.model,
-          credentialEnvName: plan.runner.credential_environment_names[0],
-          ...(plan.runner.endpoint === undefined ? {} : { endpoint: plan.runner.endpoint }),
-          ...(plan.runner.thinking_level === undefined
-            ? {}
-            : { thinkingLevel: plan.runner.thinking_level }),
+          ...piRunnerSelection(plan.runner),
           maxTokens: item.budget.max_tokens,
           systemPromptPaths: paths.prompts.map(absolute),
           extensionPaths: paths.extensions.map(absolute),

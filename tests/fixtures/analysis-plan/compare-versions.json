@@ -1,0 +1,61 @@
+{
+  "schema": "goppi.analysis_plan.v1",
+  "selection_input": {
+    "schema": "statistics_selection_input.v1",
+    "goals": ["compare_versions"],
+    "measurement": { "kind": "binary", "levels": null },
+    "structure": {
+      "arms": 2,
+      "pairing": "paired_by_case",
+      "unit_of_analysis": "case",
+      "independent_units": true,
+      "planned_inventory": true
+    },
+    "counts": {
+      "planned_cases": 12,
+      "complete_cases": 12,
+      "unavailable_slots": 0,
+      "runs": 2,
+      "judges": 1,
+      "dimensions": 1,
+      "agent_configs": 2
+    }
+  },
+  "test_families": [
+    {
+      "family_id": "version-comparison",
+      "multiplicity_adjustment": "holm",
+      "alpha": 0.05,
+      "hypotheses": [
+        { "hypothesis_id": "held-in-pass-rate", "goal": "compare_versions", "stage": "held_in" },
+        { "hypothesis_id": "held-out-pass-rate", "goal": "compare_versions", "stage": "held_out" }
+      ]
+    }
+  ],
+  "primary_specification": {
+    "hypothesis_id": "held-out-pass-rate",
+    "repeat_selection": "primary_repeat",
+    "missing_handling": "complete_case",
+    "infrastructure_failure": "as_missing"
+  },
+  "robustness_options": [
+    {
+      "option_id": "worst-case-missing",
+      "dimension": "missing_handling",
+      "choice": "worst_case",
+      "robustness_required": true
+    },
+    {
+      "option_id": "repeat-mean",
+      "dimension": "repeat_selection",
+      "choice": "repeat_mean",
+      "robustness_required": false
+    },
+    {
+      "option_id": "held-in-stage",
+      "dimension": "stage",
+      "choice": "held_in",
+      "robustness_required": false
+    }
+  ]
+}

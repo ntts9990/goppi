@@ -19,7 +19,10 @@ import { orderedDevelopmentStageCaseIds } from "../../../src/evalset/stage-parti
 import { verifyApprovedEvalsetBundle } from "../../../src/evalset/storage.js"
 import { EvalCaseSchema, EvalsetSchema } from "../../../src/evalset/types.js"
 import { sealDockerProcessReceipt } from "../../../src/runtime/docker-contracts.js"
-import { createCompareVerifierProgram } from "../../../src/verifier/compare-verifier-scripts.js"
+import {
+  createCompareVerifierProgram,
+  createHistoricalCompareJsonVerifierProgram,
+} from "../../../src/verifier/compare-verifier-scripts.js"
 import {
   calculateVerifierRuntimeDigest,
   createDockerVerifierExecutionPlanV2,
@@ -45,10 +48,14 @@ export function scorerSettlementFixture(
   fixtureOverrides: Partial<ScorerSettlementInput> & Readonly<{ response_text?: string }> = {},
   imageRepoDigest = `node@${DIGEST_A}`,
   extraCases = 0,
+  legacy = false,
 ): ScorerSettlementInput {
   const { response_text: responseText, ...overrides } = fixtureOverrides
   const instruction = "isolated scorer fixture instruction"
-  const program = createCompareVerifierProgram({ kind: "json", expected: '{"value":1}' })
+  const spec = { kind: "json", expected: '{"value":1}' } as const
+  const program = legacy
+    ? createHistoricalCompareJsonVerifierProgram(spec)
+    : createCompareVerifierProgram(spec)
   const body = program.body
   const verifierDigest = calculateVerifierLogicDigest({
     verifier_id: CANDIDATE_JSON_SCORER_ID,

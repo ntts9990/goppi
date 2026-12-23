@@ -44,7 +44,7 @@ describe("local evidence view authentication boundary", () => {
     const view = await localRunView(fixture.root, fixture.result, "report")
 
     expect(view).toMatchObject({
-      schema: "goppi.local_run_view.v5",
+      schema: "goppi.local_run_view.v6",
       evidence_scope: { result_authentication: "not_checked" },
     })
     const scope = evidenceScope(view)
@@ -68,7 +68,7 @@ describe("local evidence view authentication boundary", () => {
       expect(outcome).toMatchObject({
         status: "success",
         data: {
-          schema: "goppi.local_run_view.v5",
+          schema: "goppi.local_run_view.v6",
           action: command,
           evidence_scope: { result_authentication: "checked" },
         },
@@ -90,7 +90,7 @@ describe("local evidence view authentication boundary", () => {
     expect(shown.data).toMatchObject({
       storage_state: "complete",
       view: {
-        schema: "goppi.local_run_view.v5",
+        schema: "goppi.local_run_view.v6",
         action: "gate",
         evidence_scope: { result_authentication: "checked" },
       },

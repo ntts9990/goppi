@@ -1,8 +1,9 @@
 import { z } from "zod"
-
+import { countProviderErrors, ProviderErrorCountsSchema } from "../../contracts/provider-error.js"
 import { aggregateCounts } from "../../report/aggregation.js"
 import { compareText } from "../../report/redaction.js"
 import type { NativeProcessReceipt } from "../../runtime/native-contracts.js"
+import { attemptProviderError } from "./attempt-accounting-contracts.js"
 import type { LocalReceiptObservation, LocalRunResult } from "./run-store.js"
 
 const countSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -219,10 +220,26 @@ export const RunAttemptDiagnosticsSchema = z.union([
         .object({ runner: operationDiagnosticsSchema, verifier: operationDiagnosticsSchema })
         .strict()
         .readonly(),
+      /**
+       * Optional and never defaulted. Absent means that no attempt record holds a provider error,
+       * not that none occurred: outputs of goppi 0.0.5 and earlier and of Claude runs omit it.
+       */
+      provider_errors: ProviderErrorCountsSchema.optional(),
       evaluated_evidence: evaluatedEvidenceSchema,
     })
     .strict()
-    .readonly(),
+    .readonly()
+    .superRefine(({ operations, provider_errors }, context) => {
+      if (
+        provider_errors !== undefined &&
+        provider_errors.reduce((total, entry) => total + entry.attempts, 0) !==
+          operations.runner.transport_marker_count + operations.verifier.transport_marker_count
+      )
+        context.addIssue({
+          code: "custom",
+          message: "provider errors must equal the transport markers",
+        })
+    }),
 ])
 
 export type RunAttemptDiagnostics = z.infer<typeof RunAttemptDiagnosticsSchema>
@@ -253,6 +270,9 @@ export function projectRunAttemptDiagnostics(
   const evaluatedStages: Parameters<typeof aggregateCounts>[0][number][] = []
   for (const artifact of result.cycle.stage_artifacts)
     if (artifact.status === "evaluated") evaluatedStages.push(artifact)
+  const providerErrors = countProviderErrors(
+    result.observations.flatMap((observation) => attemptProviderError(observation) ?? []),
+  )
   const projected = {
     schema: "goppi.run_attempt_diagnostics.v1" as const,
     status: "available" as const,
@@ -261,6 +281,7 @@ export function projectRunAttemptDiagnostics(
       runner: finalizeOperation(byOperation.runner),
       verifier: finalizeOperation(byOperation.verifier),
     },
+    ...(providerErrors === undefined ? {} : { provider_errors: providerErrors }),
     evaluated_evidence:
       evaluatedStages.length === 0
         ? ({ status: "unavailable" } as const)

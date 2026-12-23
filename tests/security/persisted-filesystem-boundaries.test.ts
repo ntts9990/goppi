@@ -4,7 +4,6 @@ import {
   link,
   lstat,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -12,7 +11,6 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -33,11 +31,12 @@ import { writeImmutableProjectJson } from "../../src/project/immutable-artifacts
 import { DIGEST_A, DIGEST_B } from "../contracts/fixtures.js"
 import { createSyntheticPrivateConfirmArtifact } from "../fixtures/pilot/private-confirm.js"
 import { createSyntheticPilotEvalset } from "../fixtures/pilot/synthetic-evalset.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("persisted filesystem boundaries", () => {
   it("rejects malformed artifact identifiers before constructing a path", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-artifact-id-"))
+    const root = await temporaryDirectory("goppi-artifact-id-")
     const store = createFileStageArtifactStore(root)
 
     // When / Then
@@ -54,8 +53,8 @@ describe("persisted filesystem boundaries", () => {
 
   it("rejects symlinked artifact roots and intermediate run directories", async () => {
     // Given
-    const project = await mkdtemp(join(tmpdir(), "goppi-artifact-link-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-artifact-outside-"))
+    const project = await temporaryDirectory("goppi-artifact-link-")
+    const outside = await temporaryDirectory("goppi-artifact-outside-")
     const linkedRoot = join(project, ".goppi")
     await symlink(outside, linkedRoot)
     const linkedStore = createFileStageArtifactStore(linkedRoot)
@@ -81,8 +80,8 @@ describe("persisted filesystem boundaries", () => {
 
   it("rejects symlinked reservation roots and existing run directories", async () => {
     // Given
-    const project = await mkdtemp(join(tmpdir(), "goppi-reservation-link-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-reservation-outside-"))
+    const project = await temporaryDirectory("goppi-reservation-link-")
+    const outside = await temporaryDirectory("goppi-reservation-outside-")
     const linkedRoot = join(project, "runs-link")
     await symlink(outside, linkedRoot)
     const runsRoot = join(project, "runs")
@@ -100,8 +99,8 @@ describe("persisted filesystem boundaries", () => {
 
   it("rejects an atomic write through an intermediate symlink", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-atomic-link-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-atomic-outside-"))
+    const root = await temporaryDirectory("goppi-atomic-link-")
+    const outside = await temporaryDirectory("goppi-atomic-outside-")
     await symlink(outside, join(root, "escape"))
     const target = join(root, "escape", "deep", "inventory.json")
 
@@ -112,7 +111,7 @@ describe("persisted filesystem boundaries", () => {
   })
 
   it("does not create a missing immutable parent when it is required to exist", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-immutable-parent-required-"))
+    const root = await temporaryDirectory("goppi-immutable-parent-required-")
     const parent = join(root, ".goppi", "runs", "live", "resume-replays")
     const relative = ".goppi/runs/live/resume-replays/attempt.json"
     await mkdir(dirname(parent), { recursive: true, mode: 0o700 })
@@ -129,7 +128,7 @@ describe("persisted filesystem boundaries", () => {
   })
 
   it("keeps the default immutable parent creation and canonical bytes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-immutable-parent-default-"))
+    const root = await temporaryDirectory("goppi-immutable-parent-default-")
     const relative = ".goppi/runs/live/resume-replays/attempt.json"
 
     await expect(writeImmutableProjectJson(root, relative, { preserved: true })).resolves.toBe(
@@ -139,7 +138,7 @@ describe("persisted filesystem boundaries", () => {
   })
 
   it("does not recreate an atomic replacement parent deleted before rename", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-atomic-parent-deleted-"))
+    const root = await temporaryDirectory("goppi-atomic-parent-deleted-")
     const directory = join(root, "transport-waits")
     const target = join(directory, "attempt.json")
     await mkdir(directory, { mode: 0o700 })
@@ -159,11 +158,11 @@ describe("persisted filesystem boundaries", () => {
   it.each(["symlink", "directory_swap", "wrong_mode"] as const)(
     "refuses an atomic replacement after a required parent %s",
     async (mutation) => {
-      const root = await mkdtemp(join(tmpdir(), `goppi-atomic-parent-${mutation}-`))
+      const root = await temporaryDirectory(`goppi-atomic-parent-${mutation}-`)
       const directory = join(root, "transport-waits")
       const displaced = join(root, "transport-waits-displaced")
       const target = join(directory, "attempt.json")
-      const outside = await mkdtemp(join(tmpdir(), "goppi-atomic-parent-outside-"))
+      const outside = await temporaryDirectory("goppi-atomic-parent-outside-")
       const outsideMarker = join(outside, "protected")
       await mkdir(directory, { mode: 0o700 })
       await writeFile(target, '{"state":"waiting"}\n', { mode: 0o600 })
@@ -201,7 +200,7 @@ describe("persisted filesystem boundaries", () => {
   )
 
   it("refuses a concurrent target replacement before atomic rename", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-atomic-target-replaced-"))
+    const root = await temporaryDirectory("goppi-atomic-target-replaced-")
     const directory = join(root, "transport-waits")
     const target = join(directory, "attempt.json")
     const displaced = join(directory, "attempt-original.json")
@@ -224,10 +223,10 @@ describe("persisted filesystem boundaries", () => {
   })
 
   it("does not follow a swapped directory while cleaning an interrupted atomic write", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-cleanup-swap-"))
+    const root = await temporaryDirectory("goppi-cleanup-swap-")
     const directory = join(root, "work")
     const displaced = join(root, "displaced")
-    const outside = await mkdtemp(join(tmpdir(), "goppi-cleanup-outside-"))
+    const outside = await temporaryDirectory("goppi-cleanup-outside-")
     await mkdir(directory)
     let outsideMarker = ""
 
@@ -249,7 +248,7 @@ describe("persisted filesystem boundaries", () => {
   })
 
   it("does not unlink a colliding temporary that this atomic write did not create", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-atomic-collision-"))
+    const root = await temporaryDirectory("goppi-atomic-collision-")
     const target = join(root, "inventory.json")
     const uuid = "123e4567-e89b-42d3-a456-426614174000"
     const temporary = join(root, `.inventory.json.${process.pid}.${uuid}.tmp`)
@@ -268,7 +267,7 @@ describe("persisted filesystem boundaries", () => {
 
   it("allows only one non-identical immutable project writer to win", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-immutable-race-"))
+    const root = await temporaryDirectory("goppi-immutable-race-")
     const path = ".goppi/evalset/draft/race.json"
 
     // When
@@ -286,8 +285,8 @@ describe("persisted filesystem boundaries", () => {
 
   it("rejects an immutable target symlink without modifying its referent", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-immutable-link-"))
-    const outside = join(await mkdtemp(join(tmpdir(), "goppi-immutable-referent-")), "data.json")
+    const root = await temporaryDirectory("goppi-immutable-link-")
+    const outside = join(await temporaryDirectory("goppi-immutable-referent-"), "data.json")
     await writeFile(outside, '{"protected":true}\n', "utf8")
     await mkdir(join(root, ".goppi", "evalset"), { recursive: true, mode: 0o700 })
     await symlink(outside, join(root, ".goppi", "evalset", "draft.json"))
@@ -301,8 +300,8 @@ describe("persisted filesystem boundaries", () => {
 
   it("rejects an immutable target hard link without changing referent permissions", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-immutable-hardlink-"))
-    const outside = join(await mkdtemp(join(tmpdir(), "goppi-hardlink-referent-")), "data.json")
+    const root = await temporaryDirectory("goppi-immutable-hardlink-")
+    const outside = join(await temporaryDirectory("goppi-hardlink-referent-"), "data.json")
     await writeFile(outside, '{"protected":true}\n', { encoding: "utf8", mode: 0o644 })
     await mkdir(join(root, ".goppi", "evalset"), { recursive: true, mode: 0o700 })
     await link(outside, join(root, ".goppi", "evalset", "draft.json"))
@@ -316,8 +315,8 @@ describe("persisted filesystem boundaries", () => {
 
   it("rejects an evalset store rooted through a symlink", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-evalset-link-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-evalset-outside-"))
+    const root = await temporaryDirectory("goppi-evalset-link-")
+    const outside = await temporaryDirectory("goppi-evalset-outside-")
     const projectFile = join(root, "goppi.json")
     await writeFile(projectFile, "{}\n", "utf8")
     await symlink(outside, join(root, ".goppi"))
@@ -338,7 +337,7 @@ describe("persisted filesystem boundaries", () => {
   it.each([".goppi", ".goppi/evalset", ".goppi/evalset/draft"])(
     "rejects widened established directory permissions without repairing %s",
     async (relativeDirectory) => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-init-permissions-"))
+      const root = await temporaryDirectory("goppi-init-permissions-")
       await mkdir(join(root, "harness"))
       await initializeProject(root, "./harness")
       const directory = join(root, ...relativeDirectory.split("/"))
@@ -352,7 +351,7 @@ describe("persisted filesystem boundaries", () => {
   )
 
   it("rejects widened durable file permissions on read without repairing them", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-read-permissions-"))
+    const root = await temporaryDirectory("goppi-read-permissions-")
     const relative = ".goppi/objects/content.json"
     await writeImmutableProjectJson(root, relative, { stable: true })
     const target = join(root, relative)
@@ -383,7 +382,7 @@ describe("persisted filesystem boundaries", () => {
       const fixture = await publicationAncestorFixture()
       const ancestor = join(fixture.root, ...fixture.segments.slice(0, depth))
       const displaced = `${ancestor}.displaced`
-      const outside = await mkdtemp(join(tmpdir(), "goppi-publication-outside-"))
+      const outside = await temporaryDirectory("goppi-publication-outside-")
       const outsideMarker = join(outside, "protected")
       await writeFile(outsideMarker, "protected", { mode: 0o600 })
       if (mutation === "mode_0755") await chmod(ancestor, 0o755)
@@ -412,7 +411,7 @@ describe("persisted filesystem boundaries", () => {
     "PUB-09 rejects a target entry %s without repairing it",
     async (mutation) => {
       const fixture = await publicationAncestorFixture()
-      const outside = join(await mkdtemp(join(tmpdir(), "goppi-target-outside-")), "protected")
+      const outside = join(await temporaryDirectory("goppi-target-outside-"), "protected")
       await writeFile(outside, "protected", { mode: 0o600 })
       const displaced = `${fixture.target}.displaced`
       await rename(fixture.target, displaced)
@@ -457,16 +456,16 @@ describe("persisted filesystem boundaries", () => {
   )
 
   it("rejects symlinked layout components", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "goppi-init-outside-"))
+    const outside = await temporaryDirectory("goppi-init-outside-")
 
-    const linkedRoot = await mkdtemp(join(tmpdir(), "goppi-init-link-"))
+    const linkedRoot = await temporaryDirectory("goppi-init-link-")
     await mkdir(join(linkedRoot, "harness"))
     await symlink(outside, join(linkedRoot, ".goppi"))
     await expect(initializeProject(linkedRoot, "./harness")).rejects.toMatchObject({
       code: "PATH_SYMLINK_REJECTED",
     })
 
-    const linkedTargetRoot = await mkdtemp(join(tmpdir(), "goppi-init-target-link-"))
+    const linkedTargetRoot = await temporaryDirectory("goppi-init-target-link-")
     await symlink(outside, join(linkedTargetRoot, "harness"))
     await expect(initializeProject(linkedTargetRoot, "./harness")).rejects.toMatchObject({
       code: "PATH_SYMLINK_REJECTED",
@@ -474,8 +473,8 @@ describe("persisted filesystem boundaries", () => {
   })
 
   it("does not expose absolute project paths in typed init error context", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-init-error-context-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-init-error-outside-"))
+    const root = await temporaryDirectory("goppi-init-error-context-")
+    const outside = await temporaryDirectory("goppi-init-error-outside-")
 
     try {
       await initializeProject(root, outside)
@@ -527,7 +526,7 @@ async function publicationAncestorFixture(): Promise<{
   readonly target: string
   readonly originalBytes: string
 }> {
-  const root = await mkdtemp(join(tmpdir(), "goppi-publication-ancestor-"))
+  const root = await temporaryDirectory("goppi-publication-ancestor-")
   const segments = [
     ".goppi",
     "runs",

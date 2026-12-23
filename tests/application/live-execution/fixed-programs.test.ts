@@ -16,6 +16,7 @@ import {
   DOCKER_CONFORMANCE_RUNNER_URL,
 } from "../../../src/application/live-execution/fixed-programs.js"
 import { CandidateJsonCallSchema } from "../../../src/evalset/candidate-call-contracts.js"
+import { hostProducerProgram } from "./producer-program-fixture.js"
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 const V2_PRODUCER_SHA256 = "5a67aab953b289bb772d7892006563419281affddb85b2580f0c3a43a4535abe"
@@ -100,7 +101,7 @@ describe("fixed programs", () => {
   describe("producer", () => {
     it("writes the marker as the whole of stderr when the candidate succeeds", () => {
       const result = runNode(
-        ["-e", candidateOutputProgram()],
+        ["-e", hostProducerProgram()],
         producerInput("export function calc() { return 2 }"),
       )
 
@@ -115,7 +116,7 @@ describe("fixed programs", () => {
       ["exports no function", "export const calc = 2"],
       ["exits on its own", "export function calc() { process.exit(7) }"],
     ])("fails after the marker when the candidate %s", (_name, content) => {
-      const result = runNode(["-e", candidateOutputProgram()], producerInput(content))
+      const result = runNode(["-e", hostProducerProgram()], producerInput(content))
 
       expect(result.status).not.toBe(0)
       expect(result.stderr.startsWith(CANDIDATE_CODE_START_MARKER)).toBe(true)
@@ -123,7 +124,7 @@ describe("fixed programs", () => {
 
     it("keeps the marker first when the candidate writes to stderr itself", () => {
       const result = runNode(
-        ["-e", candidateOutputProgram()],
+        ["-e", hostProducerProgram()],
         producerInput(
           'import fs from "node:fs"\nfs.writeSync(2, "raw")\nprocess.stderr.write("stream")\nexport function calc() { return 1 }',
         ),
@@ -135,7 +136,7 @@ describe("fixed programs", () => {
 
     it("writes nothing for a value JSON cannot write, leaving it to the output admission", () => {
       const result = runNode(
-        ["-e", candidateOutputProgram()],
+        ["-e", hostProducerProgram()],
         producerInput("export function calc() { return undefined }"),
       )
 
@@ -153,7 +154,7 @@ describe("fixed programs", () => {
         'require("node:fs").writeFileSync = () => { throw new Error("no space") }\n',
       )
       const result = runNode(
-        ["-r", preload, "-e", candidateOutputProgram()],
+        ["-r", preload, "-e", hostProducerProgram()],
         producerInput("export function calc() { return 1 }"),
       )
 
@@ -162,7 +163,7 @@ describe("fixed programs", () => {
     })
 
     it("fails without the marker when goppi's own steps refuse the input", () => {
-      const result = runNode(["-e", candidateOutputProgram()], "{}")
+      const result = runNode(["-e", hostProducerProgram()], "{}")
 
       expect(result.status).toBe(1)
       expect(result.stderr).toBe("CANDIDATE_EXECUTION_FAILED")

@@ -2,8 +2,11 @@ import { z } from "zod"
 
 import { isSecretShapedValue } from "../binding/safe-identifier.js"
 import { DigestSchema, HarnessManifestSchema } from "../contracts/common.js"
+import type { ProviderError } from "../contracts/provider-error.js"
+import type { ResponseModelRecord } from "../contracts/response-model.js"
 import { TraceReportStageSchema } from "../contracts/stage.js"
 import type { EvalTrace } from "../contracts/trace.js"
+import type { RunnerReport } from "./runner-report.js"
 
 export const AgentRunnerTraceContextSchema = z
   .object({
@@ -28,15 +31,38 @@ export type AgentRunnerUsage = Readonly<{
   totalTokens: number
   reportedCostUsd: number
   cacheTokens: Readonly<{ read: number; write: number }>
+  /** The completed assistant messages that these totals add up. */
+  completedMessages?: number
+  /** False when a completed message carries no token usage, so the totals are a lower bound. */
+  tokensReported?: boolean
+  /** True when the provider reported the billed cost of every completed message. */
+  costFromProvider?: boolean
+  /** Other model names in these messages; absent when the runner cannot report them. */
+  responseModel?: ResponseModelRecord
+  /** Absent when no message was completed, or when the runner says nothing. */
+  answerEnd?: AgentRunnerAnswerEnd
+}>
+
+/** How the last model message of an attempt ended. */
+export type AgentRunnerAnswerEnd = Readonly<{
+  /**
+   * `cut`: the provider stopped it at a limit (finish reason `length`), also in the middle of a tool
+   * call. `other`: it was not an answer, because it called a tool or the provider ended it with an error.
+   */
+  last: "answer" | "cut" | "other"
+  /** The output tokens of this message; `null` when the provider did not report them all. */
+  outputTokens: number | null
+  /** All messages of the attempt that the provider cut, with this one. */
+  cutResponses: number
 }>
 
 export type AgentRunnerTransportFailure = Readonly<{
-  errorMessage: string
+  providerError: ProviderError
   completedAssistantMessages: 0
 }>
 
 export type AgentRunnerProviderOutage = Readonly<{
-  errorMessage: string
+  providerError: ProviderError
   completedAssistantMessages: number
 }>
 
@@ -45,8 +71,13 @@ export type AgentRunnerFailureDiagnostic =
       kind: "unsupported"
       reason: "effective_tools_missing" | "effective_tools_nonempty" | "tool_use_observed"
     }>
-  | Readonly<{ kind: "unknown"; reason: "terminal_result_missing" | "usage_missing" }>
+  | Readonly<{
+      kind: "unknown"
+      reason: "terminal_result_missing" | "usage_missing" | "output_tokens_missing"
+    }>
   | Readonly<{ kind: "runner_error"; reason: string }>
+  /** The runner itself said that the agent used up a limit of the case or gave no answer. */
+  | Readonly<{ kind: "agent_end"; reason: string }>
 
 export type AgentRunnerFailureDisposition =
   | "infra"
@@ -177,6 +208,17 @@ export type AgentRunnerCaptureController = Readonly<{
   finish: () => AgentRunnerCapture
 }>
 
+/**
+ * Who ended the runner process: `succeeded` and `failed` are its own end, with exit code 0 or with
+ * another code or a signal. `stopped` is Goppi's doing, so a missing event tells nothing about the
+ * runner.
+ */
+export type RunnerProcessEnd = Readonly<
+  | { kind: "succeeded" | "stopped" }
+  | { kind: "failed"; exitCode: number }
+  | { kind: "failed"; signal: string }
+>
+
 export type AgentRunnerAdapter = Readonly<{
   profile: string
   createCaptureController: (input: {
@@ -190,4 +232,12 @@ export type AgentRunnerAdapter = Readonly<{
     answerLimitBytes?: number
   }) => AgentRunnerResult
   estimateCompletedUsage: (capture: AgentRunnerCapture) => AgentRunnerUsage | undefined
+  /**
+   * What the runner said about itself, for a runner whose installed version Goppi does not ship.
+   */
+  report?: (input: {
+    context: unknown
+    capture: AgentRunnerCapture
+    end: RunnerProcessEnd
+  }) => RunnerReport
 }>

@@ -761,6 +761,93 @@ describe("reviewed one-case assessment CLI", () => {
     })
   })
 
+  it("preserves spaced Hangul paths from answer selection through exchange verification", async () => {
+    const test = await fixture()
+    const input = "합성 자료"
+    const name = "최종 답안.txt"
+    const selected = join(input, name.normalize("NFD"))
+    const other = join(input, name)
+    await writePrivate(join(test.root, selected), "합성 답안 하나")
+    // Some filesystems resolve both spellings to the same entry.
+    let distinct = true
+    try {
+      await writeFile(join(test.root, other), "합성 답안 둘", { flag: "wx", mode: 0o600 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      distinct = false
+    }
+
+    const prepared = await prepare(test, selected)
+    expect(prepared.exit).toBe(0)
+    const declaration = await writeCompletedDeclaration(test, prepared)
+    expect((await review(test, declaration)).exit).toBe(0)
+    const executed = await test.invoke([
+      "assessment",
+      "execute",
+      "--assessment",
+      ASSESSMENT_ID,
+      "--json-envelope",
+    ])
+    expect(executed.exit).toBe(0)
+
+    const parent = await mkdtemp(join(tmpdir(), "합성 결과-"))
+    roots.add(parent)
+    const output = join(parent, "평가 결과".normalize("NFD"))
+    const salt = join(parent, "원본 확인")
+    const exportTo = (target: string, saltPath: string) =>
+      test.invoke([
+        "assessment",
+        "export",
+        "--assessment",
+        ASSESSMENT_ID,
+        "--output",
+        target,
+        "--source-salt-output",
+        saltPath,
+        "--json-envelope",
+      ])
+    expect(await exportTo(output, salt)).toMatchObject({ exit: 0 })
+    const verify = (path: string) =>
+      test.invoke([
+        "assessment",
+        "verify-exchange",
+        "--input",
+        output,
+        "--source",
+        join(test.root, path),
+        "--source-salt",
+        salt,
+        "--json-envelope",
+      ])
+    expect(await verify(selected)).toMatchObject({
+      exit: 0,
+      result: { data: { source_check: "matched_source_commitment" } },
+    })
+    if (distinct) {
+      expect(await verify(other)).toMatchObject({
+        exit: 3,
+        result: { data: { failure_code: "REVIEWED_ANSWER_VERIFY_SOURCE_MISMATCH" } },
+      })
+      expect(await readFile(join(test.root, other), "utf8")).toBe("합성 답안 둘")
+    }
+    expect(await readFile(join(test.root, selected), "utf8")).toBe("합성 답안 하나")
+
+    const manifest = join(output, "manifest.json")
+    const before = await readFile(manifest)
+    const composed = join(parent, "평가 결과")
+    if (distinct) {
+      expect(await exportTo(composed, join(parent, "두 번째 원본 확인"))).toMatchObject({ exit: 0 })
+      expect(await readFile(join(composed, "manifest.json"))).not.toEqual(before)
+    }
+    expect(
+      await exportTo(distinct ? output : composed, join(parent, "새 원본 확인")),
+    ).toMatchObject({
+      exit: 3,
+      result: { data: { failure_code: "REVIEWED_ANSWER_EXPORT_OUTPUT_INVALID" } },
+    })
+    expect(await readFile(manifest)).toEqual(before)
+  }, 30_000)
+
   it("refuses legacy export and comparison for reviewed evidence without publishing output", async () => {
     const test = await fixture()
     const prepared = await prepare(test)
@@ -856,14 +943,14 @@ describe("reviewed one-case assessment CLI", () => {
   }, 30_000)
 })
 
-async function prepare(test: Awaited<ReturnType<typeof fixture>>) {
+async function prepare(test: Awaited<ReturnType<typeof fixture>>, answer = ANSWER_PATH) {
   return test.invoke([
     "assessment",
     "prepare",
     "--case-spec",
     CASE_SPEC_PATH,
     "--answer",
-    ANSWER_PATH,
+    answer,
     "--assessment",
     ASSESSMENT_ID,
     "--json-envelope",

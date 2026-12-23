@@ -1,0 +1,7 @@
+--- a/harness/tools/task-runner.mjs
++++ b/harness/tools/task-runner.mjs
+@@ -6,3 +6,3 @@
+ // GOPPI:EVOLVE:arithmetic-operation:START
+-  const answer = task.left - task.right
++  const answer = task.left + task.right
+ // GOPPI:EVOLVE:arithmetic-operation:END

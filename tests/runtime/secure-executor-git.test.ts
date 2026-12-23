@@ -1,16 +1,16 @@
-import { access, mkdir, mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { access, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { executeSecureProcess } from "../../src/runtime/secure-executor.js"
 import { createTrustedFixtureAuthority } from "../../src/security/execution-authority.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("secure Git metadata audit", () => {
   it("refuses an obfuscated destructive Git construction before child spawn", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-secure-git-"))
+    const root = await temporaryDirectory("goppi-secure-git-")
     await mkdir(join(root, "harness"))
     const marker = join(root, "spawned")
     const script = [

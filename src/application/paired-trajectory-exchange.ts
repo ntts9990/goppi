@@ -20,11 +20,13 @@ import { DigestSchema } from "../contracts/common.js"
 import { DevelopmentStageSchema } from "../contracts/stage.js"
 import {
   PAIRED_EXECUTION_SCHEMA_V2,
+  PAIRED_EXECUTION_SCHEMA_V3,
   PAIRED_MAX_ROWS,
   PairedAssignmentBindingSchema,
   type PairedExchangeBytes,
   type PairedRunExchangeExecution,
   type PairedRunExchangeExecutionV2,
+  type PairedRunExchangeExecutionV3,
   type PairedRunExchangeManifest,
   type PairedRunExchangeRow,
   type PairedRunExchangeRowV2,
@@ -141,13 +143,21 @@ export type PairedClosure = Readonly<{
   manifest: PairedRunExchangeManifest
   bytes: PairedExchangeBytes
 }>
+/** v3 adds only the analysis plan, so it shares the v2 companion. */
 export type PairedClosureV2 = Readonly<{
   rows: readonly PairedRunExchangeRowV2[]
-  execution: PairedRunExchangeExecutionV2
+  execution: PairedRunExchangeExecutionV2 | PairedRunExchangeExecutionV3
   manifest: PairedRunExchangeManifest
   bytes: PairedExchangeBytes
 }>
 type AnyPairedClosure = PairedClosure | PairedClosureV2
+
+function hasSaltedAssignment(paired: AnyPairedClosure): paired is PairedClosureV2 {
+  return (
+    paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V2 ||
+    paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V3
+  )
+}
 
 export function trajectoryManifestDigest(payload: unknown): string {
   return calculateLengthPrefixedSha256([MANIFEST_DOMAIN, canonicalJson(payload)])
@@ -317,7 +327,7 @@ export function parseTrajectoryDocument(
   value: unknown,
   paired: AnyPairedClosure,
 ): AnyTrajectoryDocument {
-  return paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V2
+  return hasSaltedAssignment(paired)
     ? PairedTrajectoryDocumentV2Schema.parse(value)
     : PairedTrajectoryDocumentSchema.parse(value)
 }
@@ -332,8 +342,7 @@ function validateParsedTrajectoryExchange(
 ): void {
   const { document, manifest } = input
   const v2 = document.schema === TRAJECTORY_DOCUMENT_SCHEMA_V2
-  if (v2 !== (paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V2))
-    throw new TypeError("PAIRED_TRAJECTORY_FORMAT_MISMATCH")
+  if (v2 !== hasSaltedAssignment(paired)) throw new TypeError("PAIRED_TRAJECTORY_FORMAT_MISMATCH")
   if (
     document.schema === TRAJECTORY_DOCUMENT_SCHEMA_V2
       ? !input.bytes["schema.json"].equals(trajectorySchemaBytesV2())
@@ -393,10 +402,9 @@ function validateTrajectoryBindings(
     throw new TypeError("PAIRED_TRAJECTORY_BINDING_INVALID")
   }
   const source = paired.execution.source
-  const declaration =
-    paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V2
-      ? paired.execution.source.runner_declaration
-      : undefined
+  const declaration = hasSaltedAssignment(paired)
+    ? paired.execution.source.runner_declaration
+    : undefined
   const expectedProfile = expectedCaptureProfile(paired)
   if (
     document.profile !== expectedProfile ||

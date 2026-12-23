@@ -1,11 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process"
 import { mkdtemp, readdir, readFile, realpath, rm, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
 import { MCP_INPUT_BUFFER_BYTES, MCP_PROTOCOL_VERSION } from "../../src/mcp/protocol.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 const packageJson = JSON.parse(
   await readFile(new URL("../../package.json", import.meta.url), "utf8"),
@@ -39,7 +39,7 @@ afterEach(async () => {
  */
 describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   it("advertises eight strict read tools and gates evaluation at startup", async () => {
-    const project = await mkdtemp(join(tmpdir(), "goppi-mcp-list-"))
+    const project = await temporaryDirectory("goppi-mcp-list-")
     const readOnly = startServer(project)
     const readList = await request(readOnly, rpc(1, "tools/list", {}))
     const readTools = resultRecord(readList)["tools"] as Record<string, unknown>[]
@@ -244,7 +244,7 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   it.each(["2025-06-18", "2025-11-25"])(
     "serves %s clients with read-only tool discovery and reads",
     async (protocolVersion) => {
-      const project = await mkdtemp(join(tmpdir(), "goppi-mcp-legacy-"))
+      const project = await temporaryDirectory("goppi-mcp-legacy-")
       const legacy = startServer(project)
       const initialized = resultRecord(
         await request(legacy, {
@@ -318,7 +318,7 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   ])(
     "rejects initialize with $name before selecting a connection era",
     async ({ meta, errorCode }) => {
-      const project = await mkdtemp(join(tmpdir(), "goppi-mcp-invalid-init-"))
+      const project = await temporaryDirectory("goppi-mcp-invalid-init-")
       const server = startServer(project)
       const rejected = await request(server, {
         jsonrpc: "2.0",
@@ -339,7 +339,7 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   )
 
   it("validates modern envelopes and never downgrades a modern connection", async () => {
-    const project = await mkdtemp(join(tmpdir(), "goppi-mcp-meta-"))
+    const project = await temporaryDirectory("goppi-mcp-meta-")
     const modernThenLegacy = startServer(project)
     expect(
       resultRecord(await request(modernThenLegacy, rpc(1, "tools/list", {})))["resultType"],
@@ -402,7 +402,7 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   })
 
   it("keeps tool input errors on the tool-result path without invoking execution", async () => {
-    const project = await mkdtemp(join(tmpdir(), "goppi-mcp-input-"))
+    const project = await temporaryDirectory("goppi-mcp-input-")
     const server = startServer(project)
     const response = await request(
       server,
@@ -436,7 +436,7 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   })
 
   it("returns a validated sealed read result and reflects the startup execution gate", async () => {
-    const project = await mkdtemp(join(tmpdir(), "goppi-mcp-inspect-"))
+    const project = await temporaryDirectory("goppi-mcp-inspect-")
     const server = startServer(project)
     const response = await request(
       server,
@@ -458,8 +458,8 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   it.each([false, true])(
     "rejects every symlink project-root spelling before serving protocol traffic (execution=%s)",
     async (allowExecution) => {
-      const project = await mkdtemp(join(tmpdir(), "goppi-mcp-project-"))
-      const holder = await mkdtemp(join(tmpdir(), "goppi-mcp-project-link-"))
+      const project = await temporaryDirectory("goppi-mcp-project-")
+      const holder = await temporaryDirectory("goppi-mcp-project-link-")
       const linkedProject = join(holder, "project")
       await symlink(project, linkedProject, "dir")
       const ancestor = join(holder, "ancestor")
@@ -519,7 +519,7 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
   })
 
   it("closes on an oversized inbound frame with sanitized stderr and no partial response", async () => {
-    const project = await mkdtemp(join(tmpdir(), "goppi-mcp-oversized-"))
+    const project = await temporaryDirectory("goppi-mcp-oversized-")
     const server = startServer(project)
     let stdout = ""
     let stderr = ""

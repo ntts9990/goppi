@@ -4,6 +4,7 @@ import { constants } from "node:fs"
 import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { z } from "zod"
 import { PiModelIdSchema, PiProviderIdSchema } from "../contracts/pi-provider.ts"
 
@@ -12,7 +13,8 @@ const MaterialSchema = z
     version: z.literal("1.8.0"),
     provider: PiProviderIdSchema,
     model: PiModelIdSchema,
-    thinkingLevel: z.enum(["low", "high", "max"]),
+    /** `off` asks the model for no reasoning level. */
+    thinkingLevel: z.enum(["off", "low", "high", "max"]),
     modelsContent: z.string(),
     settingsContent: z.string(),
     modelsDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
@@ -67,6 +69,13 @@ async function launch(): Promise<void> {
     const chunks: Buffer[] = []
     for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk))
     const instruction = Buffer.concat(chunks).toString("utf8")
+    // The user's Pi installation: Goppi verified its bytes and passes the path of its SDK module.
+    const sdk: typeof import("@earendil-works/pi-coding-agent") = await import(
+      pathToFileURL(process.argv[3] ?? "").href
+    )
+    // The user can update Pi after Goppi verified it.
+    if (sdk.VERSION !== material.version)
+      throw new NativePiLaunchError("NATIVE_PI_VERSION_UNSUPPORTED")
     const {
       createAgentSessionFromServices,
       createAgentSessionRuntime,
@@ -75,7 +84,7 @@ async function launch(): Promise<void> {
       runPrintMode,
       SessionManager,
       SettingsManager,
-    } = await import("@earendil-works/pi-coding-agent")
+    } = sdk
     const modelRuntime = await ModelRuntime.create({
       authPath: join(agentDir, "auth.json"),
       modelsPath: join(agentDir, "models.json"),
@@ -115,6 +124,9 @@ async function launch(): Promise<void> {
           tools: ["read", "bash", "edit", "write", "grep", "find", "ls"],
           ...(sessionStartEvent === undefined ? {} : { sessionStartEvent }),
         })
+        // Pi lowers a level that the model does not accept. A run must not record another level.
+        if (created.session.thinkingLevel !== material.thinkingLevel)
+          throw new NativePiLaunchError("NATIVE_PI_THINKING_LEVEL_UNAVAILABLE")
         return { ...created, services, diagnostics: services.diagnostics }
       },
       { cwd: process.cwd(), agentDir, sessionManager: SessionManager.inMemory(process.cwd()) },
@@ -129,6 +141,8 @@ type NativePiLaunchCode =
   | "NATIVE_PI_CONTROL_DIGEST_MISMATCH"
   | "NATIVE_PI_MODEL_UNAVAILABLE"
   | "NATIVE_PI_RESOURCE_INVALID"
+  | "NATIVE_PI_THINKING_LEVEL_UNAVAILABLE"
+  | "NATIVE_PI_VERSION_UNSUPPORTED"
 
 class NativePiLaunchError extends Error {
   readonly code: NativePiLaunchCode

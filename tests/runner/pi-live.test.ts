@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest"
 import { type PiCaptureEnvelope, PiCaptureEnvelopeSchema } from "../../src/adapters/types.js"
 import { CanonicalJsonError } from "../../src/content-addressing/canonical-json.js"
 import {
+  completedAssistantReporting,
   createPiLiveCaptureController,
   createPiStdoutLines,
   estimateCompletedAssistantUsage,
   firstRejection,
   PI_EVENT_MAX_DEPTH,
-  PI_TRANSPORT_ERROR_MESSAGE_LIMIT,
   PiStdoutNotUtf8Error,
   parsePiLiveExecution,
   piLineRejection,
@@ -78,7 +78,10 @@ describe("Pi live parsing", () => {
 
     expect(result).toEqual({
       disposition: "agent_transport",
-      transport: { errorMessage: "Connection error.", completedAssistantMessages: 0 },
+      transport: {
+        providerError: { kind: "connection_failed", status_code: null },
+        completedAssistantMessages: 0,
+      },
     })
     expect(result).not.toHaveProperty("trace")
     expect(result).not.toHaveProperty("usage")
@@ -118,7 +121,10 @@ describe("Pi live parsing", () => {
     // beside that fact rather than in place of it.
     expect(result).toEqual({
       disposition: "infra",
-      outage: { errorMessage: "Connection error.", completedAssistantMessages: 1 },
+      outage: {
+        providerError: { kind: "connection_failed", status_code: null },
+        completedAssistantMessages: 1,
+      },
     })
     expect(result).not.toHaveProperty("transport")
     expect(JSON.stringify(result)).not.toContain("working")
@@ -166,7 +172,7 @@ describe("Pi live parsing", () => {
     ).toEqual({ disposition: "infra" })
   })
 
-  it("falls back to a fixed sentence when Pi reports no usable error text", () => {
+  it("reports an unknown kind when Pi reports no usable error text", () => {
     for (const reported of [undefined, "   ", 42]) {
       const result = parsePiLiveExecution({
         context: piTraceContext,
@@ -176,23 +182,26 @@ describe("Pi live parsing", () => {
 
       expect(result).toMatchObject({
         disposition: "agent_transport",
-        transport: { errorMessage: "Pi reported a provider error with no message." },
+        transport: { providerError: { kind: "unknown", status_code: null } },
       })
     }
   })
 
-  it("collapses and truncates a long transport error to a single bounded line", () => {
-    const result = parsePiLiveExecution({
-      context: piTraceContext,
-      instruction: "task",
-      captures: settledStream("", "error", `line one\nline\ttwo ${"x".repeat(400)}`),
+  it("keeps the kind and the status code of a provider error and none of its text", () => {
+    const text = `401: {"message":"Incorrect API key provided: fake-key****cdef"} ${"x".repeat(400)}`
+    expect(
+      parsePiLiveExecution({
+        context: piTraceContext,
+        instruction: "task",
+        captures: settledStream("", "error", text),
+      }),
+    ).toEqual({
+      disposition: "agent_transport",
+      transport: {
+        providerError: { kind: "authentication", status_code: 401 },
+        completedAssistantMessages: 0,
+      },
     })
-
-    if (result.disposition !== "agent_transport") throw new Error("expected a transport failure")
-    expect(result.transport.errorMessage).toHaveLength(PI_TRANSPORT_ERROR_MESSAGE_LIMIT)
-    expect(result.transport.errorMessage.startsWith("line one line two x")).toBe(true)
-    expect(result.transport.errorMessage.endsWith("\u2026")).toBe(true)
-    expect(result.transport.errorMessage).not.toContain("\n")
   })
 
   it("keeps an absent or unreadable stream a cost-unknown malformed parse", () => {
@@ -490,16 +499,39 @@ describe("completed assistant usage lower bound", () => {
     ).toBeUndefined()
   })
 
-  it("counts an errored or aborted message_end as neither usage nor evidence", () => {
-    // The error turn carries an all-zero usage block, and reading it as
+  it("counts an errored or aborted message_end without usage as neither usage nor evidence", () => {
+    // Such a turn carries an all-zero usage block, and reading it as
     // observed would record a confident zero for an attempt whose cost is unknown.
     for (const stopReason of ["error", "aborted"]) {
       expect(
         estimateCompletedAssistantUsage(
-          envelopes(settledStream("", stopReason, "Connection error.")),
+          envelopes(turn({ ...piAssistantMessage(zeroUsage(), ""), stopReason }, 1n)),
         ),
       ).toBeUndefined()
     }
+  })
+
+  it("counts an answer that the provider ended with an error after it was billed", () => {
+    // Pi reports the finish reason content_filter as an error and keeps the usage of the answer.
+    for (const stopReason of ["error", "aborted"]) {
+      const captures = envelopes(
+        turn({ ...piAssistantMessage(piUsage(7), "partial"), stopReason }, 1n),
+      )
+      expect(estimateCompletedAssistantUsage(captures)).toEqual(piUsage(7))
+      expect(completedAssistantReporting(captures)).toMatchObject({
+        completedMessages: 1,
+        tokensReported: true,
+      })
+    }
+  })
+
+  it("does not trust an output count that is smaller than its reasoning tokens", () => {
+    const reported = (reasoning: number) =>
+      completedAssistantReporting(
+        envelopes(turn(piAssistantMessage({ ...piUsage(7), reasoning }, "answer"), 1n)),
+      ).tokensReported
+    expect(reported(7)).toBe(true)
+    expect(reported(8)).toBe(false)
   })
 
   it("ignores a message_end that is not a terminal assistant message", () => {

@@ -7,6 +7,7 @@ import {
   PiProviderIdSchema,
   ProviderCredentialEnvNameSchema,
 } from "../../contracts/pi-provider.js"
+import type { DevelopmentStage } from "../../contracts/stage.js"
 import { CANDIDATE_JSON_SCORER_ID } from "../../evalset/candidate-call-contracts.js"
 import {
   approveLocalEvalset,
@@ -17,9 +18,14 @@ import {
 } from "../../evalset/local-authoring.js"
 import { LocalEvalsetAuthoringError } from "../../evalset/local-authoring-error.js"
 import { splitSaltView, unreadableSplitSaltRecord } from "../../evalset/split-salt.js"
-import { enforceSplitAssignmentBoundary, loadApprovedEvalset } from "../../evalset/storage.js"
+import { orderedDevelopmentStageCaseIds } from "../../evalset/stage-partition.js"
+import {
+  type ApprovedEvalsetBundle,
+  enforceSplitAssignmentBoundary,
+  loadApprovedEvalset,
+} from "../../evalset/storage.js"
 import { GateClaimPolicyPayloadSchema } from "../../evidence/gate-claim-policy.js"
-import { MeasurementPolicyV2Schema } from "../../measurement/policy.js"
+import { type MeasurementPolicy, MeasurementPolicyV2Schema } from "../../measurement/policy.js"
 import { readProjectFile } from "../../project/artifacts.js"
 import {
   assertNativeAutomationAllowed,
@@ -28,8 +34,14 @@ import {
 import { shellSingleQuote } from "../../project/display-text.js"
 import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { loadStoredProposal } from "../../proposals/load.js"
+import {
+  CLAUDE_CODE_NATIVE_VERSIONS,
+  CLAUDE_CODE_NEWEST_NATIVE_VERSION,
+} from "../../runner/claude-code-native-versions.js"
 import { resolveDockerExecutable, runDockerCli } from "../../runtime/docker-cli.js"
+import { NativeMaterialError } from "../../runtime/native-material.js"
 import { SUPPORTED_NODE_TEXT } from "../../runtime/node-version.js"
+import { PiInstallationError } from "../../runtime/pi-installation.js"
 import { inspectBaselineActivity } from "../baseline-discovery/activity-inspection.js"
 import {
   BaselinePlanAuthoringInputError,
@@ -45,6 +57,7 @@ import {
   executeBaselineDiscovery,
   inspectBaselineDiscovery,
   prepareBaselineDiscovery,
+  readStoredBaselineResult,
 } from "../baseline-discovery/service.js"
 import {
   checkPreparedBaselineVerifierControls,
@@ -66,6 +79,10 @@ import {
   OperatorAnswerExchangeVerifyError,
   verifyOperatorAnswerAssessmentExchange,
 } from "../offline-assessment/exchange-verify.js"
+import {
+  EXTERNAL_PAIRED_REMEDIATIONS,
+  ExternalPairedError,
+} from "../offline-assessment/external-paired-refusals.js"
 import { ReviewedAnswerExchangeVerifyError } from "../offline-assessment/reviewed-exchange-verify.js"
 import { compareAuthenticatedStoredOperatorAnswerAssessments } from "../offline-assessment/service.js"
 import { baselineFailureSource } from "./baseline-failure-source-binding.js"
@@ -78,10 +95,12 @@ import {
   type LocalProviderCredentialRequest,
   normalizeLocalProviderCredential,
 } from "./credentials.js"
+import { worstCasePassLimitations } from "./criteria.js"
 import { runLocalDockerCycle, runLocalNativeCycle } from "./cycle.js"
 import { initLocalExample, LocalExampleScenarioSchema } from "./example.js"
 import { LocalRunFixedProgramChangedError } from "./fixed-program-version.js"
 import { resolveIsolatedScorerPlanProgram } from "./isolated-scorer-program.js"
+import { ClaudeAccountError, requireClaudeApiKeyRunner } from "./native-claude-account.js"
 import { resolveProjectClaudeCredential } from "./native-claude-preview.js"
 import {
   createLocalNativeCyclePlan,
@@ -101,6 +120,13 @@ import {
   isPairedPlanCliCaseId,
   PairedPlanDraftError,
 } from "./paired-plan-authoring.js"
+import { PiModelDeclarationError } from "./pi-declared-model.js"
+import {
+  PI_MODEL_OPTION_NAMES,
+  PI_MODEL_OPTION_USAGE,
+  type PiModelOptions,
+  parsePiModelOptions,
+} from "./pi-model-options.js"
 import {
   createLocalDockerCyclePlan,
   LocalDockerCyclePlanAuthoringSchema,
@@ -116,14 +142,19 @@ import {
 } from "./proposal-import.js"
 import { localReferenceExists, resolveLocalReference, storeLocalReference } from "./references.js"
 import { defaultLocalRunAlias } from "./run-alias.js"
+import {
+  baselineRunFailure,
+  cycleRunFailure,
+  keySearchFailure,
+  type RunFailure,
+} from "./run-failure.js"
 import { loadAuthenticatedLocalRunView } from "./run-view.js"
 
 export type { LocalExecutionProgressEvent } from "./cancellation.js"
 
 const PROFILE_INPUT_REMEDIATION =
   "Use one of the exact profile forms shown by `goppi config --help`. `config plan profile` accepts profile options, not `--spec`; it does not seal a paired plan or prepare a baseline."
-const BASELINE_PLAN_DRAFT_REMEDIATION =
-  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes."
+const BASELINE_PLAN_DRAFT_REMEDIATION = `Use the exact \`goppi config baseline-plan draft\` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes. Model facts for openai_compatible: ${PI_MODEL_OPTION_USAGE}.`
 const BASELINE_PREPARE_INPUT_REMEDIATION =
   "Use goppi baseline prepare --spec <private-baseline-plan.json> --run <alias> with a strict project-relative baseline-discovery authoring spec. For a new model call, use Pi with openai_compatible and an explicit HTTPS endpoint."
 const PAIRED_PLAN_IN_BASELINE_REMEDIATION =
@@ -188,6 +219,7 @@ async function executeLocalCommand(
         if (request.args.length === 2) return success(await readNativeProfileInfo())
         if (request.args.includes("--context")) {
           const hasEndpoint = request.args.includes("--endpoint")
+          const modelOptions = piModelOptions(request.args, PROFILE_INPUT_REMEDIATION)
           requireExactArgs(
             request.args,
             [
@@ -198,6 +230,7 @@ async function executeLocalCommand(
               "--model",
               "--credential-env",
               ...(hasEndpoint ? ["--endpoint"] : []),
+              ...Object.keys(modelOptions),
             ],
             PROFILE_INPUT_REMEDIATION,
           )
@@ -220,7 +253,9 @@ async function executeLocalCommand(
                 option(request.args, "--endpoint", PROFILE_INPUT_REMEDIATION),
               )
             : { success: true as const, data: undefined }
+          const modelFacts = parsePiModelOptions(modelOptions)
           if (
+            modelFacts === undefined ||
             !provider.success ||
             !model.success ||
             !credentialEnvName.success ||
@@ -234,22 +269,33 @@ async function executeLocalCommand(
                 model: model.data,
                 credentialEnvName: credentialEnvName.data,
                 ...(endpoint.data === undefined ? {} : { endpoint: endpoint.data }),
+                thinkingLevel: modelFacts.thinking_level,
+                declaredModel: modelFacts.declared_model,
               }),
             )
-          } catch {
+          } catch (cause) {
+            if (cause instanceof PiModelDeclarationError || cause instanceof PiInstallationError)
+              throw cause
             throw invalidProfileInput()
           }
         }
         if (option(request.args, "--agent", PROFILE_INPUT_REMEDIATION) === "claude-account") {
+          // The 0.0.5 form named a configuration directory with a claude.ai login.
+          if (request.args.includes("--config-dir"))
+            throw new ClaudeAccountError("CLAUDE_LOGIN_UNSUPPORTED")
           requireExactArgs(
             request.args,
-            ["plan", "profile", "--agent", "--executable", "--config-dir", "--model"],
+            ["plan", "profile", "--agent", "--executable", "--credential-env", "--model"],
             PROFILE_INPUT_REMEDIATION,
           )
+          const credentialEnvName = ProviderCredentialEnvNameSchema.safeParse(
+            option(request.args, "--credential-env", PROFILE_INPUT_REMEDIATION),
+          )
+          if (!credentialEnvName.success) throw invalidProfileInput()
           return success(
             await readNativeClaudeAccountProfileInfo({
               executable: option(request.args, "--executable", PROFILE_INPUT_REMEDIATION),
-              configDirectory: option(request.args, "--config-dir", PROFILE_INPUT_REMEDIATION),
+              credentialEnvName: credentialEnvName.data,
               model: option(request.args, "--model", PROFILE_INPUT_REMEDIATION),
             }),
           )
@@ -322,6 +368,7 @@ async function draftBaselinePlanCommand(
   request: ApplicationCommandRequest,
 ): Promise<LocalCommandOutcome> {
   const hasEndpoint = request.args.includes("--endpoint")
+  const modelOptions = piModelOptions(request.args, BASELINE_PLAN_DRAFT_REMEDIATION)
   const expected = [
     "baseline-plan",
     "draft",
@@ -331,6 +378,7 @@ async function draftBaselinePlanCommand(
     "--model",
     "--credential-env",
     ...(hasEndpoint ? ["--endpoint"] : []),
+    ...Object.keys(modelOptions),
     "--verifier",
     "--max-fresh-runner-attempts",
     "--max-reported-cost-usd",
@@ -362,6 +410,7 @@ async function draftBaselinePlanCommand(
           "--max-reported-cost-usd",
           BASELINE_PLAN_DRAFT_REMEDIATION,
         ),
+        modelOptions,
       }),
     )
   } catch (cause) {
@@ -481,7 +530,12 @@ async function baselineCommand(
       plan,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     })
-    return success(createBaselinePrepareOutput(preparation, plan))
+    const { draft_digest: draft, explore_case_ids: explore } = preparation.approved
+    const { evalset } = await loadApprovedEvalset(projectFile(request.system.cwd), draft)
+    const timeouts = evalset.cases
+      .filter(({ case_id: id }) => explore.includes(id))
+      .map(({ budget }) => budget.timeout_ms)
+    return success(createBaselinePrepareOutput(preparation, plan, timeouts))
   }
   if (action === "execute") {
     requireExactArgs(request.args, ["execute", "--run", "--authorization"])
@@ -510,7 +564,13 @@ async function baselineCommand(
         resolveProjectClaudeCredential({ projectRoot: request.system.cwd, runner }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     })
-    return success(createBaselineExecuteOutput(result))
+    return finishedRun(
+      createBaselineExecuteOutput(
+        result,
+        await readStoredBaselineResult(request.system.cwd, result),
+      ),
+      baselineRunFailure(result),
+    )
   }
   if (action === "inspect") {
     requireExactArgs(request.args, ["inspect", "--run"])
@@ -718,7 +778,7 @@ async function evalsetCommand(
         classification: approved.evalset.classification,
         split_salt_origin: approved.receipt.split_salt_origin,
       }),
-      next_command: `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approved.receipt.draft_digest} --provider <provider> --model <model> --credential-env <ENV_NAME> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
+      next_command: `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approved.receipt.draft_digest} --provider openai_compatible --endpoint <https-url> --model <model> --credential-env <ENV_NAME> --token-prices input=<usd>,output=<usd>,cache_read=<usd>,cache_write=<usd> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
     })
   }
   throw new LocalCommandInputError("LOCAL_EVALSET_ACTION_INVALID")
@@ -946,6 +1006,7 @@ async function sealPlanCommand(
         }
       : { case_images: plan.case_images }),
     model_contacted: false,
+    ...worstCaseDisclosure(plan.measurement_policy, approved),
     next_command: sealedPlanNextCommand("--docker-plan", plan.content_digest),
   })
 }
@@ -1016,7 +1077,12 @@ async function cycleCommand(
         : { dockerExecutable: options.dockerExecutable }),
     })
   }
-  return success((await loadAuthenticatedLocalRunView(request.system.cwd, runAlias, "cycle")).view)
+  const { result, view } = await loadAuthenticatedLocalRunView(
+    request.system.cwd,
+    runAlias,
+    "cycle",
+  )
+  return finishedRun(view, cycleRunFailure(result))
 }
 
 async function storedViewCommand(request: ApplicationCommandRequest): Promise<LocalCommandOutcome> {
@@ -1115,6 +1181,16 @@ function requireExactArgs(
   }
 }
 
+/** The model options that the command line names, with their unchecked values. */
+function piModelOptions(args: readonly string[], remediation: string): PiModelOptions {
+  return Object.fromEntries(
+    PI_MODEL_OPTION_NAMES.filter((name) => args.includes(name)).map((name) => [
+      name,
+      option(args, name, remediation),
+    ]),
+  )
+}
+
 function option(args: readonly string[], name: string, remediation?: string): string {
   const index = args.indexOf(name)
   const value = index < 0 ? undefined : args[index + 1]
@@ -1135,6 +1211,21 @@ function success(data: unknown): LocalCommandOutcome {
     exit_code: 0,
     data: z.json().parse(data),
   }
+}
+
+/** A run that is finished and recorded. With a failure it keeps the record but is no success. */
+function finishedRun(
+  data: Readonly<Record<string, unknown>>,
+  failure: RunFailure | undefined,
+): LocalCommandOutcome {
+  return failure === undefined
+    ? success(data)
+    : {
+        status: "refused",
+        code: "COMMAND_FAILED",
+        exit_code: 3,
+        data: z.json().parse({ ...data, ...failure }),
+      }
 }
 
 const RECEIPT_PATH_REMEDIATION =
@@ -1159,15 +1250,22 @@ const INVENTORY_TIME_LIMIT_REMEDIATION =
 const INVENTORY_BYTE_LIMIT_REMEDIATION =
   "The stored run inventory exceeded a read or record byte ceiling. This cycle may already have spent model budget. Preserve the alias, .goppi records and original key; inspect prior activity and possible charges. Do not delete or truncate evidence, or retry the alias as if no attempt ran. Bounded read-only recovery is separate from execution authority."
 
+const CLAUDE_API_KEY_PLACES =
+  "put a Claude Console API key in the variable that the plan names, for this command only, or in the project's .env file (mode 0600)"
+const CLAUDE_SUBSCRIPTION_ROUTE =
+  "If you have only a claude.ai subscription, make the answers of both sides in your own Claude Code session and score them with goppi assessment paired-grade; see docs/EXTERNAL_PAIRED_ASSESSMENT.md."
+
 const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
-  CLAUDE_ACCOUNT_DIRECTORY_INVALID:
-    "Select the existing absolute Claude configuration directory. Goppi reads its path only and does not read or change account files.",
-  CLAUDE_ACCOUNT_NOT_SIGNED_IN:
-    "Sign in to the installed Claude Code CLI with your own account before you choose this opt-in runner. Goppi does not log in or switch accounts. No model call started.",
-  CLAUDE_VERSION_UNSUPPORTED:
-    "Select the reviewed Claude Code 2.1.341 executable. Goppi checks the exact installed version before execution. No model call started.",
+  ...EXTERNAL_PAIRED_REMEDIATIONS,
+  CLAUDE_LOGIN_UNSUPPORTED: `Run Claude Code with an API key: ${CLAUDE_API_KEY_PLACES}. Then run goppi config plan profile --agent claude-account --executable <absolute-path> --credential-env <ENV_NAME> --model <model-id>, and use its runner in a new plan with a new run alias. ${CLAUDE_SUBSCRIPTION_ROUTE} No model call started.`,
+  CLAUDE_API_KEY_MISSING: `Set the API key: ${CLAUDE_API_KEY_PLACES}. Then run the same command again. ${CLAUDE_SUBSCRIPTION_ROUTE} This command started no model call and used no new execution grant or run alias. Goppi does not use a saved login instead.`,
+  CLAUDE_VERSION_UNSUPPORTED: `Goppi runs Claude Code ${CLAUDE_CODE_NATIVE_VERSIONS.join(", ")}. Install one of them in a new folder, so your own Claude Code does not change: npm install --prefix <new-folder> @anthropic-ai/claude-code@${CLAUDE_CODE_NEWEST_NATIVE_VERSION} && node <new-folder>/node_modules/@anthropic-ai/claude-code/install.cjs. Then use <new-folder>/node_modules/.bin/claude as the executable. No model call started.`,
+  CLAUDE_VERSION_CHANGED:
+    "Put back the executable that the plan names, or make a new plan: run goppi config plan profile --agent claude-account again, then use its runner in a new plan with a new run alias. No model call started.",
   CLAUDE_ACCOUNT_PROBE_FAILED:
-    "The installed Claude Code version or account-status check did not finish. Check the selected executable and account directory. No model call started.",
+    "Run the selected executable with --version. It must finish within 30 seconds and print one line. When it says that the native binary is not installed, npm did not run the install script: run node <install-folder>/node_modules/@anthropic-ai/claude-code/install.cjs. No model call started.",
+  EXECUTABLE_TOO_LARGE:
+    "Goppi reads the whole executable at each start and keeps a private copy, so it refuses a larger file. Check that the path names the program itself. For Claude Code, use a version from docs/SUPPORT_MATRIX.md. No model call started.",
   AUTHORING_EXCHANGE_GENERATION_RECORD_MISSING:
     "Restore the original private generation record. The draft links to that record, so Goppi cannot export a complete authoring exchange.",
   GENERATION_RECORD_TOO_LARGE:
@@ -1186,7 +1284,7 @@ const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
     "Preserve the original .goppi evidence and local integrity key. A stored approved case, checkpoint, receipt or evidence bundle needed for this method is missing or inconsistent. Restore only verified original artifacts; do not delete records, recreate the key, or start a new run to hide the mismatch.",
   NODE_VERSION_UNSUPPORTED: `Use ${SUPPORTED_NODE_TEXT} to generate a local example; the native and AA plans bind the exact host Node executable. No example files were written.`,
   PAIRED_PLAN_DRAFT_SOURCE_INVALID:
-    "Inspect the authenticated baseline failure from the selected Pi runtime, imported proposal, exact run/case binding, and current harness. Restore the original sealed source artifacts; the draft command does not repair or substitute them.",
+    "Check --proposal, --run and --case. This command accepts only a baseline that ran with the supported Pi version, a proposal that came from this baseline run and case, and a harness that did not change after that run. For a baseline that ran with Claude Code, write the plan as docs/BASELINE_DISCOVERY.md describes. After a new baseline, make a new proposal from it with goppi propose draft --run <new baseline>. If all this is right, a stored source artifact is damaged or missing: restore the original; the draft command does not repair or substitute it.",
   PAIRED_PLAN_DRAFT_OUTPUT_INVALID:
     "Inspect the existing private plan worksheet under .goppi/authoring. Restore its fixed source bindings or use a separately reviewed private copy; Goppi does not overwrite conflicting or unsafe files.",
   PROPOSAL_DRAFT_SOURCE_INVALID:
@@ -1307,6 +1405,10 @@ const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
     "This run alias was reserved by another invocation. Inspect goppi run show --run <alias> --human and reconcile activity and possible charges before a human decides whether to resume; do not start a second execution automatically.",
   EXECUTION_BUSY:
     "An attempt this command reached is still held by its recorded owner: a goppi process on this host that is running it or stopped while its cleanup was pending, or a process on another host. It was not started again. Wait for that process to end, then run the same command again. In a long-lived host such as an MCP server or a Pi session the owner can be that host's own process: end it first so that the next command recovers the attempt. An attempt recorded on another host is recovered there.",
+  EXECUTION_CONFLICT:
+    "An executable or a recorded attempt differs from what this command expects, so the process was not started. If the evaluated CLI or its runtime was updated after the plan was sealed, seal a new plan. If not, and the run is native, a process can have changed Goppi's copy of the executable: while no goppi run is active, remove goppi-<user ID>-executables in TMPDIR, /var/tmp or /tmp (chmod -R u+rwX makes it removable), and run the same command again. Do not change stored records.",
+  RUN_DIRECTORY_UNAVAILABLE:
+    "Goppi found no directory outside the project in which a native process can start, so the process was not started and its attempt was not reserved. It looked in TMPDIR, /var/tmp and /tmp. The run and the copy of the executable each need a directory that you can write to, on a file system with free space that permits execution (not mounted noexec). The run also needs a short path. Make such a directory and name it in TMPDIR, for example with `mkdir -m 700 /var/tmp/g && export TMPDIR=/var/tmp/g`. Then run the same command again.",
   LOCAL_RUN_INVENTORY_PRESENCE_INVALID:
     "The incomplete run's inventory or prior runner accounting cannot be verified. Preserve .goppi and its original local integrity key, inspect prior activity and possible charges, and do not recreate missing artifacts or resume this alias to bypass the mismatch.",
   LOCAL_RUN_FIXED_PROGRAM_CHANGED:
@@ -1328,7 +1430,7 @@ const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
   LOCAL_TRANSPORT_WAIT_RECORD_LIMIT:
     "A transport-wait record exceeded the private record ceiling. Preserve existing run evidence and possible charges; do not truncate the record or retry a consumed runner attempt.",
   LOCAL_EXECUTION_CANCELLED:
-    "The local evaluation was cancelled after owned cleanup completed; retry the same run alias to recover durable work.",
+    "Goppi stopped the command and cleaned up. For goppi cycle, the same run alias keeps the finished stages, but it can lose the finished answers of the open stage, make more model calls, and still end as incomplete. For a complete comparison, use a new run alias. For another command, look at the stored state first (goppi baseline inspect or goppi assessment show). A baseline whose execution grant is used cannot run again with the same run alias.",
   LOCAL_CANCELLATION_CLEANUP_PENDING:
     "Owned workload cleanup is still pending; retry after cleanup can be reconciled.",
   HOLDOUT_EXPOSURE_RECEIPT_BLOCKED: RECEIPT_PATH_REMEDIATION,
@@ -1395,6 +1497,7 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
   const failureCode =
     domainInputCode ?? (inputInvalid ? "LOCAL_COMMAND_INPUT_INVALID" : safeFailureCode(cause))
   const cleanup = safeCleanupState(cause)
+  const keySearch = keySearchFailure(failureCode, request.command)
   const fallback =
     request.command === "report" || request.command === "measure" || request.command === "gate"
       ? "Use goppi run list --human to inspect saved aliases, then goppi run show --run <alias> --human to inspect stored evidence. If integrity verification fails, restore the original project artifacts and integrity key; do not reinitialize the project or create a replacement key."
@@ -1419,6 +1522,7 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
     remediation =
       safeRemediationOverride(cause) ??
       splitSaltRecordRemediation(cause) ??
+      keySearch?.remediation ??
       FAILURE_REMEDIATIONS[failureCode] ??
       fallback
   }
@@ -1429,13 +1533,22 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
         ? fieldPaths(cause.fieldPaths.map((path) => ({ path })))
         : cause instanceof LocalEvalsetAuthoringError
           ? cause.fieldPaths
-          : undefined
+          : cause instanceof ExternalPairedError
+            ? cause.invalidFields
+            : undefined
   return {
     status: "refused",
     code: inputInvalid ? "COMMAND_INPUT_INVALID" : "COMMAND_FAILED",
     exit_code: 3,
     data: {
       failure_code: failureCode,
+      ...(cause instanceof ClaudeAccountError ||
+      cause instanceof PiModelDeclarationError ||
+      (cause instanceof NativeMaterialError && cause.code === "EXECUTABLE_TOO_LARGE")
+        ? { message: cause.message }
+        : keySearch === undefined
+          ? {}
+          : { message: keySearch.message }),
       ...(cleanup === undefined ? {} : { cleanup }),
       ...(invalidFields === undefined ? {} : { invalid_fields: [...invalidFields] }),
       remediation,
@@ -1482,7 +1595,8 @@ function nativePolicyRemediation(
  * every other failure keeps the generic per-code or fallback remediation unchanged.
  */
 function safeRemediationOverride(cause: unknown): string | undefined {
-  if (cause instanceof CodexSkillSetupError) return cause.remediation
+  if (cause instanceof CodexSkillSetupError || cause instanceof PiModelDeclarationError)
+    return cause.remediation
   if (!(cause instanceof Error) || !("context" in cause)) return undefined
   const context = cause.context
   if (typeof context !== "object" || context === null || !("remediation" in context)) {
@@ -1570,6 +1684,7 @@ async function sealNativePlanCommand(
       )
     throw cause
   }
+  if (spec.runner.profile === "claude_code_2_1_341_native") requireClaudeApiKeyRunner(spec.runner)
   const approvedDraftDigest = await resolveLocalReference(
     request.system.cwd,
     "draft",
@@ -1579,6 +1694,7 @@ async function sealNativePlanCommand(
   await assertNativeAutomationAllowed(request.system.cwd)
   const plan = createLocalNativeCyclePlan(spec, { approvedDraftDigest, proposalDigest })
   await validateLocalNativePlanResources(request.system.cwd, plan)
+  const approved = await loadApprovedEvalset(projectFile(request.system.cwd), approvedDraftDigest)
   await storeLocalNativeCyclePlan(request.system.cwd, plan)
   await storeLocalReference(request.system.cwd, "plan", plan.plan_id, plan.content_digest, {
     backend: "native",
@@ -1590,8 +1706,29 @@ async function sealNativePlanCommand(
     alias: plan.plan_id,
     plan_digest: plan.content_digest,
     model_contacted: false,
+    ...worstCaseDisclosure(plan.measurement_policy, approved),
     next_command: sealedPlanNextCommand("--plan", plan.content_digest),
   })
+}
+
+/**
+ * Tells the author of a plan how often its criteria can pass by chance. A stage can finish with
+ * any count from the minimum pairs to its approved cases, so both ends are checked.
+ */
+function worstCaseDisclosure(
+  policy: MeasurementPolicy,
+  approved: Pick<ApprovedEvalsetBundle, "partition">,
+): Readonly<{ limitations?: readonly string[] }> {
+  const pairs = (stage: DevelopmentStage) => {
+    const planned = orderedDevelopmentStageCaseIds(approved.partition, stage).length
+    const minimum = policy.fixed_horizon.minimum_pairs
+    return planned < minimum ? [] : [minimum, planned]
+  }
+  const limitations = worstCasePassLimitations(policy, {
+    held_in: pairs("held_in"),
+    held_out: pairs("held_out"),
+  })
+  return limitations.length === 0 ? {} : { limitations }
 }
 
 function sealedPlanNextCommand(selector: "--plan" | "--docker-plan", planDigest: string): string {

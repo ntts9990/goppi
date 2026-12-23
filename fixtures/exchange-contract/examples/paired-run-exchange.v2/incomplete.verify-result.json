@@ -1,0 +1,52 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "run",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.paired_run_verification_result.v2",
+    "status": "valid",
+    "layout": "paired_trajectory_handoff",
+    "input": "<INPUT>",
+    "paired_output": "<INPUT>/paired",
+    "format": "v2",
+    "format_scope": "terminal_native_paired_run",
+    "cycle_status": "stopped",
+    "row_count": 24,
+    "manifest_digest": "sha256:34686d492423c62ae27498d5f06d6e59636d32ae51f67b44d56ac186734d9069",
+    "trajectory": {
+      "status": "valid",
+      "output": "<INPUT>/trajectory",
+      "format": "v2",
+      "manifest_digest": "sha256:9f1fc9252c737f53bde8815492ec29b7f87a2c1e8cfddc384b0a1b2fddda0890",
+      "availability_counts": {
+        "retained": 0,
+        "not_retained": 0,
+        "unsupported": 24,
+        "interrupted": 0,
+        "malformed": 0,
+        "storage_failure": 0,
+        "total": 24
+      },
+      "capture_profile": "native_pi_1_3_lifecycle.v1"
+    },
+    "integrity_scope": "self_consistent_content_closure",
+    "authenticity": "content_digest_only",
+    "local_checks": {
+      "source_authentication": "not_reperformed",
+      "retained_trace_binding": "not_reperformed"
+    },
+    "portable_checks": {
+      "content_closure": "valid"
+    },
+    "source_local_authentication_independently_reverified": false,
+    "producer_projection_independently_verified": false,
+    "independent_provenance_established": false,
+    "privacy_status": "private_defaults_match"
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "<CONTENT_DIGEST>"
+}

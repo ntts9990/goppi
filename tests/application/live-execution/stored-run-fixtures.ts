@@ -26,6 +26,7 @@ import {
 } from "../../../src/application/live-execution/run-store.js"
 import type { VerifierEvidenceBundle } from "../../../src/binding/types.js"
 import { calculateVerifierEvidenceDigest } from "../../../src/binding/verifier-evidence-digest.js"
+import type { HardFailure } from "../../../src/contracts/common.js"
 import { sealPatchManifestV2 } from "../../../src/contracts/patch-manifest-v2.js"
 import type { DevelopmentStage } from "../../../src/contracts/stage.js"
 import { calculateEvalsetApprovalReceiptDigest } from "../../../src/evalset/authoring.js"
@@ -142,15 +143,25 @@ export async function runFixtureCycle(
   authoring: unknown,
   options: Readonly<{
     pauseAfterStage?: DevelopmentStage
-    stop?: Readonly<{ stage: DevelopmentStage; limitation: string }>
+    /** The evalset that the run measures. The default one has 4 explore and 2 confirm cases. */
+    evalset?: ReturnType<typeof createEvalset>
+    /** Closes a stage before its evaluation: for hard failures when given, else as partial. */
+    stop?: Readonly<{
+      stage: DevelopmentStage
+      limitation: string
+      hardFailures?: readonly HardFailure[]
+    }>
     /** Rewrites an arm's outcomes before the bundle is bound, sealed and stored. */
     arm?: (
       variant: "baseline" | "candidate",
       bundle: ReturnType<typeof runBundle>,
+      repeatIndex?: number,
     ) => ReturnType<typeof runBundle>
   }> = {},
 ): Promise<Readonly<{ plan: LocalDockerCyclePlan; cycle: FixtureCycle }>> {
-  const cycleFixture = createFixture(root)
+  const cycleFixture = createFixture(root, options.evalset)
+  if (options.evalset !== undefined)
+    await writeApprovedEvalset(root, EvalsetSchema.parse(options.evalset))
   const project = await writeStoredRunProject(root)
   const plan = await storeFixturePlan(root, authoring)
   const configDigest = project.config.content_digest
@@ -158,8 +169,9 @@ export async function runFixtureCycle(
     variant: "baseline" | "candidate",
     bundle: ReturnType<typeof runBundle>,
     approved: ApprovedEvalsetBundle,
+    repeatIndex = 0,
   ) => {
-    const armed = options.arm === undefined ? bundle : options.arm(variant, bundle)
+    const armed = options.arm === undefined ? bundle : options.arm(variant, bundle, repeatIndex)
     const written = bindVerifiers(configBundle(armed, configDigest), approved)
     await writeVerifierBundle(root, written)
     return written
@@ -188,13 +200,13 @@ export async function runFixtureCycle(
               run_id: request.run_id,
               stage: request.stage,
               stage_input_digest: request.stage_input_digest,
-              reason: "partial",
-              hard_failures: [],
+              reason: options.stop.hardFailures === undefined ? "partial" : "hard_failure",
+              hard_failures: [...(options.stop.hardFailures ?? [])],
               limitations: [options.stop.limitation],
             }),
           }
         }
-        const completed = completedStage(request.stage, request.run_id)
+        const completed = completedStage(request.stage, request.run_id, options.evalset)
         if (plan.repeats === 1) {
           return {
             kind: "completed" as const,
@@ -225,11 +237,13 @@ export async function runFixtureCycle(
               "baseline",
               runBundle(completed.baseline, repeatRunId),
               request.approved,
+              repeatIndex,
             ),
             candidate: await bound(
               "candidate",
               runBundle(completed.candidate, repeatRunId),
               request.approved,
+              repeatIndex,
             ),
           })
         }

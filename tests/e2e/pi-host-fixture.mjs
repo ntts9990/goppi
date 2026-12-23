@@ -33,11 +33,38 @@ export async function installPackedPiConsumer(repositoryRoot, temporaryRoot) {
     consumerRoot,
     goppiBin: join(consumerRoot, "node_modules/.bin/goppi"),
     extensionPath: join(consumerRoot, "node_modules/@ntts9990/goppi/dist/extension.mjs"),
-    piPackageRoot: join(consumerRoot, "node_modules/@earendil-works/pi-coding-agent"),
     tarball: basename(tarball),
     packageSha256: createHash("sha256")
       .update(await readFile(tarball))
       .digest("hex"),
+  }
+}
+
+/**
+ * Install the Pi that goppi supports into `directory`, as a user does: goppi's package has no Pi.
+ * Return its package folder and its `pi` command.
+ */
+export async function installUserPi(repositoryRoot, directory) {
+  const { devDependencies } = await readJson(join(repositoryRoot, "package.json"))
+  const name = "@earendil-works/pi-coding-agent"
+  await mkdir(directory, { recursive: true })
+  execFileSync(
+    "npm",
+    [
+      "install",
+      "--prefix",
+      directory,
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      `${name}@${devDependencies[name]}`,
+    ],
+    { cwd: directory, stdio: "pipe", timeout: 300_000 },
+  )
+  await assertInstalledPi15Closure(directory)
+  return {
+    piPackageRoot: join(directory, "node_modules", name),
+    piExecutable: join(directory, "node_modules/.bin/pi"),
   }
 }
 
@@ -52,7 +79,7 @@ const PI_1_5_FIRST_PARTY_PACKAGES = [
   "pi-tui",
 ]
 
-export async function assertInstalledPi15Closure(consumerRoot) {
+async function assertInstalledPi15Closure(consumerRoot) {
   for (const name of PI_1_5_FIRST_PARTY_PACKAGES) {
     const metadataPath = join(consumerRoot, "node_modules/@earendil-works", name, "package.json")
     const metadata = JSON.parse(await readFile(metadataPath, "utf8"))
@@ -168,7 +195,7 @@ export async function preparePolicyProject({
       source.replace(
         returnLine,
         `  if (${JSON.stringify(slow)}.includes(task.case_id)) {
-${witnessPath === undefined ? "" : `    const {spawn}=await import('node:child_process'); const {writeFileSync,appendFileSync}=await import('node:fs'); const descendant=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); writeFileSync(${JSON.stringify(witnessPath)},JSON.stringify({pid:process.pid,descendant:descendant.pid})); appendFileSync(${JSON.stringify(`${witnessPath}.invocations`)},JSON.stringify({cwd:process.cwd(),pid:process.pid})+"\\n");`}
+${witnessPath === undefined ? "" : `    const {spawn}=await import('node:child_process'); const {writeFileSync,appendFileSync,renameSync}=await import('node:fs'); const descendant=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); writeFileSync(${JSON.stringify(`${witnessPath}.partial`)},JSON.stringify({pid:process.pid,descendant:descendant.pid})); renameSync(${JSON.stringify(`${witnessPath}.partial`)},${JSON.stringify(witnessPath)}); appendFileSync(${JSON.stringify(`${witnessPath}.invocations`)},JSON.stringify({cwd:process.cwd(),pid:process.pid})+"\\n");`}
     await new Promise((resolve) => setTimeout(resolve, ${witnessPath === undefined ? 1500 : 60000}))
   }\n${returnLine}`,
       ),

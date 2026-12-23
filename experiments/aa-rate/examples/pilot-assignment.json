@@ -1,0 +1,115 @@
+{
+  "schema": "goppi.aa_rate_assignment.v1",
+  "study_id": "aa-rate-example-pilot",
+  "purpose": "pilot",
+  "arms": ["a"],
+  "tasks": ["candidate-01", "candidate-02", "candidate-03", "candidate-04"],
+  "bundle_count": 3,
+  "order": {
+    "method": "sha256_balanced_first_arm.v1",
+    "seed": "example-seed"
+  },
+  "bundles": [
+    {
+      "bundle_id": "b0001",
+      "number": 1,
+      "first_arm": "a"
+    },
+    {
+      "bundle_id": "b0002",
+      "number": 2,
+      "first_arm": "a"
+    },
+    {
+      "bundle_id": "b0003",
+      "number": 3,
+      "first_arm": "a"
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "b0001+a+candidate-01",
+      "bundle_id": "b0001",
+      "arm": "a",
+      "task_id": "candidate-01",
+      "sequence": 1
+    },
+    {
+      "session_id": "b0001+a+candidate-02",
+      "bundle_id": "b0001",
+      "arm": "a",
+      "task_id": "candidate-02",
+      "sequence": 2
+    },
+    {
+      "session_id": "b0001+a+candidate-03",
+      "bundle_id": "b0001",
+      "arm": "a",
+      "task_id": "candidate-03",
+      "sequence": 3
+    },
+    {
+      "session_id": "b0001+a+candidate-04",
+      "bundle_id": "b0001",
+      "arm": "a",
+      "task_id": "candidate-04",
+      "sequence": 4
+    },
+    {
+      "session_id": "b0002+a+candidate-01",
+      "bundle_id": "b0002",
+      "arm": "a",
+      "task_id": "candidate-01",
+      "sequence": 5
+    },
+    {
+      "session_id": "b0002+a+candidate-02",
+      "bundle_id": "b0002",
+      "arm": "a",
+      "task_id": "candidate-02",
+      "sequence": 6
+    },
+    {
+      "session_id": "b0002+a+candidate-03",
+      "bundle_id": "b0002",
+      "arm": "a",
+      "task_id": "candidate-03",
+      "sequence": 7
+    },
+    {
+      "session_id": "b0002+a+candidate-04",
+      "bundle_id": "b0002",
+      "arm": "a",
+      "task_id": "candidate-04",
+      "sequence": 8
+    },
+    {
+      "session_id": "b0003+a+candidate-01",
+      "bundle_id": "b0003",
+      "arm": "a",
+      "task_id": "candidate-01",
+      "sequence": 9
+    },
+    {
+      "session_id": "b0003+a+candidate-02",
+      "bundle_id": "b0003",
+      "arm": "a",
+      "task_id": "candidate-02",
+      "sequence": 10
+    },
+    {
+      "session_id": "b0003+a+candidate-03",
+      "bundle_id": "b0003",
+      "arm": "a",
+      "task_id": "candidate-03",
+      "sequence": 11
+    },
+    {
+      "session_id": "b0003+a+candidate-04",
+      "bundle_id": "b0003",
+      "arm": "a",
+      "task_id": "candidate-04",
+      "sequence": 12
+    }
+  ]
+}

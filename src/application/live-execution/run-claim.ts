@@ -43,7 +43,7 @@ import {
  * attempt journal's owner check and `RUN_ALREADY_RESERVED`).
  */
 export const LOCAL_RUN_CLAIM_GENERATIONS = 1_024
-// Two records per generation stay below the 4,096 entries one private directory scan admits.
+// Two records per generation are 2,048; the rest is room for temporaries and unknown names.
 const CLAIM_DIRECTORY_MAX_ENTRIES = 3_072
 const CLAIM_RECORD_MAX_BYTES = 64 * 1_024
 // A peer publishing its claim or release while the directory is listed changes it; list again.

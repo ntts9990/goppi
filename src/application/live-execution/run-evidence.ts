@@ -5,6 +5,8 @@ import {
   ArtifactStoreMissingError,
   createFileStageArtifactStore,
 } from "../../artifacts/store.js"
+import { orderedDevelopmentStageCaseIds } from "../../evalset/stage-partition.js"
+import { loadApprovedEvalset } from "../../evalset/storage.js"
 import type { ReadProjectFileOptions } from "../../project/artifacts.js"
 import { declaredCriteria } from "./criteria.js"
 import { loadLocalCyclePlan } from "./local-plan.js"
@@ -60,5 +62,29 @@ export async function loadLocalRunEvidenceContext(
   ) {
     throw new Error("LOCAL_DECLARED_POLICY_MISMATCH")
   }
-  return { plan, criteria } as const
+  return { plan, criteria, plannedCases: await plannedCases(root, plan, result, options) } as const
+}
+
+/** The cases that the plan has for the stages that this run opened, counted once for each stage. */
+async function plannedCases(
+  root: string,
+  plan: Awaited<ReturnType<typeof loadLocalCyclePlan>>,
+  result: LocalRunResult,
+  options: ReadProjectFileOptions,
+): Promise<number> {
+  const stages = result.cycle.stage_artifacts
+  // Only a stage that closed early does not state its number of cases.
+  const approved = stages.some((stage) => stage.status === "closed")
+    ? await loadApprovedEvalset(`${root}/goppi.project.json`, plan.approved_draft, options)
+    : undefined
+  return stages.reduce(
+    (sum, stage) =>
+      sum +
+      (stage.status === "evaluated"
+        ? stage.measurement_receipt.missingness_sensitivity.planned_cases
+        : approved === undefined
+          ? 0
+          : orderedDevelopmentStageCaseIds(approved.partition, stage.stage).length),
+    0,
+  )
 }

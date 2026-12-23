@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { CliErrorV2Schema } from "../../src/application/command-presentation.js"
 import {
@@ -31,6 +31,7 @@ import {
   EXAMPLE_ENDPOINT,
   EXAMPLE_MODEL,
 } from "../support/provider-selection.js"
+import { ownTemporaryRoot } from "../support/temporary-directory.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
@@ -53,6 +54,7 @@ const DAEMON = { context_name: "default", engine_id: "fake-engine" }
 const SYNTHETIC_KEY = `SYNTHETIC-NOT-A-KEY-${"x".repeat(24)}`
 const describePosix = process.platform === "win32" ? describe.skip : describe
 
+beforeEach(ownTemporaryRoot)
 afterEach(cleanupExecutionFixtures)
 afterAll(disposeExecutionSnapshot)
 
@@ -140,6 +142,18 @@ async function cli(argv: readonly string[], live: Parameters<typeof runTaskCli>[
     ...(live === undefined ? {} : { live }),
   })
   return { code, stdout: stdout.join(""), stderr: stderr.join("") }
+}
+
+async function fullHuman(output: Awaited<ReturnType<typeof cli>>): Promise<string> {
+  const path = output.stderr.match(/^Record: (.+)$/mu)?.[1] ?? ""
+  expect(output.stderr.trimEnd().split("\n")).toHaveLength(3)
+  const record = JSON.parse(await readFile(path, "utf8"))
+  const error = CliErrorV2Schema.parse(JSON.parse(record.stderr))
+  expect(output.stderr.split("\n")[0]).toBe(`ERROR: ${error.error.code}`)
+  expect(output.stderr).toContain(`grant ${error.error.grant_consumption ?? "unknown"}`)
+  expect(output.stderr).toContain(`next ${error.error.next_action ?? "inspect_record"}`)
+  expect(record.full_text).toEqual(expect.any(String))
+  return record.full_text
 }
 
 /** A calibrated task with a sealed live policy and grant, through the CLI as an operator would. */
@@ -237,8 +251,8 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     })
     expect(probe).not.toHaveBeenCalled()
     const missingHuman = await cli(ready.run(["--human"]), { hostStore: ready.store, probe })
-    expect(missingHuman.stderr).toContain("EXAMPLE_PROVIDER_API_KEY")
-    expect(missingHuman.stderr).toContain(
+    expect(await fullHuman(missingHuman)).toContain("EXAMPLE_PROVIDER_API_KEY")
+    expect(await fullHuman(missingHuman)).toContain(
       "The grant was not consumed and no provider was contacted",
     )
 
@@ -258,8 +272,8 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       probe,
       ...withKey,
     })
-    expect(readableHuman.stderr).toContain("the grant file was not read")
-    expect(readableHuman.stderr).not.toContain("stays usable")
+    expect(await fullHuman(readableHuman)).toContain("the grant file was not read")
+    expect(await fullHuman(readableHuman)).not.toContain("stays usable")
     await chmod(ready.grantFile, 0o600)
 
     // The capability check observes another daemon, or fails: the host is refused.
@@ -280,7 +294,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       probe: fakeProbe({ context_name: "default", engine_id: "another-engine" }),
       ...withKey,
     })
-    expect(otherDaemonHuman.stderr).toContain("it stays usable until it expires")
+    expect(await fullHuman(otherDaemonHuman)).toContain("it stays usable until it expires")
     const unsupported = await cli(ready.run(), {
       hostStore: ready.store,
       probe: fakeProbe({
@@ -331,8 +345,8 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       probe: imageProbe([respelled]),
       ...withKey,
     })
-    expect(spellingHuman.stderr).toContain(`it lists the same digest as ${respelled}`)
-    expect(spellingHuman.stderr).not.toContain("stays usable")
+    expect(await fullHuman(spellingHuman)).toContain(`it lists the same digest as ${respelled}`)
+    expect(await fullHuman(spellingHuman)).not.toContain("stays usable")
     const otherImage = await cli(ready.run(), {
       hostStore: ready.store,
       probe: imageProbe([`node@sha256:${"9".repeat(64)}`]),
@@ -534,7 +548,7 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       hostStore: real,
       claimSettleMs: 50,
     })
-    expect(againHuman.stderr).not.toContain("stays usable")
+    expect(await fullHuman(againHuman)).not.toContain("stays usable")
     const authorizationFile = await privateJson(ready.inputs, {
       schema: "goppi.task_world_execution_authorization_input.v1",
       operator_label: "operator-declared-2",
@@ -643,11 +657,13 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
         next_action: "run_on_policy_host",
       })
       const human = await cli(ready.run(["--human"]), { ...withKey, hostStore: store })
-      expect(human.stderr).toContain("This run consumed nothing and contacted no provider.")
-      expect(human.stderr).toContain("host key the policy was sealed with")
-      expect(human.stderr).not.toContain("not consumed")
-      expect(human.stderr).not.toContain("stays usable")
-      expect(human.stderr).not.toContain("do not reuse")
+      expect(await fullHuman(human)).toContain(
+        "This run consumed nothing and contacted no provider.",
+      )
+      expect(await fullHuman(human)).toContain("host key the policy was sealed with")
+      expect(await fullHuman(human)).not.toContain("not consumed")
+      expect(await fullHuman(human)).not.toContain("stays usable")
+      expect(await fullHuman(human)).not.toContain("do not reuse")
       expect(
         JSON.parse((await cli(["show", ...ready.base], { hostStore: store })).stdout),
       ).toMatchObject({
@@ -665,8 +681,10 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       next_action: "fix_grant_file",
     })
     const readableHuman = await cli(ready.run(["--human"]), { ...withKey, hostStore: otherHost })
-    expect(readableHuman.stderr).toContain("This run consumed nothing and contacted no provider.")
-    expect(readableHuman.stderr).not.toContain("do not reuse")
+    expect(await fullHuman(readableHuman)).toContain(
+      "This run consumed nothing and contacted no provider.",
+    )
+    expect(await fullHuman(readableHuman)).not.toContain("do not reuse")
     await chmod(ready.grantFile, 0o600)
 
     // Every view there leaves the attempt to the records where it was sealed, never available.
@@ -729,18 +747,20 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       next_action: "preserve_evidence",
     })
     const damagedHuman = await cli(ready.run(["--human"]), { ...otherDaemon, hostStore: real })
-    expect(damagedHuman.stderr).toContain("treat it as consumed and never count on it")
-    expect(damagedHuman.stderr).not.toContain("This run consumed nothing")
+    expect(await fullHuman(damagedHuman)).toContain("treat it as consumed and never count on it")
+    expect(await fullHuman(damagedHuman)).not.toContain("This run consumed nothing")
     // A prerequisite to fix keeps its own step, which the unknown never forbids.
     const noKey = await cli(ready.run(["--human"]), {
       probe: fakeProbe(),
       resolveCredential: async () => ({}),
       hostStore: real,
     })
-    expect(noKey.stderr).toContain("Refused: no provider credential is configured.")
-    expect(noKey.stderr).toContain("never delete, replace or restore host authorization state")
-    expect(noKey.stderr).toContain("Next: configure_credential.")
-    expect(noKey.stderr).not.toContain("do not reuse")
+    expect(await fullHuman(noKey)).toContain("Refused: no provider credential is configured.")
+    expect(await fullHuman(noKey)).toContain(
+      "never delete, replace or restore host authorization state",
+    )
+    expect(await fullHuman(noKey)).toContain("Next: configure_credential.")
+    expect(await fullHuman(noKey)).not.toContain("do not reuse")
     expect(await readdir(ready.attempts)).toEqual([])
   })
 
@@ -782,8 +802,10 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       ...withKey,
       hostStore: ready.store,
     })
-    expect(unreadableHuman.stderr).toContain("This run consumed nothing and contacted no provider.")
-    expect(unreadableHuman.stderr).not.toContain("stays usable")
+    expect(await fullHuman(unreadableHuman)).toContain(
+      "This run consumed nothing and contacted no provider.",
+    )
+    expect(await fullHuman(unreadableHuman)).not.toContain("stays usable")
     expect(await readdir(otherHome)).toEqual([])
   })
 
@@ -833,9 +855,9 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       next_action: "fix_grant_file",
     })
     const human = await cli([...run, "--human"], live)
-    expect(human.stderr).toContain("the grant file holds no grant that can claim it")
-    expect(human.stderr).not.toContain("already consumed")
-    expect(human.stderr).not.toContain("stays usable")
+    expect(await fullHuman(human)).toContain("the grant file holds no grant that can claim it")
+    expect(await fullHuman(human)).not.toContain("already consumed")
+    expect(await fullHuman(human)).not.toContain("stays usable")
     // Nor is this attempt's own grant once its body changed and its seal no longer verifies.
     const tampered = sealTaskWorldExecutionGrantV2({
       ...ownBody,
@@ -847,9 +869,11 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       .run(["--human"])
       .map((arg) => (arg === ready.grantFile ? tamperedFile : arg))
     const tamperedHuman = await cli(tamperedRun, live)
-    expect(tamperedHuman.stderr).toContain("the grant file holds no grant that can claim it")
-    expect(tamperedHuman.stderr).toContain("Next: fix_grant_file.")
-    expect(tamperedHuman.stderr).not.toContain("stays usable")
+    expect(await fullHuman(tamperedHuman)).toContain(
+      "the grant file holds no grant that can claim it",
+    )
+    expect(await fullHuman(tamperedHuman)).toContain("Next: fix_grant_file.")
+    expect(await fullHuman(tamperedHuman)).not.toContain("stays usable")
     expect(JSON.parse((await cli(["show", ...ready.base], live)).stdout)).toMatchObject({
       policy_attempt: "available",
     })

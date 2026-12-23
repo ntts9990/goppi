@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { loadFrozenLocalExploreCases } from "../../evalset/local-authoring.js"
@@ -26,6 +27,8 @@ import { throwIfLocalExecutionCancelled } from "../live-execution/cancellation.j
 import { assertLocalReceiptMatchesRequest } from "../live-execution/execution-port.js"
 import { inventoryHarness } from "../live-execution/harness-snapshot.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
+import { assertHarnessImportsInside } from "../live-execution/native-harness-imports.js"
+import { assertVerifierImportsInside } from "../live-execution/native-verifier-imports.js"
 import { resolveLocalReference } from "../live-execution/references.js"
 import {
   calculateLocalAaAuthoringDigest,
@@ -227,6 +230,11 @@ export async function runLocalAaPair(
         dockerExecutable: input.dockerExecutable ?? "docker",
       })
       const harness = executionBackend.harness
+      if (executionBackend.backend === "native") {
+        const leaf = executionBackend.harness.reference.source_leaf_relative
+        await assertHarnessImportsInside([join(session.root, leaf)], { kind: "conformance" })
+        await assertVerifierImportsInside(session.root, executionBackend.verifier, [leaf])
+      }
       for (const item of work) {
         throwIfLocalExecutionCancelled(input.signal)
         const result = await executeLocalArm({

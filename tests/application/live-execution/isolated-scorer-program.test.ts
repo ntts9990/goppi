@@ -4,7 +4,10 @@ import {
   createIsolatedScorerProgram,
   resolveIsolatedScorerPlanProgram,
 } from "../../../src/application/live-execution/isolated-scorer-program.js"
-import { createCompareVerifierProgram } from "../../../src/verifier/compare-verifier-scripts.js"
+import {
+  createCompareVerifierProgram,
+  createHistoricalCompareJsonVerifierProgram,
+} from "../../../src/verifier/compare-verifier-scripts.js"
 
 describe("isolated JSON scorer reconstruction", () => {
   it("recreates historical v1 and private v2 programs from exact stored bodies", () => {
@@ -64,5 +67,46 @@ describe("isolated JSON scorer reconstruction", () => {
         "ISOLATED_JSON_VERIFIER_PLAN_MISMATCH",
       )
     }
+  })
+
+  it("keeps sealed v1 and v2 programs on their original JSON semantics", () => {
+    for (const spec of [
+      { kind: "json", expected: '{"result":"caf\u00e9"}' },
+      { kind: "json", expected: '{"result":"caf\u00e9"}', commitment_nonce: "e".repeat(64) },
+    ] as const) {
+      const old = createHistoricalCompareJsonVerifierProgram(spec)
+      const current = createCompareVerifierProgram(spec)
+      expect(createIsolatedScorerProgram(old.body, old)).toEqual(old)
+      expect(createIsolatedScorerProgram(current.body, current)).toEqual(current)
+      expect(resolveIsolatedScorerPlanProgram(old, [old.body])).toEqual(old)
+      expect(resolveIsolatedScorerPlanProgram(current, [current.body])).toEqual(current)
+    }
+    const oldPlaceholder = createHistoricalCompareJsonVerifierProgram({
+      kind: "json",
+      expected: "null",
+    })
+    const oldPrivate = createHistoricalCompareJsonVerifierProgram({
+      kind: "json",
+      expected: '{"result":"caf\u00e9"}',
+      commitment_nonce: "f".repeat(64),
+    })
+    expect(resolveIsolatedScorerPlanProgram(oldPlaceholder, [oldPrivate.body])).toEqual({
+      executable: oldPrivate.executable,
+      argv: oldPrivate.argv,
+    })
+  })
+
+  it("keeps old colliding keys readable only with their pinned old program", () => {
+    const old = createHistoricalCompareJsonVerifierProgram({
+      kind: "json",
+      expected: '{"caf\u00e9":1,"cafe\u0301":2}',
+    })
+    expect(createIsolatedScorerProgram(old.body, old)).toEqual(old)
+    expect(() => createIsolatedScorerProgram(old.body)).toThrow()
+    expect(() =>
+      resolveIsolatedScorerPlanProgram({ executable: old.executable, argv: ["-e", "forged"] }, [
+        old.body,
+      ]),
+    ).toThrow("ISOLATED_JSON_VERIFIER_PLAN_MISMATCH")
   })
 })

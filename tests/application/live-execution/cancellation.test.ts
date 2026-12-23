@@ -78,7 +78,7 @@ describe("local execution cancellation", () => {
       data: {
         failure_code: "LOCAL_EXECUTION_CANCELLED",
         remediation:
-          "The local evaluation was cancelled after owned cleanup completed; retry the same run alias to recover durable work.",
+          "Goppi stopped the command and cleaned up. For goppi cycle, the same run alias keeps the finished stages, but it can lose the finished answers of the open stage, make more model calls, and still end as incomplete. For a complete comparison, use a new run alias. For another command, look at the stored state first (goppi baseline inspect or goppi assessment show). A baseline whose execution grant is used cannot run again with the same run alias.",
       },
     })
     expect(resolveCredential).not.toHaveBeenCalled()

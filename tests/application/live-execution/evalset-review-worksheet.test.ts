@@ -146,7 +146,7 @@ describe("automatic evalset approval worksheet", () => {
     })
     const approvedData = outputData(approved)
     expect(approvedData.next_command).toBe(
-      `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approvedData.draft_digest} --provider <provider> --model <model> --credential-env <ENV_NAME> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
+      `goppi config baseline-plan draft --plan-id <baseline-plan-id> --approved-draft ${approvedData.draft_digest} --provider openai_compatible --endpoint <https-url> --model <model> --credential-env <ENV_NAME> --token-prices input=<usd>,output=<usd>,cache_read=<usd>,cache_write=<usd> --verifier <project-relative-private.cjs> --max-fresh-runner-attempts <1..400> --max-reported-cost-usd <positive-decimal>`,
     )
     expect(approvedData.next_command).not.toContain("propose import")
     expect(resolveCredential).not.toHaveBeenCalled()

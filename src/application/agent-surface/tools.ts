@@ -272,7 +272,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_get_run",
     title: "Inspect a stored run",
     description:
-      "Get the verdict of one stored evaluation run of an AI agent or harness change. Use after goppi_list_runs or with a known run alias. Not for billing or liveness after an interruption; use goppi_get_execution_state. Effects: read-only; never starts or resumes work. Returns the classification (screened, confirmed, indeterminate, rejected or incomplete), limits and next actions; only subject.data.storage_state=complete includes a locally authenticated stored result, and subject.data.view.evidence_scope states per-stage source binding. A verdict is not merge approval.",
+      "Get the verdict of one stored evaluation run of an AI agent or harness change. Use after goppi_list_runs or with a known run alias. Not for billing or liveness after an interruption; use goppi_get_execution_state. Effects: read-only; never starts or resumes work. Returns the classification (screened, confirmed, improvement_observed, indeterminate, rejected or incomplete), limits and next actions; only subject.data.storage_state=complete includes a locally authenticated stored result, and subject.data.view.evidence_scope states per-stage source binding. A verdict is not merge approval.",
     input: z
       .object({
         run_alias: RunAlias,

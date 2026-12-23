@@ -317,7 +317,7 @@ describeFlow("v5 Pi pod flow against a fake Docker CLI (no daemon)", () => {
 
     const result = await pod.executor().executeTaskWorldPi(pod.request, confirm)
 
-    // #365: the daemon said "No such image: goppi-pi@sha256:…"; the answer keeps only its class.
+    // The daemon said "No such image: goppi-pi@sha256:…"; the answer keeps only its class.
     expect(result).toEqual({
       kind: "unavailable",
       code: "DOCKER_UNAVAILABLE",

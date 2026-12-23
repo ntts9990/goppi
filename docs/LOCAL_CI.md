@@ -1,6 +1,6 @@
 # Local-first quality checks
 
-Use Node 26 (exact version in `.nvmrc`; Node 24.11.0 or newer also builds) and pnpm 9.15.9. Install with
+Use Node 26.15.1 (`.nvmrc`; later 26.x and Node 24.11.0 or newer also build) and pnpm 9.15.9. Install with
 `pnpm install --frozen-lockfile --ignore-scripts`. No Docker, model credentials,
 web service or GitHub runner is needed for the normal gates. The runner fails early
 if execution uses an unsupported Node major. For an existing fnm installation, use
@@ -18,9 +18,22 @@ full/acceptance receipts or product evaluation evidence.
 | --- | --- | --- |
 | Prose/link review | Documentation wording, comments, formatting with no behavioral change | Review changed text, links and examples; no product test suite |
 | Selected test files plus relevant lint/type/build checks | A bounded behavior fix or local refactor with identified callers | Changed behavior, adjacent consumers and failure paths; use existing Vitest or Node test commands |
-| `pnpm run quality:quick` | Push hook; automatic pull request check; optional fast development check | Formatting/lint, types; in `architecture:check` the target-module kind matrix and frozen file edges, every semantic boundary rule, and the static shrinking ledgers and owner rules over source and test text; in `quality:test` the quality runner regression tests, the host temporary root owner and the agent surface ledger; not product test coverage |
+| `pnpm run quality:quick` | Push hook; automatic pull request check; optional fast development check | Formatting/lint, types; in `architecture:check` the target-module kind matrix and frozen file edges, every semantic boundary rule, the external packages that `src` imports (each must be in `dependencies`), and the static shrinking ledgers and owner rules over source and test text; in `quality:test` the quality runner regression tests, the host temporary root owner, the agent surface ledger, the packages that an install of Goppi adds (each at an exact version and with no AI provider SDK among them) and the links in the documents of the npm package; in `test:exchange-contract` the [formats that goppi and eosa exchange](EXCHANGE_CONTRACT.md); no other product test coverage |
 | `pnpm run quality:full` | Completed changes with broad or uncertain propagation across shared contracts or dependencies; automatic pull request check in the public repository | Product tests, build and packed package checks, once after the related edits settle |
 | `pnpm run quality:acceptance` | Broad runtime/installation integration changes and release candidates | Full plus native acceptance and installed integration checks |
+
+The manual acceptance stages include an installed paired statistics exchange.
+It builds the exact checkout with `scripts/pack-release.mjs`, runs the synthetic native example, exports v2,
+and checks the optional common result without changing the seven exchange files.
+It does not install Eosa or establish a cross-repository pass by itself.
+Another manual acceptance stage builds Eosa from a pinned commit.
+It checks the exact wheel hashes and compares the two installed CLIs.
+Both stages keep the exchange files unchanged and human review required.
+[Manual runs](#manual-full-acceptance-and-docker-runs-on-github) names the tools that the cross stage needs.
+The stage fails if setup, the pinned Eosa source, or wheel checks fail.
+If a Linux wheel hash differs from the macOS reference, record the Linux
+wheel hash and investigate its contents before adding a platform-specific pin.
+Do not treat a hash mismatch as a passing cross check.
 
 `architecture:check` compares its walk of `src` and `tests` with Git's file list, so it needs a
 Git work tree: measure a copy made with `git worktree add` or `git clone --shared`, not a copied
@@ -88,10 +101,11 @@ passed alone. A complete retry cost far more than the measured single-run saving
 Keep the bounded two-worker policy until comparable full-run timing and timeout
 evidence supports changing it; do not run competing suites on a busy machine.
 
-The general suite uses a finite 10-second default per-test deadline. Its previous
+The general suite uses a finite 30-second default per-test deadline. The first
 5-second default timed out different Git, cancellation, and sandboxed verifier tests
 across otherwise passing full runs on a shared host; each failed file passed in
-isolation. Tests with a reviewed longer operation keep their explicit deadlines.
+isolation. The next 10-second default timed out tests on a GitHub-hosted runner with
+2 vCPUs that take about 2 seconds on a fast workstation. Tests with a reviewed longer operation keep their explicit deadlines.
 This avoids repeating a full suite for ordinary scheduling delay; it is not a
 substitute for investigating a reproducible slow or hung test.
 
@@ -100,7 +114,8 @@ skill setup, one-case assessment authoring, private review material, declaration
 exact replay, and read-only show without model credentials. The same installed check reads and
 exports/verifies/compares historical v1 assessment fixtures. This runs locally and in explicitly
 selected manual acceptance jobs. Automatic pull request and main-push checks run the quick gate in
-the development repository and the quick and full gates in the public repository.
+the development repository and the quick and full gates in the public repository. The development
+repository also runs the quick gate on every push to an `integration/**` branch.
 
 `package.json#prepack` builds the package only. It does not run a quality gate, retain the generated
 tarball or establish its provenance. A release candidate requires the separate manual process in
@@ -114,12 +129,13 @@ from that script (or the one named by `GOPPI_ACCEPTANCE_TARBALL`), never a `pnpm
 members have stable output order. This is a transitional compiler option: when changing the
 declaration generator or compiler, keep the repeat-pack check and remove the option only after
 the replacement produces identical package bytes. Quick checks do not run the
-repeat-pack gate; full checks do (automatic in the public repository, manual here).
+repeat-pack gate; full checks do (automatic in the public repository, manual in the development
+repository).
 
 Append `--list` to inspect the actual ordered commands. Gates stop on the first
 failure and time out individual commands. They run sequentially, reusing existing
 test worker limits. The local full prefix runs static checks and the build first,
-then eight sequential product-file shards with a 27-minute limit each, merges their
+then nine sequential product-file shards with a 27-minute limit each, merges their
 blob reports, and applies the once-only coverage check before the packed-package
 checks. A shard, merge, coverage, or later-stage failure leaves no full receipt.
 Full verification can take several minutes as the suite grows.
@@ -138,7 +154,7 @@ Vitest 4.1.11 constructs a reporter loaded by CLI path with an options object, w
 the existing timing reporter accepts an output-path string; loading it during blob
 merge therefore fails. The gate clears the old timing file before its shards, so a
 previous direct run cannot be mistaken for current full-gate evidence. The merged
-JSON and eight blobs remain private diagnostics under
+JSON and nine blobs remain private diagnostics under
 `qa-evidence/local-vitest-shards/`. Preparation refuses symbolic-link ancestors and
 clears only these dedicated reports. Recheck reporter compatibility when upgrading
 Vitest instead of treating a missing or stale timing report as a gate result.
@@ -328,6 +344,7 @@ not protect changes made directly on GitHub. They validate the current working
 tree, so keep it aligned with the commit you intend to push; this is not a
 cryptographic attestation of the outgoing commits. A fresh clone needs its own
 hook installation. Never use `--no-verify` to conceal a failing gate.
+
 The hook removes Git's hook-only helper prefix from `PATH` and clears Git's
 repository-local environment before starting the gate. This keeps the manual
 gate's tool search path and prevents nested Git fixtures from operating on the
@@ -352,34 +369,40 @@ verified boundary and options to record a JSON report.
 ## GitHub cost policy
 
 The public repository runs the snapshot's own `ci.yml`: every pull request and push to main runs
-`Quality / Linux` (the quick gate on `.nvmrc`'s Node 26), `Quality / Linux / Node 24`, the full
-gate as `Full / Linux / checks` plus eight `Full / Linux / product tests (i/8)` shards, which the
+`Quality / Linux` (the quick gate on `.nvmrc`'s Node 26 and the check of the exchange contract in eosa), `Quality / Linux / Node 24`, the full
+gate as `Full / Linux / checks` plus nine `Full / Linux / product tests (i/9)` shards, which the
 `Full / Linux` job merges and passes only when every full job passed, and `Packed runtime / macOS`,
 which builds the package on the pinned `macos-26` arm64 image and runs `test:e2e` and
 `test:native:runtime` on Node 26, then both again on Node 24.20.0. The required checks
 are `Quality / Linux`, `Full / Linux` and `Packed runtime / macOS` (maintainer decision
-(2026-12-09)). Once the public repository's branch ruleset requires them (step 3 of the public
-repository order in [Releasing](RELEASING.md)), every merge there is checked on Linux and on
-macOS; until then they run but do not block a merge. GitHub-hosted runners are free
+(2026-12-09)). The ruleset of the public repository's `main` requires them (see
+[Releasing](RELEASING.md#one-time-setup)), so every merge there is checked on Linux and on
+macOS. GitHub-hosted runners are free
 for public repositories, while a private repository's macOS minutes count ten times its Linux
 minutes ([minute multipliers](https://docs.github.com/en/billing/reference/actions-minute-multipliers)),
 so macOS stays manual in the development repository. Acceptance and Docker stay manual in both.
 The rest of this section describes the development repository.
 
-Automatic PR and main-push runs have one Ubuntu job: quick verification only, with
-one install and a pnpm cache. There is no nightly schedule, automatic OS matrix,
-Docker setup or full test suite. Superseded runs of the same event/ref are cancelled.
+Automatic PR and main-push runs have one Linux job: quick verification and the check of the
+exchange contract in eosa, with one install and no Actions cache. They have no automatic OS matrix,
+Docker setup or full test suite. A scheduled job is added only when a task requires it. A push
+to an `integration/**` branch, such as a merge, runs the same job. A newer run of a pull request
+cancels its older one. Pushes do not cancel one another, so each pushed branch head gets its own
+result.
 Automatic jobs have a 12-minute ceiling including setup. Manual jobs have ceilings
 derived from measured run times (next section) and do not cancel one another.
-The stable check name is `Quality / Linux`; select it if branch protection is set up.
+The stable check name is `Quality / Linux`. The development repository's branch rules for
+`main` and the current integration branch require it and `Review verdict`. `Review verdict` shows that an approval
+was recorded for the commit; it does not show who recorded it.
 A green quick check is deliberately weaker than a local full or acceptance pass.
 
 The CI workflow has manual inputs for `quick`, `full` or `acceptance` on Linux, plus
-optional macOS packed-runtime and Docker jobs. All expensive options
-are off by default. Run these for explicit cross-platform/release validation, not
+optional Docker jobs. The macOS packed-runtime check is a separate manual workflow of the
+development repository, `macos-runtime.yml`, which no pull request, push or CI run starts. All
+expensive options are off by default. Run these for explicit cross-platform/release validation, not
 every edit. Manual execution is available after the workflow reaches the default
-branch. The CI workflow does not publish packages, push commits, or require write permission;
-only the release workflow publishes, as [the release guide](RELEASING.md) describes.
+branch. The CI workflow does not publish packages, push commits, or require write permission.
+Only the public snapshot includes the [release workflow](RELEASING.md) that publishes packages.
 Repository branch protection and account spending settings are not changed by these
 files. This policy reduces runner usage; it does not guarantee a zero Actions bill.
 
@@ -388,16 +411,19 @@ before citing it. Local macOS verification does not establish Linux-specific beh
 
 ## Commands in CI steps
 
-A check must fail whenever its command fails, so every `run:` in both `ci.yml` files is a plain
-command under the runner's default `bash -e` shell. `tests/quality/ci-workflow.mjs` refuses what
-could hide a failure: a `continue-on-error` or `shell` key, `BASH_ENV`, `ENV`, `SHELLOPTS` or
-`BASHOPTS`, a condition on a constant or on `always()`, `success()` or `failure()`, and in a command
-a pipe, `||`, `;`, `!`, `&`, a backtick, `$(...)` other than a whole `name=$(...)` line, `exit`,
-`eval`, a here-document, `sh -c` or `bash -c`, `set +`, a backslash, or `&&` in a multi-line
-command. That also rules out a pipe under `set -o pipefail` and `node -e` code with `||` or `;`.
-Put such logic in a Node script under `scripts/` that exits non-zero on failure, test it, and run
-it from the step, as `scripts/check-vitest-shards.mjs` is. `tests/quality/ci-workflow.node.mjs`
-lists every refused form.
+A check must fail whenever its command fails. CI run steps use the runner's default `bash -e` shell.
+`tests/quality/ci-workflow.mjs` rejects `continue-on-error`, custom shells, shell startup variables,
+constant or `always()` conditions, and commands that can hide failure.
+The steps for the temporary directory of the development workflow have narrow exceptions: the link
+test, byte arithmetic, the `printf` that sets `TMPDIR`, `TMP`, and `TEMP`, and `always()` on the
+step `Remove job temporary directory`, which checks nothing.
+It does not see a failure that an `if` or `while` condition hides, so never put a check in one.
+It still rejects other pipes, `||`, `;`, `!`, `&`,
+backticks, nested command substitutions, `exit`, `eval`, here-documents, inner shells, `set +`,
+backslashes, and multi-line `&&`.
+Put other complex logic in a tested Node script that exits non-zero on failure.
+`scripts/check-vitest-shards.mjs` is one example. `tests/quality/ci-workflow.node.mjs` lists the
+refused forms.
 
 The check reads block-style YAML text without a full YAML parser: it does not resolve YAML tags,
 or anchors outside a command (the public snapshot's workflow check refuses anchors). It does not
@@ -407,17 +433,24 @@ must check their results in a step.
 
 ## Manual full, acceptance and Docker runs on GitHub
 
-A standard GitHub-hosted Linux runner for this private repository has 2 vCPUs and 8 GB
+This section uses the job names of the development workflow, where all these runs are manual. The
+public `ci.yml` also runs the full gate on every pull request and push to main, under other names:
+`Full / Linux / checks` runs the steps other than the product tests, `Full / Linux / product tests
+(i/9)` runs one shard, and `Full / Linux` merges the shards. There `Quality / Linux` runs the
+quick gate and the check of the exchange contract in eosa, never the full gate. No public job uploads
+file times, so the record of file times is refreshed in the development repository.
+
+A standard GitHub-hosted Linux runner for a private repository has 2 vCPUs and 8 GB
 of RAM ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
 checked 2026-11-15). There the product Vitest suite needs about an hour in one two-worker job
 (its 547 files' test times sum to about 6,980 s at the Azure speed of run 45153434535), so the
 manual `full` profile runs the full gate in parts instead of one `quality:full` job:
 
 - `Quality / Linux` runs `quality:test`, then every `check` step except the product tests.
-- `Product tests / Linux (i/8)` builds the package, as `check` does before its product tests,
-  runs `pnpm run test:vitest --shard=i/8` and uploads a Vitest blob report and the shard's file
+- `Product tests / Linux (i/9)` builds the package, as `check` does before its product tests,
+  runs `pnpm run test:vitest --shard=i/9` and uploads a Vitest blob report and the shard's file
   times (a Vitest JSON report).
-- `Product tests / Linux` merges the eight reports with `vitest --merge-reports`, so every
+- `Product tests / Linux` merges the nine reports with `vitest --merge-reports`, so every
   failure appears in one run, and `scripts/check-vitest-shards.mjs` fails unless the reports
   are shards 1 to N of one N and each file that `test:vitest` lists ran exactly once.
 
@@ -433,7 +466,7 @@ shards ran only because Vitest 4.1.11 merges blob reports without removing repea
 ([blob reporter at v4.1.11](https://github.com/vitest-dev/vitest/blob/v4.1.11/packages/vitest/src/node/reporters/blob.ts));
 recheck that behavior and the sequencer interface when upgrading Vitest.
 
-The local gate uses the same eight `test:vitest --shard=i/8` selections sequentially, then
+The local gate uses the same nine `test:vitest --shard=i/9` selections sequentially, then
 merges and checks them once. CI uses the same selections in parallel;
 `tests/quality-runner.mjs` fails if either path drifts from `quality:test` plus the non-product
 steps of `check`, or if a shard is missing or repeats a product file. Local `quality:full`
@@ -465,7 +498,7 @@ runs those five sequentially when no selector is supplied. Splitting only the ma
 all scenario assertions while avoiding a combined wall-clock limit; it does not add an automatic
 Docker job or weaken the runtime checks inside a scenario.
 
-The manual `Docker installed task run / Node 24 / Linux` job builds the pinned Pi runtime with
+The manual `Docker installed task run / Node 26 / Linux` job builds the pinned Pi runtime with
 `docker/pi-1.8.0/build-and-inspect.sh` and runs `pnpm run test:e2e:task-run:docker`: the packed
 tarball, installed in a fresh project, creates a task, seals and calibrates its acceptance test on
 the real daemon, and prepares a live policy and a grant. Then `task run` refuses before any claim,
@@ -499,7 +532,7 @@ at the 30-minute limit of its `check` stage.
   one 10-minute stage that shares one install and one sentinel. Only the local gate checks
   that limit and that sharing.
 
-The workflow names no stage, so a stage added to local acceptance gets its own job.
+The workflow does not list the stages, so a stage added to local acceptance gets its own job.
 `tests/quality-runner.mjs` fails if the workflow lists stages itself, stops starting the full
 jobs for `acceptance`, or runs a stage before its build, and if the jobs no longer cover every
 stage after `check` and every native scenario exactly once. It also fails on any
@@ -511,8 +544,9 @@ product tests; an acceptance run passes only when every job passes. Local
 receipt.
 
 Every stage but `test:native` packs the checkout and installs the tarball into a temporary
-project with `npm install --ignore-scripts`, which downloads its dependencies, among them the
-pinned Pi 1.8.0 packages, from the public npm registry. No stage calls a model provider:
+project with `npm install --ignore-scripts`, which downloads its dependencies from the public npm
+registry. Goppi's package has no Pi, so `test:e2e:pi-install` and `test:e2e:pi-host` also install the
+pinned Pi 1.8.0 packages, as a user does. No stage calls a model provider:
 `test:e2e:pi-install` runs Pi against a loopback fixture provider behind a guard that refuses
 other hosts, and `test:e2e:pi-host` fails if the Pi host reaches its provider authentication.
 No stage needs Docker (the checks that mention it use a missing Docker executable), zsh, a
@@ -521,16 +555,20 @@ secrets.
 
 `test:e2e:statistics-cross` is the one stage that needs more tools. It fetches a pinned Eosa
 commit from GitHub, builds the two Eosa wheels with `uv 0.13.13`, and checks their SHA-256.
-It installs them into a Python 3.12 virtual environment with their dependencies from PyPI.
-The stage fails if `uv` is missing or has another version. Before that stage, the acceptance
-job and the release verify job set up Python 3.12 and install `uv 0.13.13`.
+Eosa pins Python 3.12 for this build. The stage then creates a virtual environment with
+`uv venv --python '>=3.12'`, because Eosa requires Python 3.12 or newer. If `uv` does not find
+a suitable Python on the computer, it downloads one. The stage installs the two local wheels
+into that environment and gets their dependencies from PyPI. The stage fails if `uv` is missing
+or has another version.
+Before that stage, the acceptance job and the release verify job set up Python 3.12, which
+puts it first on `PATH`, and install `uv 0.13.13`.
 
-Linux jobs run on `ubuntu-26.04`, image version 20261111.196.1 in run 43687717291, not on
+The Linux jobs of `ci.yml` run on `ubuntu-26.04`, image version 20261111.196.1 in run 43687717291, not on
 `ubuntu-latest`. That label moved from Ubuntu 24.04 (image 20261012.334.1 in the 2026-10-18
 runs) to 26.04 between measurements, and on 26.04 the protected `/bin/echo` case of
 `tests/runtime/native-executor.test.ts` fails (exit code 1) where it passed on 24.04. The
-label is set once, at `runs-on: &linux-runner` in `.github/workflows/ci.yml`. To move to a
-newer image, change that line, dispatch `acceptance` (which includes the full jobs) and
+label is set in each Linux job of `.github/workflows/ci.yml`. To move to a
+newer image, change those lines, dispatch `acceptance` (which includes the full jobs) and
 `docker`, and recompute the numbers below from that run.
 
 Derivation (2026-11-24). Vitest 4.1.11 runs a shard's files on the two workers
@@ -559,10 +597,10 @@ into each job's shard count from ci.yml, takes each shard's busiest worker, and 
 setup, checkout through build: job time less Vitest's duration was 0.6 to 0.8 minutes for product
 shards and 1.4 to 1.8 for Docker shards on Azure runners in those runs, so it adds 0.8 and 1.8.
 The historical forecast below used the 2026-11-24 refresh from runs 45234630439,
-45235668768 and 45244812298, then 564 product and 34 integration test files. On the current exact
-stack, the inventory is 575 product and 34 integration files. The duration record covers 563
-product files, including estimated shares for the two `execution-run` split files; the following
-12 product files use mean fallback until reports measure them:
+45235668768 and 45244812298, then 564 product and 34 integration test files. On
+2026-11-25 the inventory was 575 product and 34 integration files. The duration record then covered
+563 product files, including estimated shares for the two `execution-run` split files; the following
+12 product files used the mean:
 
 - `tests/agent-surface/failure-meanings.test.ts`
 - `tests/application/legacy-terminal-closure-salt-canary.test.ts`
@@ -590,10 +628,10 @@ them as an exact-head forecast:
 | Planned by duration weights | 32.3 | 25.0 | 20.7 |
 | Cut by path hash | 40.9 | 36.0 | 27.6 |
 
-The current product planner forecast for 575 files, including 12 mean-fallback weights, is 20.701,
+The product planner forecast of 2026-11-25 for 575 files, including 12 mean-fallback weights, is 20.701,
 18.023 and 16.013 minutes for 6, 7 and 8 shards. Seven shards miss the 18-minute target by 0.023
-minutes (about 1.4 seconds); the configured eight shards forecast at 16.013 minutes. The current
-Docker forecast for 34 recorded integration files is 32.301, 25.026 and 20.672 minutes for 3, 4 and
+minutes (about 1.4 seconds); the eight shards configured then forecast at 16.013 minutes. The Docker
+forecast of that day for 34 recorded integration files is 32.301, 25.026 and 20.672 minutes for 3, 4 and
 5 shards; the configured five shards are 2.661 minutes under the 23.333-minute target. These are
 read-only deterministic forecasts, not measured test-run durations. The historical table above stays
 as evidence for its earlier inventory. The split-file estimates still need a measured run before any
@@ -602,6 +640,9 @@ worker runs whole:
 `tests/task-world/attempt-evaluation-acceptance-runs.test.ts`, recorded at 500.5 s, keeps a
 product shard at 15.3 minutes, and `tests/integration/task-world-calibration.test.ts`, at
 595.1 s, a Docker shard at 19.1.
+
+Since 2026-12-22 nine product shards are configured. For the test files planned for goppi 0.0.6 (668
+files, 105 of them at the mean), the forecast is 18.288 minutes for eight shards and 16.473 for nine.
 
 Refresh the record now and then, not with each change, so that pull requests seldom touch it.
 Download the `product-durations-*` and `docker-durations-*` artifacts of a manual `full` run with
@@ -708,6 +749,11 @@ a minute on checkout, setup, install and build, then runs its stage:
 | `test:e2e:answers` | 5 | 31.5 | 29.2 | 1.0 |
 | `test:e2e:pi-host` | 10 | 205.1 | 163.2 | 3.9 |
 
+Since 2026-12-22 the limit of `test:native` is 15 minutes, not 5, because the stage grew from 33
+test files in goppi 0.0.5 to 41: that day it took 404 s on two Linux CPUs and 422 s on a Mac. The
+limit of its job rose from 11 to 17 minutes, which leaves room for about 74 s of preparation. The
+table and the next paragraph describe the runs of November.
+
 Every stage passed inside its local stage limit. All but `test:native` also took less than half
 of it, a 2x margin; `test:native` took 145.6 and 175.8 s of
 its 5 minutes, more than half in the second run, so it is the stage nearest its limit. The native
@@ -721,12 +767,12 @@ jobs.
 
 Each job limit is normally twice the job's longest measured time, rounded up to a minute. The
 sharded product and Docker integration jobs keep their limits, 27 and 35 minutes, and since
-2026-11-24 their shard counts are set instead. The current product inventory forecasts 16.013 minutes
-at the configured eight shards, within the 18-minute target; seven shards forecast at 18.023 and miss
-it by about 1.4 seconds. The current Docker inventory forecasts 20.672 minutes at the configured five
+2026-11-24 their shard counts are set instead. The product inventory of 2026-11-25 forecasts 16.013
+minutes at the eight shards configured then, within the 18-minute target; seven shards forecast at 18.023 and miss
+it by about 1.4 seconds. The Docker inventory of that day forecasts 20.672 minutes at the configured five
 shards, within its 23.333-minute target. These are deterministic plans, not measured run times. Times
 on slower runners and times of earlier file sets are recorded beside them and set no limit; should
-today's files need more, the shards are rebalanced or the heaviest tests made cheaper rather than a
+the present files need more, the shards are rebalanced or the heaviest tests made cheaper rather than a
 limit raised.
 `Quality / Linux`, the merged report and the acceptance stage list keep conservative values set
 before measurement. The packaged Docker scenario jobs temporarily retain
@@ -735,15 +781,15 @@ the existing 22-minute bound while the first exact-head sharded run measures `in
 
 | Job | Measured | Limit (min) |
 | --- | --- | --- |
-| `Quality / Linux`, full | 3.0 min in run 43687717291 | 12, set before measurement |
-| Each product test shard | Historical eight-shard runs and earlier inventories are recorded above. On the current 575-file inventory the deterministic 1.6x forecast is 20.701, 18.023 and 16.013 min for 6, 7 and 8 shards, respectively; 7 exceeds the 18-minute target by about 1.4 s, while the configured 8-shard forecast is 16.013 min. This remains a planning estimate, not a measured run. Eight cut by path hash with IV1's files: 5.8 to 21.9 min in run 45219931392 (shard 5/8: 1,267.5 s of tests; 3/8 18.3 and 6/8 16.7 min), and 24.6 min for shard 5/8 in run 45226810968. Six shards before IV1: about 12.2 min at Azure speed (shard 4/6 of run 45161293865: 11.5 min of tests scaled by its runner factor, plus 0.7 min of setup); 13.4 min (shard 4/6, run 43687717291) and, before the pi-flow split, 16.9 min (shard 1/6, run 45153434535); on slower runners 19.3 min (shard 4/6, run 45161293865, 1.62 times slower) | 27, kept |
+| `Quality / Linux`, full | 3.0 min in run 43687717291 | 12, set before measurement; 20 for the public `Full / Linux / checks` |
+| Each product test shard | Historical eight-shard runs and earlier inventories are recorded above. On the 575-file inventory of 2026-11-25 the deterministic 1.6x forecast is 20.701, 18.023 and 16.013 min for 6, 7 and 8 shards, respectively; 7 exceeds the 18-minute target by about 1.4 s, while the forecast for the eight shards configured then is 16.013 min. The forecast for the nine shards configured since 2026-12-22 is recorded above. This remains a planning estimate, not a measured run. Eight cut by path hash with IV1's files: 5.8 to 21.9 min in run 45219931392 (shard 5/8: 1,267.5 s of tests; 3/8 18.3 and 6/8 16.7 min), and 24.6 min for shard 5/8 in run 45226810968. Six shards before IV1: about 12.2 min at Azure speed (shard 4/6 of run 45161293865: 11.5 min of tests scaled by its runner factor, plus 0.7 min of setup); 13.4 min (shard 4/6, run 43687717291) and, before the pi-flow split, 16.9 min (shard 1/6, run 45153434535); on slower runners 19.3 min (shard 4/6, run 45161293865, 1.62 times slower) | 27, kept |
 | Merged product report | 0.4 min in run 43687717291 | 12, set before measurement |
 | Acceptance stage list | 0.3 min at most, runs 43721611971 and 43728384719 | 5, set before measurement |
-| Each acceptance stage | 5.2 min at most (`test:e2e:preview`), run 43728384719 | 11 |
-| Each Docker integration shard | Historical five-shard runs with the split files are recorded above. On the current 34-file integration inventory the deterministic 1.6x forecast is 32.301, 25.026 and 20.672 min for 3, 4 and 5 shards, respectively; the configured five-shard forecast is 2.661 min under the 23.333-minute target. This remains a planning estimate, not a measured run. Four planned by recorded time in run 45225113469: 11.1 to 16.7 min. Full directory: 17.5 min in run 43687717291; exact `b0c783f` later timed out twice at 35 min before completing 25 files. Two shards cut by path hash: 31.7 and 30.5 min for the heavier (runs 45161293865 and 45172002941). Three cut by path hash: 17.3, 31.9 and 8.7 min in run 45219931392 (948.0, 1,830.3 and 437.1 s of tests), 29.5, 26.5 and 8.3 min in run 45204716475, and shard 2/3 reached the limit in run 45226810968 | 35 |
+| Each acceptance stage | 5.2 min at most in November (`test:e2e:preview`), run 43728384719. On 2026-12-22 the `test:native` stage took 7.0 min without the preparation of its job | 17 |
+| Each Docker integration shard | Historical five-shard runs with the split files are recorded above. On the 34-file integration inventory of 2026-11-25 the deterministic 1.6x forecast is 32.301, 25.026 and 20.672 min for 3, 4 and 5 shards, respectively; the configured five-shard forecast is 2.661 min under the 23.333-minute target. This remains a planning estimate, not a measured run. Four planned by recorded time in run 45225113469: 11.1 to 16.7 min. Full directory: 17.5 min in run 43687717291; exact `b0c783f` later timed out twice at 35 min before completing 25 files. Two shards cut by path hash: 31.7 and 30.5 min for the heavier (runs 45161293865 and 45172002941). Three cut by path hash: 17.3, 31.9 and 8.7 min in run 45219931392 (948.0, 1,830.3 and 437.1 s of tests), 29.5, 26.5 and 8.3 min in run 45204716475, and shard 2/3 reached the limit in run 45226810968 | 35 |
 | Each Docker packaged evaluation scenario | 12.9 min at most among the three scenarios completed in run 43859654882; the combined job timed out before the last two completed | 22, retained pending the first sharded measurement |
 | Docker installed task run | 2.2 min in run 45185308880 (Pi runtime build 0.7 min, the e2e 0.7 min) | 5 |
-| macOS packed runtime | 3.4 min on `macos-26-arm64` in run 48183774711 (Node 26 only: `test:e2e` 1.95 min, `test:native:runtime` 0.5 min). The public job repeats both on Node 24, which took as long as Node 26 on one local Apple silicon Mac (55 and 54 s), so the public job is planned at about 6.0 min until its first run is measured | 12 public (Node 26 and 24), 7 development (Node 26 only) |
+| macOS packed runtime | 3.4 min on `macos-26-arm64` in run 48183774711 (Node 26 only: `test:e2e` 1.95 min, `test:native:runtime` 0.5 min). The public job repeats both on Node 24, which took as long as Node 26 on one local Apple silicon Mac (55 and 54 s), and the public job took 7.9 min in the goppi 0.0.5 release (run 50314890218) | 20 public (Node 26 and 24), because the native runtime tests have grown since that release; 7 development (Node 26 only) |
 
 Recompute N and the limits from a new run's blob reports and job times when the Vitest
 version, the runner image or the heaviest test files change, and the acceptance stage limits

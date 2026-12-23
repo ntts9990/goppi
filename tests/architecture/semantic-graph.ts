@@ -344,11 +344,15 @@ function collectNestedForms(
         edges.push(makeEdge(source, specifier, "import_type", true, sourceFile, context))
       }
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const specifier = staticModuleText(node.arguments[0])
+      const named = staticModuleText(node.arguments[0])
+      const specifier = named ?? installedModuleSpecifier(source, node)
       if (specifier === undefined) {
         unsupported.push(unsupportedForm(source, "computed_import", node, sourceFile))
       } else {
-        edges.push(makeEdge(source, specifier, "dynamic", false, sourceFile, context))
+        edges.push({
+          ...makeEdge(source, specifier, "dynamic", false, sourceFile, context),
+          ...(named === undefined ? { userInstalled: true as const } : {}),
+        })
         bindings.push({
           source,
           specifier,
@@ -718,6 +722,25 @@ function dynamicLocalName(node: ts.CallExpression): string {
     }
   }
   return "*"
+}
+
+/**
+ * The one module loaded from a path chosen at run time: the launcher imports the Pi that the user
+ * installed. Its dependency is known only while the declared type of the result names that package;
+ * any other computed import stays unsupported.
+ */
+const installedModules = new Map([
+  ["runtime/native-pi-launcher-v3.ts", "@earendil-works/pi-coding-agent"],
+])
+
+function installedModuleSpecifier(source: string, node: ts.CallExpression): string | undefined {
+  const declaration = ts.isAwaitExpression(node.parent) ? node.parent.parent : node.parent
+  const type = ts.isVariableDeclaration(declaration) ? declaration.type : undefined
+  if (type === undefined || !ts.isImportTypeNode(type) || !type.isTypeOf) return undefined
+  const declared = ts.isLiteralTypeNode(type.argument)
+    ? staticModuleText(type.argument.literal)
+    : undefined
+  return declared === installedModules.get(source) ? declared : undefined
 }
 
 function staticModuleText(node: ts.Node | undefined): string | undefined {

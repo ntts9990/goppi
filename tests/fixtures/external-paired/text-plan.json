@@ -1,0 +1,25 @@
+{
+  "schema": "goppi.external_paired_plan.v1",
+  "id": "pair-a",
+  "baseline_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "repeats": 2,
+  "cases": [
+    {
+      "case_id": "one",
+      "instruction": "Write the exact answer.",
+      "private_material": "one",
+      "verifier_source": "const r=JSON.parse(require(\"node:fs\").readFileSync(0,\"utf8\"));process.stdout.write(JSON.stringify({schema:\"goppi.assessment_verifier_response.v1\",request_digest:r.request_digest,verifier_runtime_digest:r.verifier.runtime_digest,outcome:{kind:\"binary\",value:r.task.assistant_output===r.material.private_material}}))",
+      "control_pass": "one",
+      "control_fail": "wrong"
+    },
+    {
+      "case_id": "two",
+      "instruction": "Write the exact answer.",
+      "private_material": "two",
+      "verifier_source": "const r=JSON.parse(require(\"node:fs\").readFileSync(0,\"utf8\"));process.stdout.write(JSON.stringify({schema:\"goppi.assessment_verifier_response.v1\",request_digest:r.request_digest,verifier_runtime_digest:r.verifier.runtime_digest,outcome:{kind:\"binary\",value:r.task.assistant_output===r.material.private_material}}))",
+      "control_pass": "two",
+      "control_fail": "wrong"
+    }
+  ]
+}

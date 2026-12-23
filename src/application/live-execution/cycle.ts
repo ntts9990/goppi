@@ -49,6 +49,7 @@ import {
   reportLocalExecutionProgress,
   throwIfLocalExecutionCancelled,
 } from "./cancellation.js"
+import { readRunnerCost } from "./cost-coverage.js"
 import {
   calculateExecutionScopeRunnerCeiling,
   calculateScopedExecutionIdentity,
@@ -80,7 +81,7 @@ import {
   localPlanRequiresHoldoutReceipt,
   parseLocalCyclePlan,
 } from "./local-plan.js"
-import { verifyClaudeAccountPreflight } from "./native-claude-account.js"
+import { resolveClaudeApiKey, verifyClaudeAccountPreflight } from "./native-claude-account.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
 import { prepareLocalNativeCycle } from "./native-preparation.js"
 import { validateNativeHarnessSnapshot } from "./native-snapshot-validation.js"
@@ -95,6 +96,11 @@ import {
   recordPairedTrajectory as persistPairedTrajectory,
 } from "./paired-trajectory-store.js"
 import { settleTransportStreak } from "./paired-transport-policy.js"
+import {
+  assertCaseCostLimits,
+  assertPiModelDeclaration,
+  type PiModelRunner,
+} from "./pi-declared-model.js"
 import { assertValidPiProviderSelection, PiProfileError } from "./pi-profile.js"
 import {
   isExecutablePiRunnerProfile,
@@ -107,6 +113,7 @@ import { prepareLocalDockerCycle } from "./preparation.js"
 import { verifyLocalRepeatedEvidence, verifyLocalRepeatedStageEvidence } from "./repeat-replay.js"
 import { recordLocalResumeReplay } from "./resume-replay-store.js"
 import { assertLocalRunUnclaimed, claimLocalRun } from "./run-claim.js"
+import { LocalRunIdentityConflictError } from "./run-identity-conflict.js"
 import {
   assertPlannedRunInventoryCapacity,
   assertRunnerObservationClosure,
@@ -187,40 +194,27 @@ async function readCycleProjectConfig(projectRoot: string) {
  *   recorded and sealed as `resume_replays`, and the run view names the count.
  */
 export function resumeBudgetLedger(
-  profile: LocalCyclePlan["runner"]["profile"],
+  runner: Pick<LocalCyclePlan["runner"], "profile"> & PiModelRunner,
   prior: readonly LocalReceiptObservation[],
   priorWaits: readonly LocalTransportWait[] = [],
 ): LocalRolloutBudgetLedger {
   const runners = prior.filter((observation) => observation.operation === "runner")
+  const readings = runners.map((observation) => readRunnerCost(runner, observation))
   return {
     attempts: runners.length,
     attemptIds: new Set(runners.map((observation) => observation.receipt.attempt_id)),
     usageKnownAttemptIds: new Set(
       runners
-        .filter(
-          (observation) =>
-            observation.usage !== undefined || observation.runner_usage !== undefined,
-        )
+        .filter((_observation, index) => readings[index]?.known === true)
         .map((observation) => observation.receipt.attempt_id),
     ),
-    piReportedCostUsd: runners.reduce((sum, observation) => {
-      const usage = observation.runner_usage ?? observation.usage
-      const cost =
-        usage === undefined
-          ? 0
-          : "runner_reported_cost_usd" in usage
-            ? usage.runner_reported_cost_usd
-            : usage.pi_reported_cost_usd
-      return sum + (typeof cost === "number" ? cost : 0)
-    }, 0),
+    piReportedCostUsd: readings.reduce((sum, reading) => sum + reading.atLeastUsd, 0),
     costUnknown:
-      (isPiRunnerProfile(profile) || profile === "claude_code_2_1_341_native") &&
+      (isPiRunnerProfile(runner.profile) || runner.profile === "claude_code_2_1_341_native") &&
       runners.some(
-        (observation) =>
-          observation.usage === undefined &&
-          observation.runner_usage === undefined &&
-          observation.unknown_cost === undefined &&
-          observation.runner_unknown_cost === undefined,
+        (observation, index) =>
+          readings[index]?.known !== true &&
+          (observation.unknown_cost ?? observation.runner_unknown_cost)?.kind !== "transport_error",
       ),
     pendingTransportOutage: undefined,
     consecutiveTransportFailures: 0,
@@ -239,6 +233,9 @@ export function resumeBudgetLedger(
             receipt: observation.receipt,
             ...(usage === undefined ? {} : { usage }),
             ...(unknownCost === undefined ? {} : { unknownCost }),
+            ...(observation.runner_report === undefined
+              ? {}
+              : { runnerReport: observation.runner_report }),
           },
         ] as const
       }),
@@ -353,9 +350,18 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
     })
     if (plan.runner.provider !== OPENAI_COMPATIBLE_PROVIDER)
       throw new PiProfileError("INVALID_PROVIDER", "New model calls require openai_compatible")
+    assertPiModelDeclaration(plan.runner)
   }
-  if (plan.runner.profile === "claude_code_2_1_341_native")
-    await verifyClaudeAccountPreflight(plan.runner, input.signal)
+  let claimed = input
+  if (plan.runner.profile === "claude_code_2_1_341_native") {
+    const { runner } = plan
+    await verifyClaudeAccountPreflight(runner, input.signal)
+    // A new run reads the key before the claim, so a missing key leaves the alias free for the next
+    // try. A resumed run holds its alias already, and it can have no model call left.
+    const apiKey = () => resolveClaudeApiKey(runner, input.resolveCredential)
+    const known = opened.prior === undefined ? await apiKey() : undefined
+    claimed = { ...input, resolveCredential: async () => known ?? (await apiKey()) }
+  }
   if (plan.schema === "goppi.local_native_cycle_plan.v1")
     await assertNativeAutomationAllowed(input.projectRoot)
   const config = await readCycleProjectConfig(input.projectRoot)
@@ -367,7 +373,7 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
   throwIfLocalExecutionCancelled(input.signal)
   const claim = await claimLocalRun(input.projectRoot, input.runAlias)
   try {
-    return await runClaimedLocalCycle(input, plan, config)
+    return await runClaimedLocalCycle(claimed, plan, config)
   } finally {
     // Released after a stop with workload cleanup pending too. That attempt's journal still names
     // its owner, so the next controller starts no new attempt before it: it stops at that attempt
@@ -392,7 +398,12 @@ async function runClaimedLocalCycle(
   const prepared =
     plan.schema === "goppi.local_native_cycle_plan.v1"
       ? { backend: "native" as const, ...(await prepareLocalNativeCycle({ ...input, plan })) }
-      : { backend: "docker" as const, plan, ...(await prepareLocalDockerCycle({ ...input, plan })) }
+      : {
+          backend: "docker" as const,
+          plan,
+          ...(await prepareDockerRun({ ...input, plan }, priorReservation !== undefined)),
+        }
+  assertCaseCostLimits(plan.runner, prepared.approved.evalset.cases)
   throwIfLocalExecutionCancelled(input.signal)
   const stageCaseCounts = {
     same_batch: orderedDevelopmentStageCaseIds(prepared.approved.partition, "same_batch").length,
@@ -516,14 +527,14 @@ async function runClaimedLocalCycle(
     ))
   } catch (cause) {
     if (cause instanceof ProjectError && cause.code === "IMMUTABLE_CONFLICT")
-      throw new Error("LOCAL_RUN_IDENTITY_CONFLICT")
+      throw new LocalRunIdentityConflictError("execution", { cause })
     throw cause
   }
   if (
     calculateLocalRunReservationCoreDigest(reservation) !==
     calculateLocalRunReservationCoreDigest(reservationCore)
   )
-    throw new Error("LOCAL_RUN_IDENTITY_CONFLICT")
+    throw new LocalRunIdentityConflictError("execution")
   // Under the claim, the reservation was read again, so only a writer that takes no claim (an
   // earlier Goppi) can have published this alias since.
   if (publication === "existing" && priorReservation === undefined) {
@@ -568,7 +579,7 @@ async function runClaimedLocalCycle(
     ]),
   )
   const budgetLedger = resumeBudgetLedger(
-    plan.runner.profile,
+    plan.runner,
     priorInventories.observations,
     priorInventories.transportWaits,
   )
@@ -633,6 +644,7 @@ async function runClaimedLocalCycle(
   if (prepared.backend === "native")
     await assertPreparedAuthority(input.projectRoot, prepared.workspaceAuthorityBindingDigest)
   const cycle = await runManualCycle(request, {
+    observeStageMicroseconds: () => Math.round(performance.now() * 1000),
     context: {
       projectFile: join(input.projectRoot, "goppi.project.json"),
       projectConfigDigest: config.content_digest,
@@ -704,11 +716,10 @@ async function runClaimedLocalCycle(
           ? {}
           : { recordSettledAnswer: input.onSettledAnswer }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
-        ...(isExecutablePiRunnerProfile(plan.runner.profile)
+        ...(isExecutablePiRunnerProfile(plan.runner.profile) ||
+        plan.runner.profile === "claude_code_2_1_341_native"
           ? { privateEnvironment }
-          : plan.runner.profile === "claude_code_2_1_341_native"
-            ? { privateEnvironment: async () => ({}) }
-            : {}),
+          : {}),
         ...(localPlanRequiresHoldoutReceipt(plan)
           ? { admitHeldOutRelease: admitHeldOutRelease(stageRequest) }
           : {}),
@@ -808,6 +819,7 @@ async function runClaimedLocalCycle(
             createLocalNativeExecutor({
               projectRoot: input.projectRoot,
               snapshotValidator: validateNativeHarnessSnapshot,
+              refuseWithoutPlace: true,
             })
           stageContext = {
             ...commonStage,
@@ -1090,6 +1102,20 @@ async function replaySealedLocalCycle(
   return completed
 }
 
+/** A reserved run whose stored snapshot differs was started by another version or with other inputs. */
+async function prepareDockerRun(
+  input: Parameters<typeof prepareLocalDockerCycle>[0],
+  reserved: boolean,
+): ReturnType<typeof prepareLocalDockerCycle> {
+  try {
+    return await prepareLocalDockerCycle(input)
+  } catch (cause) {
+    if (reserved && cause instanceof Error && cause.message === "DOCKER_SNAPSHOT_DIGEST_MISMATCH")
+      throw new LocalRunIdentityConflictError("execution", { cause })
+    throw cause
+  }
+}
+
 function assertReservationMatchesPlan(
   reservation: LocalRunReservation,
   plan: LocalCyclePlan,
@@ -1099,7 +1125,7 @@ function assertReservationMatchesPlan(
     reservation.plan_digest !== plan.content_digest ||
     (reservation.backend ?? "docker") !== backend
   )
-    throw new Error("LOCAL_RUN_IDENTITY_CONFLICT")
+    throw new LocalRunIdentityConflictError("plan")
 }
 
 async function resolveNativeExecutionScope(

@@ -14,6 +14,7 @@ Both CLIs accept `--input COMMON_INPUT` or `--exchange DIR --stage STAGE
 --split SPLIT`. These input modes are mutually exclusive.
 The first mode is operator-supplied data. It makes no source authentication
 claim. The second mode accepts one verified Goppi v2 exchange.
+Goppi also accepts a verified v3 exchange. Eosa does not read v3.
 Select one `evaluated` stage and require `--stage` and `--split` in that mode.
 `same_batch` and `held_in` use `explore`.
 `held_out` uses `confirm`. Reject a stage/split mismatch.

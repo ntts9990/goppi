@@ -9,7 +9,7 @@
 GitHub 계정이 필요하며, 저장소 쓰기 권한은 필요하지 않습니다. 제보 내용은 관리자와 제보자만 봅니다.
 이 정책은 설치 패키지에도 포함됩니다.
 
-현재 지원 대상은 npm에 게시된 `@ntts9990/goppi` `0.0.3`입니다. 보안 수정은 이 버전을
+현재 지원 대상은 npm에 게시된 `@ntts9990/goppi` `0.0.6`입니다. 보안 수정은 이 버전을
 기준으로 합니다. 관리자는 [@ntts9990](https://github.com/ntts9990)이며,
 응답·수정 일정에 대한 SLA는 제공하지 않습니다.
 
@@ -27,7 +27,7 @@ Report security problems privately through GitHub's
 access; only the maintainer and the reporter see the report. This policy is also included in the
 installed package.
 
-The current supported target is `@ntts9990/goppi` `0.0.3`, published on npm; security fixes
+The current supported target is `@ntts9990/goppi` `0.0.6`, published on npm; security fixes
 target that version. The maintainer is [@ntts9990](https://github.com/ntts9990), with no response or
 remediation SLA.
 

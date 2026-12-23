@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process"
-import { lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
+import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 
 import { resolveProjectArtifactPath } from "../../src/project/artifacts.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 const ownerFault = vi.hoisted(() => ({ path: undefined as string | undefined, uid: 0 }))
 const openFault = vi.hoisted(() => ({ path: undefined as string | undefined }))
@@ -44,7 +45,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 describe("private namespace directory remediation", () => {
   it("does not suggest chmod for a spec segment that is a file, not a directory", async () => {
     // Given: `.goppi/fileseg` is a private FILE, not a directory (an ENOTDIR case)
-    const root = await mkdtemp(join(tmpdir(), "goppi-remediation-file-"))
+    const root = await temporaryDirectory("goppi-remediation-file-")
     await mkdir(join(root, ".goppi"), { mode: 0o700 })
     await writeFile(join(root, ".goppi/fileseg"), "x", { mode: 0o600 })
 
@@ -65,7 +66,7 @@ describe("private namespace directory remediation", () => {
 
   it("still suggests chmod for a real mode mismatch (regression)", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-remediation-mode-"))
+    const root = await temporaryDirectory("goppi-remediation-mode-")
     await mkdir(join(root, ".goppi"), { mode: 0o700 })
     await mkdir(join(root, ".goppi/examples"), { mode: 0o755 })
 
@@ -86,7 +87,7 @@ describe("private namespace directory remediation", () => {
     // Given: the real refusal is a mode mismatch, but a fresh lstat (mocked here in place of an
     // unreachable real chown to another uid) reports a different owner -- the ownership message
     // must win, because a chmod by this user cannot fix another user's directory.
-    const root = await mkdtemp(join(tmpdir(), "goppi-remediation-owner-"))
+    const root = await temporaryDirectory("goppi-remediation-owner-")
     await mkdir(join(root, ".goppi"), { mode: 0o700 })
     const segmentPath = join(root, ".goppi/examples")
     await mkdir(segmentPath, { mode: 0o755 })
@@ -120,7 +121,7 @@ describe("private namespace directory remediation", () => {
     // as an ACL or extended attribute might cause on a real host). Nothing here can identify a
     // fixable cause, so there must be no chmod suggestion and no claim about a mode mismatch --
     // "found mode 0700, required 0700" would send the user in an unresolvable loop.
-    const root = await mkdtemp(join(tmpdir(), "goppi-remediation-eacces-"))
+    const root = await temporaryDirectory("goppi-remediation-eacces-")
     await mkdir(join(root, ".goppi"), { mode: 0o700 })
     const segmentPath = join(root, ".goppi/examples")
     await mkdir(segmentPath, { mode: 0o700 })
@@ -145,7 +146,7 @@ describe("private namespace directory remediation", () => {
 
   it("names the path relative to the project root, never the private absolute filesystem path", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-remediation-relative-"))
+    const root = await temporaryDirectory("goppi-remediation-relative-")
     // Only the last segment is wrong: recursive mkdir applies `mode` just to the leaf it
     // creates, so each ancestor is made private explicitly and only "better" is left open.
     await mkdir(join(root, ".goppi"), { mode: 0o700 })
@@ -169,7 +170,7 @@ describe("private namespace directory remediation", () => {
 
   it("safely quotes a directory name with shell metacharacters: no injection, and the command works", async () => {
     // Given: a directory name that would run an extra command if copy-pasted unquoted
-    const root = await mkdtemp(join(tmpdir(), "goppi-remediation-quote-"))
+    const root = await temporaryDirectory("goppi-remediation-quote-")
     const canaryName = "PWNED_MARKER"
     const canary = join(root, canaryName)
     // No "/" in the payload: a directory NAME cannot contain one, so the injection attempt

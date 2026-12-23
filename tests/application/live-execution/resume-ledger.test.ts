@@ -8,10 +8,11 @@ import type {
 import { sealDockerProcessReceipt } from "../../../src/runtime/docker-contracts.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
+const PI_1_3_0 = { profile: "pi_1_3_0" } as const
 
 describe("resumed rollout budget ledger", () => {
   it("keeps the cost known when the only attempt without usage was a transport failure", () => {
-    const ledger = resumeBudgetLedger("pi_1_3_0", [
+    const ledger = resumeBudgetLedger(PI_1_3_0, [
       runner("attempt-completed", {
         usage: {
           input_tokens: 10,
@@ -32,13 +33,11 @@ describe("resumed rollout budget ledger", () => {
   })
 
   it("still stops fail-closed when an attempt recorded neither usage nor a bound", () => {
-    expect(resumeBudgetLedger("pi_1_3_0", [runner("attempt-unreadable", {})]).costUnknown).toBe(
-      true,
-    )
+    expect(resumeBudgetLedger(PI_1_3_0, [runner("attempt-unreadable", {})]).costUnknown).toBe(true)
   })
 
   it("leaves no outage pending, because a resume is itself the operator acting", () => {
-    const ledger = resumeBudgetLedger("pi_1_3_0", [
+    const ledger = resumeBudgetLedger(PI_1_3_0, [
       runner("attempt-1", { unknown_cost: transportCost() }),
       runner("attempt-2", { unknown_cost: transportCost() }),
     ])
@@ -59,7 +58,7 @@ describe("resumed rollout budget ledger", () => {
    */
   it("rebuilds the transport failure total and the wait time already spent", () => {
     const ledger = resumeBudgetLedger(
-      "pi_1_3_0",
+      PI_1_3_0,
       [
         runner("attempt-1", { unknown_cost: transportCost() }),
         runner("attempt-2", {
@@ -80,7 +79,7 @@ describe("resumed rollout budget ledger", () => {
     const settled = runner("attempt-settled", { usage })
     const verifier = { ...runner("attempt-verifier", {}), operation: "verifier" as const }
 
-    const ledger = resumeBudgetLedger("pi_1_3_0", [transport, settled, verifier])
+    const ledger = resumeBudgetLedger(PI_1_3_0, [transport, settled, verifier])
 
     expect([...(ledger.recordedAttempts?.keys() ?? [])]).toEqual([
       "attempt-transport",
@@ -97,7 +96,7 @@ describe("resumed rollout budget ledger", () => {
   })
 
   it("ignores verifier attempts, which never spend runner budget", () => {
-    const ledger = resumeBudgetLedger("pi_1_3_0", [
+    const ledger = resumeBudgetLedger(PI_1_3_0, [
       { ...runner("attempt-verifier", {}), operation: "verifier" as const },
     ])
 

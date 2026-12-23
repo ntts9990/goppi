@@ -3,7 +3,7 @@
 Goppi는 [Apache License 2.0](LICENSE)으로 배포합니다. 별도로 명시하지 않는 한,
 프로젝트에 포함하려고 제출한 기여에도 같은 라이선스가 적용됩니다.
 
-Goppi의 현재 범위는 npm에 게시된 Apache-2.0 `@ntts9990/goppi` `0.0.3`입니다. 먼저 [첫 실행](docs/QUICKSTART.md)과
+Goppi의 현재 범위는 npm에 게시된 Apache-2.0 `@ntts9990/goppi` `0.0.6`입니다. 먼저 [첫 실행](docs/QUICKSTART.md)과
 [지원 범위](docs/SUPPORT_MATRIX.md)를 확인하세요.
 
 버그를 보고할 때는 `goppi --version` 출력과 설치 경로(npm 게시본, 소스 커밋, 관리자가 준 후보
@@ -19,12 +19,13 @@ OS·Node 버전(Docker 경로라면 Docker 버전도 포함), 실행 명령, 기
 리팩토링 전 동작을 테스트로 고정한 뒤 변경 후 재검증합니다. 같은 문제에 별도의 parser·writer·runner를
 추가하려면 기존 방식이 맞지 않는 구체적인 이유를 남겨주세요.
 
-소스 빌드와 검사에는 Node **26**(`.nvmrc`의 26.15.1) 또는 Node 24의 **24.11.0 이상**과 pnpm
-9.15.9가 필요합니다. 설치된 CLI는 Node 24.x·26.x 전체에서 동작하지만, 빌드 도구(tsdown)가 Node 24에서는
+소스 빌드와 검사에는 Node 26의 **26.15.1 이상**(`.nvmrc`는 26.15.1) 또는 Node 24의 **24.11.0 이상**과 pnpm
+9.15.9가 필요합니다. 설치된 CLI는 Node 24.x 전체와 26.15.1 이상의 26.x에서 동작하지만, 빌드 도구(tsdown)가 Node 24에서는
 24.11.0 이상을 요구합니다. 검증 명령과 런타임 버전은 [로컬 CI](docs/LOCAL_CI.md)와
 [goppi-preflight](.agents/skills/goppi-preflight/SKILL.md)가 관리합니다. 변경 범위에 맞는
 fresh gate를 실행하고 명령·결과·건너뛴 검사·검토 근거를 PR에 기록하세요. Docker 변경은 해당
 별도 검증이 필요하며, 모델 API 호출 없는 기본 native 검증과 구분합니다.
+goppi와 eosa가 주고받는 파일 형식을 바꾸면 [교환 형식 계약](docs/EXCHANGE_CONTRACT.md)의 절차를 따릅니다.
 품질 평가는 범위와 한계를 함께 표시합니다.
 테스트 통과만으로 사용자 성과나 경쟁 우위를 주장하지 않습니다.
 

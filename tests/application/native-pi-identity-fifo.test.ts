@@ -25,7 +25,7 @@ it.skipIf(process.platform === "win32")(
         ["--import", "tsx", "--input-type=module", "-e", code],
         { timeout: 5000, killSignal: "SIGKILL" },
       )
-      expect(stdout).toBe("NATIVE_PI_RUNTIME_FILE_INVALID")
+      expect(stdout).toBe("NATIVE_PI_INSTALLATION_INVALID")
     } finally {
       await rm(root, { recursive: true, force: true })
     }

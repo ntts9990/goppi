@@ -651,8 +651,8 @@ function parseHeader(raw: string, epoch: string, nonce: string): { argv: string[
     !Array.isArray(argv) ||
     argv.length > 256 ||
     // Existing v1 gateway-create evidence can contain a long source argument.
-    // Keep this read under the whole-file 16 KiB cap; v2 format (#41) and
-    // incident recovery (#40) are separate work.
+    // Keep this read under the whole-file 16 KiB cap; a v2 format and
+    // incident recovery are separate work.
     !argv.every((item) => typeof item === "string")
   )
     throw new Error("PI_FIXTURE_LEASE_INVALID")

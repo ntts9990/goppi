@@ -10,10 +10,10 @@ import { runCli } from "../../src/cli/run.js"
 
 describe("local CLI output", () => {
   it.each([
-    [["--help"], "60f877e07163e9a211078688069bdc0e3f14e7ed7696fbd32747156e00a39d3e"],
-    [["run", "--help"], "27f1daf6fd18f74ddd97cd4a2e4af45cd3ee0ff598dc07eab707f503a9b653f3"],
-    [["evalset", "--help"], "46ca5693ef483208d29d8656393f210ca199f506f4a1931695e2787218cb08ea"],
-    [["baseline", "--help"], "933a6fbfef60b022e851b3b36268ef24612954ba827f2fb2a1f8677f059054e1"],
+    [["--help"], "c1d0a2e1c800916fa495e40a895046e7c268aea5748aef0b5902f7d135ebf6cd"],
+    [["run", "--help"], "0d68ea43291b48fdfc65480380b0f07988cdebae1442ec1eadd8b97b4570e300"],
+    [["evalset", "--help"], "06c00017376313115b095a3a69d149501393fcbee5cc4398482ae60db405a482"],
+    [["baseline", "--help"], "6528e7200e381b05b0376c6d3ce310bfca3a88dc97ea78c27868db6f60921244"],
   ] as const)("pins the complete %j help bytes", async (args, sha256) => {
     const output = capture()
     expect(await runCli(args, context(output))).toBe(0)
@@ -26,7 +26,7 @@ describe("local CLI output", () => {
     expect(await runCli(["baseline", "--help"], context(output))).toBe(0)
     expect(output.stdout).toContain("goppi baseline execute --run <safe-alias> --authorization")
     expect(output.stdout).toContain("goppi config plan profile --agent claude-account")
-    expect(output.stdout).toContain("existing Claude Code login")
+    expect(output.stdout).toContain("A claude.ai login is not supported yet")
     expect(output.stdout).toContain("requires a bound grant and a reported-cost budget")
     expect(output.stdout).toContain("Reported cost is not a provider billing cap")
     expect(output.stdout).toContain("new preview calls are refused")
@@ -57,6 +57,7 @@ describe("local CLI output", () => {
     ["indeterminate", 2],
     ["incomplete", 2],
     ["rejected", 3],
+    ["improvement_observed", 4],
   ] as const)(
     "maps %s quality independently from command completion",
     async (classification, expected) => {
@@ -223,7 +224,13 @@ describe("local CLI output", () => {
 })
 
 function runResult(
-  classification: "screened" | "confirmed" | "indeterminate" | "incomplete" | "rejected",
+  classification:
+    | "screened"
+    | "confirmed"
+    | "indeterminate"
+    | "incomplete"
+    | "rejected"
+    | "improvement_observed",
   declared = false,
   options: Readonly<{
     profile?: "synthetic_conformance" | "pi_1_8_0"
@@ -235,7 +242,9 @@ function runResult(
       ? 0
       : classification === "rejected"
         ? 3
-        : 2
+        : classification === "improvement_observed"
+          ? 4
+          : 2
   return sealApplicationCommandResult({
     schema: "goppi.command_result.v1",
     command: "gate",

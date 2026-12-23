@@ -10,6 +10,32 @@ import { isVerificationRun } from "../../scripts/record-verification.mjs"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const recorder = join(root, "scripts/record-verification.mjs")
+/**
+ * Ends a test whose processes hang. It never decides a result: a test passes or fails on the state
+ * it observes, however long a busy computer takes to reach that state.
+ */
+const hangLimitMs = 60_000
+
+/** Read a state until it is defined. */
+async function observed(state, read) {
+  const giveUp = performance.now() + hangLimitMs
+  for (;;) {
+    const value = await read()
+    if (value !== undefined) return value
+    assert.ok(performance.now() < giveUp, `hung before ${state}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+function running(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (error.code === "ESRCH") return false
+    throw error
+  }
+}
 
 async function recorded(outputDirectory) {
   const names = await readdir(outputDirectory)
@@ -131,13 +157,17 @@ test("quality gate labels record gate runs only, as scripts/quality.mjs reads it
     Object.entries(process.env).filter(([name]) => !name.startsWith("GOPPI_ACCEPTANCE_")),
   )
   // Without a PATH no stage, Git or pnpm can start, so nothing here verifies anything.
-  const record = (label, command, env = { PATH: "" }) =>
-    spawnSync(process.execPath, [recorder, "--output-dir", output, label, "--", ...command], {
+  const record = (label, command, env = { PATH: "" }) => {
+    const args = [recorder, "--output-dir", output, label, "--", ...command]
+    const run = spawnSync(process.execPath, args, {
       cwd: root,
       encoding: "utf8",
       env,
-      timeout: 10_000,
+      timeout: hangLimitMs,
     })
+    assert.ifError(run.error)
+    return run
+  }
   const quality = (label, ...args) =>
     record(label, [process.execPath, "scripts/quality.mjs", ...args])
   const refused = (run, reason) => {
@@ -148,7 +178,7 @@ test("quality gate labels record gate runs only, as scripts/quality.mjs reads it
   try {
     const listed = quality("quality:acceptance", "acceptance", "--list")
     assert.equal(listed.status, 0, listed.stderr)
-    assert.match(listed.stdout, /^pnpm run quality:test \(2 min\)\n/)
+    assert.match(listed.stdout, /^pnpm run quality:test \(5 min\)\n/)
     const ciStages = quality("quality:acceptance", "acceptance", "--ci-stages")
     assert.equal(ciStages.status, 0, ciStages.stderr)
     assert.deepEqual(
@@ -298,9 +328,11 @@ test("an asynchronous log write failure terminates and reaps the owned check", a
     const run = spawnSync(process.execPath, ["--input-type=module", "-e", command], {
       cwd: root,
       encoding: "utf8",
-      timeout: 5_000,
+      timeout: hangLimitMs,
     })
     checkPid = Number(/check-pid=(\d+)/.exec(run.stdout)?.[1])
+    // At the limit spawnSync sends SIGTERM, which the recorder handles as an ordinary interruption.
+    assert.ifError(run.error)
     assert.ok(Number.isSafeInteger(checkPid) && checkPid > 0, run.stderr)
     assert.equal(run.status, 1, run.stderr)
     const [runId] = await readdir(output)
@@ -326,57 +358,66 @@ test("a log failure lets the quality runner reap its detached stage", {
   const stageCode = [
     "const fs = require('node:fs')",
     "process.on('SIGTERM', () => {})",
-    `fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify([process.pid, process.ppid]))`,
+    `fs.writeFileSync(${JSON.stringify(`${ready}.partial`)}, JSON.stringify([process.pid, process.ppid]))`,
+    `fs.renameSync(${JSON.stringify(`${ready}.partial`)}, ${JSON.stringify(ready)})`,
     "console.log('stage-ready')",
     "setInterval(() => {}, 1000)",
   ].join(";\n")
+  // The stage limit is longer than the hang limit, so it cannot end a stage that nothing stopped.
   const qualityCode = `
     import { runStages } from ${JSON.stringify(new URL("../../scripts/quality.mjs", import.meta.url).href)};
     await runStages([{ label: 'nested', command: process.execPath,
-      args: ['-e', ${JSON.stringify(stageCode)}], timeoutMs: 10_000 }],
+      args: ['-e', ${JSON.stringify(stageCode)}], timeoutMs: ${2 * hangLimitMs} }],
       { log: () => {}, stdio: 'inherit', forceDelayMs: 150 })
       .catch(() => { process.exitCode = 1 });
   `
+  // The recorder runs on a virtual clock that stops when the quality runner's production cleanup
+  // window has passed. The recorder must not have killed the runner by then, and a slow runner
+  // cannot lose a race against a clock that stands still.
   const command = `
     import { Writable } from 'node:stream';
+    import { mock } from 'node:test';
+    import { stageTerminationGraceMs } from ${JSON.stringify(new URL("../../scripts/quality.mjs", import.meta.url).href)};
     import { main } from ${JSON.stringify(new URL("../../scripts/record-verification.mjs", import.meta.url).href)};
+    mock.timers.enable({ apis: ['setTimeout'] });
     await main(['--output-dir', ${JSON.stringify(output)}, 'focused', '--', process.execPath,
       '--input-type=module', '-e', ${JSON.stringify(qualityCode)}], {
       createLogStream: () => new Writable({ write(_chunk, _encoding, callback) {
-        setImmediate(() => callback(Object.assign(new Error('log full'), { code: 'ENOSPC' })));
+        setImmediate(() => {
+          callback(Object.assign(new Error('log full'), { code: 'ENOSPC' }));
+          setImmediate(() => mock.timers.tick(stageTerminationGraceMs));
+        });
       }}),
-      forceDelayMs: 150,
     });
   `
   const recorderProcess = spawn(process.execPath, ["--input-type=module", "-e", command], {
     cwd: root,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: "ignore",
   })
-  const closed = new Promise((resolve) => recorderProcess.once("close", resolve))
+  let recorderCode
+  const closed = new Promise((resolve) =>
+    recorderProcess.once("close", (code) => {
+      recorderCode = code
+      resolve()
+    }),
+  )
   let stagePid
   let qualityPid
   try {
-    let identity
-    for (let attempt = 0; attempt < 500; attempt += 1) {
-      identity = await readFile(ready, "utf8").catch(() => undefined)
-      if (identity) break
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    assert.ok(identity, "nested stage never started")
-    ;[stagePid, qualityPid] = JSON.parse(identity)
-    let deadline
-    const result = await Promise.race([
-      closed,
-      new Promise((resolve) => {
-        deadline = setTimeout(() => resolve("still running"), 1_500)
-      }),
-    ]).finally(() => clearTimeout(deadline))
-    assert.equal(result, 1, "recorder did not finish after the nested stage cleanup")
+    ;[stagePid, qualityPid] = await observed("the nested stage started", () =>
+      readFile(ready, "utf8").then(JSON.parse, () => undefined),
+    )
+    // The runner reaps its stage before it exits, so a stage that outlives the runner is orphaned.
+    const outcome = await observed("the recorder finished", () => {
+      if (recorderCode !== undefined) return `exit ${recorderCode}`
+      if (!running(qualityPid) && running(stagePid)) return "orphaned stage"
+    })
+    assert.equal(outcome, "exit 1")
     const [runId] = (await readdir(output)).filter((name) => name !== "stage-ready.json")
     const record = JSON.parse(await readFile(join(output, runId, "result.json"), "utf8"))
     assert.equal(record.status, "failed")
     assert.equal(record.log, null)
-    assert.throws(() => process.kill(stagePid, 0), { code: "ESRCH" })
+    assert.equal(running(stagePid), false)
   } finally {
     if (stagePid) {
       try {
@@ -389,13 +430,7 @@ test("a log failure lets the quality runner reap its detached stage", {
       } catch {}
     }
     recorderProcess.kill("SIGKILL")
-    let cleanupDeadline
-    await Promise.race([
-      closed,
-      new Promise((resolve) => {
-        cleanupDeadline = setTimeout(resolve, 1_000)
-      }),
-    ]).finally(() => clearTimeout(cleanupDeadline))
+    await closed
     await rm(output, { recursive: true, force: true })
   }
 })

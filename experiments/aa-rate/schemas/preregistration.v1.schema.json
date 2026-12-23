@@ -1,0 +1,681 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ntts9990/goppi/blob/main/experiments/aa-rate/schemas/preregistration.v1.schema.json",
+  "title": "A/A rate study pre-registration values",
+  "description": "The values of one study that are frozen before its first session starts. The digest of this document names the frozen values. Each decimal value is a string. A pilot and a main measurement are two studies, and each has its own values.",
+  "oneOf": [
+    {
+      "description": "The values of a pilot. A pilot has one arm and makes no comparison.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "purpose",
+        "assignment_digest",
+        "pins_digest",
+        "execution",
+        "configuration",
+        "tasks",
+        "limits",
+        "analysis",
+        "task_selection",
+        "main_size"
+      ],
+      "properties": {
+        "schema": {
+          "const": "goppi.aa_rate_preregistration.v1"
+        },
+        "study_id": {
+          "$ref": "#/$defs/name"
+        },
+        "assignment_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "pins_digest": {
+          "description": "The SHA-256 of the bytes of the file that lists the pinned evaluator, data and images.",
+          "$ref": "#/$defs/digest"
+        },
+        "execution": {
+          "$ref": "#/$defs/execution"
+        },
+        "configuration": {
+          "$ref": "#/$defs/configuration"
+        },
+        "tasks": {
+          "$ref": "#/$defs/tasks"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "analysis": {
+          "$ref": "#/$defs/analysis"
+        },
+        "purpose": {
+          "const": "pilot"
+        },
+        "task_selection": {
+          "description": "The rule that selects the tasks of the main measurement. A pilot bundle is complete when each of its sessions has an outcome. The rule reads the complete bundles only: `n` is their number, and `k` is the number of them in which the task passed. The rule stops when `n` is less than `minimum_complete_bundles`. A task is in a range when `k / n` is from the minimum through the maximum of the range. The tasks of `first_range` come first, and the tasks of `fallback_range` fill the remainder. In each range, the task with the smallest `|2k - n|` is first, and then the order of the task list decides.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bundles",
+            "minimum_complete_bundles",
+            "first_range",
+            "fallback_range",
+            "order",
+            "tasks_needed"
+          ],
+          "properties": {
+            "bundles": {
+              "description": "The number of bundles of the pilot table. Each bundle gives a task one session.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            },
+            "minimum_complete_bundles": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            },
+            "first_range": {
+              "$ref": "#/$defs/pass_rate_range"
+            },
+            "fallback_range": {
+              "$ref": "#/$defs/pass_rate_range"
+            },
+            "order": {
+              "const": "nearest_to_half_then_list_order"
+            },
+            "tasks_needed": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        },
+        "main_size": {
+          "description": "The rule that sets the bundle count of the main measurement from the session time of the pilot. A run is one baseline run and has one half of `sessions_per_bundle` sessions. The time of a run is `run_overhead_ms` plus its sessions at the mean session time of the selected tasks. The planned time of a campaign is two runs for each bundle, plus two runs at the session time limit. The bundle count is the first of `bundle_counts` whose planned time is not more than `duration_ms`. The planned time does not include the time that the runner waits.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sessions_per_bundle",
+            "duration_ms",
+            "run_overhead_ms",
+            "review_session_duration_ms",
+            "bundle_counts"
+          ],
+          "properties": {
+            "sessions_per_bundle": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 400
+            },
+            "duration_ms": {
+              "description": "The time limit of the main campaign.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "run_overhead_ms": {
+              "description": "The time that goppi uses for one baseline run apart from the sessions.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "review_session_duration_ms": {
+              "description": "When the longest pilot session is longer than this time, the rule sets no bundle count, and a maintainer decides the session time limit again. The rule reads the known times.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "bundle_counts": {
+              "description": "The bundle counts that the main measurement can have, the largest first.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "The values of a main measurement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "purpose",
+        "assignment_digest",
+        "pins_digest",
+        "execution",
+        "configuration",
+        "tasks",
+        "limits",
+        "analysis",
+        "judgement",
+        "counting",
+        "theory",
+        "gate_budget"
+      ],
+      "properties": {
+        "schema": {
+          "const": "goppi.aa_rate_preregistration.v1"
+        },
+        "study_id": {
+          "$ref": "#/$defs/name"
+        },
+        "assignment_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "pins_digest": {
+          "description": "The SHA-256 of the bytes of the file that lists the pinned evaluator, data and images.",
+          "$ref": "#/$defs/digest"
+        },
+        "execution": {
+          "$ref": "#/$defs/execution"
+        },
+        "configuration": {
+          "$ref": "#/$defs/configuration"
+        },
+        "tasks": {
+          "$ref": "#/$defs/tasks"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "analysis": {
+          "$ref": "#/$defs/analysis"
+        },
+        "purpose": {
+          "const": "main"
+        },
+        "pilot": {
+          "description": "The pilot that selected the tasks: the digest of its pre-registration values, the digest of its result file and the SHA-256 of the record of its paired comparison.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["preregistration_digest", "result_digest", "cycle_record_sha256"],
+          "properties": {
+            "preregistration_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "result_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "cycle_record_sha256": {
+              "description": "The SHA-256 of the bytes of the record of the one bundle that the pilot ran as a paired comparison of goppi against the model. That bundle is not in the pilot result and selects no task.",
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "judgement": {
+          "description": "How the analysis judges a bundle. The analysis calls the measurement code of goppi with these values of the measurement policy. It has no judgement code of its own.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sources",
+            "alpha",
+            "minimum_meaningful_improvement",
+            "non_inferiority_margin",
+            "minimum_pairs"
+          ],
+          "properties": {
+            "sources": {
+              "description": "The judgement source files of goppi at the commit that freezes the values: the folder, the number of its files and one digest. The digest is the SHA-256 of the canonical JSON of the list of the files, each with its path and the SHA-256 of its bytes, in the order of the paths. `freeze.mjs --rule-sources` prints the list and the digest.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "files", "sha256"],
+              "properties": {
+                "path": {
+                  "const": "src/measurement"
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            },
+            "alpha": {
+              "$ref": "#/$defs/decimal"
+            },
+            "minimum_meaningful_improvement": {
+              "$ref": "#/$defs/decimal"
+            },
+            "non_inferiority_margin": {
+              "$ref": "#/$defs/decimal"
+            },
+            "minimum_pairs": {
+              "description": "The number of pairs that a bundle must have. It is the number of tasks, so that goppi judges only a bundle in which each task has both outcomes.",
+              "type": "integer",
+              "minimum": 6,
+              "maximum": 200
+            }
+          }
+        },
+        "counting": {
+          "description": "How the analysis counts the bundles. A bundle in which a pair has no two outcomes is `not_available`, and it is not in the denominator of a rate.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["interval", "maximum_not_available_share"],
+          "properties": {
+            "interval": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "confidence"],
+              "properties": {
+                "method": {
+                  "const": "clopper_pearson"
+                },
+                "confidence": {
+                  "enum": ["0.90", "0.95", "0.99"]
+                }
+              }
+            },
+            "maximum_not_available_share": {
+              "description": "The largest share of the planned bundles that can be `not_available`. Above this share, the analysis gives no conclusion about the rate.",
+              "$ref": "#/$defs/decimal"
+            }
+          }
+        },
+        "theory": {
+          "description": "The probability that the pass rule gives a signal for one bundle when the two arms are equal and the tasks are independent. `maximum_signal_probability` is the largest value over all task pass rates. `planning_signal_probability` is the value that set the bundle count.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "maximum_signal_probability",
+            "planning_signal_probability",
+            "excess_test_level"
+          ],
+          "properties": {
+            "maximum_signal_probability": {
+              "$ref": "#/$defs/decimal"
+            },
+            "planning_signal_probability": {
+              "$ref": "#/$defs/decimal"
+            },
+            "excess_test_level": {
+              "$ref": "#/$defs/decimal"
+            }
+          }
+        },
+        "gate_budget": {
+          "description": "The values of the procedure that sets the default significance budget of the improvement gate.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["per_call_charge", "loop_budgets", "minimum_calls", "maximum_calls"],
+          "properties": {
+            "per_call_charge": {
+              "$ref": "#/$defs/decimal"
+            },
+            "loop_budgets": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "$ref": "#/$defs/decimal"
+              }
+            },
+            "minimum_calls": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maximum_calls": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "analysis": {
+      "description": "The analysis code of the study and the pre-registration document, frozen with the values. `node experiments/aa-rate/freeze.mjs --analysis-sources` prints the values of a checkout. The analysis refuses a measurement when the checkout is different.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "document"],
+      "properties": {
+        "sources": {
+          "description": "The commands, `lib` and `schemas` of `experiments/aa-rate`: the number of files and the digest of the list that holds each file with its path and the SHA-256 of its bytes, in the order of the paths.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "files", "sha256"],
+          "properties": {
+            "path": {
+              "const": "experiments/aa-rate"
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "document": {
+          "description": "The pre-registration document and the SHA-256 of its bytes.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256"],
+          "properties": {
+            "path": {
+              "const": "experiments/aa-rate/PREREGISTRATION.md"
+            },
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        }
+      }
+    },
+    "pass_rate_range": {
+      "description": "A range of the pass rate of a task, with its two ends in the range.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimum_pass_rate", "maximum_pass_rate"],
+      "properties": {
+        "minimum_pass_rate": {
+          "$ref": "#/$defs/decimal"
+        },
+        "maximum_pass_rate": {
+          "$ref": "#/$defs/decimal"
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "amount": {
+      "description": "A decimal string with at most six decimal places.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?$"
+    },
+    "currency": {
+      "description": "An ISO 4217 code.",
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "currency"],
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/currency"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["campaign", "session"],
+      "properties": {
+        "campaign": {
+          "description": "The limits of the full campaign. The runner starts a bundle only when the worst case of the bundle fits in each limit, so a total is not more than its limit. `duration_ms` is the limit of the time by the system clock, and the time that the runner waited counts.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sessions", "turns", "duration_ms", "bundle_reserve_ms", "cost"],
+          "properties": {
+            "sessions": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "turns": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "bundle_reserve_ms": {
+              "description": "The time that must remain in the time limit before the runner starts one bundle: the worst case of the bundle. The runner and the check use the same value. The runner stops with `time_cap` when less time remains.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "cost": {
+              "$ref": "#/$defs/money"
+            }
+          }
+        },
+        "session": {
+          "description": "The limits of one session. A session that reaches a limit ends. When goppi gave it no classification, the limit of turns, cost or output tokens gives the outcome `failed`, and the time limit gives no outcome.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["turns", "duration_ms", "cost", "worst_case_cost", "worst_case"],
+          "properties": {
+            "turns": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cost": {
+              "$ref": "#/$defs/money"
+            },
+            "worst_case_cost": {
+              "description": "The most that one session can cost. The runner keeps this amount free in the cost limit of the campaign before it starts a session.",
+              "$ref": "#/$defs/money"
+            },
+            "worst_case": {
+              "description": "`verified`: a check showed that a session cannot cost more than `worst_case_cost`. `not_verified`: there is no such check, and the runner starts no session.",
+              "enum": ["verified", "not_verified"]
+            }
+          }
+        }
+      }
+    },
+    "sampling": {
+      "description": "The sampling settings of the model in the session, for example `temperature` and `seed`. A setting that the runner did not observe has the value `unknown`. A setting that was not set has the value `not_set`.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value"],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/code"
+          },
+          "value": {
+            "$ref": "#/$defs/label"
+          }
+        }
+      }
+    },
+    "decimal": {
+      "description": "A decimal string with at most six decimal places.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,6})?$"
+    },
+    "execution": {
+      "description": "The kind of sessions that the study runs. Sessions against a model, local or paid, need an approval of the limits before the first session. `reference` names that approval.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence", "approval"],
+      "properties": {
+        "evidence": {
+          "enum": ["synthetic", "fake_provider", "local_model", "paid_provider"]
+        },
+        "approval": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status"],
+              "properties": {
+                "status": {
+                  "const": "not_approved"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "reference"],
+              "properties": {
+                "status": {
+                  "const": "approved"
+                },
+                "reference": {
+                  "$ref": "#/$defs/label"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "configuration": {
+      "description": "The one configuration that each session uses.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "goppi",
+        "harness",
+        "agent_cli",
+        "model",
+        "sampling",
+        "evaluator",
+        "execution_path"
+      ],
+      "properties": {
+        "goppi": {
+          "description": "The goppi build that runs the baseline runs. `revision` is the Git commit.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "revision"],
+          "properties": {
+            "version": {
+              "$ref": "#/$defs/label"
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        "harness": {
+          "description": "The one harness that each arm run uses. The bytes are the same in each arm.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "digest"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/label"
+            },
+            "digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "request_extension": {
+              "description": "The harness file that puts sampling values into the request to the model server. `path` is the path in the harness. The harness digest includes the file. A measurement must have this value.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/label"
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                }
+              }
+            }
+          }
+        },
+        "agent_cli": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "executable_sha256"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/label"
+            },
+            "version": {
+              "$ref": "#/$defs/label"
+            },
+            "executable_sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "model": {
+          "$ref": "#/$defs/label"
+        },
+        "sampling": {
+          "$ref": "#/$defs/sampling"
+        },
+        "evaluator": {
+          "description": "What decides pass or fail for a task. `digest` is of the evaluator files.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "digest"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/label"
+            },
+            "version": {
+              "$ref": "#/$defs/label"
+            },
+            "digest": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "execution_path": {
+          "description": "The name of the documented procedure that runs one arm run.",
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "tasks": {
+      "description": "The public tasks, in the order of the assignment table. `digest` is of the task content.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source", "digest"],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/name"
+          },
+          "source": {
+            "$ref": "#/$defs/label"
+          },
+          "digest": {
+            "$ref": "#/$defs/digest"
+          }
+        }
+      }
+    }
+  }
+}

@@ -5,12 +5,11 @@ import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-p
 import { PiModelIdSchema, PiProviderIdSchema } from "../../contracts/pi-provider.js"
 import {
   PI_DEFAULT_THINKING_LEVEL,
+  PI_NO_THINKING_LEVEL,
   PI_THINKING_LEVELS,
-  type PI_VERSION,
-  type PiModel,
-  type PiProvider,
-  type PiThinkingLevel,
-} from "./pi-profile.js"
+  type PiLaunchThinkingLevel,
+} from "./pi-declared-model.js"
+import type { PI_VERSION, PiModel, PiProvider } from "./pi-profile.js"
 import {
   type KnownPiProfileDescriptor,
   matchesPiProfileDescriptor,
@@ -35,7 +34,7 @@ export type NativePiLogicalProfileInput = Readonly<{
   harnessRoot: string
   provider?: string | undefined
   model: PiModel
-  thinkingLevel?: PiThinkingLevel
+  thinkingLevel?: PiLaunchThinkingLevel
   maxTokens: number
   systemPrompts: readonly NativePiLogicalResourceInput[]
   extensions: readonly NativePiLogicalResourceInput[]
@@ -59,7 +58,8 @@ export type NativePiLogicalProfileMaterial = Readonly<{
   /** Null for a plan sealed before a provider had to be declared; such a plan never executes. */
   provider: PiProvider | null
   model: PiModel
-  thinking_level: PiThinkingLevel
+  /** `off` when the launch asked the model for no reasoning level. */
+  thinking_level: PiLaunchThinkingLevel
   max_tokens: number
   resources: Readonly<{
     system_prompts: readonly NativePiLogicalResource[]
@@ -147,7 +147,7 @@ function createLogicalIdentity(
     )
   }
   const thinkingLevel = input.thinkingLevel ?? PI_DEFAULT_THINKING_LEVEL
-  if (!PI_THINKING_LEVELS.includes(thinkingLevel)) {
+  if (thinkingLevel !== PI_NO_THINKING_LEVEL && !PI_THINKING_LEVELS.includes(thinkingLevel)) {
     throw new NativePiLogicalProfileError("INVALID_THINKING_LEVEL", "Unsupported Pi thinking level")
   }
   assertDigest(input.controlFiles.modelsContentDigest)

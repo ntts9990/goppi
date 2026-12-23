@@ -101,9 +101,10 @@ type ActivePrivateFilePublication = {
 
 const activePrivateFilePublications = new Map<string, ActivePrivateFilePublication>()
 /**
- * The scan's work is bounded by the three ceilings below; each carries its own note on whether
+ * The scan's work is bounded by the two ceilings below; each carries its own note on whether
  * it is a verdict about the directory or a statement about this moment. This wall-clock stop
- * is a backstop for a host that has stopped making progress, independent of the work ceilings.
+ * is a backstop for a host that has stopped making progress, independent of the work ceilings,
+ * and the only bound on how many ordinary entries one walk passes.
  *
  * A busy host can exhaust elapsed time before the scan visits any directory entry. That says
  * nothing about path safety, so elapsed-time exhaustion uses the budget code rather than
@@ -112,8 +113,13 @@ const activePrivateFilePublications = new Map<string, ActivePrivateFilePublicati
  */
 const PUBLICATION_SCAN_STOP_MS = 30_000
 const PUBLICATION_SCAN_MAX_PASSES = 128
-const PUBLICATION_SCAN_MAX_ENTRY_VISITS = 4096
 const PUBLICATION_SCAN_MAX_DEEP_INSPECTIONS = 256
+/**
+ * Entries one directory read takes into memory. The walk streams, so this stays fixed however many
+ * entries the directory holds. With Node's default of 32, a walk of 20,000 files on macOS took 3 to
+ * 4 times as long.
+ */
+const PUBLICATION_SCAN_READ_ENTRIES = 256
 const EXTERNAL_PUBLICATION_SETTLE_DELAY_MS = 1
 
 export type PrivateFilePublicationScanCounters = {
@@ -147,8 +153,6 @@ type PrivateFilePublicationScanBudget = {
     | ((observation: PrivateFilePublicationScanObservation) => void | Promise<void>)
     | undefined
   passes: number
-  /** Per pass. `counters` stays cumulative; this bounds one walk of one directory. */
-  entryVisits: number
   /** Distinct temporary names, for the life of the scan. Re-seeing one costs nothing. */
   deepInspectionNames: Set<string>
   /** Set by the pass that saw a second link unresolved, cleared when the next begins. */
@@ -507,7 +511,7 @@ async function assertNoOrphanPrivateFilePublicationWithinBudget(
       > = []
       let externalPublicationObserved = false
       let unsafePublicationObserved = false
-      const stream = await opendir(directory)
+      const stream = await opendir(directory, { bufferSize: PUBLICATION_SCAN_READ_ENTRIES })
       try {
         while (true) {
           admitPublicationScanEntryVisit(budget, artifact)
@@ -1168,7 +1172,6 @@ function createPrivateFilePublicationScanBudget(
     },
     observerValidatedExternalTemp: options.observer_validated_external_temp,
     passes: 0,
-    entryVisits: 0,
     deepInspectionNames: new Set(),
     unresolvedLink: false,
     removeResidue,
@@ -1183,31 +1186,21 @@ function admitPublicationScanPass(
   assertPublicationScanPasses(budget, artifact)
   budget.passes += 1
   budget.counters.passes += 1
-  budget.entryVisits = 0
   budget.unresolvedLink = false
 }
 
 /**
- * Bounds one walk of one directory, not the scan. A cumulative count would charge the same
- * directory entries again while waiting for another publisher, conflating settling time
- * with directory size. The scan's cheapest work is capped at 4096 reads per pass, about 524k
- * across a full settling window, with the stop as the outer bound. The expensive work is
- * still capped, by the ceiling below.
- *
- * It stays PATH_INVALID because one walk reaching 4096 entries is a statement about the
- * directory rather than about this moment, and repeating it would not change the answer.
- * Known residual, pre-existing and untouched here: a flat content-addressed directory that
- * legitimately holds 4096 entries is refused on every publish and every read. `.goppi/
- * proposals/` is unsharded, so roughly 2048 proposals reach it.
+ * Counts every entry the walk reads, and refuses none for being there. An ordinary entry costs one
+ * name comparison and says nothing about leftover temporaries, and a content-addressed directory
+ * keeps growing while its project is used. A ceiling on it once refused every read and publication
+ * in a directory of 4,096 valid files. What the walk looks for is still capped, by the ceiling
+ * below, and the stop ends a walk that does not finish.
  */
 function admitPublicationScanEntryVisit(
   budget: PrivateFilePublicationScanBudget,
   artifact: string,
 ): void {
   assertPublicationScanStop(budget, artifact)
-  if (budget.entryVisits >= PUBLICATION_SCAN_MAX_ENTRY_VISITS)
-    throw new ProjectError("PATH_INVALID", { artifact })
-  budget.entryVisits += 1
   budget.counters.entryVisits += 1
 }
 
@@ -1245,11 +1238,11 @@ function admitPublicationScanDeepInspection(
 
 /**
  * Gates settling again, and deliberately consults only the pass ceiling. It used to consult
- * the entry and inspection ceilings too, so a pass ending exactly at one of them refused
- * rather than settling; now it settles once more, and if that pass walks clean the scan
- * returns success where the old code refused. That is the right answer -- the extra pass is
- * a complete, clean observation of the directory -- and the work stays bounded because the
- * per-visit admissions still throw on the entry after the ceiling.
+ * the inspection ceiling too, so a pass ending exactly at it refused rather than settling; now
+ * it settles once more, and if that pass walks clean the scan returns success where the old code
+ * refused. That is the right answer -- the extra pass is a complete, clean observation of the
+ * directory -- and the work stays bounded because the inspection admission still throws on the
+ * new name after the ceiling.
  */
 function admitPublicationScanWait(
   budget: PrivateFilePublicationScanBudget,
@@ -1293,7 +1286,8 @@ function assertPublicationScanPasses(
  * The one budget that measures the host rather than the directory, and so the one that
  * cannot be a verdict on the path. The scan still refuses to publish -- an unfinished scan
  * has cleared nothing -- but it says so in its own code, and reports what it had managed so
- * that a caller can tell a stalled host from a directory that needed real work.
+ * that a caller can tell a stalled host from a directory that needed real work, such as one of
+ * millions of ordinary entries.
  *
  * The counter keeps its old name: it counts every admission check, this one included. Returns
  * the milliseconds left before the stop.

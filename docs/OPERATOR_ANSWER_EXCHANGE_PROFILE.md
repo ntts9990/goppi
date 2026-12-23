@@ -34,7 +34,7 @@ assertion enforce the pin. That file is excluded from Biome formatting.
 
 `0.0.3` is the first specification for which forward compatibility is maintained (maintainer
 decision (2026-12-14)); compatibility with and migration from earlier specifications and records
-are outside the compatibility guarantee. Use matching Goppi and eosa `0.0.3` versions for
+are outside the compatibility guarantee. Use the same version of Goppi and eosa for
 companion inspection. eosa `0.0.3` changes input format identifiers, four digest domain tags
 (`eosa.measurement_semantics.v1`, `eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`
 and `eosa.regression_case.v1`), the canonical JSON identifier `eosa-canonical-json/v1`, and the
@@ -211,7 +211,11 @@ goppi assessment author \
   --human
 goppi assessment review-material \
   --assessment shadow-pilot-001 --include-private --human
-# Review and complete the returned declaration template out of band.
+```
+
+Review and complete the returned declaration template out of band. Then continue:
+
+```sh
 goppi assessment review \
   --assessment shadow-pilot-001 \
   --declaration .goppi/authoring/offline-assessment-declaration-shadow-pilot-001.json \
@@ -232,10 +236,10 @@ goppi assessment verify-exchange \
   --human
 ```
 
-Optional eosa inspection uses a separately installed CLI. For the released Goppi `0.0.2`,
-use eosa `0.0.2`. For Goppi `0.0.3`, verify the matching eosa `0.0.3` release pair. Before using
-this step, confirm the installed CLI advertises `inspect-result --view actions` and accepts
-the pinned `evidence_result.v1` schema. The command reads only the common-result member.
+Optional eosa inspection uses a separately installed CLI. Use the eosa version that has the same
+number as your Goppi version. Before using this step, confirm the installed CLI advertises
+`inspect-result --view actions` and accepts the pinned `evidence_result.v1` schema. The command
+reads only the common-result member.
 Goppi verifies the five-file closure separately.
 
 ```sh

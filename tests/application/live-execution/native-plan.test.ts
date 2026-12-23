@@ -17,6 +17,8 @@ import {
 import { LegacyPiRuntimeUnavailableError } from "../../../src/application/live-execution/pi-profile-descriptor.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../../src/content-addressing/length-prefixed-sha256.js"
+import { calculateAnalysisPlanDigest } from "../../../src/measurement/analysis-plan.js"
+import { exampleAnalysisPlan } from "../../measurement/analysis-plan-fixture.js"
 import { createFixture } from "../cycle-fixtures.js"
 
 const digest = `sha256:${"a".repeat(64)}`
@@ -296,4 +298,159 @@ it("refuses stored Pi 1.3 plans from new preparation before project reads", asyn
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+describe("native plan analysis plan seal", () => {
+  const resolved = { approvedDraftDigest: digest, proposalDigest: digest }
+  /** The example plan declared for this single-repeat authoring, without a repeat mean. */
+  function singleRepeatAnalysisPlan(): Record<string, unknown> {
+    const plan = exampleAnalysisPlan()
+    const selection = plan["selection_input"] as Record<string, Record<string, unknown>>
+    return {
+      ...plan,
+      selection_input: { ...selection, counts: { ...selection["counts"], runs: 1 } },
+      robustness_options: (plan["robustness_options"] as { dimension: string }[]).filter(
+        (option) => option.dimension !== "repeat_selection",
+      ),
+    }
+  }
+
+  it("seals the analysis plan digest into the plan identity and reopens it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "native-plan-analysis-"))
+    try {
+      const analysisPlan = singleRepeatAnalysisPlan()
+      const without = native.createLocalNativeCyclePlan(nativeAuthoring(), resolved)
+      const plan = native.createLocalNativeCyclePlan(
+        { ...nativeAuthoring(), analysis_plan: analysisPlan },
+        resolved,
+      )
+      expect(without).not.toHaveProperty("analysis_plan")
+      expect(without).not.toHaveProperty("analysis_plan_digest")
+      expect(plan.analysis_plan).toEqual(analysisPlan)
+      expect(plan.analysis_plan_digest).toBe(
+        calculateAnalysisPlanDigest(
+          native.LocalNativeCyclePlanSchema.parse(plan).analysis_plan as never,
+        ),
+      )
+      expect(plan.content_digest).not.toBe(without.content_digest)
+      await native.storeLocalNativeCyclePlan(root, plan)
+      expect(await native.loadLocalNativeCyclePlan(root, plan.content_digest)).toEqual(plan)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses a sealed plan whose analysis plan changed after sealing", () => {
+    const plan = native.createLocalNativeCyclePlan(
+      { ...nativeAuthoring(), analysis_plan: singleRepeatAnalysisPlan() },
+      resolved,
+    )
+    const sealed = plan.analysis_plan
+    if (sealed === undefined) throw new Error("analysis plan was not sealed")
+    const [family] = sealed.test_families
+    const changes = [
+      { ...sealed, test_families: [{ ...family, alpha: 0.1 }] },
+      {
+        ...sealed,
+        primary_specification: {
+          ...sealed.primary_specification,
+          hypothesis_id: "held-in-pass-rate",
+        },
+      },
+      { ...sealed, robustness_options: [] },
+      {
+        ...sealed,
+        selection_input: {
+          ...sealed.selection_input,
+          goals: ["compare_versions", "violation_rate"],
+        },
+      },
+    ]
+    for (const analysis of changes) {
+      // The edited plan with its old digests, and with only its analysis plan digest recomputed.
+      for (const candidate of [
+        { ...plan, analysis_plan: analysis },
+        {
+          ...plan,
+          analysis_plan: analysis,
+          analysis_plan_digest: calculateAnalysisPlanDigest(analysis as never),
+        },
+      ])
+        expect(native.LocalNativeCyclePlanSchema.safeParse(candidate).success).toBe(false)
+    }
+    const { analysis_plan: _plan, ...digestOnly } = plan
+    const { analysis_plan_digest: _digest, ...planOnly } = plan
+    expect(native.LocalNativeCyclePlanSchema.safeParse(digestOnly).success).toBe(false)
+    expect(native.LocalNativeCyclePlanSchema.safeParse(planOnly).success).toBe(false)
+  })
+
+  it("refuses an authored analysis plan digest, so only sealing computes it", () => {
+    expect(() =>
+      native.createLocalNativeCyclePlan(
+        {
+          ...nativeAuthoring(),
+          analysis_plan: singleRepeatAnalysisPlan(),
+          analysis_plan_digest: digest,
+        },
+        resolved,
+      ),
+    ).toThrow()
+  })
+
+  it.each([
+    [
+      "runs that differ from the planned repeats",
+      "runs must equal the planned repeat count",
+      (plan: Record<string, unknown>) => {
+        const selection = plan["selection_input"] as Record<string, Record<string, unknown>>
+        return {
+          ...plan,
+          selection_input: { ...selection, counts: { ...selection["counts"], runs: 2 } },
+        }
+      },
+    ],
+    [
+      "more than one judge",
+      "one deterministic verifier",
+      (plan: Record<string, unknown>) => {
+        const selection = plan["selection_input"] as Record<string, Record<string, unknown>>
+        return {
+          ...plan,
+          selection_input: { ...selection, counts: { ...selection["counts"], judges: 3 } },
+        }
+      },
+    ],
+    [
+      "an unpaired design",
+      "two arms paired by case",
+      (plan: Record<string, unknown>) => {
+        const selection = plan["selection_input"] as Record<string, Record<string, unknown>>
+        return {
+          ...plan,
+          selection_input: {
+            ...selection,
+            structure: { ...selection["structure"], pairing: "unpaired" },
+          },
+        }
+      },
+    ],
+    [
+      "a repeat mean with one repeat",
+      "a repeat mean needs at least two repeats",
+      (plan: Record<string, unknown>) => ({
+        ...plan,
+        primary_specification: {
+          ...(plan["primary_specification"] as Record<string, unknown>),
+          repeat_selection: "repeat_mean",
+        },
+      }),
+    ],
+  ] as const)("refuses an analysis plan with %s", (_name, message, change) => {
+    expect(() =>
+      native.createLocalNativeCyclePlan(
+        { ...nativeAuthoring(), analysis_plan: change(singleRepeatAnalysisPlan()) },
+        resolved,
+      ),
+    ).toThrow(message)
+  })
 })

@@ -34,6 +34,8 @@ import {
   publishPrivateFileNoReplace,
 } from "../../src/project/private-filesystem.js"
 import { UNALLOCATABLE_PID } from "../runtime/unallocatable-pid.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
+import { addOrdinaryPrivateFiles, MANY_ORDINARY_FILES } from "./ordinary-private-files.js"
 
 const { GOPPI_PUBLICATION_WORKER: workerMode } = process.env
 
@@ -42,7 +44,7 @@ if (workerMode) {
 } else {
   describe("immutable publication classification", () => {
     it("PUB-02 accepts an exact immutable object idempotently without replacing it", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-generic-exact-"))
+      const root = await temporaryDirectory("goppi-generic-exact-")
       const relative = ".goppi/objects/value.json"
       const value = { schema: "fixture.v1", value: "expected" }
       await expect(writeImmutableProjectJson(root, relative, value)).resolves.toBe("created")
@@ -60,7 +62,7 @@ if (workerMode) {
     })
 
     it("PUB-03 rejects a different immutable object without replacing the winner", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-generic-different-"))
+      const root = await temporaryDirectory("goppi-generic-different-")
       const relative = ".goppi/objects/value.json"
       const winner = { schema: "fixture.v1", value: "winner" }
       await writeImmutableProjectJson(root, relative, winner)
@@ -88,7 +90,7 @@ if (workerMode) {
     ] as const)(
       "PUB-04 classifies generic %s bytes as IMMUTABLE_CONFLICT",
       async (_caseName, existingBytes) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-generic-byte-conflict-"))
+        const root = await temporaryDirectory("goppi-generic-byte-conflict-")
         const relative = ".goppi/objects/value.json"
         await ensurePrivateProjectDirectory(root, ".goppi/objects")
         await writeFile(join(root, relative), existingBytes, { encoding: "utf8", mode: 0o600 })
@@ -113,7 +115,7 @@ if (workerMode) {
     })
 
     it("PUB-07 reads past a dead writer's completed publication and the next write removes its temporary", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-immutable-shared-residue-"))
+      const root = await temporaryDirectory("goppi-immutable-shared-residue-")
       const relative = ".goppi/objects/content.json"
       const value = { schema: "fixture.v1", value: "stable" }
       await writeImmutableProjectJson(root, relative, value)
@@ -142,7 +144,7 @@ if (workerMode) {
     })
 
     it("PUB-07 reads a dead writer's pre-link temporary as nothing published and the next write removes it", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-pre-link-residue-"))
+      const root = await temporaryDirectory("goppi-pre-link-residue-")
       const relative = ".goppi/objects/content.json"
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
@@ -166,7 +168,7 @@ if (workerMode) {
     it.each(["pre_link", "completed"] as const)(
       "PUB-07 lets a neighbour's dead %s residue neither block a read nor survive a write",
       async (state) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-neighbour-residue-"))
+        const root = await temporaryDirectory("goppi-neighbour-residue-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const neighbour = join(directory, "neighbour.json")
         const temporary = abandonedTemporaryPath(neighbour)
@@ -222,7 +224,7 @@ if (workerMode) {
     it.each(unresolvableResidue)(
       "PUB-07 keeps refusing residue that is neither crash shape: %s",
       async (kind) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-unresolvable-residue-"))
+        const root = await temporaryDirectory("goppi-unresolvable-residue-")
         const relative = ".goppi/objects/content.json"
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
@@ -270,7 +272,7 @@ if (workerMode) {
     it.each(["pre_link", "completed"] as const)(
       "PUB-07 refuses to remove a dead %s temporary whose name changes before the unlink",
       async (state) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-residue-swap-"))
+        const root = await temporaryDirectory("goppi-residue-swap-")
         const relative = ".goppi/objects/content.json"
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
@@ -307,7 +309,7 @@ if (workerMode) {
     )
 
     it("PUB-07 never leaves a completed record without a name when its target moves before the unlink", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-residue-target-move-"))
+      const root = await temporaryDirectory("goppi-residue-target-move-")
       const relative = ".goppi/objects/content.json"
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
@@ -335,7 +337,7 @@ if (workerMode) {
     it.each(["pre_link", "completed"] as const)(
       "PUB-07 reads the directory again when another publication removed the same dead %s temporary first",
       async (state) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-residue-removal-race-"))
+        const root = await temporaryDirectory("goppi-residue-removal-race-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         const temporary = abandonedTemporaryPath(target)
@@ -380,7 +382,7 @@ if (workerMode) {
     it.each(["pre_link", "completed"] as const)(
       "PUB-07 lets concurrent publications and reads share one dead %s temporary without a refusal",
       async (state) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-residue-concurrent-"))
+        const root = await temporaryDirectory("goppi-residue-concurrent-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         await writeImmutableProjectJson(root, ".goppi/objects/content.json", { stable: true })
@@ -414,7 +416,7 @@ if (workerMode) {
     )
 
     it("PUB-07 leaves a temporary whose PID probe fails other than ESRCH to a writer at work", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-residue-unprobed-pid-"))
+      const root = await temporaryDirectory("goppi-residue-unprobed-pid-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const temporary = abandonedTemporaryPath(join(directory, "content.json"))
       await writeFile(temporary, "partial", { mode: 0o600 })
@@ -434,7 +436,7 @@ if (workerMode) {
     })
 
     it("PUB-11 refuses a reserved name whose PID no process can hold", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-residue-impossible-pid-"))
+      const root = await temporaryDirectory("goppi-residue-impossible-pid-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       // Above the largest pid_t: no writer named it, so it is no temporary of theirs.
       const temporary = temporaryPath(join(directory, "content.json"), 3_000_000_000)
@@ -449,7 +451,7 @@ if (workerMode) {
 
   describe("live hard-link publication identity", () => {
     it("excludes its own publication interval from an existing-target rescan", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-rescan-pause-"))
+      const root = await temporaryDirectory("goppi-publication-rescan-pause-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const content = '{"stable":true}\n'
@@ -484,7 +486,7 @@ if (workerMode) {
     })
 
     it("still charges cumulative scan time around its own publication interval", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-rescan-budget-"))
+      const root = await temporaryDirectory("goppi-publication-rescan-budget-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const content = '{"stable":true}\n'
@@ -546,7 +548,7 @@ if (workerMode) {
     })
 
     it("PUB-10 retains one handle identity across the exact 1 to 2 to 1 link transition", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-live-hardlink-"))
+      const root = await temporaryDirectory("goppi-live-hardlink-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const observations: Array<{
@@ -614,7 +616,7 @@ if (workerMode) {
     })
 
     it("preserves a replaced temporary path and rejects identity mismatch", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-live-hardlink-mismatch-"))
+      const root = await temporaryDirectory("goppi-live-hardlink-mismatch-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       let replacedTemporary: string | undefined
@@ -640,7 +642,7 @@ if (workerMode) {
     })
 
     it("requires exactly two links before unlinking its retained temporary", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-live-hardlink-third-link-"))
+      const root = await temporaryDirectory("goppi-live-hardlink-third-link-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const attackerLink = join(directory, "attacker-link.json")
@@ -673,7 +675,7 @@ if (workerMode) {
     ] as const)(
       "PUB-11 enumerates the whole directory for a dead writer's one-link temporary: %s/%s",
       async (targetState, temporaryKind) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-orphan-publication-"))
+        const root = await temporaryDirectory("goppi-orphan-publication-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         if (targetState === "single_link") {
@@ -723,7 +725,7 @@ if (workerMode) {
     )(
       "PUB-11 preserves and refuses a reserved entry it cannot clear: %s/%s",
       async (targetState, entryKind) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-publication-namespace-"))
+        const root = await temporaryDirectory("goppi-publication-namespace-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         if (targetState === "single_link")
@@ -770,7 +772,7 @@ if (workerMode) {
     it.runIf(typeof process.geteuid === "function" && process.geteuid() === 0)(
       "PUB-11 preserves and rejects a wrong-owner reserved entry where ownership mutation is supported",
       async () => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-publication-owner-"))
+        const root = await temporaryDirectory("goppi-publication-owner-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         const temporary = ownedTemporaryPath(target)
@@ -785,7 +787,7 @@ if (workerMode) {
     )
 
     it("PUB-11 ignores ordinary target, nonhidden tmp, and hidden non-tmp siblings", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-ordinary-"))
+      const root = await temporaryDirectory("goppi-publication-ordinary-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const ordinary = [
@@ -803,7 +805,7 @@ if (workerMode) {
     })
 
     it("awaits a verified live in-process publication for another target", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-active-publication-"))
+      const root = await temporaryDirectory("goppi-active-publication-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const firstTarget = join(directory, "first.json")
       const secondTarget = join(directory, "second.json")
@@ -841,7 +843,7 @@ if (workerMode) {
     it.each(["before_link", "after_link"] as const)(
       "fails closed on a stable private temporary for another target despite its live encoded PID: %s",
       async (phase) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-external-live-publication-"))
+        const root = await temporaryDirectory("goppi-external-live-publication-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         await writeImmutableProjectJson(root, ".goppi/objects/content.json", { stable: true })
         const otherTarget = join(directory, "another.json")
@@ -873,7 +875,7 @@ if (workerMode) {
     ] as const)(
       "PUB-12 permits a real child-process %s publication paused %s without trusting its temporary",
       async (targetKind, phase) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-cooperating-publication-"))
+        const root = await temporaryDirectory("goppi-cooperating-publication-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const observedTarget = join(directory, "content.json")
         const publisherTarget =
@@ -949,7 +951,7 @@ if (workerMode) {
 
   describe("publication settling threat boundary", () => {
     it("PUB-13 bounds a wait on a same-process publisher held open by the stop, without mutating its retained paths", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-pending-publication-"))
+      const root = await temporaryDirectory("goppi-pending-publication-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const publishingTarget = join(directory, "publishing.json")
       const observedTarget = join(directory, "observed.json")
@@ -999,7 +1001,7 @@ if (workerMode) {
     })
 
     it("PUB-13 waits out a same-process publication held open past the whole settling window", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-held-publication-"))
+      const root = await temporaryDirectory("goppi-held-publication-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const observedTarget = join(directory, "observed.json")
       let releasePublisher!: () => void
@@ -1043,7 +1045,7 @@ if (workerMode) {
     })
 
     it("PUB-13 lets a scan go as soon as the same-process publication it waits on fails", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-failed-own-publication-"))
+      const root = await temporaryDirectory("goppi-failed-own-publication-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const publishingTarget = join(directory, "publishing.json")
       let failPublisher!: () => void
@@ -1098,7 +1100,7 @@ if (workerMode) {
     ] as const)(
       "PUB-13 still charges a pass that saw %s while it waited on this process's own",
       async (_label, evidence) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-mixed-settling-pass-"))
+        const root = await temporaryDirectory("goppi-mixed-settling-pass-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         if (evidence === "unresolved_link") {
@@ -1153,7 +1155,7 @@ if (workerMode) {
     )
 
     it("PUB-13 never lets a same-process publication wait back on a scan waiting for it", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-wait-order-"))
+      const root = await temporaryDirectory("goppi-publication-wait-order-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const content = '{"stable":true}\n'
@@ -1212,7 +1214,7 @@ if (workerMode) {
     })
 
     it("PUB-13 settles same-process publications and reads of one directory while every fsync is held", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-held-fsync-publication-"))
+      const root = await temporaryDirectory("goppi-held-fsync-publication-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const shared = join(directory, "shared.json")
       const content = '{"shared":true}\n'
@@ -1263,7 +1265,7 @@ if (workerMode) {
     it.each(["before_link", "after_link"] as const)(
       "PUB-13 still refuses another process that holds its publication open past the settling window: %s",
       async (phase) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-foreign-held-publication-"))
+        const root = await temporaryDirectory("goppi-foreign-held-publication-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         await writeImmutableProjectJson(root, ".goppi/objects/content.json", { stable: true })
         const child = fork(fileURLToPath(import.meta.url), [], {
@@ -1299,9 +1301,9 @@ if (workerMode) {
       },
     )
 
-    describe("4096-entry scan limits", () => {
+    describe("a directory of more than 4,096 ordinary entries", () => {
       const ownedRoots = new Set<string>()
-      let entryBudgetFixture!: { directory: string; target: string }
+      let manyEntries!: { root: string; directory: string; target: string }
       const cleanupOwnedRoots = async () => {
         const roots = [...ownedRoots]
         const cleanup = await Promise.allSettled(
@@ -1316,15 +1318,14 @@ if (workerMode) {
         if (failures.length > 0) throw new AggregateError(failures, "fixture cleanup failed")
       }
 
-      // Real 4097-directory setup can exceed the behavior deadline on overlayfs, so its
+      // Setup of 4,097 real files can exceed the behavior deadline on overlayfs, so its
       // independently bounded lifecycle is prepared before the unchanged 5s assertions.
       beforeAll(async () => {
         try {
-          const entryRoot = await mkdtemp(join(tmpdir(), "goppi-publication-entry-budget-"))
-          ownedRoots.add(entryRoot)
-          const directory = await ensurePrivateProjectDirectory(entryRoot, ".goppi/objects")
-          await createOrdinarySiblingDirectories(directory, 4_097)
-          entryBudgetFixture = { directory, target: join(directory, "content.json") }
+          const root = await mkdtemp(join(tmpdir(), "goppi-publication-many-entries-"))
+          ownedRoots.add(root)
+          const directory = await addOrdinaryPrivateFiles(root, ".goppi/objects")
+          manyEntries = { root, directory, target: join(directory, "content.json") }
         } catch (cause) {
           try {
             await cleanupOwnedRoots()
@@ -1337,23 +1338,91 @@ if (workerMode) {
 
       afterAll(cleanupOwnedRoots, 30_000)
 
-      it("PUB-13 stops after 4096 total entry visits and leaves ordinary siblings untouched", async () => {
-        const { directory, target } = entryBudgetFixture
+      it("PUB-13 visits each ordinary entry once and inspects none", async () => {
+        const { directory, target } = manyEntries
+        const counters = scanCounters()
+
+        await expect(
+          assertNoOrphanPrivateFilePublication(target, "content.json", { counters }),
+        ).resolves.toEqual([])
+
+        // The last visit is the read that finds the end of the directory.
+        expect(counters).toMatchObject({
+          passes: 1,
+          entryVisits: MANY_ORDINARY_FILES + 1,
+          deepInspections: 0,
+        })
+        expect(await readdir(directory)).toHaveLength(MANY_ORDINARY_FILES)
+      })
+
+      it("PUB-13 publishes and reads a file there", async () => {
+        const { root, target } = manyEntries
+        onTestFinished(() => rm(target, { force: true }))
+
+        await expect(
+          writeImmutableProjectJson(root, ".goppi/objects/content.json", { stable: true }),
+        ).resolves.toBe("created")
+        await expect(readProjectFile(root, ".goppi/objects/content.json")).resolves.toBe(
+          '{"stable":true}\n',
+        )
+      })
+
+      it.each(["malformed_name", "symbolic_link", "wrong_mode", "wrong_type"] as const)(
+        "PUB-13 still refuses a leftover temporary there: %s",
+        async (kind) => {
+          const { directory, target } = manyEntries
+          const temporary =
+            kind === "malformed_name"
+              ? join(directory, ".content.json.not-a-pid.tmp")
+              : abandonedTemporaryPath(target)
+          onTestFinished(() => rm(temporary, { recursive: true, force: true }))
+          if (kind === "symbolic_link")
+            await symlink(join(directory, "0".repeat(64).concat(".json")), temporary)
+          else if (kind === "wrong_type") await mkdir(temporary, { mode: 0o700 })
+          else await writeFile(temporary, "leftover", { mode: 0o600 })
+          if (kind === "wrong_mode") await chmod(temporary, 0o640)
+
+          await expect(
+            assertNoOrphanPrivateFilePublication(target, "content.json"),
+          ).rejects.toMatchObject({ code: "PATH_INVALID" })
+          expect(await readdir(directory)).toContain(basename(temporary))
+        },
+      )
+
+      it("PUB-13 still stops at 256 temporaries there", async () => {
+        const { directory, target } = manyEntries
+        const temporaries = await createLivePublicationTemporaries(directory, 257, "another")
+        onTestFinished(async () => {
+          await Promise.all(temporaries.map((path) => rm(path, { force: true })))
+        })
         const counters = scanCounters()
 
         await expect(
           assertNoOrphanPrivateFilePublication(target, "content.json", { counters }),
         ).rejects.toMatchObject({ code: "PATH_INVALID" })
+        expect(counters.deepInspections).toBe(256)
+      })
 
-        expect(counters.entryVisits).toBe(4_096)
-        expect(counters.deepInspections).toBe(0)
-        expect(await readdir(directory)).toHaveLength(4_097)
-        expect((await lstat(join(directory, "ordinary-0000"))).isDirectory()).toBe(true)
+      it("PUB-13 ends a walk of ordinary entries at the 30 s monotonic stop", async () => {
+        const { target } = manyEntries
+        const counters = scanCounters()
+
+        // The clock passes the stop part way through the walk, so only the stop can end it.
+        await expect(
+          assertNoOrphanPrivateFilePublication(target, "content.json", {
+            monotonicNow: () => (counters.entryVisits < 1_000 ? 0 : 30_001),
+            counters,
+          }),
+        ).rejects.toMatchObject({
+          code: "PUBLICATION_SCAN_BUDGET_EXHAUSTED",
+          context: { budget: "elapsed", entry_visits: "1000" },
+        })
+        expect(counters.passes).toBe(1)
       })
     })
 
     it("PUB-13 stops after 256 exact publication-temp inspections without mutation", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-inspection-budget-"))
+      const root = await temporaryDirectory("goppi-publication-inspection-budget-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const temporaries = await createLivePublicationTemporaries(directory, 257, "another")
@@ -1373,7 +1442,7 @@ if (workerMode) {
     })
 
     it("PUB-13 stops after 128 settling passes under ordinary-name churn", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-pass-budget-"))
+      const root = await temporaryDirectory("goppi-publication-pass-budget-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const temporary = liveTemporaryPath(target, 0)
@@ -1418,7 +1487,7 @@ if (workerMode) {
     })
 
     it("PUB-13 keeps an unresolved second link a verdict when the same 128 passes run out", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-pass-verdict-"))
+      const root = await temporaryDirectory("goppi-publication-pass-verdict-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       await writeFile(target, '{"stable":true}\n', { mode: 0o600 })
@@ -1441,7 +1510,7 @@ if (workerMode) {
     })
 
     it("PUB-13 exhausts pass budget for a live writer's two-link target pair but keeps an unrelated two-link temporary invalid", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-live-two-link-"))
+      const root = await temporaryDirectory("goppi-publication-live-two-link-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       await writeFile(target, '{"stable":true}\n', { mode: 0o600 })
@@ -1487,7 +1556,7 @@ if (workerMode) {
     ] as const)(
       "PUB-13 rescans once when a peer hard-links the target to %s between the scan and open",
       async (_label, shape, code, targetOpens) => {
-        const root = await mkdtemp(join(tmpdir(), "goppi-publication-open-race-"))
+        const root = await temporaryDirectory("goppi-publication-open-race-")
         const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
         const target = join(directory, "content.json")
         const bytes = '{"stable":true}\n'
@@ -1542,7 +1611,7 @@ if (workerMode) {
      * budgets below still answer PATH_INVALID because those are verdicts about residue.
      */
     it("PUB-13 admits no new filesystem work after the 30 s monotonic stop", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-stop-budget-"))
+      const root = await temporaryDirectory("goppi-publication-stop-budget-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const temporary = liveTemporaryPath(target, 0)
@@ -1568,7 +1637,7 @@ if (workerMode) {
     })
 
     it("PUB-13 does not stop one millisecond under the 30 s monotonic stop", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-stop-edge-"))
+      const root = await temporaryDirectory("goppi-publication-stop-edge-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       await writeFile(target, '{"stable":true}\n', { mode: 0o600 })
@@ -1585,7 +1654,7 @@ if (workerMode) {
     })
 
     it("PUB-13 publishes nothing when the stop is reached and admits the retry that follows", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-stop-retry-"))
+      const root = await temporaryDirectory("goppi-publication-stop-retry-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const content = '{"published":true}\n'
@@ -1612,7 +1681,7 @@ if (workerMode) {
     })
 
     it("PUB-13 lets already-admitted inspection finish but starts no later work after the stop", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-admitted-work-"))
+      const root = await temporaryDirectory("goppi-publication-admitted-work-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const temporary = liveTemporaryPath(target, 0)
@@ -1639,7 +1708,7 @@ if (workerMode) {
     })
 
     it("PUB-13 bounds continuous publication-name churn by the inspection budget", async () => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-publication-name-churn-"))
+      const root = await temporaryDirectory("goppi-publication-name-churn-")
       const directory = await ensurePrivateProjectDirectory(root, ".goppi/objects")
       const target = join(directory, "content.json")
       const original = liveTemporaryPath(target, 0)
@@ -1737,16 +1806,6 @@ async function createLivePublicationTemporaries(
     temporaries.push(temporary)
   }
   return temporaries
-}
-
-async function createOrdinarySiblingDirectories(directory: string, count: number): Promise<void> {
-  for (let offset = 0; offset < count; offset += 256) {
-    await Promise.all(
-      Array.from({ length: Math.min(256, count - offset) }, async (_, index) =>
-        mkdir(join(directory, `ordinary-${(offset + index).toString().padStart(4, "0")}`)),
-      ),
-    )
-  }
 }
 
 function scanCounters(): PrivateFilePublicationScanCounters {

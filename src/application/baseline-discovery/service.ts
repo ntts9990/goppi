@@ -1,10 +1,14 @@
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
+
+import { z } from "zod"
 import type { ExternalVerifierOutcome } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
+import { countProviderErrors } from "../../contracts/provider-error.js"
+import { type BaselineResponseModel, responseModelArm } from "../../contracts/response-model.js"
 import { loadFrozenLocalExploreCases } from "../../evalset/local-authoring.js"
 import { loadApprovedEvalset } from "../../evalset/storage.js"
 import { plannedDisposition } from "../../measurement/planned-disposition.js"
@@ -23,6 +27,7 @@ import {
   readWorkspaceAuthority,
   WorkspaceAuthorityError,
 } from "../../project/workspace-authority-store.js"
+import { assertNativeRunPlaces } from "../../runtime/native-cache.js"
 import {
   type AnyNativeProcessRequest,
   type NativeProcessReceipt,
@@ -31,13 +36,17 @@ import {
 } from "../../runtime/native-contracts.js"
 import { createLocalNativeExecutor } from "../../runtime/native-executor.js"
 import { readNativeExecutable } from "../../runtime/native-material.js"
+import { countCutAnswers } from "../live-execution/answer-stop.js"
+import { lastAnsweredAttempts } from "../live-execution/answered-attempts.js"
 import {
   type ArmProcessFact,
   type ArmSettledAnswerFact,
   executeLocalArm,
   type LocalRolloutBudgetLedger,
 } from "../live-execution/arm-execution.js"
+import { recordedProviderOutage } from "../live-execution/attempt-accounting-contracts.js"
 import { throwIfLocalExecutionCancelled } from "../live-execution/cancellation.js"
+import { mayHideUsage } from "../live-execution/cost-coverage.js"
 import {
   normalizeLocalProviderCredential,
   resolveLocalProviderCredential,
@@ -48,7 +57,13 @@ import {
   inventoryHarness,
 } from "../live-execution/harness-snapshot.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
-import { verifyClaudeAccountPreflight } from "../live-execution/native-claude-account.js"
+import { countLimitStops } from "../live-execution/limit-stops.js"
+import {
+  readClaudeAccountExecutable,
+  requireClaudeApiKeyRunner,
+  resolveClaudeApiKey,
+  verifyClaudeAccountPreflight,
+} from "../live-execution/native-claude-account.js"
 import { claudeAccountProfileMaterial } from "../live-execution/native-claude-account-contracts.js"
 import {
   CLAUDE_CODE_EXPECTED_VERSION_OUTPUT,
@@ -59,6 +74,7 @@ import {
   claudePreviewProfileMaterial,
   createClaudePreviewSystemPromptControl,
 } from "../live-execution/native-claude-preview.js"
+import { assertHarnessImportsInside } from "../live-execution/native-harness-imports.js"
 import {
   type NativePiBaseIdentity,
   verifyNativePiBaseIdentityForProfile,
@@ -75,6 +91,7 @@ import {
 import { exportNativeBaselineSnapshot } from "../live-execution/native-snapshot.js"
 import { buildNativeSnapshotMaterial } from "../live-execution/native-snapshot-material.js"
 import { validateAnyNativeHarnessSnapshot } from "../live-execution/native-snapshot-validation.js"
+import { assertVerifierImportsInside } from "../live-execution/native-verifier-imports.js"
 import {
   materializeNativeWorkspaceCacheV2,
   validateNativeWorkspaceCacheV2,
@@ -84,6 +101,13 @@ import {
   readNativeWorkspaceGraphV2,
 } from "../live-execution/native-workspace-graph.js"
 import { executeOrRecover } from "../live-execution/paired-process.js"
+import {
+  assertCaseCostLimits,
+  assertPiModelDeclaration,
+  partialCostSource,
+  sentThinkingLevel,
+} from "../live-execution/pi-declared-model.js"
+import { piRunnerSelection } from "../live-execution/pi-profile.js"
 import {
   assertExecutablePiRunnerProfile,
   isExecutablePiRunnerProfile,
@@ -97,6 +121,7 @@ import { resolveLocalReference } from "../live-execution/references.js"
 import { listPendingBaselineAnswerMetadata } from "../observations/pending-query.js"
 import {
   readBaselineObservation,
+  readBaselineObservationEvidence,
   saveBaselineObservation,
   savePendingBaselineAnswer,
 } from "../observations/store.js"
@@ -121,6 +146,11 @@ import {
   sealBaselineResult,
 } from "./contracts.js"
 import { BaselineDiscoveryError } from "./errors.js"
+import {
+  readBaselineCutAnswers,
+  readBaselineRunner,
+  type StoredBaselineReading,
+} from "./runner-reading.js"
 import { createBaselineDiscoveryStore } from "./store.js"
 import { createBaselineVerifierControlStore } from "./verifier-control-store.js"
 
@@ -139,6 +169,7 @@ export async function prepareBaselineDiscovery(input: {
   if (isLegacyPiRunnerProfile(authoring.runner.profile)) throw new LegacyPiRuntimeUnavailableError()
   if (authoring.retention_profile === "full_trace_private")
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_INPUT_INVALID")
+  assertPiModelDeclaration(authoring.runner)
   await assertNativeAutomationAllowed(input.projectRoot)
   const approvedDraftDigest = await resolveApprovedDraft(
     input.projectRoot,
@@ -163,6 +194,10 @@ export async function prepareBaselineDiscovery(input: {
     )
   )
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_INPUT_INVALID")
+  assertCaseCostLimits(
+    authoring.runner,
+    approved.evalset.cases.filter(({ case_id }) => exploreCaseIds.includes(case_id)),
+  )
 
   const dataIdentity =
     authoring.schema === "goppi.baseline_discovery_plan_authoring.v2"
@@ -558,6 +593,7 @@ export async function executeBaselineDiscovery(input: {
     throw new LegacyPiRuntimeUnavailableError()
   if (control.consumption !== undefined)
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_ALREADY_CONSUMED")
+  assertPiModelDeclaration(control.plan.runner)
 
   const { plan, preparation } = control
 
@@ -583,6 +619,7 @@ export async function executeBaselineDiscovery(input: {
 
   // Validate every local prerequisite before consuming the one-use grant. Credential values are
   // held only in memory; all process dispatch remains strictly after the durable claim below.
+  await assertNativeRunPlaces(input.projectRoot)
   await validateExecutables(plan)
   if (isExecutablePiRunnerProfile(plan.runner.profile))
     await verifyNativePiBaseIdentityForProfile(
@@ -607,6 +644,16 @@ export async function executeBaselineDiscovery(input: {
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_IDENTITY_CONFLICT")
   const harness = preparation.harness
   const validatedHarness = await validateBaselineHarness(input.projectRoot, preparation)
+  if ("pi_resources" in plan.runner)
+    await assertHarnessImportsInside([validatedHarness.sourcePath], {
+      kind: "pi_extensions",
+      paths: plan.runner.pi_resources.extension_entrypoints,
+    })
+  else if (plan.runner.profile === "deterministic_node_conformance")
+    await assertHarnessImportsInside([validatedHarness.sourcePath], { kind: "conformance" })
+  await assertVerifierImportsInside(input.projectRoot, plan.verifier, [
+    harness.reference.source_leaf_relative,
+  ])
   if (
     preparation.schema === "goppi.baseline_discovery_preparation.v2" &&
     preparation.runner_material.profile === "claude_code_2_1_283_preview"
@@ -709,6 +756,17 @@ export async function executeBaselineDiscovery(input: {
       throw cause
     }
   }
+  const resolveCredential = async (credentialEnvName: string) =>
+    input.resolvePrivateEnvironment === undefined
+      ? resolveLocalProviderCredential({
+          projectRoot: input.projectRoot,
+          environment: input.environment ?? {},
+          credentialEnvName,
+        })
+      : normalizeLocalProviderCredential(
+          await input.resolvePrivateEnvironment(credentialEnvName),
+          credentialEnvName,
+        )
   let resolvedPrivateEnvironment: Readonly<Record<string, string>> | undefined
   let consumption: ReturnType<typeof sealBaselineGrantConsumption> | undefined
   try {
@@ -719,18 +777,9 @@ export async function executeBaselineDiscovery(input: {
     if (racedConsumption !== undefined || racedResult !== undefined)
       throw new BaselineDiscoveryError("BASELINE_DISCOVERY_ALREADY_CONSUMED")
     if (plan.runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile) {
-      const piRunner = plan.runner
-      const credentialEnvName = piRunner.credential_environment_names[0]
-      resolvedPrivateEnvironment = await (input.resolvePrivateEnvironment === undefined
-        ? resolveLocalProviderCredential({
-            projectRoot: input.projectRoot,
-            environment: input.environment ?? {},
-            credentialEnvName,
-          })
-        : normalizeLocalProviderCredential(
-            await input.resolvePrivateEnvironment(credentialEnvName),
-            credentialEnvName,
-          ))
+      resolvedPrivateEnvironment = await resolveCredential(
+        plan.runner.credential_environment_names[0],
+      )
     } else if (plan.runner.profile === "claude_code_2_1_283_preview") {
       if (
         plan.runner.credential_binding.resolver_id !== CLAUDE_PREVIEW_CREDENTIAL_RESOLVER ||
@@ -739,7 +788,7 @@ export async function executeBaselineDiscovery(input: {
         throw new BaselineDiscoveryError("BASELINE_DISCOVERY_CREDENTIAL_INVALID")
       resolvedPrivateEnvironment = await input.resolveClaudeCredential(plan.runner)
     } else if (plan.runner.profile === "claude_code_2_1_341_native") {
-      resolvedPrivateEnvironment = {}
+      resolvedPrivateEnvironment = await resolveClaudeApiKey(plan.runner, resolveCredential)
     }
     consumption = sealBaselineGrantConsumption(
       {
@@ -992,6 +1041,8 @@ export async function executeBaselineDiscovery(input: {
     persistedCaseIds.add(outcome.case_id)
   }
   const { observedTrue, observedFalse, observedCases } = summarizeBaselineOutcomes(outcomes)
+  const pi =
+    plan.runner.profile === PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile ? plan.runner : undefined
   const complete =
     result.kind === "completed" && observedCases === preparation.approved.explore_case_ids.length
   const commonResult = {
@@ -1014,13 +1065,36 @@ export async function executeBaselineDiscovery(input: {
         (fact) =>
           fact.unknownCost !== undefined ||
           fact.runnerUnknownCost !== undefined ||
-          fact.providerOutage !== undefined,
+          fact.providerOutage !== undefined ||
+          (pi !== undefined &&
+            fact.operation === "runner" &&
+            mayHideUsage({
+              terminationReason: fact.receipt.termination_reason,
+              exitCode: fact.receipt.exit_code,
+            })),
       ),
     ...(result.kind === "completed" ? { baseline_evidence: result.bundle } : {}),
     observation_refs: observationRefs,
     confirmation_case_access: false,
     paired_effect_available: false,
   } as const
+  const runnerReports = processFacts.flatMap((fact) =>
+    fact.runnerReport === undefined ? [] : [{ case_id: fact.caseId, ...fact.runnerReport }],
+  )
+  const costSource =
+    processFacts.find((fact) => fact.usage?.cost_source !== undefined)?.usage?.cost_source ??
+    (pi === undefined ? null : partialCostSource(pi, ledger.piReportedCostUsd))
+  const thinkingLevel = pi === undefined ? undefined : sentThinkingLevel(pi)
+  const providerErrors = countProviderErrors(
+    processFacts.flatMap(
+      (fact) =>
+        fact.providerOutage?.providerError ??
+        (fact.unknownCost?.kind === "transport_error"
+          ? fact.unknownCost.provider_error
+          : (fact.runnerUnknownCost?.provider_error ?? [])),
+    ),
+  )
+  const responseModel = baselineResponseModel(plan.runner, processFacts)
   const stored = sealBaselineResult(
     plan.schema === "goppi.baseline_discovery_plan.v1"
       ? {
@@ -1038,9 +1112,25 @@ export async function executeBaselineDiscovery(input: {
               : plan.runner.profile === "claude_code_2_1_341_native"
                 ? "native_claude"
                 : "existing_pi",
-          runner_reported_cost_usd: ledger.piReportedCostUsd,
+          runner_reported_cost_usd:
+            pi !== undefined && commonResult.cost_is_lower_bound && ledger.piReportedCostUsd === 0
+              ? null
+              : ledger.piReportedCostUsd,
           provider_authentication_verified: false,
           provider_billing_verified: false,
+          ...(runnerReports.length === 0 ? {} : { runner_reports: runnerReports }),
+          ...(costSource === null ? {} : { cost_source: costSource }),
+          ...(thinkingLevel === undefined ? {} : { thinking_level_sent: thinkingLevel }),
+          ...(pi === undefined
+            ? {}
+            : {
+                cut_answers: countCutAnswers(
+                  processFacts.map((fact) => ({ answer_stop: fact.answerStop })),
+                  commonResult.planned_cases,
+                ),
+              }),
+          ...(providerErrors === undefined ? {} : { provider_errors: providerErrors }),
+          ...(responseModel === undefined ? {} : { response_model: responseModel }),
         },
     key,
   )
@@ -1152,6 +1242,29 @@ function isEndpointFailureOutcome(outcome: ExternalVerifierOutcome): boolean {
   return plannedDisposition(outcome.outcome, outcome.trace_digest).kind === "endpoint_failure"
 }
 
+/** The model names of a baseline run, from the last answered attempt of each case. */
+function baselineResponseModel(
+  runner: Readonly<{ profile: string; model?: string }>,
+  facts: readonly ArmProcessFact<"baseline", 0, AnyNativeProcessRequest, NativeProcessReceipt>[],
+): BaselineResponseModel | undefined {
+  const answered = lastAnsweredAttempts(
+    facts.map((fact) => ({
+      stage: "held_in" as const,
+      variant: "baseline" as const,
+      case_id: fact.caseId,
+      operation: fact.operation,
+      receipt: fact.receipt,
+      usage: fact.usage,
+      unknown_cost: fact.unknownCost,
+      response_model: fact.responseModel,
+    })),
+  )
+  const arm = responseModelArm(answered.map(({ response_model }) => response_model))
+  return arm === null || runner.model === undefined
+    ? undefined
+    : { requested: runner.model, ...arm }
+}
+
 function runnerArtifact(
   fact: ArmProcessFact<"baseline", 0, AnyNativeProcessRequest, NativeProcessReceipt>,
 ): Readonly<Record<string, unknown>> {
@@ -1163,7 +1276,11 @@ function runnerArtifact(
     ...(fact.runnerUnknownCost === undefined
       ? {}
       : { runner_unknown_cost: fact.runnerUnknownCost }),
-    ...(fact.providerOutage === undefined ? {} : { runner_provider_outage: fact.providerOutage }),
+    ...(fact.providerOutage === undefined
+      ? {}
+      : { runner_provider_outage: recordedProviderOutage(fact.providerOutage) }),
+    ...(fact.answerStop === undefined ? {} : { answer_stop: fact.answerStop }),
+    ...(fact.responseModel === undefined ? {} : { runner_response_model: fact.responseModel }),
   }
 }
 
@@ -1238,7 +1355,13 @@ export async function inspectBaselineDiscovery(input: {
     preparation_digest: preparation.content_digest,
     ...(consumption === undefined ? {} : { grant_consumption_digest: consumption.content_digest }),
     ...(pendingAnswers === undefined ? {} : { pending_answers: pendingAnswers }),
-    ...(result === undefined ? {} : { result }),
+    ...(result === undefined
+      ? {}
+      : {
+          result,
+          ...(await readStoredBaseline(input.projectRoot, plan, result)),
+          cut_answers: readBaselineCutAnswers(result),
+        }),
   })
 }
 
@@ -1251,6 +1374,44 @@ export async function loadAuthenticatedBaselineDiscoveryControlSource(input: {
     await readAuthenticatedBaselineDiscoveryControlRecords(input)
   if (result === undefined) throw new BaselineDiscoveryError("BASELINE_DISCOVERY_NOT_PREPARED")
   return Object.freeze({ plan, preparation, result })
+}
+
+/**
+ * Reads a result with the runner of its plan. `execute` also returns results that Goppi 0.0.5 or
+ * earlier stored. A plan that cannot be read again must not hide the result, so it gives no reading.
+ */
+export async function readStoredBaselineResult(
+  projectRoot: string,
+  result: BaselineDiscoveryResult,
+): Promise<StoredBaselineReading | undefined> {
+  try {
+    const { plan } = await loadAuthenticatedBaselineDiscoveryControlSource({
+      projectRoot,
+      alias: result.alias,
+    })
+    return await readStoredBaseline(projectRoot, plan, result)
+  } catch {
+    return undefined
+  }
+}
+
+const RunnerReceiptSchema = z.object({ runner: NativeProcessReceiptSchema })
+
+async function readStoredBaseline(
+  projectRoot: string,
+  plan: BaselineDiscoveryPlan,
+  result: BaselineDiscoveryResult,
+): Promise<StoredBaselineReading> {
+  const receipts: NativeProcessReceipt[] = []
+  for (const { observation_id: id } of result.observation_refs) {
+    const evidence = await readBaselineObservationEvidence(projectRoot, id)
+    receipts.push(RunnerReceiptSchema.parse(evidence?.artifacts.receipt).runner)
+  }
+  const stops = countLimitStops(receipts, plan.resources)
+  return {
+    runner_reading: readBaselineRunner(plan.runner, result),
+    ...(stops === undefined ? {} : { limit_stops: stops }),
+  }
 }
 
 /** Authenticates a prepared, unconsumed baseline and releases explore-only private material. */
@@ -1527,12 +1688,12 @@ async function resolveApprovedDraft(root: string, reference: string): Promise<st
   return resolveLocalReference(root, "draft", reference)
 }
 
-async function validateExecutables(plan: {
-  runner: { executable: { path: string; content_digest: string } }
-  verifier: { executable: { path: string; content_digest: string } }
-}) {
+async function validateExecutables(plan: Pick<BaselineDiscoveryPlan, "runner" | "verifier">) {
+  if (plan.runner.profile === "claude_code_2_1_341_native") requireClaudeApiKeyRunner(plan.runner)
   await Promise.all([
-    readNativeExecutable({ executable: plan.runner.executable }),
+    plan.runner.profile === "claude_code_2_1_341_native"
+      ? readClaudeAccountExecutable(plan.runner)
+      : readNativeExecutable({ executable: plan.runner.executable }),
     readNativeExecutable({ executable: plan.verifier.executable }),
   ])
 }
@@ -1577,13 +1738,7 @@ async function buildProfiles(
         PI_1_8_0_PROFILE_DESCRIPTOR,
         {
           harnessRoot,
-          provider: plan.runner.provider,
-          model: plan.runner.model,
-          credentialEnvName: plan.runner.credential_environment_names[0],
-          ...(plan.runner.endpoint === undefined ? {} : { endpoint: plan.runner.endpoint }),
-          ...(plan.runner.thinking_level === undefined
-            ? {}
-            : { thinkingLevel: plan.runner.thinking_level }),
+          ...piRunnerSelection(plan.runner),
           maxTokens: evalCase.budget.max_tokens,
           systemPromptPaths: paths.prompts.map(absolute),
           extensionPaths: paths.extensions.map(absolute),
@@ -1622,22 +1777,13 @@ function profileControls(
 }
 
 function createPiControls(
-  runner: Readonly<{
-    profile: "pi_1_8_0"
-    provider?: string | undefined
-    model: string
-    endpoint?: string | undefined
-    credential_environment_names: readonly [string]
-  }>,
+  runner: Parameters<typeof piRunnerSelection>[0],
   cases: readonly { budget: { max_tokens: number } }[],
 ): readonly GeneratedHarnessControl[] {
   const controls = new Map<string, GeneratedHarnessControl>()
   for (const item of cases) {
     const files = createNativePiControlFiles({
-      provider: runner.provider,
-      model: runner.model,
-      credentialEnvName: runner.credential_environment_names[0],
-      ...(runner.endpoint === undefined ? {} : { endpoint: runner.endpoint }),
+      ...piRunnerSelection(runner),
       maxTokens: item.budget.max_tokens,
     })
     const id = calculateLengthPrefixedSha256([

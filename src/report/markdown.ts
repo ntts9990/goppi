@@ -28,6 +28,26 @@ export function renderMarkdown(report: RenderedReviewReport["report"]): string {
     "",
     "## Measurement",
     "",
+    "### Pair flow (sealed evidence)",
+    "",
+    "| Stage | Planned primary pairs | Started slots | Ended slots | Complete primary pairs | All-repeat complete pairs | Analyzed pairs |",
+    "| --- | ---: | --- | --- | ---: | ---: | --- |",
+    ...report.missingness_sensitivity.entries.map(
+      ({ stage, result }) =>
+        `| ${stage} | ${result.planned_cases} | not measured | not measured | ${result.complete_cases} | ${formatStageAllComplete(report, stage)} | not measured |`,
+    ),
+    ...(report.missingness_sensitivity.entries.length === 0
+      ? ["| No evaluated stage | 0 | not measured | not measured | 0 | 0 | not measured |"]
+      : []),
+    "",
+    `Missing slots across stages and repeats: ${report.counts.missing_units.total}; infra ${report.counts.missing_units.by_reason.infra}, verifier infra ${report.counts.missing_units.by_reason.verifier_infra}, exhausted retries ${report.counts.missing_units.by_reason.exhausted_retries}, not started ${report.counts.missing_units.by_reason.not_started}. A missing slot count is not a missing pair count.`,
+    ...(report.time.status === "measured"
+      ? [
+          `Variant attempts across stages and repeats: ${formatVariantAttempts(report.counts.variant_attempts)}. Retry attempts are not measured separately by sealed stage accounting.`,
+        ]
+      : []),
+    "Started, ended, and analyzed pairs are not measured by sealed stage accounting. Complete pairs are not automatically analysis pairs.",
+    "",
     `- Condition audit: **${report.condition_audit.status}**`,
     `- Evaluated stages: ${report.counts.evaluated_stages}; stage case units: ${report.counts.stage_case_units}; unique cases: ${formatUniqueCases(report.counts.unique_cases)}`,
     `- Primary pairs planned: ${report.counts.planned_primary_pairs}; complete: ${report.counts.primary_complete_pairs}; all-repeat complete pairs: ${report.counts.all_complete_pairs}; variant attempts: ${formatVariantAttempts(report.counts.variant_attempts)}`,
@@ -43,7 +63,10 @@ export function renderMarkdown(report: RenderedReviewReport["report"]): string {
         `  - ${stage}: ${result.read}; power guaranteed ${result.power_guaranteed}; reasons ${formatList(result.reasons)}`,
     ),
     `- Cost: **${report.cost.status}** (${report.cost.provider_units} provider units)`,
-    `- Time: **${report.time.status}**`,
+    `- Time: **${report.time.status}**${report.time.status === "measured" ? ` (${report.time.elapsed_us} microseconds across recorded executeStage calls; call entry to settlement)` : ""}`,
+    ...(report.time.status === "measured"
+      ? report.time.entries.map((entry) => `  - ${entry.stage}: ${entry.elapsed_us} microseconds`)
+      : []),
     `- Experimental status: **${report.experimental.status}**`,
     "",
     "### Recorded paired binary counts",
@@ -88,7 +111,11 @@ export function renderMarkdown(report: RenderedReviewReport["report"]): string {
     ...(report.condition_audit.status === "not_measured"
       ? ["- Limitation: condition audit was not supplied to the sealed report input"]
       : []),
-    "- Limitation: execution duration is not present in sealed stage evidence",
+    ...(report.time.status === "not_measured"
+      ? [`- Limitation: ${report.time.limitation}`]
+      : [
+          "- Limitation: stage execution call time excludes preparation, measurement, artifact storage, and gaps between stages; it is not process-receipt duration or whole-cycle wall time",
+        ]),
     "- Limitation: recorded non-regression failure false means no failing non-regression read was recorded; it is not evidence that regression was absent, and a not_measured read is not an unfavorable test result",
     ...(report.experimental.status === "experimental_advisory"
       ? [
@@ -105,6 +132,14 @@ export function renderMarkdown(report: RenderedReviewReport["report"]): string {
     "",
   ]
   return `${lines.join("\n")}\n`
+}
+
+function formatStageAllComplete(report: ReportPayload, stage: string): string {
+  // The report stores this count only as a run aggregate. Do not assign it to a stage.
+  return report.counts.evaluated_stages === 1 &&
+    report.stages.some((entry) => entry.stage === stage)
+    ? String(report.counts.all_complete_pairs)
+    : "not measured"
 }
 
 function renderPairedBinaryCounts(
@@ -127,7 +162,17 @@ function renderPairedBinaryCounts(
     const candidate = `candidate successes ${formatCompleteFraction(candidateSuccesses, result.complete_cases)}`
     const observed = `observed candidate-minus-baseline difference ${formatCompleteFraction(observedDifference, result.complete_cases)}`
     const extremes = `descriptive extreme-imputation difference range ${formatPlannedRange(worstDifference, bestDifference, result.planned_cases)}`
-    return `- ${stage}: ${[completePrimary, baseline, candidate, observed, extremes].join("; ")}`
+    // A stage without a complete pair has no outcome to count; a zero would be invented.
+    const outcomes =
+      result.complete_cases === 0
+        ? []
+        : [
+            `both failed ${complete.fail_fail}`,
+            `both passed ${complete.pass_pass}`,
+            `fail to pass ${complete.fail_pass}`,
+            `pass to fail ${complete.pass_fail}`,
+          ]
+    return `- ${stage}: ${[completePrimary, baseline, candidate, observed, ...outcomes, extremes].join("; ")}`
   })
 }
 

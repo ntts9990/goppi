@@ -6,7 +6,7 @@
 
 장기 목표는 하네스 또는 AI 행동 변경의 **과제별 성과를 정확히 평가**하고, 개선·회귀·결측과 과제·조건 사이의 실패 전이를 해석해 다음 후보를 선택·수정한 뒤 독립적인 과제에서 다시 확인하는 순환을 돕는 것이다. 지표와 성공 기준은 과제에 맞게 선언해야 한다. 검토가 빨라지거나 점수가 높아졌다는 사실만으로 AI 서비스 성능이 지속적으로 개선됐다고 주장하지 않는다. 현재 지원 경로와 근거의 범위는 아래 계약이 정한다.
 
-이 문서의 실행 계약과 [첫 실행 안내](QUICKSTART.md)는 npm에 게시된 `@ntts9990/goppi` `0.0.3`과
+이 문서의 실행 계약과 [첫 실행 안내](QUICKSTART.md)는 npm에 게시된 `@ntts9990/goppi` `0.0.6`과
 그 소스에 적용된다. 재현할 때는 `goppi --version` 출력과 설치한 버전 또는 소스 커밋을 함께 적는다.
 
 한 줄 원칙: **모를 때 모른다고 말하는 옵티마이저.**
@@ -46,6 +46,22 @@ v1 digest의 canonicalization과 domain tag는 바꾸지 않는다. 의미 변�
 - 기준선과 후보 verifier-evidence digest 및 서로 다른 variant ID
 - evalset, split policy, assignment와 실행 config digest
 - 관측 수, 측정 신호, hard failure와 한계
+
+### 외부 제출 짝 평가
+
+외부 제출 짝 평가의 판정 기록은 `grader_isolation`을 포함한다. 값은 `execute_only`,
+`unreadable`, `prompt_only` 중 하나다. Goppi가 접근 경계를 직접 확인하지 못하면
+`prompt_only`로 적는다. 제출자의 격리 주장은 판정 근거가 아니다. `prompt_only`이면
+품질 관문은 사람 확인을 요구한다. 이 경로의 결과에는 `evidence_grade: "external_submission"`을
+적는다. 외부 제출 결과와 Goppi의 통제 실행 결과를 같은 강도로 보고하지 않는다.
+현재 CLI는 접근 경계를 직접 확인하지 못하므로 항상 `prompt_only`를 기록한다.
+제출자가 적은 도구 이름, 버전, 모델, 에이전트 수, 시간, 비용은 `operator_declared_unverified`다.
+Goppi는 이 값을 보고서에 남긴다. 이 값은 판정 근거나 eosa 입력으로 쓰지 않는다. 비용을 적지
+않은 제출은 "비용 없음"(`no_cost`)으로 센다. 비용 0과 비용 없음은 다르다.
+보고서의 `tool_comparison`은 기준과 후보의 도구 이름, 버전, 모델을 견준다. 이 표시는 판정, 종료
+코드, eosa 입력을 바꾸지 않는다. 적지 않은 값은 "모름"이다. 모르는 값은 어떤 값과도 같지 않다.
+[외부 제출 형식](EXTERNAL_SUBMISSION_FORMAT.md)은 각 칸을 정의한다.
+[외부 제출 짝 평가 안내](EXTERNAL_PAIRED_ASSESSMENT.md)는 입력과 eosa 비교 경로를 설명한다.
 
 ### 단일 사례 답변의 로컬 판정
 
@@ -178,7 +194,7 @@ complete-case 추론과 worst/best missingness sensitivity, 정확-binomial A/A 
 confirmation-readiness receipt도 구현되어 있다. 이 layer는 gate에 evidence를 공급할 뿐,
 병합·되돌리기·Git 변경을 승인하지 않는다.
 
-기본 native plan v1과 명시적 로컬 Docker plan v2 이상은 봉인된 예산 안에서 2–100회 반복을 실행한다. 반복의 출처 run ID는
+기본 native plan v1과 명시적 로컬 Docker plan v3·v4는 봉인된 예산 안에서 1–100회, Docker plan v2는 2–100회 반복을 실행한다. 반복의 출처 run ID는
 외부 run·단계·단계 입력·반복 번호에서 도출되고, 변경하지 않은 v1 verifier bundle 안에 결속된다.
 v2 실행 확인 기록과 measurement receipt는 같은 순서의 반복 참조를 포함한다. 같은 과제의 추가 실행은
 통계 표본 수를 늘리지 않으며 A/A 근거가 없는 로컬 실행의 reliability나 confirmation을 승격하지 않는다.
@@ -235,7 +251,7 @@ held-out NI는 별개다. 기존 정책 v1의 mid-p 방향성 screen은 변경�
 활성화하지 않으며 검정력·유한 표본 오탐률 보장이나 비용·시간 지표의 판정을 제공하지 않는다.
 
 native plan v1과 명시적 Docker plan v4의 선택 기능은 held-out private 사례를 공개하기 전에 실행별 불변 노출 영수증을 인증해 기록하고, 완료 결과
-v4와 조회 v4가 그 영수증과 제한된 과거 영수증 스냅숏을 결속한다. 이는 best-effort 프로젝트 로컬 기록이다.
+v4와 현재 조회 v6이 그 영수증과 제한된 과거 영수증 스냅숏을 결속한다. 이는 best-effort 프로젝트 로컬 기록이다.
 동시·비추적 노출과 실제 workload 읽기는 측정하지 않으며 freshness·독립성·재사용 한도·confirmation·merge 권한을
 제공하지 않는다. 기본 경로는 [native 평가](LOCAL_NATIVE_EVALUATION.md), Docker 영수증 계약과 한도는
 [로컬 Docker 평가](LOCAL_DOCKER_EVALUATION.md#held-out-노출-영수증-선택-기능)에 둔다.
@@ -300,11 +316,11 @@ sequential/e-value/family 기능은 advisory 상태이며 stable confirmation의
 
 ### 기본 native 실행기
 
-기본 실행은 Node 24 또는 26 macOS/Linux의 trusted-local native 프로세스다. 호스트 파일·네트워크 접근을 허용하며 workload timeout·termination grace·입출력 한도를 적용한다. 메모리·CPU·PID·네트워크 격리는 제공하지 않는다. POSIX 프로세스 그룹을 벗어난 자손은 정리 보장 밖이다. native win32는 거부한다. WSL2는 Linux 경로를 사용할 수 있지만 실제 Windows 호스트에서 검증하지 않은 호환 경로다.
+기본 실행은 Node 24.x 또는 26.15.1 이상의 26.x, macOS/Linux의 trusted-local native 프로세스다. 호스트 파일·네트워크 접근을 허용하며 workload timeout·termination grace·입출력 한도를 적용한다. 메모리·CPU·PID·네트워크 격리는 제공하지 않는다. POSIX 프로세스 그룹을 벗어난 자손은 정리 보장 밖이다. native win32는 거부한다. WSL2는 Linux 경로를 사용할 수 있지만 실제 Windows 호스트에서 검증하지 않은 호환 경로다.
 
 native 계획·snapshot manifest·receipt에는 별도 schema와 digest domain을 사용한다. 실행 파일/profile bytes, 승인된 사례, proposal·config·반복·holdout 정책과 양쪽 snapshot을 실행 정체성에 묶는다. 원문 답변과 비공개 verifier 본문은 일시적으로 전달하며 public report나 durable receipt에 저장하지 않는다. local HMAC은 기록을 인증하지만 외부 승인이나 통계적 독립성을 증명하지 않는다.
 
-소유한 live child handle만 프로세스 그룹 정리에 사용한다. 디스크의 PID/PGID는 복구 시 신호 권한이 아니다. 시작했지만 끝을 확인하지 못한 시도는 `outcome_unknown_after_start`로 기록하고 재실행하지 않는다. Pi 1.8.0은 설치에 포함되며 모델 키는 실제 모델 실행 때 요청한다. `try`와 저장 결과 읽기는 모델 호출이 없다.
+소유한 live child handle만 프로세스 그룹 정리에 사용한다. 디스크의 PID/PGID는 복구 시 신호 권한이 아니다. 시작했지만 끝을 확인하지 못한 시도는 `outcome_unknown_after_start`로 기록하고 재실행하지 않는다. Goppi 설치에는 Pi와 AI 공급자 SDK가 들어 있지 않다. native Pi 실행은 [사용자가 설치한 Pi 1.8.0](QUICKSTART.md#pi-설치)을 사용한다. 모델 키는 실제 모델 실행 때 요청한다. `try`와 저장 결과 읽기는 모델 호출이 없다.
 
 새 로컬 cycle은 실행 가능한 단계·사례·팔·반복에서 예정 runner 단위가 10,000개를 넘으면 예약·모델 지출 전에 거부한다. 현재 run inventory 복구 reader는 관측·전송 대기·재개 기록의 세 디렉터리를 합쳐 항목 50,000개, 협력적 열거 30초와 총 읽기 64 MiB로 제한한다. 전송 대기 기록 한 개는 4 MiB 이하로 쓴다. 이 한계는 기록 바이트의 정체성이나 판정 의미를 바꾸지 않으며 전체 저장량·메모리·실행 시간을 미리 확보했다는 뜻도 아니다. 초과·손상 시 원본과 alias, 이미 소비한 지출 근거를 보존하고 자동 재실행하지 않는다. 실제 운영 안내는 [운영 안내](OPERATIONS_RUNBOOK.md)를 따른다.
 
@@ -338,6 +354,8 @@ Docker 계획에는 기대값과 무관한 고정 채점 프로그램만 들어�
 주장하지 않는다.
 
 CLI gate의 프로세스 종료 코드는 품질을 반영하지만 sealed command result의 success/0은 명령 완료를 뜻한다.
+다만 `cycle`과 `baseline execute`는 실행을 마치고 결과를 저장했어도 측정한 것이 하나도 없으면 refused/3과
+`RUN_MEASURED_NOTHING`으로 끝난다.
 미확인 근거는 indeterminate로 남으며 자동 merge/revert 권한은 발급하지 않는다.
 [로컬 실행 절차](LOCAL_DOCKER_EVALUATION.md)와 [지원 범위](SUPPORT_MATRIX.md)에 현재 보장·제한·검증
 상태를 기록한다.
@@ -365,4 +383,4 @@ Private text는 BOM, 개행, 비ASCII 문자를 정규화하지 않는다. 잘�
 
 Proposal 경로·권한 위반은 `STORE_PATH_REJECTED`, 내용 충돌은 `IMMUTABLE_CONFLICT`, 그 밖의 게시 실패는 `STORE_WRITE_FAILED`로 보고한다. 오류에는 private 절대 경로·원문·하위 예외를 넣지 않는다. 게시 실패는 파일 부재를 뜻하지 않으므로 기존 내용과 완전성을 확인하는 동일 입력 재시도를 따른다.
 
-저장 코드를 Linux에서 직접 검증하려면 의존성을 설치한 개발 checkout에서 Linux Node 24 또는 26으로 `pnpm run test:storage:linux`를 실행한다. 이 명령은 Docker 없이 호스트의 저장 테스트를 worker 하나로 실행하고 Node 버전·플랫폼·임시 디렉터리·파일시스템 종류(`statfs`)를 출력한다. 실제 프로젝트의 저장 자료나 자격 증명을 테스트 입력으로 제공하지 않는다. Docker adapter의 `test:docker` 검증은 이 Linux 파일시스템 검증을 대신하지 않는다.
+저장 코드를 Linux에서 직접 검증하려면 의존성을 설치한 개발 checkout에서 Linux Node 24.x 또는 26.15.1 이상의 26.x로 `pnpm run test:storage:linux`를 실행한다. 이 명령은 Docker 없이 호스트의 저장 테스트를 worker 하나로 실행하고 Node 버전·플랫폼·임시 디렉터리·파일시스템 종류(`statfs`)를 출력한다. 실제 프로젝트의 저장 자료나 자격 증명을 테스트 입력으로 제공하지 않는다. Docker adapter의 `test:docker` 검증은 이 Linux 파일시스템 검증을 대신하지 않는다.

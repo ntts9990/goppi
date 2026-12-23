@@ -10,7 +10,7 @@ body:
     attributes:
       label: 설치 경로
       options:
-        - npm 게시본 @ntts9990/goppi@0.0.3
+        - npm 게시본 @ntts9990/goppi@0.0.6
         - npm의 다른 버전(아래 칸에 버전을 적어주세요)
         - 소스 체크아웃(아래 칸에 커밋을 적어주세요)
         - 관리자가 준 미게시 후보 tarball(아래 칸에 SHA-256을 적어주세요)

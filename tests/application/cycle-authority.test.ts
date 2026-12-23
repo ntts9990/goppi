@@ -1,17 +1,16 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 import { CycleError } from "../../src/application/cycle/errors.js"
 import type { StageExecutionRequest } from "../../src/application/cycle/service.js"
 import { runManualCycle } from "../../src/application/cycle/service.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 import { completedStage, createFixture } from "./cycle-fixtures.js"
 
 describe("runManualCycle", () => {
   it("rejects a caller-forged screened lifecycle state", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-forged-state-"))
+    const root = await temporaryDirectory("goppi-cycle-forged-state-")
     const fixture = createFixture(root)
 
     // When / Then
@@ -22,7 +21,7 @@ describe("runManualCycle", () => {
 
   it("does not let request input choose the approved-project authority path", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-project-authority-"))
+    const root = await temporaryDirectory("goppi-cycle-project-authority-")
     const fixture = createFixture(root)
     const attackerPath = join(root, "attacker-controlled.json")
 
@@ -34,7 +33,7 @@ describe("runManualCycle", () => {
 
   it("does not let request input choose the gate claim policy", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-policy-authority-"))
+    const root = await temporaryDirectory("goppi-cycle-policy-authority-")
     const fixture = createFixture(root)
 
     // When / Then
@@ -45,7 +44,7 @@ describe("runManualCycle", () => {
 
   it("rejects stale resume inputs and sealed-test requests before stage execution", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-boundary-"))
+    const root = await temporaryDirectory("goppi-cycle-boundary-")
     const fixture = createFixture(root)
     const executeStage = vi.fn(async ({ stage, run_id }: StageExecutionRequest) =>
       completedStage(stage, run_id),
@@ -69,7 +68,7 @@ describe("runManualCycle", () => {
 
   it("rejects max-iterations above one", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-cycle-iterations-"))
+    const root = await temporaryDirectory("goppi-cycle-iterations-")
     const fixture = createFixture(root)
 
     // When / Then

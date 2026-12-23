@@ -1,0 +1,146 @@
+{
+  "schema": "goppi.aa_rate_preregistration.v1",
+  "study_id": "aa-rate-example",
+  "purpose": "main",
+  "assignment_digest": "sha256:a4f6e70d6d716c9aa411be702088fad0842be5720ec99ffeb4ac9b21dce00bb4",
+  "pins_digest": "sha256:e5b4c722a5392d4c68fd40e2c2bb45a1d3d6fdc6e82e9d42e3dde441d3c856bb",
+  "execution": {
+    "evidence": "synthetic",
+    "approval": {
+      "status": "not_approved"
+    }
+  },
+  "configuration": {
+    "goppi": {
+      "version": "0.0.6",
+      "revision": "0000000000000000000000000000000000000000"
+    },
+    "harness": {
+      "name": "example-harness",
+      "digest": "sha256:ed4ed2fe3c445cba1a4a2f60387ea3bd4bc4b7938362d4bb55450e777b8a0785",
+      "request_extension": {
+        "path": "harness/extensions/example-request.mjs",
+        "sha256": "sha256:53fcdcb3807ddcbb4364032a5e0d80b2e9720dd20c217560e46f580e57288f27"
+      }
+    },
+    "agent_cli": {
+      "name": "example-cli",
+      "version": "1.0.0",
+      "executable_sha256": "sha256:451bccac0e3dacf74de0fa05d3434feb1ad88d8523b53d2a2bc6add98a8e02fc"
+    },
+    "model": "example-model",
+    "sampling": [
+      {
+        "name": "temperature",
+        "value": "0.7"
+      },
+      {
+        "name": "seed",
+        "value": "not_set"
+      }
+    ],
+    "evaluator": {
+      "name": "example-evaluator",
+      "version": "1",
+      "digest": "sha256:c89b0c9404cfa9b58ab05fee46fd118ae01e3c0c4f0e4fb41f274518629ecd4a"
+    },
+    "execution_path": "example only; no execution path is decided"
+  },
+  "tasks": [
+    {
+      "id": "task-01",
+      "source": "example only",
+      "digest": "sha256:6aabe10cbd1839cddda9fc1d0ccee06b291a975249d01777a162efa559ca1247"
+    },
+    {
+      "id": "task-02",
+      "source": "example only",
+      "digest": "sha256:59cc3a9ff2ce2af4afa9ff61ea62e0f7576dcc76d96df3c217d254b28a7c16f1"
+    },
+    {
+      "id": "task-03",
+      "source": "example only",
+      "digest": "sha256:6db21b14bb00cec6c2f4396638248dead187027d9ea79daed972dc3e36282b80"
+    },
+    {
+      "id": "task-04",
+      "source": "example only",
+      "digest": "sha256:ad8d976bb29493fe1b22c94b213a7857985095fc2d225e8babcfaf4d50f5c75e"
+    },
+    {
+      "id": "task-05",
+      "source": "example only",
+      "digest": "sha256:b875358e7c90a5a8c08bdefa1642dda97c5a24fdc4d546f44df9ec15c06e33b9"
+    },
+    {
+      "id": "task-06",
+      "source": "example only",
+      "digest": "sha256:b4046ddcb14c17613b451c8ce3865974c6c4587c0de27153cced79eb9d157eef"
+    }
+  ],
+  "limits": {
+    "campaign": {
+      "sessions": 36,
+      "turns": 1000,
+      "duration_ms": 172800000,
+      "bundle_reserve_ms": 1700000,
+      "cost": {
+        "amount": "5.00",
+        "currency": "USD"
+      }
+    },
+    "session": {
+      "turns": 30,
+      "duration_ms": 120000,
+      "cost": {
+        "amount": "0.50",
+        "currency": "USD"
+      },
+      "worst_case_cost": {
+        "amount": "0.50",
+        "currency": "USD"
+      },
+      "worst_case": "verified"
+    }
+  },
+  "analysis": {
+    "sources": {
+      "path": "experiments/aa-rate",
+      "files": 20,
+      "sha256": "sha256:ea51f7bb21ef6a60a7438d852d05527e85d2d5adf9c70eb28a9a4546c633d984"
+    },
+    "document": {
+      "path": "experiments/aa-rate/PREREGISTRATION.md",
+      "sha256": "sha256:1a19868d3b6b3f57f523b3202b9ae40155dc1491b3727c608f573acc615d9a0c"
+    }
+  },
+  "judgement": {
+    "sources": {
+      "path": "src/measurement",
+      "files": 31,
+      "sha256": "sha256:ad3adf98971671a7647116bd05e4621bcdcae71eae7955e2bf9c8559b4805b5b"
+    },
+    "alpha": "0.05",
+    "minimum_meaningful_improvement": "0.05",
+    "non_inferiority_margin": "0.1",
+    "minimum_pairs": 6
+  },
+  "counting": {
+    "interval": {
+      "method": "clopper_pearson",
+      "confidence": "0.95"
+    },
+    "maximum_not_available_share": "0.05"
+  },
+  "theory": {
+    "maximum_signal_probability": "0.017822",
+    "planning_signal_probability": "0.011321",
+    "excess_test_level": "0.05"
+  },
+  "gate_budget": {
+    "per_call_charge": "0.044",
+    "loop_budgets": ["0.10", "0.20", "0.30"],
+    "minimum_calls": 2,
+    "maximum_calls": 10
+  }
+}

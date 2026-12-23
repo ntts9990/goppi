@@ -177,27 +177,6 @@ export async function main(args, options = {}) {
         beginTermination("SIGTERM")
       }
     })
-    child = spawn(command[0], command.slice(1), {
-      cwd: root,
-      stdio: ["inherit", "pipe", "pipe"],
-      shell: false,
-      detached: process.platform !== "win32",
-    })
-    child.once("close", () => {
-      childClosed = true
-    })
-    if (logFailure !== undefined) beginTermination("SIGTERM")
-    const forward = (target) => (chunk) => {
-      target.write(chunk)
-      if (logFailure !== undefined) return
-      if (!log.write(chunk)) {
-        const source = target === process.stdout ? child.stdout : child.stderr
-        source.pause()
-        log.once("drain", () => source.resume())
-      }
-    }
-    child.stdout.on("data", forward(process.stdout))
-    child.stderr.on("data", forward(process.stderr))
     let requestedSignal
     const onInterrupt = () => {
       requestedSignal = "SIGINT"
@@ -207,11 +186,34 @@ export async function main(args, options = {}) {
       requestedSignal = "SIGTERM"
       beginTermination("SIGTERM")
     }
+    // Listen before the check exists. A signal that arrives while it starts would otherwise end
+    // this process alone and leave the detached check running.
     process.on("SIGINT", onInterrupt)
     process.on("SIGTERM", onTerminate)
     let code
     let signal
     try {
+      child = spawn(command[0], command.slice(1), {
+        cwd: root,
+        stdio: ["inherit", "pipe", "pipe"],
+        shell: false,
+        detached: process.platform !== "win32",
+      })
+      child.once("close", () => {
+        childClosed = true
+      })
+      if (logFailure !== undefined) beginTermination("SIGTERM")
+      const forward = (target) => (chunk) => {
+        target.write(chunk)
+        if (logFailure !== undefined) return
+        if (!log.write(chunk)) {
+          const source = target === process.stdout ? child.stdout : child.stderr
+          source.pause()
+          log.once("drain", () => source.resume())
+        }
+      }
+      child.stdout.on("data", forward(process.stdout))
+      child.stderr.on("data", forward(process.stderr))
       ;[code, signal] = await once(child, "close")
     } finally {
       process.off("SIGINT", onInterrupt)

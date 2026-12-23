@@ -73,7 +73,8 @@ it("does not diagnose a repeated run as complete after referenced verifier evide
     await expectAllInvalid(root, alias, "integrity_material_unavailable")
     expect(await storageInventory(root)).toEqual(inventory)
   }
-}, 60_000)
+  // At least three times the slowest of six release runs on GitHub's runners: 36 s.
+}, 120_000)
 
 it("keeps list, detail, and diagnosis consistent when a completed Docker plan is damaged", async () => {
   const root = await mkdtemp(join(tmpdir(), "goppi-diagnostic-single-plan-"))

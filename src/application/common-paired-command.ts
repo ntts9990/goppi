@@ -72,9 +72,10 @@ export async function executeCommonPairedCommand(args: readonly string[]) {
       },
     )
     if (
-      verified.format !== "v2" ||
+      verified.format === "v1" ||
       verified.layout !== "paired_trajectory_handoff" ||
-      captured?.format !== "v2"
+      captured === undefined ||
+      captured.format === "v1"
     )
       throw new CommonPairedInputError()
     input = projectExchange(captured, stage, split)
@@ -98,7 +99,7 @@ export async function executeCommonPairedCommand(args: readonly string[]) {
 }
 
 function projectExchange(
-  read: Extract<VerifiedRead, { format: "v2" }>,
+  read: Extract<VerifiedRead, { format: "v2" | "v3" }>,
   stage: string,
   split: string,
 ): CommonPairedInput {
@@ -145,7 +146,7 @@ function projectExchange(
 }
 
 function projectArm(
-  result: Extract<VerifiedRead, { format: "v2" }>["rows"][number]["result"],
+  result: Extract<VerifiedRead, { format: "v2" | "v3" }>["rows"][number]["result"],
 ): CommonPairedInput["cases"][number]["baseline"] {
   if (result.status === "observed") {
     if (result.value_kind !== "binary") throw new CommonPairedInputError()

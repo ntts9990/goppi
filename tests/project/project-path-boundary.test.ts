@@ -166,7 +166,7 @@ describe("project path component boundary", () => {
       ...baseTree,
       "/safe/A": {
         kind: "symlink",
-        target: "/tmp/m1/m2/../../mutable-link/project",
+        target: "/tmp/missing-1/missing-2/../../mutable-link/project",
         ino: 25n,
       },
       "/tmp/mutable-link": { kind: "symlink", target: "/safe", ino: 26n },

@@ -10,30 +10,36 @@ tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이
 태그 push를 승인하지 않습니다. 릴리스 태그 push는 외부 게시이므로 `latest` 채널 사용과 마찬가지로
 명시적인 릴리스 권한이 필요합니다. 이 안내는 저장소 공개 범위나 보안 설정을 바꾸지 않습니다.
 
-첫 공개 릴리스 `0.0.2`는 2026-12-10에 npm에 게시했습니다. 로컬 `0.0.4` 후보 변경은
-[CHANGELOG](../CHANGELOG.md)의 `[0.0.4]`에 기록합니다.
-`0.0.5` 변경은 `[0.0.5]`에 기록합니다.
+첫 공개 릴리스 `0.0.2`는 2026-12-10에 npm에 게시했습니다. 각 버전의 변경은
+[CHANGELOG](../CHANGELOG.md)에 있습니다.
 
 ## 한눈에
 
 ```text
 1. 개발 저장소                 커밋 G에 대해 릴리스 관문 초록; result.json이 G와
                                package.sha256을 적음
-2. eosa 릴리스                 같은 버전의 PyPI eosa와 eosa-core
+2. eosa 릴리스                 관문이 시험한 eosa 커밋에서 빌드한 wheel이 설치된 짝 검사를
+                               통과; 그다음 그 커밋에 붙인 eosa 태그 v<version>, 같은 버전의
+                               PyPI eosa와 eosa-core
 3. 공개 저장소                 G의 스냅샷을 담은 커밋 P; P를 pack하면 package.sha256이 나옴
-4. 태그 v<version> push        주석 태그, main이 포함한 P에; 메시지에 다음 줄이 있음
+4. 태그 v<version> push        주석 태그, main이 포함한 P에; 메시지에 다음 두 줄이 있음
                                Tarball SHA-256: <package.sha256>
+                               eosa commit: <eosa_pin.commit>
    나머지는 Release 워크플로가 합니다:
 5. 검증 job                    태그를 읽고 그 줄 형식이 맞지 않거나 main이 그 커밋을 포함하지
-                               않으면 멈춤; 한 번 pack해 그 SHA-256을 요구; 전체 관문, 인수
-                               시험, 설치된 패키지로 tarball 확인
+                               않으면 멈춤; 교환 계약을 받아들인 커밋과 태그 메시지의 eosa
+                               커밋 가운데 하나라도 eosa 태그에 없으면 멈춤; 한 번 pack해 그
+                               SHA-256을 요구; 전체 관문, 인수 시험, 설치된 패키지로 tarball 확인
 6. 계획 job                    npm과 GitHub Release를 읽음; 그 버전의 다른 바이트, 지워진
                                버전, 다른 tarball이 붙은 Release는 여기서 멈춤
+   설치된 짝 확인              pack한 tarball과 PyPI의 eosa를 함께 설치; 이 릴리스의 모든 짝이
+                               통과하지 않으면 승인을 묻지 않음
 7. 환경 npm 승인               유일한 수동 단계
 8. 게시 job                    tarball을 붙인 GitHub Release를 초안으로 준비; OIDC와
                                provenance로 npm publish, npm에 같은 바이트가 이미 있으면 건너뜀
 9. 되읽기 job                  레지스트리 tarball의 SHA-256이 태그의 값과 같아야 함
 10. GitHub Release             되읽기 job이 일치 확인 뒤에만 공개
+11. 설치된 짝 다시 확인        npm이 이제 제공하는 tarball로 같은 짝을 확인
 ```
 
 [릴리스 관문](release/RELEASE_GATE.ko.md)의 `package.sha256`이 게시해도 되는 유일한 바이트를
@@ -45,6 +51,8 @@ tarball 검증, npm 게시, GitHub Release 공개를 스스로 하며, 사람이
 아닌 프리릴리스로 표시합니다. 나머지 버전은 `latest`에 게시하고, 최신 GitHub Release가 이미 더 높은
 버전이 아니면 최신 GitHub Release가 됩니다. 그래서 하이픈이 없는 버전의 태그를 push하기 전에 안정판
 `latest` 권한이 필요합니다.
+설치된 짝 검사는 `X.Y.Z` 형식의 버전만 받습니다. 그래서 그 검사가 프리릴리스를 지원하기 전까지 워크플로는
+프리릴리스 태그를 거절합니다.
 
 ## 한 번만 하는 설정
 
@@ -80,7 +88,8 @@ Issue는 비공개 신고 경로가 아닙니다.
 
 goppi와 짝 도구 eosa는 버전 번호를 함께 쓰고, goppi의 README, 고지문, 고정한 공통 증거 스키마 출처가
 `github.com/ntts9990/eosa`에 링크합니다. 그래서 eosa가 먼저입니다. 같은 버전의 PyPI `eosa`와
-`eosa-core`를 게시한 다음에만 goppi 공개 저장소와 npm `@ntts9990/goppi`를 공개합니다.
+`eosa-core`를 게시한 다음에만 goppi 공개 저장소와 npm `@ntts9990/goppi`를 공개합니다. eosa 태그보다 먼저
+[빌드한 wheel로 짝을 확인합니다](#eosa를-게시하기-전에-짝-확인).
 
 ## 태그 메시지
 
@@ -90,26 +99,44 @@ goppi와 짝 도구 eosa는 버전 번호를 함께 쓰고, goppi의 README, 고
 - 첫 줄은 GitHub Release 제목입니다. 예: `goppi 0.0.3`.
 - 정확히 한 줄이 `Tarball SHA-256: ` 뒤에 릴리스 관문 `package.sha256`의 소문자 16진수 64자리가 오고,
   그 줄에는 다른 것이 없습니다.
+- 정확히 한 줄이 `eosa commit: ` 뒤에 릴리스 관문 `eosa_pin.commit`의 소문자 16진수 40자리가 오고, 그 줄에는
+  다른 것이 없습니다. 설치된 짝 확인은 그 eosa 커밋을 씁니다.
 - 메시지 전체가 GitHub Release 본문입니다. 뒤에 붙은 PGP나 SSH 서명은 빠집니다.
 
 ```text
-goppi 0.0.3
+goppi 0.0.6
 
-Package: @ntts9990/goppi 0.0.3 (ntts9990-goppi-0.0.3.tgz)
+Package: @ntts9990/goppi 0.0.6 (ntts9990-goppi-0.0.6.tgz)
 Tarball SHA-256: <합친 result.json의 package.sha256>
 
 Verification:
 - Release gate passed for the development commit.
 - CI on this commit passed: Quality / Linux, Full / Linux, Packed runtime / macOS.
 
-Companion release: eosa 0.0.3 and eosa-core 0.0.3 on PyPI.
+Companion release: eosa 0.0.6 and eosa-core 0.0.6 on PyPI.
+eosa commit: <합친 result.json의 eosa_pin.commit>
 ```
 
-메시지에 그런 줄이 없거나, SHA-256을 두 줄 이상에 적었거나, 그 줄처럼 시작하지만 형식이 다른 줄
-(`Tarball SHA256:`, 대문자 16진수, `sha256:` 접두어, 남는 공백)이 있으면 검증 job은 무엇을 설치하거나
-pack하기 전에 멈춥니다. 태그가 `package.json` 버전과 맞지 않거나, 체크아웃한 커밋을 가리키지 않거나,
+eosa 커밋은 goppi 커밋의 어떤 파일에도 적을 수 없어서 태그 메시지에 적습니다. eosa 커밋이 goppi 커밋과
+tarball SHA-256을 핀의 `release`에 기록하므로, goppi 커밋 뒤에만 만들 수 있기 때문입니다. 상대 커밋을
+적는 쪽은 eosa뿐이고, 마지막에 만드는 태그가 둘을 모두 적습니다.
+
+메시지에 두 줄 가운데 하나라도 없거나, 같은 줄이 둘 이상이거나, 그 줄처럼 시작하지만 형식이 다른 줄
+(`Tarball SHA256:`, 대문자 16진수, `sha256:` 접두어, eosa 브랜치 이름, 남는 공백)이 있으면 검증 job은 무엇을
+설치하거나 pack하기 전에 멈춥니다. `scripts/release-workflow.mjs`의 `RELEASE_PAIRS`에 그 버전의 설치된 짝
+목록이 없어도 멈춥니다. 프리릴리스도 같습니다. 태그가 `package.json` 버전과 맞지 않거나, 체크아웃한 커밋을 가리키지 않거나,
 `main`이 포함하지 않는 커밋을 가리켜도 멈춥니다. GitHub가 `main...<커밋>`을 비교해 `identical`이나
-`behind`일 때만 통과합니다. `v0.0.2` 태그는 이미 이 형식을 따릅니다.
+`behind`일 때만 통과합니다. 이어서 검증 job은 `EOSA_PIN.version`(`scripts/release-gate.mjs`)의 eosa 태그와
+두 가지를 비교합니다.
+
+- [교환 계약](EXCHANGE_CONTRACT.md)을 받아들인 eosa 커밋이 태그에 들어 있다.
+- `eosa commit:` 줄의 eosa 커밋, 곧 릴리스 관문이 시험한 커밋이 태그에 들어 있다.
+
+태그가 없거나, 두 커밋 가운데 하나라도 태그에 없거나, 태그를 읽지 못하면 멈춥니다. 태그에는 그 뒤의 커밋이
+더 있어도 됩니다. 실행 요약이 그 수를 보여 주며, 그 수 때문에 멈추지는 않습니다.
+[릴리스 단계](#릴리스-단계) 2의 명령은 더 엄합니다. eosa 태그가 관문이 시험한 커밋에 붙어 있을 때만 goppi
+태그를 push합니다.
+`v0.0.6` 전의 태그에는 `eosa commit:` 줄이 없습니다.
 
 ## 첫 릴리스 직전 확인
 
@@ -178,7 +205,8 @@ SHA-256이 없는 결과를 거부하고, 이후 모든 비교는 빈 값을 거
 GOPPI_RELEASE_GATE_RESULT=/absolute/path/to/merged/result.json
 GOPPI_RELEASE_GATE_SHA256="$(node -p 'const sha256 = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).package?.sha256; if (!/^[0-9a-f]{64}$/.test(sha256 ?? "")) throw new Error(`${process.argv[1]} has no package.sha256`); sha256' "$GOPPI_RELEASE_GATE_RESULT")"
 GOPPI_RELEASE_GATE_COMMIT="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).commit' "$GOPPI_RELEASE_GATE_RESULT")"
-export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_COMMIT
+GOPPI_RELEASE_EOSA_COMMIT="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).eosa_pin.commit' "$GOPPI_RELEASE_GATE_RESULT")"
+export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_COMMIT GOPPI_RELEASE_EOSA_COMMIT
 ```
 
 최종 관문 실행은 `--eosa-ref`로 eosa 커밋을 적고, 관문의 `eosa` 검사는 그 커밋이 이 tarball의 SHA-256을
@@ -190,9 +218,9 @@ export GOPPI_RELEASE_GATE_RESULT GOPPI_RELEASE_GATE_SHA256 GOPPI_RELEASE_GATE_CO
 Goppi 관문 전에 Eosa 출시 핀을 갱신하고 커밋합니다.
 관문 결과를 병합한 뒤 보존한 tarball로 Eosa 후보 검사를 실행합니다.
 관문의 `result.json`에는 후보 커밋과 tarball SHA-256이 기록됩니다.
-PyPI에는 이미 eosa와 eosa-core `0.0.2`가 공개되어 있습니다.
+PyPI에는 eosa와 eosa-core의 이전 버전이 이미 공개되어 있습니다.
 
-#### 0.0.3 동반 검증
+#### 0.0.3 기준선
 
 `0.0.3`은 앞으로 호환성을 유지하는 최초 사양이며(유지관리자 결정(2026-12-14)), `0.0.2`와 Pi `1.5.0`
 기록을 포함한 이전 사양·기록과의 호환성 및 마이그레이션은 보장 범위에 포함되지 않습니다. eosa `0.0.3`은
@@ -203,12 +231,124 @@ canonical JSON 식별자 `eosa-canonical-json/v1`, 영수증 predicate URI `urn:
 필요한 증거는 원본에서 `0.0.3`용으로 다시 만듭니다. 이전 입력이 거부되는지는 eosa의 동반 적합성
 시험에서 확인합니다.
 
-버전 후보를 준비할 때 관문이 기대하는 eosa 버전과 두 Goppi README의 호환 표를 `0.0.3`으로 맞춥니다.
-각 관문 실행에 같은 전체 eosa 커밋 SHA를 `--eosa-ref <commit>`으로 넘깁니다. 그 커밋은 eosa `0.0.3`을
-선언하고 `fixtures/conformance/goppi-execution-v2/pins.json`의 `goppi_tarball_sha256`에 후보 tarball의
-정확한 SHA-256을 기록해야 합니다. 두 paired export 형식의 새 eosa 감사 결과와 Goppi 검증기 보고의
-수락을 확인합니다. 파일 다섯 개의 답변 교환도 검증하고 같은 버전의 eosa로 공통 결과를 읽습니다.
+#### 후보의 동반 검증
+
+버전 후보를 준비할 때 관문이 기대하는 eosa 버전과 두 Goppi README의 호환 표를 후보 버전으로 맞춥니다.
+각 관문 실행에 같은 전체 eosa 커밋 SHA를 `--eosa-ref <commit>`으로 넘깁니다. 그 커밋의 eosa도 같은
+버전이어야 합니다. 그 커밋의 `fixtures/conformance/goppi-execution-v2/pins.json`에 있는 `release`에는 후보
+버전(`goppi_version`), 개발 커밋(`source_commit`), 후보 tarball의 정확한 SHA-256(`tarball_sha256`)이
+있어야 합니다. `release`가 없으면 관문이 실패합니다. 최상위 `goppi_tarball_sha256`으로 대신하지 않습니다.
+paired export 형식 v1과 v2의 새 eosa 감사 결과를 기록하고 Goppi 검증기 보고의 수락을 확인합니다.
+파일 다섯 개의 답변 교환도 검증하고 같은 버전의 eosa로 공통 결과를 읽습니다.
 역사적 UME-1 스키마 리소스는 자체 바이트 고정값을 유지합니다.
+
+### eosa를 게시하기 전에 짝 확인
+
+PyPI는 같은 버전 번호를 다시 받지 않습니다. 그래서 eosa 태그를 push하기 전에, 새 goppi나 새 eosa가 들어가는
+짝을 모두 확인합니다. 새 eosa는 직접 빌드한 wheel을 씁니다. 이 절의 명령은 아무것도 게시하지 않습니다.
+
+새 goppi와 이전 eosa의 짝도 지금 확인합니다. 이 짝이 나중에 실패하면 goppi tarball을 바꿔야 하는데, 이미
+게시한 eosa에는 바꾸기 전 tarball의 SHA-256이 적혀 있습니다.
+
+마지막 관문 실행이 끝나고 eosa PR을 병합한 뒤에 합니다. 그 PR은 병합 커밋으로 합칩니다. 스쿼시하거나
+리베이스하면 관문이 시험한 커밋이 eosa `main`에 없어서 2단계가 멈춥니다. G에 있는 개발 저장소에서,
+[릴리스 관문 확인](#릴리스-관문-확인)의 변수가 있는 셸을 씁니다.
+
+wheel은 관문이 시험한 eosa 커밋에서 빌드하고, eosa 태그도 같은 커밋에 붙입니다. 그 커밋이
+`GOPPI_RELEASE_EOSA_COMMIT`입니다. eosa `main`에 뒤의 커밋이 더 있어도 그 커밋에 태그를 붙일 수 있습니다.
+
+컴퓨터에는 `.nvmrc`의 Node.js, Python 3.12 이상, `uv 0.13.13`이 필요합니다. Python과 uv를 준비하는 묶음은
+[릴리스 단계](#릴리스-단계) 2에 있습니다. 그 묶음을 아래 묶음과 같은 셸에서 실행합니다.
+
+1. 보관한 후보 tarball의 경로, goppi와 eosa가 함께 쓰는 버전, 이전 goppi 버전, 이전 eosa 버전을 정합니다.
+   새 패키지와 짝이 되는 이전 버전은 `scripts/release-workflow.mjs`의 `RELEASE_PAIRS`에 있습니다.
+   `0.0.6`에서는 둘 다 `0.0.5`입니다.
+
+   ```sh
+   GOPPI_PAIR_TARBALL=/absolute/path/to/ntts9990-goppi-0.0.6.tgz
+   GOPPI_PAIR_VERSION=0.0.6
+   GOPPI_PAIR_OLDER_GOPPI=0.0.5
+   GOPPI_PAIR_OLDER_EOSA=0.0.5
+   ```
+
+2. 관문이 시험한 eosa 커밋에서 wheel을 빌드합니다. 마지막 명령은 빌드한 파일마다 SHA-256을 출력합니다. 이
+   출력을 보관합니다. 명령은 빌드하기 전에 세 가지를 확인합니다. 하나라도 실패하면 wheel을 만들지 않습니다.
+
+   - 그 커밋이 eosa `main`에 있습니다. 없으면 `stop: eosa main does not contain the gate eosa commit`을
+     출력합니다. eosa PR의 브랜치가 지워졌으면 git이 그보다 먼저 `fatal: unable to read tree` 같은 오류로
+     멈춥니다. 두 경우 모두 eosa `main`에 있는 커밋으로 릴리스 관문을 다시 실행하고, 그 결과의 값을 씁니다.
+     `main`의 더 뒤 커밋을 릴리스하고 싶을 때도 같습니다.
+   - 두 eosa 패키지의 버전이 `GOPPI_PAIR_VERSION`이고, 그 커밋의 `CHANGELOG.md`에 그 버전의 절이 있습니다.
+     아니면 `pypi_release: CHANGELOG.md has no section for 0.0.6`처럼 `pypi_release:`로 시작하는 줄을
+     출력합니다. eosa 릴리스는 태그를 push한 뒤에야 이것을 확인하고, 그때는 태그를 옮길 수 없습니다. eosa를
+     PR로 고치고, 고친 커밋으로 릴리스 관문을 다시 실행합니다.
+   - 그 커밋의 교환 계약이 G에 있는 goppi의 계약과 같은 파일입니다. 다르면 `cmp`가 다른 위치나 없는 파일을
+     출력합니다. 그 커밋에 태그를 붙이지 않습니다. eosa나 goppi의 계약을 맞추고 릴리스 관문을 다시
+     실행합니다. 3단계의 짝 확인은 이 차이를 보지 못합니다.
+
+   ```sh
+   GOPPI_PAIR_DIR="$(mktemp -d)"
+   GOPPI_PAIR_EOSA_WHEEL="$GOPPI_PAIR_DIR/dist/eosa-$GOPPI_PAIR_VERSION-py3-none-any.whl"
+   GOPPI_PAIR_CORE_WHEEL="$GOPPI_PAIR_DIR/dist/eosa_core-$GOPPI_PAIR_VERSION-py3-none-any.whl"
+   git clone --quiet https://github.com/ntts9990/eosa.git "$GOPPI_PAIR_DIR/eosa" &&
+     git -C "$GOPPI_PAIR_DIR/eosa" checkout --quiet --detach "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" &&
+     { git -C "$GOPPI_PAIR_DIR/eosa" merge-base --is-ancestor HEAD origin/main || { echo "stop: eosa main does not contain the gate eosa commit" >&2; false; }; } &&
+     python3 "$GOPPI_PAIR_DIR/eosa/scripts/pypi_release.py" check-tag --tag "v$GOPPI_PAIR_VERSION" &&
+     git show "${GOPPI_RELEASE_GATE_COMMIT:?Use the gate commit}:fixtures/exchange-contract/contract.json" | cmp - "$GOPPI_PAIR_DIR/eosa/fixtures/conformance/goppi-exchange-contract/exchange-contract/contract.json" &&
+     SOURCE_DATE_EPOCH="$(git -C "$GOPPI_PAIR_DIR/eosa" show -s --format=%ct HEAD)" uv build --directory "$GOPPI_PAIR_DIR/eosa" --all-packages --no-sources --out-dir "$GOPPI_PAIR_DIR/dist" &&
+     python3 "$GOPPI_PAIR_DIR/eosa/scripts/pypi_release.py" hashes --dist "$GOPPI_PAIR_DIR/dist"
+   ```
+
+3. 짝을 이 순서로 확인합니다. 새 goppi와 새 eosa, npm의 이전 goppi와 새 eosa, 새 goppi와 PyPI의 이전 eosa,
+   그리고 후보입니다. 명령은 `{"status":"passed"`로 시작하는 줄 네 개를 출력하고 종료 코드 0으로 끝나야
+   합니다. 실패한 짝이 있으면 거기서 멈춥니다.
+
+   ```sh
+   node scripts/check-published-pair.mjs --goppi "$GOPPI_PAIR_VERSION" --eosa "$GOPPI_PAIR_VERSION" --eosa-ref "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" --eosa-wheel "$GOPPI_PAIR_EOSA_WHEEL" --eosa-core-wheel "$GOPPI_PAIR_CORE_WHEEL" --goppi-tarball "$GOPPI_PAIR_TARBALL" --goppi-sha256 "${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}" &&
+     node scripts/check-published-pair.mjs --goppi "$GOPPI_PAIR_OLDER_GOPPI" --eosa "$GOPPI_PAIR_VERSION" --eosa-ref "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" --eosa-wheel "$GOPPI_PAIR_EOSA_WHEEL" --eosa-core-wheel "$GOPPI_PAIR_CORE_WHEEL" &&
+     node scripts/check-published-pair.mjs --goppi "$GOPPI_PAIR_VERSION" --eosa "$GOPPI_PAIR_OLDER_EOSA" --eosa-ref "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" --goppi-tarball "$GOPPI_PAIR_TARBALL" --goppi-sha256 "${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}" &&
+     node scripts/check-published-pair.mjs --goppi "$GOPPI_PAIR_VERSION" --eosa "$GOPPI_PAIR_VERSION" --eosa-ref "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" --eosa-wheel "$GOPPI_PAIR_EOSA_WHEEL" --eosa-core-wheel "$GOPPI_PAIR_CORE_WHEEL" --goppi-tarball "$GOPPI_PAIR_TARBALL" --goppi-sha256 "${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}" --profile candidate --candidate-pins eosa-record
+   ```
+
+   명령이 멈추면 먼저 [확인하지 못한 짝](#확인하지-못한-짝)을 읽습니다. 거기에 해당하면 그 짝의 명령을 다시
+   실행하고, 이어서 그 뒤의 명령도 실행합니다. 네 짝이 모두 통과할 때까지 eosa 태그를 push하지 않습니다.
+   실패한 짝을 고치려고 eosa나 goppi를 바꾸면 릴리스 관문을 다시 실행하고 이 확인을 되풀이합니다.
+
+4. eosa 태그를 push하면 eosa 릴리스가 시작됩니다. 따로 승인을 받은 뒤에 push합니다. 명령은
+   [eosa 릴리스 절차](https://github.com/ntts9990/eosa/blob/main/RELEASING.ko.md#배포)의 "배포" 1번을 씁니다.
+   거기서는 eosa PR을 병합한 커밋에 태그를 붙입니다. 그 커밋 자리에 `$GOPPI_RELEASE_EOSA_COMMIT`의 값을
+   넣습니다. 관문이 병합 커밋을 시험했으면 두 커밋은 같습니다. 다르면 관문이 시험한 커밋에 태그를 붙입니다.
+   eosa 안내는 병합 커밋의 검사를 기다립니다. push하기 전에, 태그를 붙이는 커밋의 검사가 통과했는지
+   확인합니다.
+
+   push한 뒤, 누군가 eosa 릴리스의 `pypi` 배포를 승인하기 전에 다음 확인을 실행합니다.
+   `the eosa tag is on the gate eosa commit`이 나와야 합니다.
+
+   ```sh
+   test "$(git ls-remote https://github.com/ntts9990/eosa.git "refs/tags/v$GOPPI_PAIR_VERSION" "refs/tags/v$GOPPI_PAIR_VERSION^{}" | tail -n 1 | cut -f 1)" = "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" &&
+     echo "the eosa tag is on the gate eosa commit" ||
+     { echo "stop: eosa tag v$GOPPI_PAIR_VERSION is not on the gate eosa commit, or it could not be read" >&2; false; }
+   ```
+
+   `stop:`으로 시작하는 줄이 나오면 `pypi` 배포를 승인하지 않습니다.
+
+   - 네트워크 오류면 git이 `fatal:` 줄을 출력합니다. 확인을 다시 실행합니다.
+   - `fatal:` 줄이 없고 GitHub에 그 태그가 없으면 태그를 push하지 않은 것입니다. push한 뒤 확인을 다시
+     실행합니다.
+   - 태그가 다른 커밋에 붙어 있으면 태그를 옮기지 않습니다. 그 태그의 커밋으로 릴리스 관문과 이 절을 다시
+     합니다. 통과하면 그 결과의 값을 씁니다. 통과하지 못하면 eosa 릴리스 절차의 "배포가 실패했을 때"를
+     따릅니다.
+
+짝 확인은 wheel이 어느 커밋에서 왔는지 알지 못합니다. eosa 태그를 push하면, eosa 릴리스의 build job이
+자기가 만든 파일의 SHA-256을 실행 요약에 출력합니다. 누군가 업로드를 승인하기 전입니다. 그 값을 2단계의
+출력과 비교합니다. 같으면 eosa가 게시하는 파일을 확인한 것입니다. 다르면 이 확인은 그 파일에 적용되지
+않습니다. 그 실행의 `pypi-distributions` artifact를 내려받아 `GOPPI_PAIR_EOSA_WHEEL`과
+`GOPPI_PAIR_CORE_WHEEL`을 그 안의 두 wheel 경로로 바꾸고 3단계를 되풀이합니다. 바꾸지 않으면 3단계는 직접
+빌드한 wheel을 다시 확인합니다.
+
+eosa가 PyPI에 올라간 뒤에는 [릴리스 단계](#릴리스-단계) 2의 명령이 게시된 eosa로 이 릴리스의 모든 짝을 다시
+확인하고, 이어서 goppi 태그를 push합니다. 이 확인은 그 단계를 대신하지 않습니다. `0.0.6`의
+`0.0.4/0.0.5`처럼 두 쪽 다 이미 공개된 짝은 그 단계에서만 확인합니다.
 
 ### 이름과 짝 도구 릴리스 확인
 
@@ -217,6 +357,12 @@ canonical JSON 식별자 `eosa-canonical-json/v1`, 영수증 predicate URI `urn:
 - goppi의 README, 고지문, 스키마 출처가 링크하므로 `github.com/ntts9990/eosa`가 열리는지 확인합니다.
 - PyPI에 goppi와 짝을 이루는 버전의 `eosa`와 `eosa-core`가 있고, 두 README가 이 goppi 버전을 그 eosa
   버전과 짝지어 적는지 확인합니다(릴리스 관문의 `docs` 검사).
+- `github.com/ntts9990/eosa`에 그 eosa 버전의 태그 `v<version>`이 있는지 확인합니다. 검증 job이 이 태그를
+  읽습니다.
+- `scripts/release-workflow.mjs`의 `RELEASE_PAIRS`에 이 버전의 설치된 짝 목록이 있습니다. `0.0.6`에서는
+  `0.0.6/0.0.6`, `0.0.5/0.0.6`, `0.0.6/0.0.5`, `0.0.4/0.0.5`와 세 패키지가 모두 같은 버전인 후보입니다.
+  [릴리스 단계](#릴리스-단계) 2가 태그를 push하기 전에 이 짝을 확인하고, Release 워크플로가 npm 승인 전과
+  게시 뒤에 다시 확인합니다. [설치된 짝 검사](release/RELEASE_GATE.ko.md#설치된-짝-검사)를 보세요.
 
 ### 공개 스냅샷 재구성과 첫 커밋 검사
 
@@ -372,8 +518,8 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
 
 1~2단계는 위에서 정한 변수로, P에 있는 공개 클론에서 실행합니다. 나머지는 워크플로가 합니다.
 
-1. 릴리스 결정이 G, P, 이 tarball SHA-256을 적고 있는지, 같은 버전의 eosa가 PyPI에 있는지, `origin`이
-   공개 저장소인지(`git remote get-url origin`) 확인합니다. 공개 저장소에서 `main`을 직접 가져와
+1. 릴리스 결정이 G, P, 이 tarball SHA-256을 적고 있는지, 같은 버전의 eosa가 PyPI에 있고 그 태그가
+   GitHub에 있는지, `origin`이 공개 저장소인지(`git remote get-url origin`) 확인합니다. 공개 저장소에서 `main`을 직접 가져와
    검증한 P가 그 브랜치에 있는지 확인합니다.
 
    ```sh
@@ -387,22 +533,75 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
    fi
    ```
 
-2. 관문의 SHA-256을 넣은 [태그 메시지](#태그-메시지)를 파일로 쓰고 그 경로를
-   `GOPPI_RELEASE_TAG_MESSAGE`에 설정합니다. P에 주석 태그를 만들어 워크플로의 읽기 스크립트로
-   확인합니다. 스크립트가 `GOPPI_RELEASE_GATE_SHA256`을 확인하면 그 태그를 공개 원격에 push합니다.
+2. 보관한 tarball과 관문의 eosa 커밋으로 설치된 짝을 확인하고 태그를 push합니다. push한 태그는 옮길 수
+   없으므로 명령 하나가 두 일을 이어서 합니다. 컴퓨터의 `PATH`에 다음 도구가 있어야 합니다. 워크플로는 이
+   도구를 스스로 설치합니다.
+
+   - `python3` 3.12 이상. macOS에 들어 있는 `python3`은 더 옛 버전입니다.
+   - 그 `python3`의 pip 23.3 이상. 이 검사는 `pip install --dry-run`을 쓰고, 더 옛 pip은 철회된 버전을
+     알려 주지 않습니다.
+   - 워크플로가 설치하는 것과 같은 버전인 `uv 0.13.13`. uv가 없으면 후보 짝이 `UV_UNAVAILABLE`로 멈춥니다.
+
+   다음 묶음은 이 도구를 임시 폴더에 준비하고, 컴퓨터의 Python은 바꾸지 않습니다. 컴퓨터에 uv가 먼저
+   있어야 합니다. 이 묶음을 실행할 수 있으면 어느 버전이든 됩니다. Node.js는 바뀌지 않으므로 `.nvmrc`의
+   버전을 직접 설치합니다. 마지막으로 출력하는 줄이 `uv 0.13.13`으로 시작해야 합니다. 도구는 이 묶음을
+   실행한 셸에서만 준비되므로, 뒤의 명령도 같은 셸에서 실행합니다.
 
    ```sh
-   git tag --annotate --file "$GOPPI_RELEASE_TAG_MESSAGE" "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT" &&
+   GOPPI_RELEASE_TOOLS="$(mktemp -d)/tools"
+   uv venv --seed --python 3.13 "$GOPPI_RELEASE_TOOLS" &&
+     . "$GOPPI_RELEASE_TOOLS/bin/activate" &&
+     python3 -m pip install uv==0.13.13 && hash -r &&
+     python3 --version && python3 -m pip --version && uv --version
+   ```
+
+   관문의 SHA-256과 eosa 커밋을 넣은 [태그 메시지](#태그-메시지)를 파일로 쓰고 그 경로를
+   `GOPPI_RELEASE_TAG_MESSAGE`에 설정합니다. 이어서 아래 명령을 실행합니다. 다음 일을 차례로 하고, 실패한
+   곳에서 멈춥니다.
+
+   - eosa 태그가 관문이 시험한 커밋에 붙어 있는지 확인합니다. 아니면 `stop: eosa tag`로 시작하는 줄을
+     출력하고, 태그를 만들지 않고 아무것도 push하지 않습니다. 네트워크 오류면 git이 `fatal:` 줄을
+     출력합니다. 명령을 다시 실행합니다. `fatal:` 줄이 없고 GitHub에 eosa 태그가 없으면 push하지 않은
+     것입니다. push한 뒤 명령을 다시 실행합니다. 태그가 다른 커밋에 붙어 있으면 eosa 태그를 옮기지 않습니다.
+     eosa 태그의 커밋으로 릴리스 관문을 다시 실행합니다. 통과하면 그 결과로 변수를 다시 정하고, 그 값으로
+     태그 메시지를 씁니다. 통과하지 못하면 정정은 eosa와 함께 새 버전으로 합니다.
+   - 교환 계약을 받아들인 커밋과 관문이 시험한 eosa 커밋이 eosa 태그에 둘 다 들어 있는지 확인합니다. 검증
+     job도 같은 검사를 합니다. 실패하면 태그를 만들지 않고 아무것도 push하지 않습니다.
+   - 이 릴리스의 설치된 짝을 모두 확인하고 짝마다 한 줄을 출력합니다. 모든 줄이 `"status":"passed"`여야
+     합니다. 하나라도 아니면 태그를 만들지 않고 아무것도 push하지 않습니다. 그때는 먼저
+     [확인하지 못한 짝](#확인하지-못한-짝)을 읽습니다.
+   - P에 주석 태그를 만들어 워크플로의 읽기 스크립트로 확인합니다.
+   - 스크립트가 `GOPPI_RELEASE_GATE_SHA256`과 `GOPPI_RELEASE_EOSA_COMMIT`을 확인하면 그 태그를 공개 원격에
+     push합니다.
+
+   ```sh
+   { test "$(git ls-remote https://github.com/ntts9990/eosa.git "refs/tags/$GOPPI_RELEASE_TAG" "refs/tags/$GOPPI_RELEASE_TAG^{}" | tail -n 1 | cut -f 1)" = "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" || { echo "stop: eosa tag $GOPPI_RELEASE_TAG is not on the gate eosa commit, or it could not be read" >&2; false; }; } &&
+     node scripts/release-workflow.mjs eosa-tag --eosa-commit "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" &&
+     node scripts/check-published-pair.mjs release --tag "$GOPPI_RELEASE_TAG" --eosa-ref "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" --goppi-sha256 "${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}" --goppi-tarball "$GOPPI_RELEASE_TARBALL" &&
+     git tag --annotate --file "$GOPPI_RELEASE_TAG_MESSAGE" "$GOPPI_RELEASE_TAG" "$GOPPI_RELEASE_COMMIT" &&
      GOPPI_RELEASE_TAG_RESULT="$(GITHUB_REPOSITORY=ntts9990/goppi node scripts/release-workflow.mjs tag --tag "$GOPPI_RELEASE_TAG" --notes "$(mktemp)")" &&
-     printf '%s\n' "$GOPPI_RELEASE_TAG_RESULT" | grep -F "\"sha256\":\"${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}\"" &&
+     { printf '%s\n' "$GOPPI_RELEASE_TAG_RESULT" | grep -F "\"sha256\":\"${GOPPI_RELEASE_GATE_SHA256:?Use the gate SHA-256}\"" &&
+       printf '%s\n' "$GOPPI_RELEASE_TAG_RESULT" | grep -F "\"eosa_commit\":\"${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}\"" ||
+       { echo "stop: the tag message does not have the gate SHA-256 and the gate eosa commit" >&2; false; }; } &&
      git push "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG"
    ```
 
+   끝까지 통과하면 git이 `[new tag]`가 든 줄을 출력합니다. 태그를 만든 뒤에 멈추면 태그가 이 컴퓨터에
+   남습니다. `git tag -d "$GOPPI_RELEASE_TAG"`로 지우기 전에는 다시 실행한 명령이
+   `fatal: tag 'v0.0.6' already exists`로 멈춥니다.
+
+   - `stop: the tag message does not have the gate SHA-256 and the gate eosa commit`: 아무것도 push하지
+     않았습니다. 태그 메시지를 고치고, 이 컴퓨터의 태그를 지운 뒤 명령을 다시 실행합니다.
+   - push가 실패함: 먼저 태그가 올라갔는지
+     `git ls-remote "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG"`로 봅니다. 태그를
+     출력하면 이미 올라간 것이니 3단계로 갑니다. git이 `fatal:` 줄을 출력하면 GitHub를 읽지 못한 것이니
+     다시 봅니다. 아무것도 출력하지 않을 때만 이 컴퓨터의 태그를 지우고 명령을 다시 실행합니다.
+
 3. push가 태그 커밋의 `release.yml`로 **Release**를 시작하므로, P에 이 워크플로가 있어야 합니다.
    `gh run list --workflow release.yml --limit 1`이 보여 주는 실행을 `gh run watch`로 따라갑니다.
-   **Verify release tarball**은 태그를 읽어 [태그 메시지](#태그-메시지)의 문제가 있으면 멈추고,
-   `.nvmrc`의 정확한 Node 버전을 요구하며, 깨끗한 체크아웃에서 `scripts/pack-release.mjs`로 tarball
-   하나를 만들어 SHA-256이 태그의 값과 다르면 실패합니다. 이어서 전체 관문과 인수 시험 단계를 돌리고,
+   **Verify release tarball**은 태그를 읽어 [태그 메시지](#태그-메시지)의 문제가 있으면 멈춥니다. eosa
+   태그와의 두 비교도 여기에 들어갑니다. `.nvmrc`의 정확한 Node 버전을 요구하며, 깨끗한 체크아웃에서
+   `scripts/pack-release.mjs`로 tarball 하나를 만들어 SHA-256이 태그의 값과 다르면 실패합니다. 이어서 전체 관문과 인수 시험 단계를 돌리고,
    tarball을 설치된 패키지로 확인한 뒤 `npm-package` 산출물로 30일 보관합니다. `0.0.2`에서 이 job은
    81분 걸렸습니다.
 
@@ -412,9 +611,13 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
    `npm publish --dry-run`을 실행합니다. 이 토큰으로는 초안 Release가 보이지 않으므로 초안은 게시 job이
    npm 전에 확인합니다.
 
+   **Check installed pairs before npm**은 계획 job과 나란히 읽기 권한으로 돕니다. `RELEASE_PAIRS`의 짝마다
+   pack한 tarball(이전 goppi 버전은 npm에서 받음)과 PyPI의 eosa를 함께 설치합니다. 게시 job이 이 job을
+   기다리므로, 실패한 짝이 있으면 승인을 묻지 않고 npm에도 아무것도 올라가지 않습니다.
+
    실행 요약은 태그를 push한 유지관리자가 게시를 승인할 유지관리자에게 넘기는 정보입니다. 맨 위에
-   저장소, 태그, 커밋, 태그 메시지의 기대 tarball SHA-256, 실행 링크가 있고, 이어서 결과마다 한 줄이
-   있습니다. pack한 SHA-256, 계획, npm 게시 또는 건너뜀, 레지스트리 되읽기, GitHub Release 링크입니다. 실패한
+   저장소, 태그, 커밋, 태그 메시지의 기대 tarball SHA-256과 eosa 커밋, 실행 링크가 있고, 이어서 결과마다 한 줄이
+   있습니다. pack한 SHA-256, 계획, 설치된 짝마다의 결과, npm 게시 또는 건너뜀, 레지스트리 되읽기, GitHub Release 링크입니다. 실패한
    job은 이유, 멈춘 단계, `gh run rerun <run-id> --failed` 명령을 덧붙입니다.
 4. 유지관리자가 `npm` 배포를 승인합니다(유지관리자 결정(2026-12-10)). 이 실행에서 유일한 수동
    단계입니다. 검증 job은 태그가 적은 SHA-256일 때만 통과했고, 실행 요약에 pack한 SHA-256이 나옵니다.
@@ -437,7 +640,7 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
      `npm publish --access public`을 실행합니다. 같은 실행의 이전 시도로 npm에 같은 바이트가 이미 있으면
      게시를 건너뜁니다. npm에 그 버전의 다른 바이트가 있으면 멈춥니다.
 6. 게시가 성공하면 **Verify npm and publish GitHub Release**가 실행됩니다. 이 job은 레지스트리
-   tarball을 최대 5분 읽습니다. SHA-256은 태그의 값과 같아야 합니다. 버전이 없거나 해시가 다르면
+   tarball을 최대 20분 읽고, 새 버전이 보이면 기다리기를 끝냅니다. SHA-256은 태그의 값과 같아야 합니다. 버전이 없거나 해시가 다르면
    Release는 초안으로 남습니다. 이 job을 다시 실행해도 `npm publish`는 실행하지 않습니다.
    - 해시가 같으면 Release의 tarball을 다시 확인하고 Release를 공개합니다. 프리릴리스가 아니고 최신 GitHub
      Release가 이미 더 높은 버전이 아니면 latest로 표시합니다.
@@ -450,7 +653,9 @@ pnpm run test:e2e:agent-clients --bin "$PWD/dist/cli.mjs" --project "$PWD" --rep
      업로드는 job을 멈추고, 실행 요약에 유지관리자가 확인할 것을 적습니다. 이번 실행이 끝나지 않은
      업로드를 지웠다면 나중에 멈추더라도 요약에 그 첨부(이름과 id)를 적습니다.
 
-게시한 버전을 설치해 `goppi --version`을 확인하는 일은 이 워크플로 밖에서 합니다.
+7. **Check installed npm and PyPI pairs**가 npm이 제공하는 tarball로 같은 짝을 다시 확인합니다. 그
+   tarball의 SHA-256은 태그의 값과 같아야 합니다. 실패하면 실행이 실패로 표시되지만 게시를 되돌리지는
+   못합니다. [실패했을 때](#실패했을-때)를 보세요.
 
 ### Dry run
 
@@ -461,7 +666,10 @@ dry-run은 태그 없이 브랜치에서 워크플로를 연습합니다. Action
 **Plan npm and the GitHub Release**가 pack한 tarball로 두 게시를 계획합니다. npm을 읽어 게시 job이
 게시할 때만 `npm publish --dry-run`을 실행하고, `v<version>`의 GitHub Release를 읽어 이미 붙은
 tarball의 SHA-256을 확인합니다. 환경을 쓰지 않고, 쓰기 권한이 없으며, 아무것도 게시하지 않습니다. 게시
-job은 없습니다. npm에 같은 바이트로 이미 있는 버전이면 `"npm":"skip"`을 보고하고, 다른 바이트면 태그
+job은 없습니다. 태그를 읽지 않아 eosa 커밋이 없으므로 설치된 짝은 확인하지 않습니다. 그 확인은
+[eosa를 게시하기 전에 짝 확인](#eosa를-게시하기-전에-짝-확인)이 합니다. [릴리스 단계](#릴리스-단계) 2의 명령은
+릴리스 태그를 push하므로 연습에 쓰지 않습니다. npm에 같은 바이트로 이미 있는 버전이면 dry-run은
+`"npm":"skip"`을 보고하고, 다른 바이트면 태그
 push처럼 실패합니다. 읽기 전용 토큰으로는 보이지 않는 초안 Release와, 인증한 게시에서만 확인되는
 Trusted Publisher 설정은 보여 주지 않습니다.
 
@@ -511,6 +719,15 @@ gh run rerun <run-id> --failed
 
   SHA-256은 실패한 실행의 오류 메시지나 step summary에서 가져오지 않고, 합친 `result.json`의
   `package.sha256`에서만 가져옵니다.
+- **Check the released eosa tag 단계 실패.** 아무것도 게시되지 않았습니다. 실행 요약에 이유가 있습니다.
+  - GitHub를 읽지 못함: 실패한 job을 다시 실행합니다.
+  - eosa는 출시했지만 태그 `v<version>`이 GitHub에 없음: `eosa commit:` 줄의 커밋에 eosa 태그를 붙여
+    push한 뒤 실패한 job을 다시 실행합니다. goppi 태그는 그대로 둡니다.
+  - `eosa commit:` 줄의 커밋이 틀림: 첫 항목처럼 goppi 태그를 정정합니다.
+  - 교환 계약을 받아들인 커밋이나 관문이 시험한 커밋이 eosa 태그에 없음: eosa 태그를 옮기지 않습니다.
+    출시한 eosa는 관문이 시험한 것이 아닙니다. eosa 태그의 커밋으로 릴리스 관문을 다시 실행합니다. 통과하면
+    그 결과의 값으로 첫 항목처럼 goppi 태그를 정정합니다. 통과하지 못하면 정정은 eosa와 함께 새 버전으로
+    합니다.
 - **Verify release tarball의 관문 단계 실패.** 아무것도 게시되지 않았습니다. 먼저 실패를 읽습니다.
   러너나 외부 서비스 때문이었다면 실패한 job을 다시 실행합니다. 다시 pack해 같은 SHA-256에 이르러야
   합니다. 그 밖에는 PR로 원인을 고칩니다. 그 수정은 자기 릴리스 관문이 초록이어야 하는 새 후보이고 새
@@ -524,6 +741,15 @@ gh run rerun <run-id> --failed
 - **Plan npm and the GitHub Release 실패.** 아무것도 게시되지 않았고 승인 요청도 없었습니다. 그 버전의
   다른 바이트나 지워진 버전이 npm에 있는 경우와 다른 tarball이 붙은 공개 Release는 아래 항목입니다.
   레지스트리나 GitHub의 일시적 실패라면 실패한 job을 다시 실행합니다.
+- **Check installed pairs before npm 실패.** 아무것도 게시되지 않았고 승인 요청도 없었습니다. 실행 요약에
+  짝마다 결과와 이유가 있습니다. [확인하지 못한 짝](#확인하지-못한-짝)이면 실패한 job을 다시 실행합니다.
+  태그 메시지의 eosa 커밋이 틀렸다면 첫 항목처럼 태그를 정정합니다. 짝이 함께 동작하지 않거나 eosa 릴리스가
+  철회(yanked)됐다면 게시하기 전에 원인을 고칩니다. tarball이 바뀌면 자기 릴리스 관문이 초록이어야 하는 새
+  후보입니다.
+- **게시 뒤 Check installed npm and PyPI pairs 실패.** npm이 이미 그 버전을 제공합니다. 이유가 무엇이든 10분
+  뒤에 실패한 job을 다시 실행합니다. 이 job은 아무것도 게시하지 않으므로 다시 실행해도 안전합니다. 또 멈추면
+  [확인하지 못한 짝](#확인하지-못한-짝)을 따릅니다. 원인을 찾았고 그것이 goppi나 eosa 패키지에 있을 때만,
+  eosa와 함께 쓸 수 없는 버전으로 보고 아래 npm 되읽기 불일치 항목처럼 다룹니다.
 - **`npm` 배포를 거절했거나 제때 승인하지 않음.** 게시 job이 실패하고 아무것도 게시되지 않습니다.
   나중에 게시하려면 실행이 30일이 지나기 전에 실패한 job을 다시 실행하고 승인합니다.
 - **Submit npm publication 실패.** 로그를 읽은 뒤:
@@ -535,9 +761,10 @@ gh run rerun <run-id> --failed
   - npm이 11.5.1보다 오래됐거나, tarball의 SHA-256이나 버전이 태그와 맞지 않거나,
     `npm already has this version with SHA-256 ...`이면 다시 실행하지 않습니다. 같은 실행은 똑같이
     실패합니다. npm 게시 전 불일치로 다뤄 소스를 고칩니다.
-- **Verify npm and publish GitHub Release 실패.** 되읽기 기한이 끝났다면 실패한 job만 다시
-  실행합니다. 이 job은 npm 게시 없이 해당 버전의 tarball을 다시 확인합니다. 레지스트리가 다른
-  바이트를 제공하면 멈춥니다. 승인 해시와 일치할 때까지 Release는 초안으로 둡니다.
+- **Verify npm and publish GitHub Release 실패.** 되읽기 기한이 끝났거나, 503 응답이나 끊긴 연결처럼 다른
+  바이트가 아닌 이유로 멈췄다면 실패한 job만 다시 실행합니다. 이 job은 npm 게시 없이 해당 버전의 tarball을
+  다시 확인합니다. 레지스트리가 다른 바이트를 제공하면 멈춥니다. 승인 해시와 일치할 때까지 Release는
+  초안으로 둡니다.
 - **다른 바이트로 이미 npm에 있거나 지워진 버전.** 계획 job이 승인 전에 멈춥니다. npm은 같은 이름과 버전의 두 번째 게시를 unpublish 뒤에도 받지
   않습니다. 고친 바이트에는 eosa와 함께 새 버전이 필요합니다.
 - **npm 되읽기 불일치, 또는 게시한 버전이 안전하지 않거나 쓸 수 없음.** 되읽기가 맞지 않으면 실행은
@@ -565,6 +792,38 @@ gh run rerun <run-id> --failed
 - **공개한 GitHub Release에 문제가 있음.** 분명히 표시하고 대체 릴리스를 링크합니다. 저장소 불변성
   때문에 초안 상태나 첨부 파일을 바꿀 수 없으면 정정 노트나 대체 릴리스를 냅니다. 태그를 강제로 옮기거나,
   첨부 파일을 바꾸거나, 증거를 지우거나, 원래 바이트가 통과한 것처럼 보이게 하지 않습니다.
+
+### 확인하지 못한 짝
+
+설치된 짝 확인은 끝까지 하지 못했을 때도 종료 코드 1로 끝나고 `"status":"failed"`를 출력할 수 있습니다.
+그때는 짝이 실패한 것이 아니라 확인하지 못한 것입니다. 이유에 다음 문구 가운데 하나가 있습니다.
+
+- `PROCESS_TIMEOUT`: eosa의 후보 검사가 시간 제한에 걸렸습니다.
+- `was stopped at its limit of 600 seconds`: goppi 스크립트가 실행한 명령이 시간 제한에 걸렸습니다.
+- `Could not resolve host`, `fetch failed`, 또는 `ECONNREFUSED`, `ETIMEDOUT`, `E503` 같은 네트워크 코드가
+  붙은 `npm install failed`: 컴퓨터가 GitHub나 npm에 닿지 못했습니다.
+- `aborted due to timeout`, 또는 `answered 503`처럼 429나 500에서 599 사이의 수가 붙은 `answered`: npm이 제때
+  답하지 않았거나 제대로 답하지 않았습니다.
+- `is not valid JSON`: npm이나, 확인이 실행한 다른 프로그램이 제대로 답하지 않았습니다.
+- `returned error: 503`이나 그런 다른 수: GitHub가 제대로 답하지 않았습니다.
+- `npm has no @ntts9990/goppi@`: npm의 답에 그 버전이 없습니다. 게시한 직후 몇 분 동안은 npm이 옛 답을 줄 수
+  있습니다. 10분 뒤에 확인을 다시 실행합니다.
+- `Retrying (Retry(`나 `Could not find a version that satisfies the requirement`: pip이 PyPI에 닿지
+  못했거나, PyPI에 eosa나 다른 Python 패키지의 그 버전이 없습니다. eosa라면 어느 쪽인지
+  `https://pypi.org/project/eosa/`를 열어 봅니다.
+
+실행 요약에는 이유의 첫 줄만 나옵니다. 전체는 job 로그에 있습니다.
+
+네트워크가 느리거나 끊겼을 때, 또는 서비스가 제대로 답하지 않을 때 모두 생길 수 있습니다. 같은 확인을 다시
+실행합니다. 이 문구 때문에 패키지나 버전 번호를 바꾸지 않습니다. 같은 문구가 다시 나오면, 원인을 찾은 뒤에
+계속합니다.
+
+이 목록이 전부는 아닙니다. 목록에 없는 문구로 멈춰도 먼저 한 번 더 실행합니다. 또 멈추면 원인을 찾습니다.
+원인을 찾았고 그것이 goppi나 eosa 패키지에 있을 때만 짝이 실패한 것입니다. 예를 들면
+`installed pair did not accept the verifier report`입니다. 같은 문구가 두 번 나왔다는 것만으로는 정하지
+않습니다.
+
+확인하지 못한 짝은 통과도 아닙니다. 통과할 때까지 태그를 push하지 않습니다.
 
 ## 참고 링크
 

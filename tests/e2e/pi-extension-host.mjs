@@ -7,13 +7,13 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
 import { openMcpClient } from "./mcp-client.mjs"
 import {
-  assertInstalledPi15Closure,
   attemptIds,
   cleanupOwnedContainers,
   containerExists,
   copyHostDriver,
   dockerExecutable,
   installPackedPiConsumer,
+  installUserPi,
   pathExists,
   preparePolicyProject,
   readAttempt,
@@ -43,11 +43,9 @@ let summary
 try {
   execFileSync(docker, ["info"], { stdio: "pipe", timeout: 30_000 })
   const consumer = await installPackedPiConsumer(repositoryRoot, temporaryRoot)
-  await assertInstalledPi15Closure(consumer.consumerRoot)
+  const { piPackageRoot } = await installUserPi(repositoryRoot, consumer.consumerRoot)
   await copyHostDriver(repositoryRoot, consumer.consumerRoot)
-  const piVersion = JSON.parse(
-    await readFile(join(consumer.piPackageRoot, "package.json"), "utf8"),
-  ).version
+  const piVersion = JSON.parse(await readFile(join(piPackageRoot, "package.json"), "utf8")).version
   assert.equal(piVersion, "1.8.0")
   const sdk = await import(pathToFileURL(join(consumer.consumerRoot, "pi-host-sdk.mjs")).href)
   authGuard = sdk.guardModelRuntimeAuth()
@@ -118,7 +116,7 @@ async function exerciseEvaluateAndReport(consumer, sdk) {
   assert.equal(evaluate.command, "cycle")
   assert.equal(evaluate.status, "success")
   assert.equal(evaluate.code, "COMMAND_COMPLETED")
-  assert.equal(evaluate.data.schema, "goppi.local_run_view.v5")
+  assert.equal(evaluate.data.schema, "goppi.local_run_view.v6")
   assert.equal(evaluate.data.holdout_exposure.status, "recorded")
   assert.equal(evaluate.data.holdout_exposure.scan_status, "scan_complete")
   assert.equal(evaluate.data.holdout_exposure.actual_workload_reads, "not_measured")
@@ -174,7 +172,7 @@ async function exerciseEvaluateAndReport(consumer, sdk) {
     })
     const storedData = stored.result.structuredContent.subject.data
     assert.equal(storedData.view.run_id, evaluate.data.run_id)
-    assert.equal(storedData.view.schema, "goppi.local_run_view.v5")
+    assert.equal(storedData.view.schema, "goppi.local_run_view.v6")
     assertNoCanaries(mcp.frames, fixture.canaries)
     assert.deepEqual(await attemptIds(projectRoot), attemptsBeforeReport)
   } finally {
@@ -508,7 +506,7 @@ async function exerciseHeldOutCancellation(consumer, sdk, projectRoot, fixture) 
   )
   const resumed = sdk.resultMessage(resumedMessage)
   assert.equal(resumed.status, "success")
-  assert.equal(resumed.data.schema, "goppi.local_run_view.v5")
+  assert.equal(resumed.data.schema, "goppi.local_run_view.v6")
   assert.equal(resumed.data.holdout_exposure.status, "recorded")
   assert.deepEqual(await receiptIdentity(receiptPath), published, "resume must reuse the receipt")
   assert.equal(

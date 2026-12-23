@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -11,6 +10,7 @@ import {
   type ExecutionAuthorityRequest,
   validateExecutionAuthorityForInternalUse,
 } from "../../src/security/execution-authority.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("execution authority", () => {
   it("is bound to the exact operation content and is single-use", async () => {
@@ -174,7 +174,7 @@ describe("execution authority", () => {
 })
 
 async function fixtureRequest(): Promise<ExecutionAuthorityRequest> {
-  const root = await mkdtemp(join(tmpdir(), "goppi-authority-"))
+  const root = await temporaryDirectory("goppi-authority-")
   await mkdir(join(root, "harness"))
   return {
     operation: "runner",

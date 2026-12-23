@@ -38,7 +38,7 @@ export const definitions = {
     "runtime/docker-executor.ts#executeReserved",
     "cli/task.ts#runTaskCli",
   ],
-  /** Row 16: the command hubs of the W0 change-coupling formula (ARCHITECTURE_R5_BASELINE.ko.md). */
+  /** Row 16: the command hubs of the W0 change-coupling formula. */
   hub_files: [
     "application/command-presentation.ts",
     "application/orchestration/command-service.ts",

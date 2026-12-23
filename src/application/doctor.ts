@@ -23,11 +23,7 @@ import {
 } from "../runtime/native-linkage.js"
 import { inspectNativeExecutable, NativeMaterialError } from "../runtime/native-material.js"
 import { isSupportedNativePlatform } from "../runtime/native-platform.js"
-import {
-  isSupportedNodeVersion,
-  SUPPORTED_NODE_RELEASES_TEXT,
-  SUPPORTED_NODE_TEXT,
-} from "../runtime/node-version.js"
+import { isSupportedNodeVersion, SUPPORTED_NODE_TEXT } from "../runtime/node-version.js"
 
 export const DOCTOR_EXIT = { ready: 0, incomplete: 2, unsafe: 3 } as const
 
@@ -393,7 +389,7 @@ function platformCheck(platform: NodeJS.Platform): DoctorCheck {
 function nodeCheck(version: string): DoctorCheck {
   return isSupportedNodeVersion(version)
     ? { category: "system", code: "NODE_VERSION_SUPPORTED", status: "pass", detail: version }
-    : fail("system", "NODE_VERSION_UNSUPPORTED", `use ${SUPPORTED_NODE_RELEASES_TEXT}`)
+    : fail("system", "NODE_VERSION_UNSUPPORTED", `use ${SUPPORTED_NODE_TEXT}`)
 }
 
 /**

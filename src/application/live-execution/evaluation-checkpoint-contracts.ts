@@ -14,8 +14,13 @@ import {
 } from "../../project/authenticated-content.js"
 import { isOutputRejection } from "../../runner/agent-runner.js"
 import { isDockerTerminalReason } from "../../runtime/docker-contracts.js"
-import { ObservedUsageSchema } from "./attempt-accounting-contracts.js"
-import { OUTPUT_REJECTION_ATTRIBUTES } from "./observation.js"
+import { ObservedUsageSchema, UnreportedAttemptCostSchema } from "./attempt-accounting-contracts.js"
+import {
+  isProviderErrorAttributes,
+  LEGACY_TRANSPORT_ERROR_ATTRIBUTE,
+  OUTPUT_REJECTION_ATTRIBUTES,
+  PROVIDER_ERROR_ATTRIBUTES,
+} from "./observation.js"
 
 export const EvaluationAttemptIdSchema = z.string().regex(/^[a-f0-9]{64}$/u)
 const CONTENT_DOMAIN = "goppi:isolated-json-prepared-case:v1"
@@ -99,6 +104,8 @@ const PreparedCasePayloadShape = {
   answer: z.string().optional(),
   detail: RunnerAnswerDetailSchema.optional(),
   usage: ObservedUsageSchema.optional(),
+  /** Instead of `usage`; a checkpoint written before a provider could leave it out has none. */
+  unknown_cost: UnreportedAttemptCostSchema.optional(),
 } as const
 
 const BasePreparedCasePayloadSchema = z.object(PreparedCasePayloadShape).strict().readonly()
@@ -106,7 +113,7 @@ const PreparedCaseDigestInputSchema = z.object(PreparedCasePayloadShape).strip()
 type BasePreparedCasePayload = z.infer<typeof BasePreparedCasePayloadSchema>
 
 function validatePreparedCase(value: BasePreparedCasePayload, context: z.RefinementCtx): void {
-  for (const field of ["answer", "detail", "usage"] as const) {
+  for (const field of ["answer", "detail", "usage", "unknown_cost"] as const) {
     if (Object.hasOwn(value, field) && value[field] === undefined) {
       context.addIssue({
         code: "custom",
@@ -151,8 +158,10 @@ function validatePreparedCase(value: BasePreparedCasePayload, context: z.Refinem
     (value.disposition === "agent_answer") !== (value.detail !== undefined) ||
     (value.answer !== undefined &&
       (!value.answer.isWellFormed() || Buffer.byteLength(value.answer, "utf8") > 1_048_576)) ||
-    (value.origin === "pi_lifecycle" && value.usage === undefined) ||
-    (value.origin === "receipt_derived" && value.usage !== undefined)
+    (value.origin === "pi_lifecycle" &&
+      (value.usage === undefined) === (value.unknown_cost === undefined)) ||
+    (value.origin === "receipt_derived" &&
+      (value.usage !== undefined || value.unknown_cost !== undefined))
   ) {
     context.addIssue({ code: "custom", message: "prepared runner disposition is incoherent" })
   }
@@ -208,6 +217,7 @@ function validateReceiptDerivedTrace(
         line: Number(rejectionLine),
         ...(rejectionField === undefined ? {} : { field: rejectionField }),
       }))
+  const providerErrorKind = attribute(PROVIDER_ERROR_ATTRIBUTES.kind)
   const expectedKeys = [
     "openinference.span.kind",
     "eval.step.id",
@@ -222,7 +232,12 @@ function validateReceiptDerivedTrace(
       ? []
       : ["goppi.observation.process_cause"]),
     ...(value.disposition === "agent_transport"
-      ? ["goppi.observation.transport_error", "goppi.observation.completed_assistant_messages"]
+      ? [
+          ...(providerErrorKind === undefined
+            ? [LEGACY_TRANSPORT_ERROR_ATTRIBUTE]
+            : Object.values(PROVIDER_ERROR_ATTRIBUTES)),
+          "goppi.observation.completed_assistant_messages",
+        ]
       : []),
     ...(rejectionReason === undefined
       ? []
@@ -271,7 +286,12 @@ function validateReceiptDerivedTrace(
     (value.disposition === "agent_answer" &&
       attribute("goppi.observation.answer_detail") !== value.detail) ||
     (value.disposition === "agent_transport" &&
-      (!attribute("goppi.observation.transport_error") ||
+      (!(providerErrorKind === undefined
+        ? attribute(LEGACY_TRANSPORT_ERROR_ATTRIBUTE)
+        : isProviderErrorAttributes(
+            providerErrorKind,
+            attribute(PROVIDER_ERROR_ATTRIBUTES.statusCode),
+          )) ||
         attribute("goppi.observation.completed_assistant_messages") !== "0"))
   ) {
     context.addIssue({ code: "custom", path: ["trace"], message: "runner observation mismatch" })

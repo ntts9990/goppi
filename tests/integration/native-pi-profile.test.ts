@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { materializeNativePiProfileForDescriptor } from "../../src/application/live-execution/native-pi-profile.js"
@@ -35,6 +38,34 @@ describe("native Pi material integrity", () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("NATIVE_PI_CONTROL_DIGEST_MISMATCH")
     expect(result.stdout).toBe("")
+  })
+  it("rejects a Pi that changed version after Goppi verified it", async () => {
+    const profile = await materializeNativePiProfileForDescriptor(PI_1_8_0_PROFILE_DESCRIPTOR, {
+      ...PI_SELECTION,
+      harnessRoot: "/tmp/harness",
+      model: "example-model-1",
+      maxTokens: 100,
+      systemPromptPaths: [],
+      extensionPaths: [],
+      skillPaths: [],
+      launcherPath,
+    })
+    const root = await mkdtemp(join(tmpdir(), "goppi-updated-pi-"))
+    try {
+      const sdkEntry = join(root, "index.mjs")
+      await writeFile(sdkEntry, 'export const VERSION = "1.11.0"\n')
+      const result = spawnSync(process.execPath, [...profile.argv.slice(0, 2), sdkEntry], {
+        input: "task",
+        encoding: "utf8",
+        env: { PATH: process.env["PATH"] ?? "" },
+        timeout: 5000,
+      })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("NATIVE_PI_VERSION_UNSUPPORTED")
+      expect(result.stdout).toBe("")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
   it("binds changed controls into identity when token budget changes", async () => {
     // Given

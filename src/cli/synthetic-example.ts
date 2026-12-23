@@ -184,10 +184,11 @@ export async function driveSyntheticExample(
     const record = { argv, exitCode: invocation.exitCode }
     commands.push(record)
     request.onCommand?.(record)
-    // `cycle` exits 0 for any run it completes, whatever the run was classified as: only `gate`
-    // maps the quality exit code onto the process (`src/cli/run.ts`). So a non-zero exit is a
-    // refused command, never a run that did not screen, and accepting only 0 keeps a refusal
-    // from being read as a result.
+    // `cycle` exits 0 for a run it completes, whatever the run was classified as: only `gate` maps
+    // the quality exit code onto the process (`src/cli/run.ts`). There is one exception: a completed
+    // run without any complete pair exits 3 with `RUN_MEASURED_NOTHING`. It has no result to show, so
+    // it ends the example as a refused command does, and accepting only 0 keeps both from being read
+    // as a result.
     if (invocation.exitCode !== 0) {
       throw new SyntheticExampleError(
         "SYNTHETIC_EXAMPLE_STEP_REFUSED",

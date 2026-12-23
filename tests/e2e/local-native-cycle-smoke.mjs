@@ -23,6 +23,17 @@ const root = await mkdtemp(join(tmpdir(), "goppi-packed-native-"))
 const selected = new Set(selection.scenarios)
 const active = new Set()
 const summary = []
+/**
+ * The classification of each policy scenario, the process exit code of `goppi gate`, and the
+ * comparison result.
+ */
+const GATE_RESULTS = {
+  better: ["improvement_observed", 4, "better"],
+  "holdout-receipt": ["improvement_observed", 4, "better"],
+  unchanged: ["indeterminate", 2, "unchanged"],
+  worse: ["rejected", 3, "worse"],
+  incomplete: ["incomplete", 2, "not_available"],
+}
 const sentinel = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" })
 try {
   const consumer = await installPackedPiConsumer(repository, root)
@@ -55,6 +66,13 @@ try {
     assert.equal(result.status, "success")
     assert.equal(result.data.backend, "native")
     assert.equal(result.data.observed_change, scenario === "holdout-receipt" ? "better" : scenario)
+    // A better run and an unchanged run have different classifications and gate exit codes.
+    const [classification, qualityExitCode, comparisonResult] = GATE_RESULTS[scenario]
+    assert.equal(result.data.classification, classification)
+    assert.equal(result.data.quality_exit_code, qualityExitCode)
+    assert.equal(result.data.comparison_result, comparisonResult)
+    const gate = cli(project, ["gate", "--run", "native-run", "--json"], qualityExitCode)
+    assert.equal(gate.data.classification, classification)
     const attemptsBefore = await readdir(join(project, ".goppi/native-attempts"))
     const replay = cli(project, [
       "cycle",
@@ -114,6 +132,9 @@ try {
     assert.equal(tampered.status, "refused")
     summary.push({
       scenario,
+      classification,
+      gate_exit_code: qualityExitCode,
+      comparison_result: comparisonResult,
       paired: report.data.accounting.paired,
       missing: report.data.accounting.missing,
       replay: true,
@@ -180,15 +201,19 @@ try {
     )
     assert.ok(alive(sentinel.pid), "unrelated sentinel survives cancellation")
     const invocationsBefore = (await readFile(`${witness}.invocations`, "utf8")).trim().split("\n")
-    const recovered = cli(project, [
-      "cycle",
-      "--plan",
-      fixture.planDigest,
-      "--run",
-      "interrupted",
-      "--json",
-    ])
-    assert.equal(recovered.status, "success")
+    const recovery = spawnSync(
+      consumer.goppiBin,
+      ["cycle", "--plan", fixture.planDigest, "--run", "interrupted", "--json"],
+      { cwd: project, env: environment, encoding: "utf8", timeout: 300000 },
+    )
+    assert.equal(recovery.error, undefined)
+    const recovered = JSON.parse(recovery.stdout)
+    // The moment of the kill decides whether a complete pair is left. Without one, the recorded
+    // cycle measured nothing: it exits with 3 and says so.
+    const measured = recovered.data.accounting.paired > 0
+    assert.equal(recovery.status, measured ? 0 : 3, `${recovery.stdout}\n${recovery.stderr}`)
+    assert.equal(recovered.status, measured ? "success" : "refused")
+    if (!measured) assert.equal(recovered.data.failure_code, "RUN_MEASURED_NOTHING")
     const invocationsAfter = (await readFile(`${witness}.invocations`, "utf8"))
       .trim()
       .split("\n")

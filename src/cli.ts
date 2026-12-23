@@ -117,7 +117,7 @@ if (process.argv[2] === "mcp") {
   process.exitCode = await runLocalCli()
 }
 
-async function runLocalCli(): Promise<0 | 2 | 3 | 130 | 143> {
+async function runLocalCli(): Promise<0 | 2 | 3 | 4 | 130 | 143> {
   const hostEnvironment = process.env
   const controller = new AbortController()
   const configuredDockerExecutable = environmentValue(hostEnvironment, "GOPPI_DOCKER_EXECUTABLE")

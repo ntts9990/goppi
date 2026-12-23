@@ -6,8 +6,10 @@ import {
   type NativeKernelObservation,
   type NativeKernelRequest,
   type NativeStreamObservation,
+  SUPERVISOR_NOT_CONFIGURED_EXIT_CODE,
   supervisorMessage,
 } from "./native-kernel-contracts.js"
+import { createOutputLineFilter } from "./output-line-filter.js"
 import type { ProcessResult } from "./process-executor.js"
 
 export type {
@@ -70,8 +72,19 @@ export async function runNativeProcess(
         cleanup,
       })
     }
+    const lines =
+      request.dropStdoutLine === undefined
+        ? undefined
+        : createOutputLineFilter(request.dropStdoutLine)
+    const flushStdout = (): void => {
+      const rest = lines?.end()
+      if (rest !== undefined && rest.length > 0) collect("stdout", rest)
+    }
     const stop = (reason: NonNullable<typeof forced>): void => {
       if (forced !== undefined || settled) return
+      flushStdout()
+      // The rest of the last line can itself be over the limit.
+      if (forced !== undefined) return
       forced = reason
       if (supervisor?.connected)
         supervisor.send({ stop: reason }, (error) => {
@@ -135,6 +148,9 @@ export async function runNativeProcess(
           ? ["--import", import.meta.resolve("tsx"), helper]
           : [helper],
         {
+          // The process can look up the working directory of its parent: this one is no project,
+          // and it stays when the project is removed during the run.
+          cwd: "/",
           env: {},
           shell: false,
           // The supervisor must survive controller-group termination to clean its workload.
@@ -176,12 +192,22 @@ export async function runNativeProcess(
         }
       }
     })
-    supervisor.stdout?.on("data", (chunk: Buffer) => collect("stdout", chunk))
-    supervisor.stderr?.on("data", (chunk: Buffer) => collect("stderr", chunk))
-    supervisor.on("error", (cause) =>
-      finish({ kind: "spawn_error", code: safeCode(cause), stdout: "", stderr: "" }),
+    supervisor.stdout?.on("data", (chunk: Buffer) =>
+      collect("stdout", lines === undefined ? chunk : lines.push(chunk)),
     )
+    supervisor.stderr?.on("data", (chunk: Buffer) => collect("stderr", chunk))
+    supervisor.on("error", (cause) => {
+      if (supervisor?.pid === undefined) cleanup = "complete"
+      finish({ kind: "spawn_error", code: safeCode(cause), stdout: "", stderr: "" })
+    })
+    supervisor.on("exit", (code) => {
+      if (code !== SUPERVISOR_NOT_CONFIGURED_EXIT_CODE) return
+      cleanup = "complete"
+      // The fallback destroyed the streams, after which no "close" follows.
+      if (settled) request.onLateNoStart?.()
+    })
     supervisor.on("close", () => {
+      flushStdout()
       const output = {
         stdout: Buffer.concat(stdout, counts.stdout).toString("utf8"),
         stderr: Buffer.concat(stderr, counts.stderr).toString("utf8"),

@@ -1,5 +1,6 @@
 import type { z } from "zod"
 
+import { isPiInstallationCode } from "../../runtime/pi-installation.js"
 import {
   type AgentErrorCode,
   type AgentLimitCode,
@@ -128,6 +129,7 @@ export function planEvaluationEnvelope(
     return agentError("plan.evaluate", evaluationErrorCode(result), profile, {
       summary,
       args: { plan: call.plan, run_alias: call.run_alias },
+      call: { action: "evaluate", arguments: { plan: call.plan, run_alias: call.run_alias } },
       subject,
       sealed_refs: [subjectRef(result)],
       limits: ["activity_unknown", "billing_settlement_unknown"],
@@ -169,6 +171,14 @@ function planValidation(
   backend: PlanBackend | undefined,
 ): AgentResult {
   const data = ValidatePlanResultDataSchema.parse(result.data)
+  const piCode = data.reason_codes.find(isPiInstallationCode)
+  if (piCode !== undefined)
+    return agentError("plan.validate", piCode, profile, {
+      summary: commandSummary(result),
+      call: { action: "validate_plan", arguments: { plan: data.requested_plan } },
+      subject: result as unknown as JsonValue,
+      sealed_refs: planRefs(result, data.resolved_plan_digest),
+    })
   return agentResult({
     operation: "plan.validate",
     status: "complete",
@@ -181,12 +191,7 @@ function planValidation(
     evidence: evidence(data.evidence_refs),
     limits: data.execution_readiness === "unknown" ? ["execution_readiness_unknown"] : [],
     next_actions: usabilityActions(data.next_actions, profile, backend),
-    sealed_refs: [
-      subjectRef(result),
-      ...(data.resolved_plan_digest === undefined
-        ? []
-        : [{ role: "plan" as const, digest: data.resolved_plan_digest }]),
-    ],
+    sealed_refs: planRefs(result, data.resolved_plan_digest),
     summary: commandSummary(result),
     subject: result as unknown as JsonValue,
   })
@@ -329,6 +334,13 @@ function subjectRef(result: ApplicationCommandResult): AgentResult["sealed_refs"
   return { role: "subject", schema: result.schema, digest: result.content_digest }
 }
 
+function planRefs(
+  result: ApplicationCommandResult,
+  digest: string | undefined,
+): AgentResult["sealed_refs"] {
+  return [subjectRef(result), ...(digest === undefined ? [] : [{ role: "plan" as const, digest }])]
+}
+
 /** The first line `--human` prints for this result: the one headline both hosts show. */
 function commandSummary(result: ApplicationCommandResult): string {
   return renderApplicationCommand(result).split("\n", 1)[0] ?? ""
@@ -336,14 +348,21 @@ function commandSummary(result: ApplicationCommandResult): string {
 
 /**
  * A refused evaluation's registry error: the row of a run its current fixed programs cannot
- * resume, its command code where the registry has one, the row of its failure family, or
- * COMMAND_FAILED for a precondition a change can meet.
+ * resume, the code of a run alias with another identity, of a Pi that Goppi cannot use or of a
+ * plan for another Pi identity, its command code where the registry has one, the row of its failure
+ * family, or COMMAND_FAILED for a precondition a change can meet.
  */
 function evaluationErrorCode(result: ApplicationCommandResult): AgentErrorCode {
   const data = result.data as Readonly<Record<string, unknown>> | null
   const failure = data?.["failure_code"] ?? data?.["storage_code"]
   if (failure === "LOCAL_RUN_FIXED_PROGRAM_CHANGED") return "EVALUATION_RUN_PROGRAM_CHANGED"
   if (failure === "EXECUTION_RECOVERY_REQUIRED") return "EVALUATION_RECOVERY_REQUIRED"
+  if (
+    failure === "LOCAL_RUN_IDENTITY_CONFLICT" ||
+    failure === "NATIVE_PI_PROFILE_IDENTITY_MISMATCH"
+  )
+    return failure
+  if (typeof failure === "string" && isPiInstallationCode(failure)) return failure
   if (
     result.code === "COMMAND_INPUT_INVALID" ||
     result.code === "ISOLATED_EXECUTION_UNAVAILABLE" ||

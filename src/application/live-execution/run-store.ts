@@ -5,6 +5,7 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { ResponseModelRecordSchema } from "../../contracts/response-model.js"
 import { DevelopmentStageSchema } from "../../contracts/stage.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
 import {
@@ -21,12 +22,15 @@ import {
   verifyPrivateRegularFile,
 } from "../../project/private-filesystem.js"
 import { ManualCycleResultV1Schema, ManualCycleResultV2Schema } from "../../report/contracts.js"
+import { RunnerReportSchema, usesOneCliVersion } from "../../runner/runner-report.js"
 import {
   type DockerProcessReceipt,
   verifyDockerProcessReceipt,
 } from "../../runtime/docker-contracts.js"
 import { NativeProcessReceiptSchema } from "../../runtime/native-contracts.js"
 import { CYCLE_STAGES } from "../cycle/contracts.js"
+import { AnswerStopSchema } from "./answer-stop.js"
+import { hasCompletedMessage } from "./answered-attempts.js"
 import {
   ClaudeObservedUsageSchema,
   ClaudeUnknownAttemptCostSchema,
@@ -174,19 +178,36 @@ function validateLocalReceiptObservation(
     receipt: Readonly<{ schema: string }>
     usage?: unknown
     runner_usage?: unknown
-    unknown_cost?: unknown
-    runner_unknown_cost?: unknown
+    unknown_cost?: Readonly<{ completed_assistant_messages: number }> | undefined
+    runner_unknown_cost?: Readonly<{ completed_assistant_messages: number }> | undefined
     provider_outage?: unknown
+    answer_stop?: unknown
+    runner_report?: unknown
+    response_model?: unknown
     raw_stdout?: unknown
   }>,
   context: z.RefinementCtx,
 ): void {
   validateAttemptAccountingExclusivity(observation, context)
+  if (observation.answer_stop !== undefined && observation.operation !== "runner") {
+    context.addIssue({
+      code: "custom",
+      path: ["answer_stop"],
+      message: "only a runner attempt has a model answer",
+    })
+  }
   if (observation.raw_stdout !== undefined && observation.operation !== "candidate_output") {
     context.addIssue({
       code: "custom",
       path: ["raw_stdout"],
       message: "raw stdout capture belongs only to candidate output",
+    })
+  }
+  if (observation.runner_report !== undefined && observation.operation !== "runner") {
+    context.addIssue({
+      code: "custom",
+      path: ["runner_report"],
+      message: "a runner report belongs only to a runner attempt",
     })
   }
   if (
@@ -202,6 +223,16 @@ function validateLocalReceiptObservation(
       code: "custom",
       path: ["operation"],
       message: "candidate output is a Docker process without model usage",
+    })
+  }
+  if (
+    observation.response_model !== undefined &&
+    (observation.operation !== "runner" || !hasCompletedMessage(observation))
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["response_model"],
+      message: "response model names need a runner attempt with a completed message",
     })
   }
 }
@@ -230,6 +261,12 @@ export const LocalReceiptObservationV1Schema = z
      * existed omit the key.
      */
     provider_outage: ProviderOutageSchema.optional(),
+    /** How the last model message ended. Never defaulted: a record without it was not checked. */
+    answer_stop: AnswerStopSchema.optional(),
+    /** Optional and never defaulted: observations sealed before it existed omit the key. */
+    runner_report: RunnerReportSchema.optional(),
+    /** Other model names in the completed messages. Goppi 0.0.5 and earlier did not check them. */
+    response_model: ResponseModelRecordSchema.optional(),
     /** Authenticated local raw-chunk capture of the stdout bytes the Docker receipt hashes. */
     raw_stdout: CandidateRawStdoutSchema.optional(),
   })
@@ -437,6 +474,18 @@ function validateRunResult(
     )
   )
     context.addIssue({ code: "custom", message: "Pi run cannot claim Claude usage" })
+  const reports = result.observations.map((observation) => observation.runner_report)
+  if (
+    result.profile !== "claude_code_2_1_341_native" &&
+    reports.some((report) => report !== undefined)
+  )
+    context.addIssue({ code: "custom", message: "only a Claude run has runner reports" })
+  if (!usesOneCliVersion(reports))
+    context.addIssue({
+      code: "custom",
+      message: "the two sides of a comparison must use one Claude Code version",
+      path: ["observations"],
+    })
   validateTransportWaits(result, context)
   validateResumeReplays(result, context)
 }

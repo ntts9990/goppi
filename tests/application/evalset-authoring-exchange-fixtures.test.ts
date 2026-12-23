@@ -5,7 +5,12 @@ import { fileURLToPath } from "node:url"
 import { expect, it } from "vitest"
 import { verifyEvalsetAuthoringExchange } from "../../src/application/evalset-authoring-exchange.js"
 
-const root = fileURLToPath(new URL("../e2e/fixtures/evalset-authoring-exchange/", import.meta.url))
+const root = fileURLToPath(
+  new URL(
+    "../../fixtures/exchange-contract/examples/evalset-authoring-exchange.v1/",
+    import.meta.url,
+  ),
+)
 
 it("verifies approved and pending public projections without private material", async () => {
   const approved = await verifyEvalsetAuthoringExchange(join(root, "approved"))

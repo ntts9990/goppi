@@ -2,10 +2,13 @@ import { z } from "zod"
 
 import { DigestSchema } from "../contracts/common.js"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
-import { EvaluationClassificationSchema } from "../lifecycle/classification.js"
 import { RelativeProjectPathSchema } from "../project/contracts.js"
 import { RunAttemptDiagnosticsSchema } from "./live-execution/attempt-diagnostics.js"
 import { LocalEvidenceScopeSchema } from "./live-execution/local-evidence-scope-contract.js"
+import {
+  LocalRunClassificationSchema,
+  LocalRunQualityExitCodeSchema,
+} from "./local-run-classification.js"
 import { ReadReasonCodeSchema } from "./read-reasons.js"
 
 export const EvalsetInspectionDataSchema = z
@@ -110,6 +113,10 @@ const EditInputNextActionSchema = z
   })
   .strict()
   .readonly()
+const InstallPiNextActionSchema = z
+  .object({ action: z.literal("install_pi"), arguments: z.object({}).strict().readonly() })
+  .strict()
+  .readonly()
 const ReviewResultNextActionSchema = z
   .object({
     action: z.literal("review_result"),
@@ -129,6 +136,7 @@ export const UsabilityNextActionSchema = z.discriminatedUnion("action", [
   GetRunNextActionSchema,
   EvaluateNextActionSchema,
   EditInputNextActionSchema,
+  InstallPiNextActionSchema,
   ReviewResultNextActionSchema,
   TryNextActionSchema,
 ])
@@ -154,10 +162,14 @@ function refineUserDecision(
   context: z.RefinementCtx,
 ): void {
   const requiresDecision = value.next_actions.some(
-    (action) => action.action === "evaluate" || action.action === "try",
+    (action) =>
+      action.action === "evaluate" || action.action === "install_pi" || action.action === "try",
   )
   if (value.requires_user_decision !== requiresDecision) {
-    context.addIssue({ code: "custom", message: "execution requires an explicit user decision" })
+    context.addIssue({
+      code: "custom",
+      message: "execution and installation require an explicit user decision",
+    })
   }
 }
 
@@ -196,7 +208,14 @@ export const InspectProjectResultDataSchema = z
 
 const PlanCheckSchema = z
   .object({
-    code: z.enum(["plan", "approved_evalset", "proposal", "rollout_budget", "harness_resources"]),
+    code: z.enum([
+      "plan",
+      "approved_evalset",
+      "proposal",
+      "rollout_budget",
+      "pi_installation",
+      "harness_resources",
+    ]),
     status: z.enum(["pass", "advisory", "fail"]),
   })
   .strict()
@@ -212,6 +231,8 @@ export const ValidatePlanResultDataSchema = z
     valid: z.boolean(),
     execution_readiness: z.enum(["ready", "not_ready", "unknown"]),
     checks: z.array(PlanCheckSchema).max(16).readonly(),
+    /** How to correct the problem, in the words the CLI prints for the same refusal. */
+    remediation: z.string().min(1).max(16_384).optional(),
   })
   .strict()
   .superRefine(refineUserDecision)
@@ -225,7 +246,7 @@ export const RunListItemSchema = z
     assessment_status: ReadQueryAssessmentStatusSchema,
     activity: z.literal("unknown"),
     result_schema: z.string().min(1).max(128).optional(),
-    classification: z.union([EvaluationClassificationSchema, z.literal("incomplete")]).optional(),
+    classification: LocalRunClassificationSchema.optional(),
     reason_codes: ReasonCodesSchema,
   })
   .strict()
@@ -261,13 +282,14 @@ export const ExistingLocalRunViewSchema = z
       "goppi.local_run_view.v3",
       "goppi.local_run_view.v4",
       "goppi.local_run_view.v5",
+      "goppi.local_run_view.v6",
     ]),
     action: z.enum(["cycle", "report", "measure", "gate"]),
     run_id: DigestSchema,
     run_alias: LocalAliasSchema,
     command_completed: z.literal(true),
-    classification: z.union([EvaluationClassificationSchema, z.literal("incomplete")]),
-    quality_exit_code: z.union([z.literal(0), z.literal(2), z.literal(3)]),
+    classification: LocalRunClassificationSchema,
+    quality_exit_code: LocalRunQualityExitCodeSchema,
     human_review: z.never().optional(),
     merge_authorized: z.never().optional(),
     revert_authorized: z.never().optional(),
@@ -276,7 +298,9 @@ export const ExistingLocalRunViewSchema = z
   // Existing run views predate this adapter and carry versioned nested report fields.
   .passthrough()
   .refine(
-    (view) => (view.schema === "goppi.local_run_view.v5") === (view.evidence_scope !== undefined),
+    (view) =>
+      (view.schema === "goppi.local_run_view.v5" || view.schema === "goppi.local_run_view.v6") ===
+      (view.evidence_scope !== undefined),
     "only the current local view carries typed evidence scope",
   )
   .readonly()
@@ -384,7 +408,7 @@ const DiagnosticOutcomeSchema = z
       "goppi.local_run_result.v3",
       "goppi.local_run_result.v4",
     ]),
-    classification: z.union([EvaluationClassificationSchema, z.literal("incomplete")]),
+    classification: LocalRunClassificationSchema,
   })
   .strict()
   .readonly()

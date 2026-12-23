@@ -415,7 +415,7 @@ async function executeTaskWorldPiReservedInSession(
     concludeTaskWorldPiAttempt(store, dockerExecutable, attemptId, receipt, roots, timeoutMs)
   // A refusal before `20-start-intended` still concludes the pod: gateway, ledger and cleanup. A
   // conclusion that cannot finish now keeps the refusal as the detail of its retryable failure.
-  // `detail` names why, where the code alone does not: a create's refusal class (#365).
+  // `detail` names why, where the code alone does not: a create's refusal class.
   const refuse = async (code: DockerErrorCode, detail?: string): Promise<DockerUnavailable> => {
     if (!dockerDaemonSessionBindingValid()) return unavailable("DOCKER_UNAVAILABLE", true)
     const concluded = await conclude(

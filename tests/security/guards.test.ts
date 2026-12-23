@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, symlink } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { guardCommand, resolveContainedPath } from "../../src/security/guards.js"
+import { temporaryDirectory } from "../support/temporary-directory.js"
 
 describe("guardCommand", () => {
   it.each([
@@ -53,7 +53,7 @@ describe("guardCommand", () => {
 describe("resolveContainedPath", () => {
   it("rejects traversal outside the permitted root", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-root-"))
+    const root = await temporaryDirectory("goppi-root-")
 
     // When / Then
     await expect(resolveContainedPath(root, "../escape")).rejects.toMatchObject({
@@ -63,8 +63,8 @@ describe("resolveContainedPath", () => {
 
   it("rejects a symlink escape from the permitted root", async () => {
     // Given
-    const root = await mkdtemp(join(tmpdir(), "goppi-root-"))
-    const outside = await mkdtemp(join(tmpdir(), "goppi-outside-"))
+    const root = await temporaryDirectory("goppi-root-")
+    const outside = await temporaryDirectory("goppi-outside-")
     await mkdir(join(root, "inside"))
     await symlink(outside, join(root, "inside", "link"))
 
