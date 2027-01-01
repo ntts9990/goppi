@@ -32,7 +32,7 @@ export const FIXTURE_ATTESTATION_KEY = Buffer.from("goppi-synthetic-fixture-atte
 export const FIXTURE_LEDGER_DIGEST = digest("fixture-ledger")
 
 export const FIXTURE_MEASUREMENT_POLICY = {
-  schema: "goppi.measurement_policy.v1",
+  schema: "goppi.measurement_policy.v2",
   profile: "stable",
   expected_repeats: 1,
   stable_claims: [
@@ -44,9 +44,20 @@ export const FIXTURE_MEASUREMENT_POLICY = {
     "data_completeness",
     "selection_validity",
   ],
+  primary_metric: {
+    kind: "paired_binary_task_success_rate",
+    success_source: "independent_verifier",
+    analysis_unit: "case",
+    contrast: "candidate_minus_baseline",
+  },
   primary_inference_repeat_index: 0,
   confirmation: { mode: "disabled" },
-  fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.99, minimum_pairs: 1 },
+  fixed_horizon: {
+    alpha: 0.05,
+    minimum_meaningful_improvement: 0.05,
+    non_inferiority_margin: 0.99,
+    minimum_pairs: 1,
+  },
   completeness: { maximum_case_drop_rate: 0 },
   aa: { alpha: 0.05, minimum_splits: 20, minimum_agreement: 0.8 },
 } as const

@@ -104,6 +104,15 @@ const MEANINGS = {
     value: "not_run",
     reasons: ["evaluation_infrastructure_unobserved"],
   },
+  // A judge try whose start Docker did not report (or an unrecorded third exercise whose start
+  // Docker did not report): the exercise is already journaled, and another evaluation continues.
+  infrastructure_judge_start_unobserved: {
+    result: syntheticTaskResult("attempt_recorded", "sealed", "in_progress", {
+      reason_code: "evaluation_infrastructure_unobserved",
+    }),
+    value: "in_progress",
+    reasons: ["evaluation_infrastructure_unobserved"],
+  },
   // Every generation's start unreported: no candidate code ran, and none can run any more.
   infrastructure_attempts_exhausted: {
     result: syntheticTaskResult("attempt_recorded", "sealed", "unknown", {

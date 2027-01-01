@@ -33,6 +33,7 @@ import {
   publishHistoricalLocalRunResult,
 } from "./live-execution/historical-run-artifacts.js"
 
+import { recordFixtureGate } from "./live-execution/plan-version-fixtures.js"
 import {
   fixtureAuthoring,
   reserveFixtureRun,
@@ -77,6 +78,7 @@ describe("diagnostic bundle", () => {
   it("keeps a native diagnostic resume action composable with the MCP evaluate tool", async () => {
     const root = await project()
     const key = await loadLocalIntegrityKey(root, { create: true })
+    await recordFixtureGate(root, "native", DIGEST)
     await reserveLocalRun(root, resumableReservation("native", DIGEST, "native"), key, null)
 
     const data = await diagnose(root, "native")
@@ -287,6 +289,7 @@ function resumableReservation(
 ) {
   return createLocalRunReservation({
     schema: "goppi.local_run_reservation.v3",
+    for_self_improvement_gate: true,
     backend,
     alias,
     plan_digest: planDigest,
@@ -304,7 +307,7 @@ function resumableReservation(
 
 async function storeCompletedRun(root: string, alias: string) {
   const key = await loadLocalIntegrityKey(root, { create: true })
-  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1))
+  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1))
   const reserved = await reserveFixtureRun(root, plan, cycle, alias)
   await publishHistoricalLocalRunResult(
     root,

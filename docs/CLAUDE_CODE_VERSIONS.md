@@ -8,7 +8,8 @@ Users find the accepted versions in the [support matrix](SUPPORT_MATRIX.md#claud
 
 Goppi keeps a list of tested versions in `src/runner/claude-code-native-versions.ts`. A new native run
 starts only with a version on this list. The rest of the product code takes the versions from it. The
-release gate pins one version for its own run in `scripts/release-gate.mjs`.
+release gate pins the oldest and the newest version of the list in `scripts/release-gate.mjs` and runs
+both ([agent run](release/RELEASE_GATE.md#agent-run)). Step 4 below changes these pins.
 
 The rule is not a minimum version, for these reasons:
 
@@ -29,7 +30,7 @@ different way.
 Compare the new version with the newest version on the list, after step 3 of the procedure below. To see
 what the CLI gets and prints, make a short script that keeps its arguments, starts the CLI and keeps its
 standard output. Build Goppi, and give the script as `--executable` to a baseline run in a room without a
-network (step 4). An administrator setting in that room, `ANTHROPIC_BASE_URL` in
+network (step 5). An administrator setting in that room, `ANTHROPIC_BASE_URL` in
 `/etc/claude-code/managed-settings.json`, sends the model request to a fake provider that keeps it.
 
 This table shows the result for the first and the last version of the current list. `2.1.341` was
@@ -39,7 +40,7 @@ Linux x64:
 | Checked item | `2.1.341` | `2.1.356` | Effect on Goppi |
 | --- | --- | --- | --- |
 | Output of `--version` | `2.1.341 (Claude Code)` | `2.1.356 (Claude Code)` | Same format |
-| Flags that Goppi uses, in `--help` | Present, but for `--max-turns`. `--system-prompt-file` is there only as `--system-prompt[-file]` | Same; only the help text of `--strict-mcp-config` changed | None. The tests of step 4 use the two flags |
+| Flags that Goppi uses, in `--help` | Present, but for `--max-turns`. `--system-prompt-file` is there only as `--system-prompt[-file]` | Same; only the help text of `--strict-mcp-config` changed | None. The tests of step 5 use the two flags |
 | Sequence and keys of the stream events | Baseline | Same | None |
 | `tools` in the `init` event | `StructuredOutput` only | `StructuredOutput` only | None |
 | `apiKeySource` in the `init` event | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` | None |
@@ -79,7 +80,22 @@ Use the Node.js version of `.nvmrc`. Do not change your own Claude Code: do not 
 3. Add the version to `CLAUDE_CODE_NATIVE_VERSIONS`, oldest first. If it is the newest version, change
    `CLAUDE_CODE_NEWEST_NATIVE_VERSION` also. Correct the file sizes in the comment of
    `CLAUDE_CODE_MAX_EXECUTABLE_BYTES`.
-4. Run the real-CLI tests. They give Goppi the file of step 1 itself, not a script that starts it. Goppi
+4. If the oldest or the newest version of the list changed, change its pin in `AGENT_RUN.claude` in
+   `scripts/release-gate.mjs`: `version`, the version in `url`, and `sha256`. The release gate runs on
+   Linux x64. Take the SHA-256 from the npm package for that platform, on any computer:
+
+   ```sh
+   PIN_DIR="$(mktemp -d)"
+   npm pack --pack-destination "$PIN_DIR" @anthropic-ai/claude-code-linux-x64@<version>
+   tar -xzf "$PIN_DIR"/*.tgz -C "$PIN_DIR"
+   shasum -a 256 "$PIN_DIR/package/claude"
+   curl -fsSL https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
+   ```
+
+   The `checksum` of `linux-x64` in the last output must be the same value: the gate downloads the file
+   from that address, not from npm. A test of the quick checks fails while the pins and the list are
+   different. It does not compare the SHA-256 with a file; the gate does that.
+5. Run the real-CLI tests. They give Goppi the file of step 1 itself, not a script that starts it. Goppi
    reads its profile, makes its private copy and starts the copy, as in a real run. The only addition is
    the address of a fake provider on the loopback device. The key is fake and the HOME is private, so
    the tests do not read your login. The fake provider answers with a long thinking, then text, then
@@ -125,15 +141,17 @@ Use the Node.js version of `.nvmrc`. Do not change your own Claude Code: do not 
        -t "installed Claude CLI" --maxWorkers=1
    ```
 
-5. Make sure that six tests passed: the baseline, the refused key, the overloaded provider (HTTP 529),
+6. Make sure that six tests passed: the baseline, the refused key (also the refused
+   payment and the unknown model), the overloaded provider (HTTP 529),
    the case that the model refuses, the case at its turn limit and the paired comparison. A skipped test is not a pass. Record the version, the operating system and the commit.
-6. If a test fails, remove the version from the list. Do not make a check weaker to accept a version. If
-   the CLI changed its tools or its output, change the runner and its tests in a separate review.
-7. Write the version in the [support matrix](SUPPORT_MATRIX.md#claude-code-versions), in both READMEs, in the
+7. If a test fails, remove the version from the list and put the earlier pin of step 4 back. Do not make
+   a check weaker to accept a version. If the CLI changed its tools or its output, change the runner and
+   its tests in a separate review.
+8. Write the version in the [support matrix](SUPPORT_MATRIX.md#claude-code-versions), in both READMEs, in the
    install command of [Claude native execution](BASELINE_DISCOVERY.md#claude-native-execution) and in
    `CHANGELOG.md`. A test compares these documents, but not `CHANGELOG.md`, with the list. Correct the
    comparison table in this guide and the versions in the Linux test record by hand.
-8. Run the checks of `CONTRIBUTING.md`. Delete the folder of step 1. On Linux, also run
+9. Run the checks of `CONTRIBUTING.md`. Delete the folders of steps 1 and 4. On Linux, also run
    `chmod -R u+rwX "$ROOM"` and then `rm -rf "$ROOM"`.
 
 ## What the procedure does not show

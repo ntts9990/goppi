@@ -113,6 +113,17 @@ describe("workspace volume Docker argv", () => {
       }),
     ).toThrow("TASK_WORLD_WORKSPACE_TARGET_INVALID")
   })
+
+  it("mounts the volume read-only for a container that must not change it", () => {
+    const input = { volume: "goppi-tr3d-vol", target: "/work", workingSetBytes: 128 * 1024 * 1024 }
+    expect(taskWorldWorkspaceCandidateArgs({ ...input, readOnly: true })[1]).toBe(
+      "type=volume,src=goppi-tr3d-vol,dst=/work,volume-nocopy=true,readonly",
+    )
+    // Writable unless asked otherwise, as every earlier caller has it.
+    expect(taskWorldWorkspaceCandidateArgs({ ...input, readOnly: false })).toEqual(
+      taskWorldWorkspaceCandidateArgs(input),
+    )
+  })
 })
 
 describe("workspace volume statfs judgment", () => {

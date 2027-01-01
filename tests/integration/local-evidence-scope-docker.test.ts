@@ -32,6 +32,7 @@ describeDocker("local evidence scope over real Docker receipts", () => {
     roots.add(project.root)
     const alias = "real-docker-scope"
     const result = await runLocalDockerCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: alias,
@@ -91,5 +92,41 @@ describeDocker("local evidence scope over real Docker receipts", () => {
     expect((refused.data as { remediation: string }).remediation).toContain("Preserve the original")
     const shown = await executeReadQuery(project.root, { action: "get_run", run_alias: alias })
     expect(shown.data).toMatchObject({ storage_state: "invalid" })
+  }, 120_000)
+
+  it("starts the two containers of each case in the sealed order", async () => {
+    // Given a plan that seals which arm starts each case
+    const project = await isolatedCycleProject({
+      caseCount: 2,
+      repeats: 1,
+      armSchedule: true,
+      realDockerRunner: true,
+    })
+    roots.add(project.root)
+    const alias = "real-docker-arm-order"
+    // When
+    const result = await runLocalDockerCycle({
+      forSelfImprovementGate: true,
+      projectRoot: project.root,
+      plan: project.plan,
+      runAlias: alias,
+      dockerExecutable: "docker",
+      resolveCredential: async () => ({}),
+    })
+    // Then the start times that Docker reported give the sealed order for every pair
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const sessions = (
+      await loadLocalObservations(project.root, result.reservation.run_id, key)
+    ).filter((observation) => observation.operation === "runner")
+    expect(sessions.length).toBeGreaterThanOrEqual(4)
+    const { view } = await loadAuthenticatedLocalRunView(project.root, alias, "gate")
+    expect(view.arm_order).toMatchObject({
+      planned: "sealed_first_arm_per_case",
+      observed: {
+        pairs_in_planned_order: sessions.length / 2,
+        pairs_in_other_order: 0,
+        pairs_without_two_start_times: 0,
+      },
+    })
   }, 120_000)
 })

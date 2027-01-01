@@ -1,0 +1,83 @@
+{
+  "schema": "goppi.aa_campaign_request_check.v1",
+  "checked_at": "2026-12-24T00:23:15.047Z",
+  "evidence": "fake_provider",
+  "runner": "fe77b71c14853af2a8d042344caaa02cf4763392",
+  "goppi_revision": "094ed76671572b7fe4731565d7b9a37ba8a3fc37",
+  "harness_digest": "sha256:78f736a41e99ac59f3cd56edb764fc0fd9076e2e279ce1ed82a761fd022f3ce8",
+  "requests_for_each_arm": [12, 12],
+  "same_condition": true,
+  "tasks": [
+    {
+      "task_id": "tracking-three-149",
+      "same": true,
+      "request_sha256": "sha256:7710131ed013926eb0401a487aa48fea70d4d70fac275dcfdc65abe2a9ed8238"
+    },
+    {
+      "task_id": "tracking-three-5",
+      "same": true,
+      "request_sha256": "sha256:6b764f4803dd0eb6befe7e94066c0e1294f6f9605c9e45da7bac984991a2bf7c"
+    },
+    {
+      "task_id": "tracking-five-108",
+      "same": true,
+      "request_sha256": "sha256:a6fdf0734bc7213c58013153c3fa66adc9f351a6e0ffdf06c7d6c833f4c56488"
+    },
+    {
+      "task_id": "ordering-five-77",
+      "same": true,
+      "request_sha256": "sha256:35815251482bcbf5523c4ccae2e421e0cbb1cc1aefbe01b57b3dd81a00ea5678"
+    },
+    {
+      "task_id": "ordering-five-10",
+      "same": true,
+      "request_sha256": "sha256:e7b72c52ba275eb213c7f3cbebf6793df6049bcbd69b2c4f86e6067409b900e5"
+    },
+    {
+      "task_id": "counting-118",
+      "same": true,
+      "request_sha256": "sha256:bfb537f3ba906331ac23424bb2ed8f7d388700829bbccf1cfc52a1f03307e387"
+    },
+    {
+      "task_id": "counting-70",
+      "same": true,
+      "request_sha256": "sha256:8fbdbc7477fa3f37c179dbdb5ca25d13c176a12bdffaaaba20e0d14dd8923ced"
+    },
+    {
+      "task_id": "navigate-68",
+      "same": true,
+      "request_sha256": "sha256:b181cca3f4d304b1cd8e7c5ff846af9d315a3d34aa1e3df99dbbd0643992e2d7"
+    },
+    {
+      "task_id": "truth-chain-249",
+      "same": true,
+      "request_sha256": "sha256:5fc8736372bd951149cafab74b759b165d15c7a66ea2004f1d967cd29793b45d"
+    },
+    {
+      "task_id": "truth-chain-168",
+      "same": true,
+      "request_sha256": "sha256:2b6ca78ec6822be79bef7efd02f5ef74bc4f47012e7640d7e98be2a0a55f2b5d"
+    },
+    {
+      "task_id": "truth-chain-7",
+      "same": true,
+      "request_sha256": "sha256:f42f526f33a9c4a99f4a7888cab1ed689138405c2824db25aa9c215098c83c92"
+    },
+    {
+      "task_id": "sorting-59",
+      "same": true,
+      "request_sha256": "sha256:6f6baa514117ece63f02f5133609124ea44a8c8ec9abe9a3c365b9664746c84d"
+    }
+  ],
+  "system_texts": ["sha256:fc4dbf2c5e377b264333622fcf24461815d82ad33d64ba9bd87c193627032f2b"],
+  "paths": [
+    "/goppi/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.8.0_@smithy+signature-v4@5.7.4_google-auth-library@10.9.1_ws@8.23.2_zod@4.6.6/node_modules/@earendil-works/pi-coding-agent/README.md",
+    "/goppi/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.8.0_@smithy+signature-v4@5.7.4_google-auth-library@10.9.1_ws@8.23.2_zod@4.6.6/node_modules/@earendil-works/pi-coding-agent/docs",
+    "/goppi/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.8.0_@smithy+signature-v4@5.7.4_google-auth-library@10.9.1_ws@8.23.2_zod@4.6.6/node_modules/@earendil-works/pi-coding-agent/examples",
+    "/project/.goppi/native-attempts/<identifier>/work"
+  ],
+  "telling_words": {
+    "searched": ["arm", "baseline", "candidate", "incumbent", "first", "second"],
+    "found": []
+  }
+}

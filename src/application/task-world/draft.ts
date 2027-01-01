@@ -17,6 +17,7 @@ import {
   canonicalizeGitRepositoryPath,
   createInventoryGitReadSession,
 } from "../../evalset/git-read-runtime.js"
+import { type GitTreeEntry, parseGitTreeEntry } from "../../evalset/git-regular-tree.js"
 
 const CommitIdSchema = z.string().regex(/^(?:[a-f0-9]{7,64})$/u)
 const MAX_RELEVANT_FILES = 8
@@ -456,27 +457,10 @@ export function isCandidateContextSourcePath(
   )
 }
 
-export function parseTreeEntry(
-  entry: string,
-): Readonly<{ mode: string; type: "blob" | "commit"; oid: string; size: number; path: string }> {
-  const match = /^(\d{6}) (blob|commit) ([a-f0-9]{40}|[a-f0-9]{64}) +(-|[0-9]+)\t(.+)$/su.exec(
-    entry,
-  )
-  if (match === null) throw new TaskWorldDraftError("unsupported_tree_entry")
-  const [, mode, type, oid, rawSize, rawPath] = match
-  const size = rawSize === "-" ? 0 : Number(rawSize)
-  if (
-    mode === undefined ||
-    (type !== "blob" && type !== "commit") ||
-    oid === undefined ||
-    !Number.isSafeInteger(size) ||
-    (type === "blob" && rawSize === "-") ||
-    rawPath === undefined ||
-    rawPath.length === 0
-  ) {
-    throw new TaskWorldDraftError("unsupported_tree_entry")
-  }
-  return { mode, type, oid, size, path: rawPath }
+export function parseTreeEntry(entry: string): GitTreeEntry {
+  const parsed = parseGitTreeEntry(entry)
+  if (parsed === null) throw new TaskWorldDraftError("unsupported_tree_entry")
+  return parsed
 }
 
 function tokenize(value: string): readonly string[] {

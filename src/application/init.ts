@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises"
 import { basename, relative, resolve } from "node:path"
 import {
   ensurePrivateProjectDirectory,
@@ -6,7 +7,7 @@ import {
   resolveProjectDirectoryPath,
 } from "../project/artifacts.js"
 import { RelativeProjectPathSchema, sealProjectConfig } from "../project/contracts.js"
-import { GOPPI_LAYOUT } from "../project/layout.js"
+import { GOPPI_IGNORE_FILE, GOPPI_LAYOUT } from "../project/layout.js"
 import {
   enrollProjectDataIdentity,
   PROJECT_DATA_IDENTITY_PATH,
@@ -39,6 +40,10 @@ export async function initializeProject(root: string, targetInput: unknown): Pro
   if (!isSupportedNodeVersion(process.versions.node))
     throw new ApplicationError("NODE_VERSION_UNSUPPORTED")
   await resolveProjectDirectoryPath(root, target.data)
+  const ignoreFileExisted = await lstat(resolve(root, GOPPI_IGNORE_FILE.path)).then(
+    () => true,
+    () => false,
+  )
   const existingIdentity = await readProjectDataIdentity(root)
   const privateNamespaceExists = await projectPrivateNamespaceExists(root)
   const identityEnrollment =
@@ -85,10 +90,12 @@ export async function initializeProject(root: string, targetInput: unknown): Pro
     created: [
       ...files.filter((_path, index) => outcomes[index] === "created"),
       ...(identityEnrollment?.disposition === "created" ? [PROJECT_DATA_IDENTITY_PATH] : []),
+      ...(ignoreFileExisted ? [] : [GOPPI_IGNORE_FILE.path]),
     ],
     existing: [
       ...files.filter((_path, index) => outcomes[index] === "existing"),
       ...(identityEnrollment?.disposition === "existing" ? [PROJECT_DATA_IDENTITY_PATH] : []),
+      ...(ignoreFileExisted ? [GOPPI_IGNORE_FILE.path] : []),
     ],
   }
 }

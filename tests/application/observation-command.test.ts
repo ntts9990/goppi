@@ -213,7 +213,10 @@ describe("observation data commands", () => {
       )?.artifacts.answer,
     ).toBe("fixture-answer")
     expect(await readBaselineObservation(destination, observation.observation_id)).toBeUndefined()
-    expect(await readdir(join(destination, ".goppi"))).toEqual(["imported-observations"])
+    expect((await readdir(join(destination, ".goppi"))).sort()).toEqual([
+      ".gitignore",
+      "imported-observations",
+    ])
     expect(await command(destination, args)).toMatchObject({ status: "success" })
   })
 

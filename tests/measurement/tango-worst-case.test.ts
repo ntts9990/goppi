@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import { tangoScoreInterval } from "../../src/measurement/fixed-horizon.js"
-import { worstCasePassProbability } from "../../src/measurement/tango-worst-case.js"
+import { measureStableBinary } from "../../src/measurement/provider.js"
+import {
+  bernsteinMaximum,
+  highestWorstCase,
+  worstCasePassProbability,
+} from "../../src/measurement/tango-worst-case.js"
+import { createProviderFixture } from "./fixed-horizon-fixtures.js"
 import { directScore, Z_95 } from "./tango-score-oracle.js"
 
 const ALPHA = 0.05
@@ -159,12 +165,189 @@ describe("worst-case pass probability of a Tango criterion", () => {
   it.each([0, -1, 1.5, 201, Number.NaN])("refuses %d pairs", (pairs) => {
     expect(() => worstCase(pairs, 0.05)).toThrow(RangeError)
   })
+
+  const NOT_NUMBERS = [undefined, null, "0.05", Number.NaN, Number.POSITIVE_INFINITY]
+  it.each([...NOT_NUMBERS, 0, -0.05, 0.5, 1])("refuses alpha %s", (alpha) => {
+    expect(() =>
+      worstCasePassProbability({ pairs: 3, alpha: alpha as number, threshold: 0.05 }),
+    ).toThrow(new RangeError("alpha must be above 0 and below 0.5"))
+  })
+
+  it.each([...NOT_NUMBERS, 1, -1, 1.5])("refuses threshold %s", (threshold) => {
+    expect(() =>
+      worstCasePassProbability({ pairs: 3, alpha: ALPHA, threshold: threshold as number }),
+    ).toThrow(new RangeError("threshold must be above -1 and below 1"))
+  })
+})
+
+describe("highest worst case of several pair counts", () => {
+  const RANGES = [
+    [1, 200],
+    [2, 12],
+    [2, 6],
+    [4, 12],
+    [5, 70],
+    [13, 13],
+  ] as const
+
+  it.each([0.05, -0.1])(
+    "is the maximum of the single values and of an independent calculation at %d",
+    (threshold) => {
+      const single = integers(1, 200).map((pairs) => worstCase(pairs, threshold))
+      const independent = integers(1, 200).map((pairs) => gridMaximum(pairs, threshold))
+      for (const [first, last] of RANGES) {
+        const highest = highestWorstCase(integers(first, last), { alpha: ALPHA, threshold })
+        if (highest === undefined) throw new Error("a range with pairs has a highest value")
+        const values = single.slice(first - 1, last)
+        const probability = Math.max(...values)
+        expect(highest).toEqual({ pairs: first + values.indexOf(probability), probability })
+
+        // The product code has no part in this: other score, other table walk, other search.
+        const searched = searchMaximum(highest.pairs, threshold)
+        expect(highest.probability).toBeGreaterThanOrEqual(searched)
+        expect(highest.probability).toBeLessThanOrEqual(searched * (1 + 1e-7))
+        expect(Math.max(...independent.slice(first - 1, last))).toBeLessThanOrEqual(
+          highest.probability,
+        )
+      }
+    },
+  )
+
+  it("does not follow from the ends of a range", () => {
+    const highest = (first: number, last: number) => {
+      const value = highestWorstCase(integers(first, last), { alpha: ALPHA, threshold: 0.05 })
+      return [value?.pairs, ((value?.probability ?? 0) * 100).toFixed(2)]
+    }
+
+    expect(highest(2, 6)).toEqual([3, "14.47"])
+    expect(highest(4, 12)).toEqual([7, "8.06"])
+    expect(highest(5, 70)).toEqual([63, "10.06"])
+  })
+
+  it("has no value without a pair count", () => {
+    expect(highestWorstCase([], { alpha: ALPHA, threshold: 0.05 })).toBeUndefined()
+  })
+})
+
+describe("maximum of a polynomial in Bernstein form", () => {
+  // Coefficient `peak` is 1 and the others are 0: C(n, k) t^k (1 - t)^(n - k) is highest at k / n.
+  const basis = (degree: number, peak: number) =>
+    Array.from({ length: degree + 1 }, (_, index) => (index === peak ? 1 : 0))
+  const LIMITS = [0, 1, 2, 3, 10, 40, 1_000] as const
+
+  it.each([
+    [2, 1],
+    [7, 2],
+    [30, 11],
+    [200, 63],
+  ])("stays an upper bound at every segment limit for degree %d with peak %d", (degree, peak) => {
+    const weight = peak / degree
+    const maximum = choose(degree, peak) * weight ** peak * (1 - weight) ** (degree - peak)
+    const bounds = LIMITS.map((limit) => bernsteinMaximum(basis(degree, peak), limit))
+
+    for (const bound of bounds) expect(bound).toBeGreaterThanOrEqual(maximum)
+    // Without a segment, only the largest coefficient is known. More segments never raise it.
+    expect(bounds[0]).toBeCloseTo(1, 8)
+    expect(bounds).toEqual([...bounds].sort((left, right) => right - left))
+    expect(bounds.at(-1)).toBeLessThanOrEqual(maximum * (1 + 1e-8))
+  })
+
+  it("accepts a list that is too long for the arguments of one call", () => {
+    const coefficients = Array.from({ length: 1_000_000 }, (_, index) => (index === 7 ? 0.5 : 0))
+
+    expect(bernsteinMaximum(coefficients, 0)).toBeCloseTo(0.5, 8)
+  })
+})
+
+describe("non-inferiority with missing outcomes", () => {
+  const ARMS = [true, false, undefined] as const
+  const CASES = ARMS.flatMap((baseline) => ARMS.map((candidate) => ({ baseline, candidate })))
+
+  // Thus the value for all planned cases covers every number of complete pairs. The value for the
+  // complete pairs alone is too high: a missing outcome counts against the candidate.
+  it("passes only when the complete run also passes, whatever the missing outcomes are", () => {
+    let passes = 0
+    for (const margin of [0.2, 0.5, 0.8])
+      for (const cases of multisets(CASES, 4)) {
+        if (nonInferiorityRead(cases, margin) !== "pass") continue
+        if (cases.some((item) => item.baseline === undefined || item.candidate === undefined))
+          passes += 1
+        for (const complete of completions(cases)) {
+          const favorable = complete.filter((item) => !item.baseline && item.candidate).length
+          const unfavorable = complete.filter((item) => item.baseline && !item.candidate).length
+          expect(lowerLimit(4, favorable, unfavorable)).toBeGreaterThan(-margin)
+        }
+      }
+    expect(passes).toBeGreaterThan(20)
+  })
 })
 
 type Table = Readonly<{ favorable: number; unfavorable: number; other: number; logWays: number }>
+type PlannedCase = Readonly<{ baseline: boolean | undefined; candidate: boolean | undefined }>
+
+function multisets<Item>(items: readonly Item[], size: number): readonly (readonly Item[])[] {
+  if (size === 0) return [[]]
+  return items.flatMap((item, index) =>
+    multisets(items.slice(index), size - 1).map((rest) => [item, ...rest]),
+  )
+}
+
+/** Every way to replace the missing outcomes with real ones. */
+function completions(
+  cases: readonly PlannedCase[],
+): readonly (readonly Readonly<{ baseline: boolean; candidate: boolean }>[])[] {
+  const values = (value: boolean | undefined) => (value === undefined ? [true, false] : [value])
+  return cases.reduce<readonly (readonly Readonly<{ baseline: boolean; candidate: boolean }>[])[]>(
+    (previous, item) =>
+      previous.flatMap((done) =>
+        values(item.baseline).flatMap((baseline) =>
+          values(item.candidate).map((candidate) => [...done, { baseline, candidate }]),
+        ),
+      ),
+    [[]],
+  )
+}
+
+/** The read of the held-out stage. The policy accepts almost any difference in missing outcomes. */
+function nonInferiorityRead(cases: readonly PlannedCase[], margin: number) {
+  const fixture = createProviderFixture({
+    pairs: cases.map((item) => [item.baseline ?? true, item.candidate ?? true] as const),
+    minimumPairs: 1,
+    margin,
+  })
+  const { input, policy } = fixture.request
+  const arms = cases.flatMap(({ baseline, candidate }) => [baseline, candidate])
+  const { measurement } = measureStableBinary({
+    ...fixture,
+    request: {
+      policy: { ...policy, completeness: { maximum_case_drop_rate: 0.99 } },
+      input: {
+        ...input,
+        observations: input.observations.map((observation, index) =>
+          arms[index] === undefined
+            ? {
+                ...observation,
+                outcome: {
+                  schema: "goppi.planned_unit_disposition.v1",
+                  kind: "missing",
+                  reason: "not_started",
+                  attempts: 0,
+                },
+              }
+            : observation,
+        ),
+      },
+    },
+  })
+  return measurement.claims.find((item) => item.claim_id === "non_regression")?.read
+}
 
 function worstCase(pairs: number, threshold: number): number {
   return worstCasePassProbability({ pairs, alpha: ALPHA, threshold })
+}
+
+function integers(first: number, last: number): readonly number[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index)
 }
 
 function choose(total: number, chosen: number): number {
@@ -190,21 +373,26 @@ function lowerLimit(
   ).low
 }
 
+const LOG_FACTORIALS = [0]
+for (let count = 1; count <= 200; count += 1)
+  LOG_FACTORIALS.push((LOG_FACTORIALS[count - 1] ?? 0) + Math.log(count))
+
+function countedTable(pairs: number, favorable: number, unfavorable: number): Table {
+  const other = pairs - favorable - unfavorable
+  const logWays = [favorable, unfavorable, other].reduce(
+    (sum, count) => sum - (LOG_FACTORIALS[count] ?? 0),
+    LOG_FACTORIALS[pairs] ?? 0,
+  )
+  return { favorable, unfavorable, other, logWays }
+}
+
 /** Every table whose score at the threshold is above the critical value. */
 function passingTables(pairs: number, threshold: number): readonly Table[] {
-  const logFactorials = [0]
-  for (let count = 1; count <= pairs; count += 1)
-    logFactorials.push((logFactorials[count - 1] ?? 0) + Math.log(count))
   const tables: Table[] = []
   for (let favorable = 0; favorable <= pairs; favorable += 1) {
     for (let unfavorable = 0; favorable + unfavorable <= pairs; unfavorable += 1) {
-      if (directScore(pairs, favorable, unfavorable, threshold) <= Z_95) continue
-      const other = pairs - favorable - unfavorable
-      const logWays = [favorable, unfavorable, other].reduce(
-        (sum, count) => sum - (logFactorials[count] ?? 0),
-        logFactorials[pairs] ?? 0,
-      )
-      tables.push({ favorable, unfavorable, other, logWays })
+      if (directScore(pairs, favorable, unfavorable, threshold) > Z_95)
+        tables.push(countedTable(pairs, favorable, unfavorable))
     }
   }
   return tables
@@ -242,6 +430,24 @@ function boundaryProbability(tables: readonly Table[], threshold: number, rate: 
 function discordanceGrid(threshold: number, steps: number): readonly number[] {
   const lowest = Math.abs(threshold)
   return Array.from({ length: steps + 1 }, (_, step) => lowest + ((1 - lowest) * step) / steps)
+}
+
+/** Highest value on a grid. It walks along the edge of the passing tables, so it is fast. */
+function gridMaximum(pairs: number, threshold: number): number {
+  const tables: Table[] = []
+  let least = 0
+  for (let unfavorable = 0; unfavorable <= pairs; unfavorable += 1) {
+    while (
+      least + unfavorable <= pairs &&
+      directScore(pairs, least, unfavorable, threshold) <= Z_95
+    )
+      least += 1
+    for (let favorable = least; favorable + unfavorable <= pairs; favorable += 1)
+      tables.push(countedTable(pairs, favorable, unfavorable))
+  }
+  return Math.max(
+    ...discordanceGrid(threshold, 40).map((rate) => boundaryProbability(tables, threshold, rate)),
+  )
 }
 
 /** Grid search, then golden-section search around the best grid point. */

@@ -24,7 +24,7 @@ import {
 } from "./cli-process.mjs"
 import { checkOut, findObjects, makePatch } from "./isolated-git.mjs"
 import { lockPlan, openLedger } from "./run-ledger.mjs"
-import { ExampleError, execute, pickEnvironment } from "./support.mjs"
+import { ExampleError, execute, pickEnvironment, showText } from "./support.mjs"
 
 const provenance = "operator_declared_unverified"
 const PROBLEM_MAX_LENGTH = 4_000
@@ -42,8 +42,8 @@ const MODEL_NAME = /^[!-~](?:[ -~]{0,126}[!-~])?$/u
 let secret
 /** Every message goes through here, so no output of the CLI or of Goppi can show the key. */
 const hideKey = (text) => (secret === undefined ? text : text.replaceAll(secret, "[API key]"))
-const print = (text) => console.log(hideKey(text))
-const warn = (text) => console.error(hideKey(text))
+const print = (text) => console.log(showText(hideKey(text)))
+const warn = (text) => console.error(showText(hideKey(text)))
 
 /**
  * `cli` describes one coding CLI:
@@ -56,13 +56,14 @@ const warn = (text) => console.error(hideKey(text))
  *   and more variables that do this for the saved sign-in.
  * - `usage`: the unit of the usage limit. `option` is the command line option, `scale` changes the
  *   unit to whole numbers, and `strict` tells whether the CLI limits all the usage of a run.
- * - `check(run)`: optional. It looks for a problem before the first run, without a model and without
- *   the key. An error stops the example. Each `start` gets its result as `checked`.
+ * - `check(run)`: optional and asynchronous. It looks for a problem before the first run, without a
+ *   model and without the key. An error stops the example. Each `start` gets its result as `checked`.
  * - `start(run)`: the arguments of one run, and `result(stdout)`. The prompt goes to standard input.
  *   A result has `answer`, `usage` if it is known, `detail` for the ledger, and `costUsd` if the CLI
  *   reports a cost. `failed` is the reason of a failed run. `stop` is a reason to start no other run.
  *   `model` is the model that the CLI reports, or undefined if it reports none. It is a list of names
- *   if the CLI reports more than one and does not show which one is the main model.
+ *   if the CLI reports more than one and does not show which one is the main model. `warning` is a
+ *   problem that you must know about, but that does not change the result.
  */
 export async function runPairedExample(cli) {
   const interrupted = new AbortController()
@@ -183,7 +184,7 @@ async function runPlan(cli, options, interrupted) {
   )
   const savedSignIn = options["saved-sign-in"]
   requireProcessList()
-  const { version, checked, objects } = withScratch((scratch) => {
+  const { version, checked, objects } = await withScratch(async (scratch) => {
     const env = cliEnvironment({ cli, savedSignIn, workspace: scratch, scratch, hidden })
     requireHidden(hidden, env, [])
     const git = join(scratch, "git")
@@ -193,7 +194,10 @@ async function runPlan(cli, options, interrupted) {
     const checkEnv = cliEnvironment({ cli, workspace: scratch, scratch, hidden })
     return {
       version: readVersion(cli, { cwd: scratch, env }),
-      checked: cli.check?.({ scratch, env: checkEnv, hidden, artifact: options.artifact }),
+      checked: await cli.check?.({
+        ...{ scratch, env: checkEnv, hidden, interrupted },
+        artifact: options.artifact,
+      }),
       objects: findObjects({ directory: git, repo: options.repo, commits }),
     }
   })
@@ -260,6 +264,7 @@ async function runPlan(cli, options, interrupted) {
         note = run.note
         if (run.modelProblem !== undefined)
           warn(`${label}: the submission declares no model, because ${run.modelProblem}.`)
+        if (run.warning !== undefined) warn(`${label}: ${run.warning}.`)
         if (run.failure !== undefined) {
           warn(`${label}: ${run.failure}${note}. The slot stays empty.`)
           continue
@@ -362,7 +367,7 @@ async function runSlot({ cli, checked, options, hidden, objects, interrupted, ..
     const record = { ...detail, model: declared ?? null }
     const refuse = (refusal) => {
       finish("finished", usage, record)
-      return { refusal, note }
+      return { refusal, note, warning: read.warning }
     }
     if (child.cut !== undefined) return fail(`stopped, because ${child.cut}`)
     if (child.status !== 0 || failed !== undefined) {
@@ -391,7 +396,7 @@ async function runSlot({ cli, checked, options, hidden, objects, interrupted, ..
     const declaredTool = declared === undefined ? tool : { ...tool, model: declared }
     saveSubmission(slot, artifact, declaredTool, { text, costUsd, started, finished })
     finish("finished", usage, record)
-    return { note, modelProblem }
+    return { note, modelProblem, warning: read.warning }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -442,10 +447,10 @@ function readResult(result, stdout) {
 }
 
 const makeScratch = () => realPath(mkdtempSync(join(tmpdir(), "external-run-")))
-function withScratch(use) {
+async function withScratch(use) {
   const scratch = makeScratch()
   try {
-    return use(scratch)
+    return await use(scratch)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

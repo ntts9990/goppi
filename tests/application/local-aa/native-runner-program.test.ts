@@ -26,7 +26,9 @@ async function stopAfterFirstRunner(root: string, plan: unknown, alias: string):
       },
     }
   })
-  await expect(runLocalAaPair({ projectRoot: root, plan, alias })).rejects.toThrow()
+  await expect(
+    runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias }),
+  ).rejects.toThrow()
   spy.mockRestore()
   const observed = await readNativeAaObservations(root, alias)
   expect(observed.filter((item) => item.operation === "runner")).toHaveLength(1)
@@ -39,7 +41,12 @@ describe("native A/A pair runner program", () => {
     await stopAfterFirstRunner(fixture.root, fixture.plan, "in-place")
 
     await expect(
-      runLocalAaPair({ projectRoot: fixture.root, plan: fixture.plan, alias: "in-place" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: fixture.root,
+        plan: fixture.plan,
+        alias: "in-place",
+      }),
     ).resolves.toMatchObject({ planned_pairs: expect.any(Number) })
   }, 90_000)
 
@@ -52,7 +59,12 @@ describe("native A/A pair runner program", () => {
 
     // A native runner names the harness by its absolute path, so this argv is not the recorded one.
     await expect(
-      runLocalAaPair({ projectRoot: moved, plan: fixture.plan, alias: "moved" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: moved,
+        plan: fixture.plan,
+        alias: "moved",
+      }),
     ).rejects.toThrow(expect.objectContaining({ code: "LOCAL_AA_RUNNER_PROGRAM_CHANGED" }))
     const observed = await readNativeAaObservations(moved, "moved")
     expect(observed.filter((item) => item.operation === "runner")).toHaveLength(1)

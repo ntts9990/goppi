@@ -2,6 +2,10 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import {
+  calculateArmScheduleSeed,
+  createArmSchedule,
+} from "../../../src/application/live-execution/arm-schedule.js"
 import * as native from "../../../src/application/live-execution/native-plan.js"
 import {
   LegacyNativePiRunnerSchema,
@@ -20,13 +24,20 @@ import { calculateLengthPrefixedSha256 } from "../../../src/content-addressing/l
 import { calculateAnalysisPlanDigest } from "../../../src/measurement/analysis-plan.js"
 import { exampleAnalysisPlan } from "../../measurement/analysis-plan-fixture.js"
 import { createFixture } from "../cycle-fixtures.js"
+import { STAGE_CASES } from "./plan-version-fixtures.js"
 
 const digest = `sha256:${"a".repeat(64)}`
+const resolved = {
+  forSelfImprovementGate: true,
+  approvedDraftDigest: digest,
+  proposalDigest: digest,
+  stageCases: STAGE_CASES,
+}
 function nativeAuthoring() {
   const fixture = createFixture(join(tmpdir(), "native-plan-fixture"))
   const { content_digest: _digest, ...gate } = fixture.ports.context.gatePolicy
   return {
-    schema: "goppi.local_native_cycle_plan_authoring.v1",
+    schema: "goppi.local_native_cycle_plan_authoring.v2",
     backend: "native",
     plan_id: "native-test",
     approved_draft: "draft",
@@ -60,11 +71,11 @@ function asStoredLegacyPlan(
   plan: native.LocalNativeCyclePlan,
   profileIdentityDigest: string,
 ): native.LocalNativeCyclePlan {
-  const { content_digest: _contentDigest, ...currentPayload } = plan
-  const payload = {
-    ...currentPayload,
+  const { content_digest: _contentDigest, arm_schedule: _schedule, ...currentContent } = plan
+  const content = {
+    ...currentContent,
     runner: {
-      ...currentPayload.runner,
+      ...currentContent.runner,
       profile: "pi_0_84_4" as const,
       model: "example-model-1" as const,
       credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
@@ -72,10 +83,18 @@ function asStoredLegacyPlan(
       profile_identity_digest: profileIdentityDigest,
     },
   }
+  const payload = {
+    ...content,
+    arm_schedule: createArmSchedule({
+      seed: calculateArmScheduleSeed(content),
+      repeats: content.repeats,
+      stageCases: STAGE_CASES,
+    }),
+  }
   return native.LocalNativeCyclePlanSchema.parse({
     ...payload,
     content_digest: calculateLengthPrefixedSha256([
-      "goppi:local-native-cycle-plan:v1",
+      "goppi:local-native-cycle-plan:v2",
       canonicalJson(payload),
     ]),
   })
@@ -85,21 +104,29 @@ function asStoredPi13Plan(
   plan: native.LocalNativeCyclePlan,
   profileIdentityDigest: string,
 ): native.LocalNativeCyclePlan {
-  const { content_digest: _contentDigest, ...currentPayload } = plan
-  const payload = {
-    ...currentPayload,
+  const { content_digest: _contentDigest, arm_schedule: _schedule, ...currentContent } = plan
+  const content = {
+    ...currentContent,
     runner: {
-      ...currentPayload.runner,
+      ...currentContent.runner,
       profile: "pi_1_3_0" as const,
       credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
       pi_resources: { extension_entrypoints: [] },
       profile_identity_digest: profileIdentityDigest,
     },
   }
+  const payload = {
+    ...content,
+    arm_schedule: createArmSchedule({
+      seed: calculateArmScheduleSeed(content),
+      repeats: content.repeats,
+      stageCases: STAGE_CASES,
+    }),
+  }
   return native.LocalNativeCyclePlanSchema.parse({
     ...payload,
     content_digest: calculateLengthPrefixedSha256([
-      "goppi:local-native-cycle-plan:v1",
+      "goppi:local-native-cycle-plan:v2",
       canonicalJson(payload),
     ]),
   })
@@ -128,13 +155,10 @@ describe("native plan", () => {
   it("seals and reopens native plans with their own digest domain", async () => {
     const root = await mkdtemp(join(tmpdir(), "native-plan-"))
     try {
-      const plan = native.createLocalNativeCyclePlan(nativeAuthoring(), {
-        approvedDraftDigest: digest,
-        proposalDigest: digest,
-      })
-      await native.storeLocalNativeCyclePlan(root, plan)
+      const plan = native.createLocalNativeCyclePlan(nativeAuthoring(), resolved)
+      await native.storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
       expect(await native.loadLocalNativeCyclePlan(root, plan.content_digest)).toEqual(plan)
-      expect(plan.schema).toBe("goppi.local_native_cycle_plan.v1")
+      expect(plan.schema).toBe("goppi.local_native_cycle_plan.v2")
       expect(native.LocalNativeCyclePlanSchema.safeParse({ ...plan, repeats: 2 }).success).toBe(
         false,
       )
@@ -156,7 +180,7 @@ describe("native plan", () => {
     }
     const selected = native.createLocalNativeCyclePlan(
       { ...authoring, runner: selectedRunner, verifier: { ...authoring.verifier, executable } },
-      { approvedDraftDigest: digest, proposalDigest: digest },
+      resolved,
     )
 
     expect(selected.runner.profile).toBe("pi_1_8_0")
@@ -180,8 +204,9 @@ describe("native plan", () => {
     const storedLegacy = asStoredLegacyPlan(selected, digest)
     expect(storedLegacy.runner.profile).toBe("pi_0_84_4")
     expect(storedLegacy.content_digest).toBe(
-      "sha256:7b0071b4bdc4e904574475a20932a7f028e8c234e72ddc7a42f8b17f218a5242",
+      "sha256:3c572266e8041edaa623b31a55cdfb1b57b93799ccbdeb6ddd9088e12c2dc6af",
     )
+    expect(storedLegacy.content_digest).not.toBe(selected.content_digest)
     expect(native.LocalNativeCyclePlanSchema.safeParse(storedLegacy).success).toBe(true)
   })
   it.each(["memory_bytes", "cpu_count", "pids", "network"])(
@@ -191,7 +216,7 @@ describe("native plan", () => {
       expect(() =>
         native.createLocalNativeCyclePlan(
           { ...spec, resources: { ...spec.resources, [key]: 1 } },
-          { approvedDraftDigest: digest, proposalDigest: digest },
+          resolved,
         ),
       ).toThrow("NATIVE_GUARANTEE_UNSUPPORTED")
     },
@@ -205,11 +230,35 @@ it("refuses unsupported holdout policy combinations and undefined optionals", ()
       ...authoring,
       holdout_exposure: { mode: "local_receipt_v1" },
     }).success,
+  ).toBe(true)
+  const removedPolicyWithHoldout = {
+    ...authoring,
+    measurement_policy: {
+      schema: "goppi.measurement_policy.v1",
+      profile: "stable",
+      expected_repeats: 1,
+      stable_claims: authoring.measurement_policy.stable_claims,
+      primary_inference_repeat_index: 0,
+      confirmation: { mode: "disabled" },
+      fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.99, minimum_pairs: 1 },
+      completeness: { maximum_case_drop_rate: 0 },
+      aa: { alpha: 0.05, minimum_splits: 20, minimum_agreement: 0.8 },
+    },
+    holdout_exposure: { mode: "local_receipt_v1" },
+  }
+  expect(
+    native.LocalNativeCyclePlanAuthoringSchema.safeParse(removedPolicyWithHoldout).success,
   ).toBe(false)
-  const sealed = native.createLocalNativeCyclePlan(authoring, {
-    approvedDraftDigest: digest,
-    proposalDigest: digest,
-  })
+  expect(() => native.parseLocalNativeCyclePlanAuthoring(removedPolicyWithHoldout)).toThrow(
+    /This document version is not read: goppi\.measurement_policy\.v1\./u,
+  )
+  expect(
+    native.LocalNativeCyclePlanAuthoringSchema.safeParse({
+      ...authoring,
+      holdout_exposure: { mode: "unsupported_mode" },
+    }).success,
+  ).toBe(false)
+  const sealed = native.createLocalNativeCyclePlan(authoring, resolved)
   expect(
     native.LocalNativeCyclePlanSchema.safeParse({ ...sealed, holdout_exposure: undefined }).success,
   ).toBe(false)
@@ -238,7 +287,7 @@ it("refuses a sealed legacy Pi plan before runtime or project reads", async () =
           profile_identity_digest: digest,
         },
       },
-      { approvedDraftDigest: digest, proposalDigest: digest },
+      resolved,
     )
     const plan = asStoredLegacyPlan(selected, digest)
     const piRuntime = {
@@ -279,7 +328,7 @@ it("refuses stored Pi 1.3 plans from new preparation before project reads", asyn
           profile_identity_digest: digest,
         },
       },
-      { approvedDraftDigest: digest, proposalDigest: digest },
+      resolved,
     )
     const plan = asStoredPi13Plan(selected, digest)
     const piRuntime = {
@@ -301,7 +350,6 @@ it("refuses stored Pi 1.3 plans from new preparation before project reads", asyn
 })
 
 describe("native plan analysis plan seal", () => {
-  const resolved = { approvedDraftDigest: digest, proposalDigest: digest }
   /** The example plan declared for this single-repeat authoring, without a repeat mean. */
   function singleRepeatAnalysisPlan(): Record<string, unknown> {
     const plan = exampleAnalysisPlan()
@@ -333,7 +381,7 @@ describe("native plan analysis plan seal", () => {
         ),
       )
       expect(plan.content_digest).not.toBe(without.content_digest)
-      await native.storeLocalNativeCyclePlan(root, plan)
+      await native.storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
       expect(await native.loadLocalNativeCyclePlan(root, plan.content_digest)).toEqual(plan)
     } finally {
       await rm(root, { recursive: true, force: true })

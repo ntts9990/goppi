@@ -63,45 +63,73 @@ it("refuses a new baseline with the plan file that 0.0.5 used for a claude.ai lo
   await project.expectUnchanged()
 })
 
-it("reads, exports and verifies a comparison that 0.0.5 wrote for a claude.ai login", async () => {
+it("refuses a comparison that 0.0.5 wrote with removed measurement_policy.v1 using VERSION_NOT_READ", async () => {
   const project = await restored()
   const show = ["run", "show", "--run", COMPARISON]
   expect(await project.goppi(show)).toMatchObject({
+    exitCode: 3,
+    result: {
+      failure_code: "VERSION_NOT_READ",
+      remediation: "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+    },
+  })
+  expect(await project.goppi(["run", "state", "--run", COMPARISON])).toMatchObject({
+    exitCode: 3,
+    result: {
+      failure_code: "VERSION_NOT_READ",
+      remediation: "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+    },
+  })
+  expect(await project.goppi(["run", "diagnose", "--run", COMPARISON])).toMatchObject({
+    exitCode: 3,
+    result: {
+      failure_code: "VERSION_NOT_READ",
+      remediation: "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+    },
+  })
+  expect(await project.goppi(["run", "list"])).toMatchObject({
     exitCode: 0,
-    result: { storage_state: "complete" },
+    result: {
+      items: [
+        {
+          run_alias: COMPARISON,
+          storage_state: "invalid",
+          reason_codes: ["VERSION_NOT_READ"],
+          remediation: "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+        },
+      ],
+    },
   })
   const report = ["report", "--run", COMPARISON]
-  expect(await project.goppi(report)).toMatchObject({ exitCode: 0 })
+  expect(await project.goppi(report)).toMatchObject({
+    exitCode: 3,
+    result: {
+      failure_code: "VERSION_NOT_READ",
+      remediation: "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+    },
+  })
   const output = join(project.parent, "export")
   expect(
     await project.goppi(["run", "export-paired", "--run", COMPARISON, "--output", output]),
-  ).toMatchObject({ exitCode: 0 })
-  expect(await project.goppi(["run", "verify-paired", "--input", output])).toMatchObject({
-    exitCode: 0,
+  ).toMatchObject({
+    exitCode: 3,
+    result: { failure_code: "VERSION_NOT_READ" },
   })
-  // The same command shows the stored result. The CLI of the plan is gone, so nothing can start.
   expect(await project.goppi(["cycle", "--plan", PLAN, "--run", COMPARISON])).toMatchObject({
-    exitCode: 0,
+    exitCode: 3,
+    result: { failure_code: "VERSION_NOT_READ" },
   })
-  // A new run with the login plan is refused before it takes the alias.
+  // A new run with the removed-policy plan is refused before it takes the alias.
   expect(await project.goppi(["cycle", "--plan", PLAN, "--run", "claude-new"])).toMatchObject({
     exitCode: 3,
-    result: { failure_code: "CLAUDE_LOGIN_UNSUPPORTED" },
+    result: { failure_code: "VERSION_NOT_READ" },
   })
   await expect(
     stat(join(project.root, ".goppi/runs/by-alias/claude-new.json")),
   ).rejects.toMatchObject({ code: "ENOENT" })
-  // The records still name the CLI version that 0.0.5 ran.
+  // The records still name the CLI version that 0.0.5 ran and stay untouched.
   expect([...project.files.values()].join()).toContain('"cli_version":"2.1.341"')
   await project.expectUnchanged()
-
-  const result = [...project.files.keys()].find((path) => path.endsWith("/local-result.json"))
-  if (result === undefined) throw new Error("the fixture has no stored result")
-  await project.edit(result, '"runner_reported_cost_usd":0.0125')
-  expect((await project.goppi(report)).exitCode).toBe(3)
-  expect(await project.goppi(show)).toMatchObject({
-    result: { storage_state: "invalid" },
-  })
 })
 
 /** Writes the stored project to a new directory, private as Goppi requires, and runs goppi there. */

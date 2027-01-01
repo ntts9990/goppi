@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process"
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { afterEach, describe, expect, it } from "vitest"
 import type { StageExecutionRequest } from "../../../src/application/cycle/service.js"
 import {
@@ -21,7 +20,10 @@ import {
 } from "../../../src/application/live-execution/paired-execution.js"
 import { materializePiProfileForDescriptor } from "../../../src/application/live-execution/pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
-import { createLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
+import {
+  createLocalDockerCyclePlan,
+  storeLocalDockerCyclePlan,
+} from "../../../src/application/live-execution/plan.js"
 import {
   ProducerFailurePayloadSchema,
   sealProducerFailure,
@@ -37,6 +39,7 @@ import {
 import {
   attemptIdFor,
   executeLocalDockerStage,
+  type GradeStoppedStage,
   type LocalDockerStageContext,
   type LocalDockerStageError,
 } from "../../../src/application/live-execution/stage.js"
@@ -51,6 +54,10 @@ import {
   authorLocalEvalset,
   loadLocalPrivateCases,
 } from "../../../src/evalset/local-authoring.js"
+import {
+  developmentStageCaseIds,
+  orderedDevelopmentStageCaseIds,
+} from "../../../src/evalset/stage-partition.js"
 import { plannedDisposition } from "../../../src/measurement/planned-disposition.js"
 import {
   type DockerProcessReceipt,
@@ -73,6 +80,11 @@ import {
 import { capturedOutput, capturedStream } from "../../runtime/captured-output.js"
 import { PI_SELECTION } from "../../support/provider-selection.js"
 import { createFixture } from "../cycle-fixtures.js"
+import {
+  dockerAuthoringOfVersion,
+  RESOLVED_REFERENCES,
+  STAGE_CASES,
+} from "./plan-version-fixtures.js"
 import { hostProducerProgram } from "./producer-program-fixture.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
@@ -895,6 +907,39 @@ describe("local Docker stage", () => {
     ).toHaveLength(privateCases.length * 2 - 1)
   })
 
+  it("refuses a mismatched v3 schedule and unstated v2 stages before allocating work or invoking an executor", async () => {
+    const { request, context } = await stageFixture()
+    const v3 = createLocalDockerCyclePlan(
+      {
+        ...dockerAuthoringOfVersion(5),
+        measurement_policy: {
+          schema: "goppi.measurement_policy.v3",
+          one_means: "pass",
+          question: "improvement",
+          improvement_threshold: "0.05",
+        },
+        gate_policy: {
+          schema: "goppi.gate_claim_policy.v1",
+          required_claims: { same_batch: [], held_in: [], held_out: [] },
+        },
+      },
+      { ...RESOLVED_REFERENCES, stageCases: STAGE_CASES },
+    )
+    let calls = 0
+    const execute = fakeExecutor(() => {
+      calls++
+      return ""
+    })
+    const before = await readdir(context.projectRoot, { recursive: true })
+    await expect(
+      executeLocalDockerStage(request, { ...context, plan: v3, execute }),
+    ).rejects.toThrow("ARM_SCHEDULE_CASES_MISMATCH")
+    await expect(
+      executeLocalDockerStage(request, { ...context, forSelfImprovementGate: false, execute }),
+    ).rejects.toMatchObject({ code: "VERSION_ONLY_FOR_THE_GATE" })
+    expect(await readdir(context.projectRoot, { recursive: true })).toEqual(before)
+    expect(calls).toBe(0)
+  })
   it("refuses an isolated JSON evalset with an unrelated scorer before any process starts", async () => {
     const isolated = await isolatedStageFixture(false)
     const { fixture } = isolated
@@ -961,6 +1006,64 @@ describe("local Docker stage", () => {
     }
   })
 
+  /**
+   * An isolated JSON arm is scored and audited whole, so the stopped arm is not graded. One session
+   * finishes, one times out, and the session budget refuses the third.
+   */
+  it("grades no answer of an isolated JSON arm that stopped", async () => {
+    const isolated = await isolatedStageFixture()
+    expect(isolated.privateCases.length).toBeGreaterThan(2)
+    const operations: string[] = []
+    const grading: GradeStoppedStage[] = []
+    const result = await executeLocalDockerStage(isolated.fixture.request, {
+      ...isolated.fixture.context,
+      execute: {
+        ...isolated.executor,
+        async execute(request, options) {
+          operations.push(request.operation)
+          const settled = await isolated.executor.execute(request, options)
+          if (operations.length !== 2 || settled.kind !== "observed") return settled
+          const { content_digest: _digest, ...receipt } = settled.receipt
+          return {
+            ...settled,
+            process: { kind: "timeout" },
+            receipt: sealDockerProcessReceipt({
+              ...receipt,
+              termination_reason: "timeout",
+              exit_code: null,
+            }),
+          }
+        },
+      },
+      maxRunnerAttempts: 2,
+      isolatedEvidencePort: isolated.isolatedEvidencePort,
+      recordObservation: isolated.recordStageObservation,
+      onStageStopped: (grade) => {
+        grading.push(grade)
+      },
+    })
+    expect(result).toMatchObject({ kind: "stopped", receipt: { reason: "budget" } })
+    expect(grading).toHaveLength(1)
+    const firstArm =
+      isolated.fixture.context.plan.arm_schedule.stages[0]?.repeats[0]?.first_arms[0] ?? "baseline"
+    const secondArm = firstArm === "baseline" ? "candidate" : "baseline"
+    // The finished first session has no row. The second failed on its own and needs no verifier.
+    expect(await grading[0]?.()).toEqual({
+      stage: "same_batch",
+      rows: [
+        {
+          repeat_index: 0,
+          arm: secondArm,
+          case_id: isolated.privateCases[0]?.case_id,
+          status: "observed_false",
+          reason: "agent_timeout",
+        },
+      ],
+    })
+    // Neither the candidate's code nor the scorer ran for the stopped arm.
+    expect(operations).toEqual(["conformance", "conformance"])
+  })
+
   it.each([2, 3])(
     "executes %i repeats with source-bound identities and original case IDs",
     async (repeats) => {
@@ -997,12 +1100,13 @@ describe("local Docker stage", () => {
       expect(requests).toHaveLength(repeats * caseIds.length * 4)
       expect(new Set(requests.map((request) => request.attempt_id)).size).toBe(requests.length)
       expect(observations).toHaveLength(requests.length)
-      // The requests carry the fixed conformance runner program, so these move with its bytes;
-      // fixed program version 3 (2026-11-24) last changed them.
+      // The requests carry the fixed conformance runner program and follow the sealed per-case
+      // arm schedule; moving from fixed baseline-first order to docker v5 arm_schedule (2026-12-29)
+      // last changed them.
       expect(calculateLengthPrefixedSha256([canonicalJson(requests)])).toBe(
         {
-          2: "sha256:7ddf58fff7e380dd88778d311d70aea830211d8fee1f8850050da277c2c5814d",
-          3: "sha256:5b8818f0322d490d8ed23b65b99412e0dfb3b77d63482c162fcba9d824c2f293",
+          2: "sha256:634d15582588d9ac2b9f18e13fc13cf8fb08ec6c93bd7e7f4c08affb25eff187",
+          3: "sha256:51d07e409aa7772134299d0c6b3ee5de6c36fce8f9c3eb6f582ebeb6a7b7ae4a",
         }[repeats],
       )
       for (const [index, repeat] of result.repeats.entries()) {
@@ -1192,6 +1296,81 @@ describe("local Docker stage", () => {
     ).rejects.toMatchObject({ code: "EXECUTION_BUSY" } satisfies Partial<LocalDockerStageError>)
   })
 
+  /**
+   * With repeats. The first repeat finishes both arms. The second starts one
+   * baseline session and the session budget refuses the next. The caller receives every session
+   * that has a verdict, under its own repeat, and the stage still closes as a budget stop.
+   */
+  it("hands over the grades of finished repeats and of the stopped one", async () => {
+    const fixture = await stageFixture(undefined, 2)
+    const operations: string[] = []
+    const execute = fakeExecutor((request) => {
+      operations.push(request.operation)
+      if (request.operation === "conformance") return JSON.stringify({ answer: 1 })
+      const protocol = JSON.parse(request.stdin.content)
+      return JSON.stringify({
+        schema: "goppi.verifier_response.v2",
+        case_id: protocol.expected.case_id,
+        run_id: protocol.expected.run_id,
+        variant_id: protocol.expected.variant_id,
+        config_hash: protocol.expected.config_hash,
+        trace_digest: protocol.expected.trace_digest,
+        verifier: protocol.expected.verifier,
+        verifier_runtime_digest: protocol.expected.verifier_runtime_digest,
+        outcome: { kind: "binary", value: protocol.expected.variant_id === "candidate" },
+      })
+    })
+    const caseIds = orderedDevelopmentStageCaseIds(
+      fixture.request.approved.partition,
+      fixture.request.stage,
+    )
+    expect(caseIds.length).toBeGreaterThan(1)
+    const grading: GradeStoppedStage[] = []
+    const result = await executeLocalDockerStage(fixture.request, {
+      ...fixture.context,
+      execute,
+      maxRunnerAttempts: 2 * caseIds.length + 1,
+      onStageStopped: (grade) => {
+        grading.push(grade)
+      },
+    })
+    // The stop is back before the stopped arm is graded: only the first repeat has verdicts.
+    expect(operations.filter((operation) => operation === "verifier")).toHaveLength(
+      2 * caseIds.length,
+    )
+    const received = await Promise.all(grading.map((grade) => grade()))
+    expect(result).toMatchObject({
+      kind: "stopped",
+      receipt: { reason: "budget", hard_failures: ["budget_exceeded"] },
+    })
+    // One runner more than the first repeat, and one verifier for it: no other process started.
+    expect(operations.filter((operation) => operation === "conformance")).toHaveLength(
+      2 * caseIds.length + 1,
+    )
+    expect(operations.filter((operation) => operation === "verifier")).toHaveLength(
+      2 * caseIds.length + 1,
+    )
+    const row = (repeatIndex: number, arm: "baseline" | "candidate", caseId: string) => ({
+      repeat_index: repeatIndex,
+      arm,
+      case_id: caseId,
+      status: arm === "candidate" ? "observed_true" : "observed_false",
+      reason: "verifier_binary",
+    })
+    const repeatOneFirstArm =
+      fixture.context.plan.arm_schedule.stages[0]?.repeats[1]?.first_arms[0] ?? "baseline"
+    expect(received).toEqual([
+      {
+        stage: fixture.request.stage,
+        rows: [
+          ...caseIds.map((caseId) => row(0, "baseline", caseId)),
+          ...caseIds.map((caseId) => row(0, "candidate", caseId)),
+          row(1, repeatOneFirstArm, caseIds[0] ?? ""),
+        ],
+      },
+    ])
+  })
+
   it("stops before creating a fresh attempt after the shared run budget is exhausted", async () => {
     const fixture = await stageFixture()
     let called = false
@@ -1299,8 +1478,8 @@ async function producerAttackOutcome(
  * `output_limit` and keeps the streams only up to the limit.
  */
 function fixedProducerRun(request: DockerProcessRequest, receipt: DockerProcessReceipt) {
-  const [evaluate = "", program = ""] = request.argv
-  const ran = spawnSync(process.execPath, [evaluate, hostProducerProgram(program)], {
+  const [evaluate = "", program = "", ...rest] = request.argv
+  const ran = spawnSync(process.execPath, [evaluate, hostProducerProgram(program), ...rest], {
     input: request.stdin.content,
     maxBuffer: 16 * 1_024 * 1_024,
     timeout: 30_000,
@@ -1447,6 +1626,7 @@ async function isolatedStageFixture(
       repeatCount: 1,
       projectConfigDigest: fixture.request.project_config_digest,
       armOrder: ["baseline", "candidate"],
+      firstArms: privateCases.map(() => "baseline"),
       harnessIdentities: {
         baseline: {
           harnessVersion: fixture.context.snapshots.baseline.harness_version,
@@ -1615,10 +1795,7 @@ async function stageFixture(
   const { content_digest: _policyDigest, ...gatePolicy } = cycle.ports.context.gatePolicy
   const plan = createLocalDockerCyclePlan(
     {
-      schema:
-        repeats === 1
-          ? "goppi.local_docker_cycle_plan_authoring.v1"
-          : "goppi.local_docker_cycle_plan_authoring.v2",
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       plan_id: "stage-plan-v1",
       approved_draft: "approved",
       proposal: "proposal",
@@ -1650,11 +1827,21 @@ async function stageFixture(
       measurement_policy: {
         ...cycle.ports.context.measurementPolicy,
         expected_repeats: repeats,
-        fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 1 },
+        fixed_horizon: {
+          alpha: 0.05,
+          minimum_meaningful_improvement: 0.05,
+          non_inferiority_margin: 0.1,
+          minimum_pairs: 1,
+        },
       },
       gate_policy: gatePolicy,
     },
-    { approvedDraftDigest: authored.draft.content_digest, proposalDigest: DIGEST },
+    {
+      forSelfImprovementGate: true,
+      approvedDraftDigest: authored.draft.content_digest,
+      proposalDigest: DIGEST,
+      stageCases: developmentStageCaseIds(approved.partition),
+    },
   )
   const request: StageExecutionRequest = {
     run_id: DIGEST,
@@ -1681,9 +1868,11 @@ async function stageFixture(
       variant === "baseline" ? request.patch.parent.manifest : request.patch.candidate.manifest,
     files: [],
   })
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
   return {
     request,
     context: {
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan,
       snapshots: { baseline: snapshot("baseline"), candidate: snapshot("candidate") },

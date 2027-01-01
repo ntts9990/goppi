@@ -10,6 +10,7 @@ import {
   readFile,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
@@ -20,6 +21,7 @@ import {
   cacheNativeExecutable,
   nativeExecutableBases,
   placeNativeExecutable,
+  reuseNativeExecutable,
 } from "../../src/runtime/native-cache.js"
 import {
   calculateNativeExecutableClosureDigest,
@@ -361,6 +363,174 @@ describe("place of the executable copies", () => {
       },
     }
   }
+
+  it.each(["source", "snapshot", "both"] as const)(
+    "refuses a same-size rewrite of %s even with restored timestamps on reuse",
+    async (changed) => {
+      const { project, first, second, input, remove } = await places()
+      try {
+        const source = input.material.file.sourcePath
+        const target = await placeNativeExecutable(project, input, [first])
+        const request = { executable: { path: source, content_digest: input.digest } }
+        const reuse = () =>
+          reuseNativeExecutable(project, request, undefined, false, [first, second])
+        for (const path of [source, target]) await utimes(path, 2_100_000_000, 2_000_000_000)
+        await expect(reuse()).resolves.toEqual({ executable: target, material: input.material })
+        for (const path of [source, target]) {
+          if (
+            (path === source && changed === "snapshot") ||
+            (path === target && changed === "source")
+          )
+            continue
+          // The successful read can itself advance atime. Restore the original times first.
+          await utimes(path, 2_100_000_000, 2_000_000_000)
+          const before = await lstat(path, { bigint: true })
+          await chmod(path, 0o700)
+          await writeFile(path, CONTENT.replace("cached", "forged"))
+          await chmod(path, Number(before.mode & 0o777n))
+          await utimes(path, 2_100_000_000, 2_000_000_000)
+          expect(await lstat(path, { bigint: true })).toMatchObject({
+            ino: before.ino,
+            size: before.size,
+            atimeNs: before.atimeNs,
+            mtimeNs: before.mtimeNs,
+          })
+        }
+        const snapshotBytes = await readFile(target)
+        // Even when the two files agree, the digest must still match the sealed request.
+        await expect(reuse()).rejects.toMatchObject({ code: "EXECUTABLE_IDENTITY_MISMATCH" })
+        expect(await readFile(target)).toEqual(snapshotBytes)
+        expect(await readdir(second)).toEqual([])
+      } finally {
+        await remove()
+      }
+    },
+  )
+
+  it("preserves source errors even when no snapshot base can be examined", async () => {
+    const { project, input, remove } = await places()
+    try {
+      const path = input.material.file.sourcePath
+      const request = { executable: { path, content_digest: input.digest } }
+      const reuse = () => reuseNativeExecutable(project, request, undefined, false, [])
+      await expect(reuse()).rejects.toMatchObject({ name: "NativeRunDirectoryError" })
+      await writeFile(path, CONTENT.replace("cached", "forged"))
+      await expect(reuse()).rejects.toMatchObject({ code: "EXECUTABLE_IDENTITY_MISMATCH" })
+      await rm(path)
+      await expect(reuse()).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      await remove()
+    }
+  })
+
+  it("propagates a missing source without trying another snapshot base", async () => {
+    const { project, first, second, input, remove } = await places()
+    try {
+      const path = input.material.file.sourcePath
+      const target = await placeNativeExecutable(project, input, [first])
+      const request = { executable: { path, content_digest: input.digest } }
+      await rm(path)
+      await expect(
+        reuseNativeExecutable(project, request, undefined, false, [first, second]),
+      ).rejects.toMatchObject({ code: "ENOENT", path })
+      expect(await readFile(target, "utf8")).toBe(CONTENT)
+      expect(await readdir(second)).toEqual([])
+    } finally {
+      await remove()
+    }
+  })
+
+  it.each<readonly [string, (source: string, target: string) => Promise<void>]>([
+    ["a non-executable source", (source) => chmod(source, 0o600)],
+    ["a writable snapshot", (_, target) => chmod(target, 0o700)],
+    ["a hard link", (source, target) => link(target, `${source}.other`)],
+    [
+      "a snapshot symlink",
+      async (source, target) => {
+        await rm(target)
+        await symlink(source, target)
+      },
+    ],
+    [
+      "a dangling symlink",
+      async (source, target) => {
+        await rm(target)
+        await symlink(`${source}.missing`, target)
+      },
+    ],
+  ])("refuses %s when checking a repeated launch", async (_label, change) => {
+    const { project, first, second, input, remove } = await places()
+    try {
+      const path = input.material.file.sourcePath
+      const target = await placeNativeExecutable(project, input, [first])
+      const request = { executable: { path, content_digest: input.digest } }
+      await change(path, target)
+      await expect(
+        reuseNativeExecutable(project, request, undefined, false, [first, second]),
+      ).rejects.toMatchObject({ code: "EXECUTABLE_IDENTITY_MISMATCH" })
+      expect(await readdir(second)).toEqual([])
+    } finally {
+      await remove()
+    }
+  })
+
+  it.each(["source", "snapshot"] as const)(
+    "refuses replacement of the %s path while both files are open",
+    async (replace) => {
+      const { project, first, input, remove } = await places()
+      try {
+        const source = input.material.file.sourcePath
+        const target = await placeNativeExecutable(project, input, [first])
+        const path = replace === "source" ? source : target
+        let replaced = false
+        vi.resetModules()
+        vi.doMock("node:fs/promises", async (importOriginal) => {
+          const actual = await importOriginal<typeof import("node:fs/promises")>()
+          return {
+            ...actual,
+            open: async (...args: Parameters<typeof actual.open>) => {
+              const handle = await actual.open(...args)
+              if (!replaced && String(args[0]) === source) {
+                replaced = true
+                await actual.rename(path, `${path}.original`)
+                await actual.writeFile(path, CONTENT.replace("cached", "forged"), { mode: 0o500 })
+              }
+              return handle
+            },
+          }
+        })
+        const { reuseNativeExecutable: reuse } = await import("../../src/runtime/native-cache.js")
+        const request = { executable: { path: source, content_digest: input.digest } }
+        await expect(reuse(project, request, undefined, false, [first])).rejects.toMatchObject({
+          code: "EXECUTABLE_IDENTITY_MISMATCH",
+        })
+        expect(replaced).toBe(true)
+      } finally {
+        await remove()
+      }
+    },
+  )
+
+  it("checks the current size limit and leaves a missing snapshot for normal publication", async () => {
+    const { project, first, input, remove } = await places()
+    try {
+      const target = await placeNativeExecutable(project, input, [first])
+      const request = {
+        executable: { path: input.material.file.sourcePath, content_digest: input.digest },
+      }
+      const reuse = (limit: number) =>
+        reuseNativeExecutable(project, request, limit, false, [first])
+      await expect(reuse(CONTENT.length)).resolves.toMatchObject({ executable: target })
+      await expect(reuse(CONTENT.length - 1)).rejects.toMatchObject({
+        code: "EXECUTABLE_TOO_LARGE",
+      })
+      await rm(target)
+      await expect(reuse(CONTENT.length)).resolves.toBeUndefined()
+      expect(await placeNativeExecutable(project, input, [first])).toBe(target)
+    } finally {
+      await remove()
+    }
+  })
 
   it("is the caller's TMPDIR, then the temporary directory that a restart keeps, then /tmp", () => {
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, undefined)

@@ -2,13 +2,19 @@ import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 
 import { z } from "zod"
+import { normalizeSafeIdentifier } from "../../binding/safe-identifier.js"
 import type { ExternalVerifierOutcome } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
 import { countProviderErrors } from "../../contracts/provider-error.js"
-import { type BaselineResponseModel, responseModelArm } from "../../contracts/response-model.js"
+import {
+  type BaselineResponseModel,
+  type BaselineSelectedModel,
+  baselineSelectedModel,
+  responseModelArm,
+} from "../../contracts/response-model.js"
 import { loadFrozenLocalExploreCases } from "../../evalset/local-authoring.js"
 import { loadApprovedEvalset } from "../../evalset/storage.js"
 import { plannedDisposition } from "../../measurement/planned-disposition.js"
@@ -37,16 +43,22 @@ import {
 import { createLocalNativeExecutor } from "../../runtime/native-executor.js"
 import { readNativeExecutable } from "../../runtime/native-material.js"
 import { countCutAnswers } from "../live-execution/answer-stop.js"
-import { lastAnsweredAttempts } from "../live-execution/answered-attempts.js"
+import { hasCompletedMessage, lastAnsweredAttempts } from "../live-execution/answered-attempts.js"
 import {
   type ArmProcessFact,
   type ArmSettledAnswerFact,
   executeLocalArm,
   type LocalRolloutBudgetLedger,
 } from "../live-execution/arm-execution.js"
-import { recordedProviderOutage } from "../live-execution/attempt-accounting-contracts.js"
-import { throwIfLocalExecutionCancelled } from "../live-execution/cancellation.js"
-import { mayHideUsage } from "../live-execution/cost-coverage.js"
+import {
+  OpenRequestCostSchema,
+  recordedProviderOutage,
+} from "../live-execution/attempt-accounting-contracts.js"
+import {
+  type LocalExecutionProgressEvent,
+  throwIfLocalExecutionCancelled,
+} from "../live-execution/cancellation.js"
+import { mayHideUsage, summarizeUnknownCostBudget } from "../live-execution/cost-coverage.js"
 import {
   normalizeLocalProviderCredential,
   resolveLocalProviderCredential,
@@ -56,6 +68,7 @@ import {
   type HarnessInventory,
   inventoryHarness,
 } from "../live-execution/harness-snapshot.js"
+import { countImageDelivery } from "../live-execution/image-delivery.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
 import { countLimitStops } from "../live-execution/limit-stops.js"
 import {
@@ -103,9 +116,12 @@ import {
 import { executeOrRecover } from "../live-execution/paired-process.js"
 import {
   assertCaseCostLimits,
+  assertCaseOutputLimits,
   assertPiModelDeclaration,
+  type PiModelRunner,
   partialCostSource,
   sentThinkingLevel,
+  stopsOnSelectedModelChange,
 } from "../live-execution/pi-declared-model.js"
 import { piRunnerSelection } from "../live-execution/pi-profile.js"
 import {
@@ -139,6 +155,7 @@ import {
   type BaselineDiscoveryResult,
   BaselineExecutionGrantSchema,
   type BaselineGrantConsumption,
+  type BaselineProgressEvent,
   calculateBaselineGrantDigest,
   createBaselineDiscoveryPlan,
   sealBaselineGrantConsumption,
@@ -194,10 +211,11 @@ export async function prepareBaselineDiscovery(input: {
     )
   )
     throw new BaselineDiscoveryError("BASELINE_DISCOVERY_INPUT_INVALID")
-  assertCaseCostLimits(
-    authoring.runner,
-    approved.evalset.cases.filter(({ case_id }) => exploreCaseIds.includes(case_id)),
+  const exploreCases = approved.evalset.cases.filter(({ case_id }) =>
+    exploreCaseIds.includes(case_id),
   )
+  assertCaseCostLimits(authoring.runner, exploreCases)
+  assertCaseOutputLimits(authoring.runner, exploreCases)
 
   const dataIdentity =
     authoring.schema === "goppi.baseline_discovery_plan_authoring.v2"
@@ -569,6 +587,7 @@ export async function executeBaselineDiscovery(input: {
   resolveClaudeCredential?: (
     runner: ClaudePreviewRunner,
   ) => Promise<Readonly<{ ANTHROPIC_API_KEY: string }>>
+  onProgress?: (event: BaselineProgressEvent) => void
 }): Promise<BaselineDiscoveryResult> {
   throwIfLocalExecutionCancelled(input.signal)
   const alias = LocalAliasSchema.parse(input.alias)
@@ -876,9 +895,17 @@ export async function executeBaselineDiscovery(input: {
     verifier: plan.verifier,
     resources: plan.resources,
     harness,
-    execute: (input.createExecutor ?? createLocalNativeExecutor)({
-      projectRoot: input.projectRoot,
-      snapshotValidator: validateAnyNativeHarnessSnapshot,
+    execute: observeBaselineExecutor({
+      delegate: (input.createExecutor ?? createLocalNativeExecutor)({
+        projectRoot: input.projectRoot,
+        snapshotValidator: validateAnyNativeHarnessSnapshot,
+      }),
+      alias,
+      runId: preparation.run_id,
+      preparationSchema: preparation.schema,
+      caseIds: privateCases.map((value) => value.case_id),
+      settledCount: () => settledAnswers.size,
+      onProgress: input.onProgress,
     }),
     arm: "baseline",
     armPosition: 0,
@@ -897,6 +924,8 @@ export async function executeBaselineDiscovery(input: {
       maxCostUsd: grant.max_reported_cost_usd,
     },
     budgetLedger: ledger,
+    // A run that stops early can still grade the sessions that finished. No session starts for it.
+    gradeFinishedOnStop: true,
     ...(piProfilesByCaseId === undefined ? {} : { piProfilesByCaseId }),
     ...(preparation.schema === "goppi.baseline_discovery_preparation.v2" &&
     preparation.runner_material.profile === "claude_code_2_1_283_preview"
@@ -958,9 +987,27 @@ export async function executeBaselineDiscovery(input: {
       })
       persistedCaseIds.add(fact.caseId)
     },
+    ...(input.onProgress === undefined
+      ? {}
+      : { onProgress: forwardBaselineTransportWait(alias, input.onProgress) }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   })
-  const outcomes = result.kind === "completed" ? result.bundle.outcomes : result.partialOutcomes
+  // The run has stopped: a signal or a grader error from here on ends the grading only, and the
+  // partial result below is stored.
+  if (result.kind === "stopped" && result.gradeFinished !== undefined) {
+    emitBaselineProgress(input.onProgress, {
+      phase: "grading_started",
+      alias,
+      finished_cases: settledAnswers.size,
+      planned_cases: privateCases.length,
+      stop_cause: result.cause,
+    })
+  }
+  const graded = result.kind === "stopped" ? await result.gradeFinished?.() : undefined
+  const outcomes =
+    result.kind === "completed"
+      ? result.bundle.outcomes
+      : (graded?.outcomes ?? result.partialOutcomes)
   for (const fact of settledAnswers.values()) {
     if (persistedCaseIds.has(fact.caseId)) continue
     const runner = processFacts.find((value) => value.receipt.attempt_id === fact.runnerAttemptId)
@@ -1058,6 +1105,14 @@ export async function executeBaselineDiscovery(input: {
     observed_true: observedTrue,
     observed_false: observedFalse,
     missing: preparation.approved.explore_case_ids.length - observedCases,
+    ...(result.kind === "stopped"
+      ? {
+          stop: {
+            cause: result.cause,
+            ...(graded?.endedBy === undefined ? {} : { grading_ended_by: graded.endedBy }),
+          },
+        }
+      : {}),
     fresh_runner_attempts_started: ledger.attempts,
     cost_is_lower_bound:
       ledger.costUnknown ||
@@ -1095,6 +1150,11 @@ export async function executeBaselineDiscovery(input: {
     ),
   )
   const responseModel = baselineResponseModel(plan.runner, processFacts)
+  const selectedModel =
+    pi === undefined ? undefined : baselineSelectedModelForFacts(pi, processFacts)
+  const imageDelivery = countImageDelivery(
+    processFacts.map((fact) => ({ image_delivery: fact.imageDelivery })),
+  )
   const stored = sealBaselineResult(
     plan.schema === "goppi.baseline_discovery_plan.v1"
       ? {
@@ -1130,7 +1190,9 @@ export async function executeBaselineDiscovery(input: {
                 ),
               }),
           ...(providerErrors === undefined ? {} : { provider_errors: providerErrors }),
+          ...(imageDelivery === undefined ? {} : { image_delivery: imageDelivery }),
           ...(responseModel === undefined ? {} : { response_model: responseModel }),
+          ...(selectedModel === undefined ? {} : { selected_model: selectedModel }),
         },
     key,
   )
@@ -1265,6 +1327,30 @@ function baselineResponseModel(
     : { requested: runner.model, ...arm }
 }
 
+/** The models that the harness selected in a Pi baseline run. */
+function baselineSelectedModelForFacts(
+  runner: PiModelRunner & Readonly<{ model: string }>,
+  facts: readonly ArmProcessFact<"baseline", 0, AnyNativeProcessRequest, NativeProcessReceipt>[],
+): BaselineSelectedModel | undefined {
+  const runners = facts.filter((fact) => fact.operation === "runner")
+  const recorded = runners.filter(
+    (fact) =>
+      fact.selectedModel !== undefined ||
+      hasCompletedMessage({ usage: fact.usage, unknown_cost: fact.unknownCost }),
+  )
+  return baselineSelectedModel({
+    plan: {
+      provider: normalizeSafeIdentifier(runner.provider ?? "zai"),
+      model: normalizeSafeIdentifier(runner.model),
+    },
+    costFromPlanPrices: stopsOnSelectedModelChange(runner),
+    arm: {
+      answers: recorded.map((fact) => fact.selectedModel),
+      attemptsWithoutAnswer: runners.length - recorded.length,
+    },
+  })
+}
+
 function runnerArtifact(
   fact: ArmProcessFact<"baseline", 0, AnyNativeProcessRequest, NativeProcessReceipt>,
 ): Readonly<Record<string, unknown>> {
@@ -1280,7 +1366,9 @@ function runnerArtifact(
       ? {}
       : { runner_provider_outage: recordedProviderOutage(fact.providerOutage) }),
     ...(fact.answerStop === undefined ? {} : { answer_stop: fact.answerStop }),
+    ...(fact.imageDelivery === undefined ? {} : { image_delivery: fact.imageDelivery }),
     ...(fact.responseModel === undefined ? {} : { runner_response_model: fact.responseModel }),
+    ...(fact.selectedModel === undefined ? {} : { runner_selected_model: fact.selectedModel }),
   }
 }
 
@@ -1395,22 +1483,41 @@ export async function readStoredBaselineResult(
   }
 }
 
-const RunnerReceiptSchema = z.object({ runner: NativeProcessReceiptSchema })
+const RunnerReceiptSchema = z
+  .object({
+    runner: NativeProcessReceiptSchema,
+    runner_usage: z.unknown().optional(),
+    runner_unknown_cost: z.unknown().optional(),
+  })
+  .passthrough()
 
 async function readStoredBaseline(
   projectRoot: string,
   plan: BaselineDiscoveryPlan,
   result: BaselineDiscoveryResult,
 ): Promise<StoredBaselineReading> {
-  const receipts: NativeProcessReceipt[] = []
+  const parsedReceipts: z.infer<typeof RunnerReceiptSchema>[] = []
   for (const { observation_id: id } of result.observation_refs) {
     const evidence = await readBaselineObservationEvidence(projectRoot, id)
-    receipts.push(RunnerReceiptSchema.parse(evidence?.artifacts.receipt).runner)
+    parsedReceipts.push(RunnerReceiptSchema.parse(evidence?.artifacts.receipt))
   }
-  const stops = countLimitStops(receipts, plan.resources)
+  const stops = countLimitStops(
+    parsedReceipts.map((item) => item.runner),
+    plan.resources,
+  )
+  const openRequestCosts = parsedReceipts.flatMap((item) => {
+    const parsed = OpenRequestCostSchema.safeParse(item.runner_unknown_cost)
+    return parsed.success ? [parsed.data] : []
+  })
+  const unknownCostSessions =
+    parsedReceipts.filter(
+      (item) => item.runner_unknown_cost !== undefined || item.runner_usage === undefined,
+    ).length + Math.max(0, result.fresh_runner_attempts_started - parsedReceipts.length)
+  const unknownCostBudget = summarizeUnknownCostBudget(unknownCostSessions, openRequestCosts)
   return {
     runner_reading: readBaselineRunner(plan.runner, result),
     ...(stops === undefined ? {} : { limit_stops: stops }),
+    ...(unknownCostBudget === undefined ? {} : { unknown_cost_budget: unknownCostBudget }),
   }
 }
 
@@ -1681,6 +1788,91 @@ function baselineAttemptId(
     caseId,
     operation,
   ]).slice(7)
+}
+
+function emitBaselineProgress(
+  onProgress: ((event: BaselineProgressEvent) => void) | undefined,
+  event: BaselineProgressEvent,
+): void {
+  try {
+    onProgress?.(event)
+  } catch {
+    // Host progress rendering is observational and cannot change execution or sealed records.
+  }
+}
+
+function forwardBaselineTransportWait(
+  alias: string,
+  onProgress: (event: BaselineProgressEvent) => void,
+): (event: LocalExecutionProgressEvent) => void {
+  return (event) => {
+    if (event.phase !== "transport_wait") return
+    emitBaselineProgress(onProgress, {
+      phase: "transport_wait",
+      alias,
+      run_id: event.run_id,
+      attempt_id: event.attempt_id,
+      outcome: event.outcome,
+      probes: event.probes,
+      waited_seconds: event.waited_seconds,
+      budget_seconds: event.budget_seconds,
+    })
+  }
+}
+
+function observeBaselineExecutor(input: {
+  delegate: ReturnType<typeof createLocalNativeExecutor>
+  alias: string
+  runId: string
+  preparationSchema: BaselineDiscoveryPreparation["schema"]
+  caseIds: readonly string[]
+  settledCount: () => number
+  onProgress: ((event: BaselineProgressEvent) => void) | undefined
+}): ReturnType<typeof createLocalNativeExecutor> {
+  const { onProgress } = input
+  if (onProgress === undefined) return input.delegate
+  const attempts = new Map<
+    string,
+    Readonly<{ caseId: string; index: number; operation: "runner" | "verifier" }>
+  >()
+  for (const [offset, caseId] of input.caseIds.entries()) {
+    attempts.set(baselineAttemptId(input.runId, caseId, "runner", input.preparationSchema), {
+      caseId,
+      index: offset + 1,
+      operation: "runner",
+    })
+    attempts.set(baselineAttemptId(input.runId, caseId, "verifier", input.preparationSchema), {
+      caseId,
+      index: offset + 1,
+      operation: "verifier",
+    })
+  }
+  let gradingIndex = 0
+  return {
+    ...input.delegate,
+    execute: (request, options) => {
+      const entry = attempts.get(request.attempt_id)
+      if (entry?.operation === "runner") {
+        emitBaselineProgress(onProgress, {
+          phase: "case_running",
+          alias: input.alias,
+          case_id: entry.caseId,
+          index: entry.index,
+          total: input.caseIds.length,
+        })
+      } else if (entry?.operation === "verifier") {
+        gradingIndex += 1
+        emitBaselineProgress(onProgress, {
+          phase: "case_grading",
+          alias: input.alias,
+          case_id: entry.caseId,
+          index: gradingIndex,
+          total: Math.max(input.settledCount(), gradingIndex),
+        })
+      }
+      return input.delegate.execute(request, options)
+    },
+  }
 }
 
 async function resolveApprovedDraft(root: string, reference: string): Promise<string> {

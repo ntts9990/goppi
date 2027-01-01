@@ -1,23 +1,9 @@
 #!/usr/bin/env node
 
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
-import { refuseLiveCommand } from "./application/live-command.js"
-import { createLocalCommandPort } from "./application/live-execution/command.js"
-import { createApplicationCommandService } from "./application/orchestration/command-service.js"
-import { createCycleProgressReporter, createStderrAvailability } from "./cli/cycle-progress.js"
-import { resolveLocalProviderCredential } from "./cli/local-credentials.js"
-import { runCli } from "./cli/run.js"
-import {
-  localCliExitCode,
-  taskCommandHoldsTerminalSignals,
-  withLocalExecutionSignalHandlers,
-} from "./cli/signal-cancellation.js"
-import { runTry } from "./cli/try.js"
-import { TRY_DEFAULTS } from "./cli/try-options.js"
-import { safeHostEnvironment } from "./commands/environment.js"
-
-if (process.argv[2] === "mcp") {
+if (process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === "--help")) {
+  const { rootUsage } = await import("./commands/help.js")
+  process.stdout.write(rootUsage())
+} else if (process.argv[2] === "mcp") {
   const { runMcpServer } = await import("./mcp/server.js")
   process.exitCode = await runMcpServer(process.argv.slice(3))
   // A failed bounded shutdown must not leave executor handles keeping this
@@ -58,6 +44,7 @@ if (process.argv[2] === "mcp") {
   }
 } else if (process.argv[2] === "task") {
   const { runTaskCli } = await import("./cli/task.js")
+  const { taskCommandHoldsTerminalSignals } = await import("./cli/signal-cancellation.js")
   const argv = process.argv.slice(3)
   const holds = taskCommandHoldsTerminalSignals(argv)
   // A command that runs or stops Docker work acts on SIGINT and SIGTERM through its own listeners
@@ -83,6 +70,10 @@ if (process.argv[2] === "mcp") {
   }
   process.exitCode = exitCode
 } else if (process.argv[2] === "try") {
+  const { dirname, resolve } = await import("node:path")
+  const { fileURLToPath } = await import("node:url")
+  const { runTry } = await import("./cli/try.js")
+  const { TRY_DEFAULTS } = await import("./cli/try-options.js")
   // A composite of the commands below with its own credential-refusing service and a minimal
   // environment; it never sees the credential resolver this CLI builds for `cycle`.
   // From here until the process exits, SIGINT and SIGTERM never end it on the spot: runTry acts on
@@ -94,6 +85,7 @@ if (process.argv[2] === "mcp") {
   const ignoreSignal = () => {}
   process.on("SIGINT", ignoreSignal)
   process.on("SIGTERM", ignoreSignal)
+  process.on("SIGHUP", ignoreSignal)
   const entry = fileURLToPath(import.meta.url)
   const exitCode = await runTry(process.argv.slice(3), {
     cwd: process.cwd(),
@@ -117,7 +109,28 @@ if (process.argv[2] === "mcp") {
   process.exitCode = await runLocalCli()
 }
 
-async function runLocalCli(): Promise<0 | 2 | 3 | 4 | 130 | 143> {
+async function runLocalCli(): Promise<0 | 2 | 3 | 4 | 129 | 130 | 143> {
+  const [
+    { refuseLiveCommand },
+    { createLocalCommandPort },
+    { createApplicationCommandService },
+    { createBaselineProgressReporter },
+    { createCycleProgressReporter, createStderrAvailability },
+    { resolveLocalProviderCredential },
+    { runCli },
+    { localCliExitCode, withLocalExecutionSignalHandlers },
+    { safeHostEnvironment },
+  ] = await Promise.all([
+    import("./application/live-command.js"),
+    import("./application/live-execution/command.js"),
+    import("./application/orchestration/command-service.js"),
+    import("./cli/baseline-progress.js"),
+    import("./cli/cycle-progress.js"),
+    import("./cli/local-credentials.js"),
+    import("./cli/run.js"),
+    import("./cli/signal-cancellation.js"),
+    import("./commands/environment.js"),
+  ])
   const hostEnvironment = process.env
   const controller = new AbortController()
   const configuredDockerExecutable = environmentValue(hostEnvironment, "GOPPI_DOCKER_EXECUTABLE")
@@ -132,6 +145,11 @@ async function runLocalCli(): Promise<0 | 2 | 3 | 4 | 130 | 143> {
   // `createStderrAvailability`'s own doc for why a listener scoped to only `cycle`'s own
   // execution was considered and rejected.
   const isStderrAvailable = createStderrAvailability(process.stderr)
+  // A reader that closes the pipe early, such as `goppi --version | true`, is no failure of goppi.
+  if (process.argv[2] === "--version")
+    process.stdout.on("error", (cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "EPIPE") throw cause
+    })
   const executeLocalCommand = createLocalCommandPort({
     codexSkillAssetUrl: new URL("../resources/codex/goppi-assessment/SKILL.md", import.meta.url),
     signal: controller.signal,
@@ -146,6 +164,20 @@ async function runLocalCli(): Promise<0 | 2 | 3 | 4 | 130 | 143> {
       enabled: process.stderr.isTTY === true,
       now: () => performance.now(),
     }),
+    // Baseline progress is gated on both a terminal stderr here and `--human` format inside
+    // `baselineCommand` (`request.format === "human"`), so `--json`, default JSON, and redirected
+    // streams keep both stdout and stderr completely unchanged.
+    onBaselineProgress: createBaselineProgressReporter({
+      write: (text) => {
+        if (isStderrAvailable()) process.stderr.write(text)
+      },
+      enabled: process.stderr.isTTY === true,
+      now: () => performance.now(),
+    }),
+    onEosaWait: ({ text }) => {
+      if (process.stderr.isTTY === true && isStderrAvailable())
+        process.stderr.write(`goppi: ${text.en}\n`)
+    },
     ...(configuredDockerExecutable === undefined
       ? {}
       : { dockerExecutable: configuredDockerExecutable }),
@@ -157,7 +189,10 @@ async function runLocalCli(): Promise<0 | 2 | 3 | 4 | 130 | 143> {
   const exitCode = await runCli(
     process.argv.slice(2),
     {
-      cwd: process.cwd(),
+      // Read only when a command needs it: `--version` also answers in a directory that was removed.
+      get cwd() {
+        return process.cwd()
+      },
       env: safeHostEnvironment(hostEnvironment),
       platform: process.platform,
       nodeVersion: process.versions.node,

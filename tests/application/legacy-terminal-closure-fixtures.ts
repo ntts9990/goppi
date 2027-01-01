@@ -2,9 +2,7 @@ import { createHash } from "node:crypto"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { vi } from "vitest"
-
 import type { ApplicationCommandRequest } from "../../src/application/command-contracts.js"
 import { initializeProject } from "../../src/application/init.js"
 import { createLocalDockerCommandPort } from "../../src/application/live-execution/command.js"
@@ -26,6 +24,7 @@ import {
 } from "../../src/evalset/local-authoring.js"
 import { assignSplit } from "../../src/evalset/split.js"
 import { SplitPolicySchema } from "../../src/evalset/types.js"
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 
 export function createLegacyTerminalClosureFixtures(roots: Set<string>) {
   async function nativeFixture(holdout = false, repeats: 1 | 2 = 1) {
@@ -107,7 +106,7 @@ export function createLegacyTerminalClosureFixtures(roots: Set<string>) {
               }
             : {}),
           fixed_horizon: {
-            ...authoring.measurement_policy.fixed_horizon,
+            ...MeasurementPolicyV2Schema.parse(authoring.measurement_policy).fixed_horizon,
             minimum_pairs: 1,
             alpha: 0.49,
             ...(holdout ? { minimum_meaningful_improvement: 0.05 } : {}),
@@ -128,7 +127,16 @@ export function createLegacyTerminalClosureFixtures(roots: Set<string>) {
         ],
       ],
       ["propose", ["import", "--spec", `${base}/proposal-import.json`]],
-      ["config", ["plan", "seal", "--spec", `${base}/native-plan-authoring.json`]],
+      [
+        "config",
+        [
+          "plan",
+          "seal",
+          "--for-self-improvement-gate",
+          "--spec",
+          `${base}/native-plan-authoring.json`,
+        ],
+      ],
     ] as const) {
       const outcome = await execute(request(root, command, args))
       if (outcome.status !== "success") throw new Error(JSON.stringify(outcome))
@@ -146,6 +154,9 @@ export function createLegacyTerminalClosureFixtures(roots: Set<string>) {
     // the policies that cycle was measured under; the replay checks them against its evidence.
     // The repeated and held-out variants never relabel their cycle as a Docker run.
     const { content_digest: _gateDigest, ...gatePolicy } = plan.gate_policy
+    const stageCases = Object.fromEntries(
+      plan.arm_schedule.stages.map((stage) => [stage.stage, stage.case_ids]),
+    ) as Parameters<typeof createLocalDockerCyclePlan>[1]["stageCases"]
     const dockerPlan = createLocalDockerCyclePlan(
       repeats === 2 || holdout
         ? dockerAuthoring
@@ -154,9 +165,14 @@ export function createLegacyTerminalClosureFixtures(roots: Set<string>) {
             measurement_policy: plan.measurement_policy,
             gate_policy: gatePolicy,
           },
-      { approvedDraftDigest: plan.approved_draft, proposalDigest: plan.proposal },
+      {
+        forSelfImprovementGate: true,
+        approvedDraftDigest: plan.approved_draft,
+        proposalDigest: plan.proposal,
+        ...(stageCases === undefined ? {} : { stageCases }),
+      },
     )
-    await storeLocalDockerCyclePlan(root, dockerPlan)
+    await storeLocalDockerCyclePlan(root, dockerPlan, { forSelfImprovementGate: true })
     return { root, plan, dockerPlan, resolveCredential }
   }
 

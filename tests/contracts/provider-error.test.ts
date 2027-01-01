@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   countProviderErrors,
   describeProviderError,
+  type ProviderErrorCounts,
   ProviderErrorCountsSchema,
   ProviderErrorSchema,
   providerErrorLines,
@@ -107,16 +108,56 @@ describe("provider error counts", () => {
 
 describe("the lines for counted provider errors", () => {
   it("name the usual causes after a status code 400, and only then", () => {
-    const lines = (kind: "authentication" | "request_rejected", status_code: number) =>
-      providerErrorLines([{ kind, status_code, attempts: 3 }])
+    const lines = (
+      kind: "authentication" | "not_found" | "request_rejected",
+      status_code: number,
+    ) => providerErrorLines([{ kind, status_code, attempts: 3 }])
     const refused = lines("request_rejected", 400)
     expect(refused[1]).toContain("3: the provider rejected the request")
     expect(refused[2]).toContain("--output-limit-field")
     expect(refused[2]).toContain("--reasoning-field")
-    expect(refused[2]).toContain("tools only with the reasoning off, or only in the Responses API")
-    expect(refused[2]).toContain("GPT-5.5 and later")
+    expect(refused[2]).toContain("tools only in the Responses API")
+    expect(refused[2]).toContain("--request-api responses")
+    expect(refused[2]).toContain("does not support for OpenRouter")
+    expect(refused[2]).toMatch(/can have one of these causes/u)
     expect(lines("authentication", 401)).toHaveLength(2)
+    expect(lines("not_found", 404)).toHaveLength(2)
     expect(lines("request_rejected", 422)).toHaveLength(2)
     expect(providerErrorLines(undefined)).toEqual([])
+  })
+
+  it("name the causes that fit the Responses API after a run that used it", () => {
+    const lines = providerErrorLines(
+      [
+        { kind: "not_found", status_code: 404, attempts: 1 },
+        { kind: "request_rejected", status_code: 400, attempts: 1 },
+      ],
+      "responses",
+    )
+    expect(lines).toHaveLength(5)
+    expect(lines[3]).toMatch(/404 can also mean .*--request-api chat_completions/u)
+    expect(lines[4]).toMatch(/400 can have one of these causes.*--thinking-level.*--request-api/u)
+    expect(lines[4]).toContain("The model does no reasoning")
+    expect(lines[4]).not.toMatch(/--reasoning-field|--output-limit-field/u)
+  })
+
+  it("name image input only for a plan that declares it, at a status that can mean it", () => {
+    const last = (status_code: number, declared = true) =>
+      providerErrorLines(
+        [{ ...providerErrorOfStatus(status_code), attempts: 1 }] as ProviderErrorCounts,
+        "chat_completions",
+        declared ? ["text", "image"] : undefined,
+      ).at(-1)
+    for (const status of [400, 404, 413, 415, 422]) {
+      expect(last(status)).toContain("accepts no images")
+      expect(last(status, false)).not.toContain("images")
+    }
+    for (const status of [401, 429, 500]) expect(last(status)).not.toContain("images")
+  })
+
+  it("say what a failure in an open stream of the Responses API can be", () => {
+    const errors = [{ kind: "incomplete_response", status_code: null, attempts: 1 }] as const
+    expect(providerErrorLines(errors, "responses").at(-1)).toContain("because of a rate limit")
+    expect(providerErrorLines(errors, "chat_completions")).toHaveLength(2)
   })
 })

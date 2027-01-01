@@ -859,6 +859,11 @@ test("a merged shard run covers every product test file exactly once", () => {
     shardRunProblems({ expected, reported: ["tests/b.test.ts"], reports: ["blob-2-3.json"] }),
     ["missing shard 1/3", "missing shard 3/3", advice],
   )
+  // What is wrong with the reports that did arrive still shows.
+  assert.deepEqual(
+    shardRunProblems({ expected, reported: [], reports: ["blob-1-2.json", "blob-3-2.json", "x"] }),
+    ["not a shard report: x", "shard 3/2 out of range", "missing shard 2/2", advice],
+  )
   assert.deepEqual(shardRunProblems({ ...complete, reported: expected.slice(0, 2) }), [
     "not run: tests/c.test.ts",
   ])
@@ -922,6 +927,16 @@ test("the shard checker dynamically rejects missing reports, missing files and d
     assert.match(missing.stderr, /^goppi: missing shard 2\/2$/mu)
     assert.match(missing.stderr, advice)
     assert.doesNotMatch(missing.stderr, /not run/u)
+
+    await writeFile(join(reports, "blob-3-2.json"), "{}\n")
+    await writeFile(join(reports, "notes.txt"), "")
+    const mixed = check()
+    assert.equal(mixed.status, 1)
+    assert.match(mixed.stderr, /^goppi: missing shard 2\/2$/mu)
+    assert.match(mixed.stderr, /^goppi: not a shard report: notes\.txt$/mu)
+    assert.match(mixed.stderr, /^goppi: shard 3\/2 out of range$/mu)
+    await rm(join(reports, "blob-3-2.json"))
+    await rm(join(reports, "notes.txt"))
 
     await writeFile(join(reports, "blob-2-2.json"), "{}\n")
     const notRun = check()
@@ -1051,13 +1066,13 @@ test("a failed local product shard removes a stale receipt and never reaches mer
         run: async (stages) => {
           for (const stage of stages) {
             reached.push(stage.label)
-            if (stage.label === "test:vitest/3/9") throw new Error("fixture shard failed")
+            if (stage.label === "test:vitest/3/12") throw new Error("fixture shard failed")
           }
         },
       }),
       /fixture shard failed/u,
     )
-    assert.equal(reached.at(-1), "test:vitest/3/9")
+    assert.equal(reached.at(-1), "test:vitest/3/12")
     assert.equal(reached.includes("test:vitest/merge"), false)
     await assert.rejects(access(receiptPath), { code: "ENOENT" })
   } finally {
@@ -1181,15 +1196,18 @@ test("gate lists are ordered and acceptance includes native preview, Pi, A/A, an
     "typecheck",
     "build",
     "test:vitest/prepare",
-    "test:vitest/1/9",
-    "test:vitest/2/9",
-    "test:vitest/3/9",
-    "test:vitest/4/9",
-    "test:vitest/5/9",
-    "test:vitest/6/9",
-    "test:vitest/7/9",
-    "test:vitest/8/9",
-    "test:vitest/9/9",
+    "test:vitest/1/12",
+    "test:vitest/2/12",
+    "test:vitest/3/12",
+    "test:vitest/4/12",
+    "test:vitest/5/12",
+    "test:vitest/6/12",
+    "test:vitest/7/12",
+    "test:vitest/8/12",
+    "test:vitest/9/12",
+    "test:vitest/10/12",
+    "test:vitest/11/12",
+    "test:vitest/12/12",
     "test:vitest/merge",
     "test:vitest/coverage",
     "test:e2e",

@@ -4,27 +4,37 @@ import {
   type StageExecutionTimeSchema,
   sealStageArtifact,
 } from "../../artifacts/contracts.js"
-import type { DevelopmentStage } from "../../contracts/stage.js"
+import { type DevelopmentStage, stageStopCode } from "../../contracts/stage.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
 import type { ApprovedEvalsetBundle } from "../../evalset/storage.js"
 import { assembleEvidence } from "../../evidence/assemble-evidence.js"
 import { type GateClaimPolicy, requirementsForStage } from "../../evidence/gate-claim-policy.js"
 import { evaluateAcceptance } from "../../gates/evaluate-acceptance.js"
 import type { PatchLifecycleState } from "../../lifecycle/state.js"
-import type { MeasurementPolicy } from "../../measurement/policy.js"
+import {
+  calculateMeasurementPolicyDigest,
+  type MeasurementPolicyV2,
+  type MeasurementPolicyV3,
+} from "../../measurement/policy.js"
 import type {
   MeasurementReceipt,
   MeasurementReceiptReference,
   StageExecutionAttestation,
 } from "../../measurement/receipts.js"
 import { measureSealedStage } from "../../measurement/sealed-provider.js"
-import { verifyStageProvenance } from "./boundaries.js"
+import {
+  type ComparisonContext,
+  comparisonStageDecision,
+  stageRepeatsMatch,
+  verifyStageProvenance,
+} from "./boundaries.js"
 import type {
   CompletedStageExecution,
   ManualCycleRequest,
   StageExecutionResult,
 } from "./contracts.js"
 import { CycleError } from "./errors.js"
+import { verifyExecutionAttestation } from "./execution-attestation.js"
 import type { CycleMachineState } from "./state-machine.js"
 
 type EvaluatedStageInput = Readonly<{
@@ -39,13 +49,24 @@ type EvaluatedStageInput = Readonly<{
   gatePolicy: GateClaimPolicy
   executionAttestation: StageExecutionAttestation
   projectConfigDigest: string
-  measurementPolicy: MeasurementPolicy
   storeMeasurementReceipt: (receipt: MeasurementReceipt) => Promise<MeasurementReceiptReference>
-}>
-
+}> &
+  (
+    | Readonly<{ measurementPolicy: MeasurementPolicyV2; comparison?: never }>
+    | Readonly<{
+        measurementPolicy: MeasurementPolicyV3
+        comparison: Omit<ComparisonContext, "primary">
+      }>
+  )
 export async function createEvaluatedStageArtifact(
   input: EvaluatedStageInput,
 ): Promise<StageArtifact> {
+  // A malformed runtime caller must not fall through to the v2 gate.
+  if (
+    (input.measurementPolicy.schema === "goppi.measurement_policy.v3") !==
+    Boolean(input.comparison)
+  )
+    throw new CycleError("STAGE_RESULT_INVALID", { reason: "comparison_context" })
   verifyStageProvenance(
     input.execution,
     input.approved,
@@ -73,7 +94,35 @@ export async function createEvaluatedStageArtifact(
     ...evidenceInput,
     policy: input.measurementPolicy,
     requiredClaimIds: requiredClaims,
+    ...(input.comparison ? { unplannedImage: input.comparison.unplannedImage } : {}),
   })
+  if (
+    !receipt ||
+    receipt.measurement_policy_digest !== calculateMeasurementPolicyDigest(input.measurementPolicy)
+  )
+    throw new CycleError("STAGE_RESULT_INVALID", { reason: "measurement_policy" })
+  if (input.comparison) {
+    const { repeats } = input.comparison
+    const executionCount = input.execution.kind === "completed" ? 1 : input.execution.repeats.length
+    if (
+      executionCount !== repeats ||
+      !stageRepeatsMatch(
+        input.execution.kind === "completed",
+        receipt,
+        input.executionAttestation,
+        repeats,
+      )
+    )
+      throw new CycleError("STAGE_RESULT_INVALID", { reason: "comparison_repeats" })
+    verifyExecutionAttestation(input.execution, input.executionAttestation, {
+      runId: input.runId,
+      stage: input.stage,
+      stageInputDigest: input.stageInputDigest,
+      projectConfigDigest: input.projectConfigDigest,
+      caseIds: expectedCases,
+      expectedRepeats: repeats,
+    })
+  }
   const measurementReference = await input.storeMeasurementReceipt(receipt)
   if (
     measurementReference.run_id !== input.runId ||
@@ -83,28 +132,47 @@ export async function createEvaluatedStageArtifact(
   ) {
     throw new CycleError("STAGE_RESULT_INVALID", { reason: "measurement_reference" })
   }
-  const evidence = assembleEvidence({
-    patch: input.request.patch,
-    policy: input.gatePolicy,
-    baseline:
-      input.execution.kind === "completed"
-        ? input.execution.baseline
-        : requiredPrimaryRepeat(input.execution).baseline,
-    candidate:
-      input.execution.kind === "completed"
-        ? input.execution.candidate
-        : requiredPrimaryRepeat(input.execution).candidate,
-    observations: receipt.observations,
-    signals: receipt.signals,
-    hard_failures: [],
-    limitations: receipt.limitations,
-  })
-  const decision = evaluateAcceptance({
-    schema: "goppi.gate_evaluation_request.v1",
-    policy: input.gatePolicy,
-    evidence,
-    current_state: input.machine.lifecycle,
-  })
+  const evidence = assembleEvidence(
+    {
+      patch: input.request.patch,
+      policy: input.gatePolicy,
+      baseline:
+        input.execution.kind === "completed"
+          ? input.execution.baseline
+          : requiredPrimaryRepeat(input.execution).baseline,
+      candidate:
+        input.execution.kind === "completed"
+          ? input.execution.candidate
+          : requiredPrimaryRepeat(input.execution).candidate,
+      observations: receipt.observations,
+      signals: receipt.signals,
+      hard_failures: [],
+      limitations: receipt.limitations,
+    },
+    input.comparison !== undefined,
+  )
+  const decision =
+    input.measurementPolicy.schema === "goppi.measurement_policy.v3" && input.comparison
+      ? comparisonStageDecision(
+          input.measurementPolicy,
+          input.gatePolicy,
+          input.approved,
+          evidence,
+          input.machine.lifecycle,
+          {
+            ...input.comparison,
+            primary:
+              input.execution.kind === "completed"
+                ? input.execution
+                : requiredPrimaryRepeat(input.execution),
+          },
+        )
+      : evaluateAcceptance({
+          schema: "goppi.gate_evaluation_request.v1",
+          policy: input.gatePolicy,
+          evidence,
+          current_state: input.machine.lifecycle,
+        })
   return sealStageArtifact({
     schema:
       input.execution.kind === "completed"
@@ -155,13 +223,7 @@ export function createClosedStageArtifact(input: ClosedStageInput): StageArtifac
     next_state: rejected ? "rejected" : input.currentState,
     classification: rejected ? "rejected" : "indeterminate",
     stop_receipt: receipt,
-    reason_codes: [
-      receipt.reason === "partial"
-        ? "partial_stage"
-        : receipt.reason === "budget"
-          ? "budget_stop"
-          : "hard_failure",
-    ],
+    reason_codes: [stageStopCode[receipt.reason]],
     hard_failures: receipt.hard_failures,
     limitations: receipt.limitations,
     decision: authority(),

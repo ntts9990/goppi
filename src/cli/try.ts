@@ -55,7 +55,7 @@ import {
 } from "./try-output.js"
 import { type Refusal, TryRefusal } from "./try-refusal.js"
 import { refusalExitCode, refusalFor, stopIfSignalled } from "./try-refusal-policy.js"
-import { runExample, TRY_STEP_COUNT } from "./try-step-driver.js"
+import { runExample, tryStepCount } from "./try-step-driver.js"
 
 export type TryContext = Readonly<{
   cwd: string
@@ -76,6 +76,8 @@ export type TryDependencies = Readonly<{
   inspectDocker?: DockerImageInspector
   /** For tests that change the directory while it is being claimed. */
   claimHooks?: TryClaimHooks
+  /** @internal Test seam to isolate eosa trust checks from host `/tmp/.git`. */
+  eosaAccountHome?: string
 }>
 
 const DEFAULT_DEPENDENCIES: TryDependencies = {
@@ -239,6 +241,10 @@ async function claimAndRun(
       enabled: tryProgressEnabled(options, context),
       now: () => performance.now(),
     }),
+    onEosaWait: ({ text }) => notices.line(`goppi try: ${text.en}`),
+    ...(dependencies.eosaAccountHome === undefined
+      ? {}
+      : { eosaAccountHome: dependencies.eosaAccountHome }),
     ...(dockerExecutable === undefined ? {} : { dockerExecutable }),
     cancellation: {
       controller: new AbortController(),
@@ -263,7 +269,7 @@ async function claimAndRun(
  */
 function noticePrinter(options: TryOptions, context: TryContext): ProgressPrinter {
   return createProgressPrinter({
-    total: TRY_STEP_COUNT,
+    total: tryStepCount(options.scenario),
     enabled: tryProgressEnabled(options, context),
     write: context.stderr,
   })

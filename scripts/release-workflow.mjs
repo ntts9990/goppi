@@ -19,13 +19,13 @@
 // per result, and a failure names the step and the reason.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { acceptedEosaCommit } from "./exchange-contract.mjs"
+import { isDirectRun } from "./direct-run.mjs"
+import { acceptedEosaCommit, isCommit } from "./exchange-contract.mjs"
 import { packRelease, tarEntries } from "./pack-release.mjs"
 import { getAcceptanceCiStages } from "./quality.mjs"
 import { EOSA_PIN } from "./release-gate.mjs"
@@ -62,13 +62,25 @@ export const RELEASE_BRANCH = "main"
 // Trusted publishing needs npm 11.5.1 or newer (https://docs.npmjs.com/trusted-publishers/).
 const TRUSTED_PUBLISHING_NPM = [11, 5, 1]
 /**
- * How long a release waits for npm to serve the new version: one read, then one every 10 seconds
- * for 20 minutes. npm recorded 0.0.4 about 4 minutes, and 0.0.5 about 5 minutes, after the publish
- * command ended. The wait ends when the version appears. The readback job's timeout-minutes in
- * release.yml must be longer.
+ * How long a release waits for npm to serve the new version: reads spaced by 10 seconds within a
+ * 20-minute monotonic deadline. npm recorded 0.0.4 about 4 minutes, and 0.0.5 about 5 minutes,
+ * after the publish command ended. The wait ends when the version appears. The readback job's
+ * timeout-minutes in release.yml must be longer.
  */
-export const READ_BACK_ATTEMPTS = 121
+export const READ_BACK_ATTEMPTS = 120
 export const READ_BACK_DELAY_MS = 10_000
+export const READ_BACK_TIMEOUT_MS = READ_BACK_ATTEMPTS * READ_BACK_DELAY_MS
+/**
+ * The longest time for one read of a version: npm's record and its tarball, about 1 MB. A read that
+ * hangs then costs at most one minute of the wait, or the remaining read-back budget when less.
+ */
+export const REGISTRY_READ_TIMEOUT_MS = 60_000
+/**
+ * The longest time for one `gh api` read. gh has no limit of its own, so without this one only the
+ * verify job's 300-minute time limit would end a read that hangs. Such a read took 0.4 to 1.8
+ * seconds on 2026-12-24.
+ */
+export const GH_API_TIMEOUT_MS = 60_000
 
 /**
  * The goppi and eosa versions whose installed packages must work together before and after each
@@ -83,9 +95,19 @@ export const RELEASE_PAIRS = Object.freeze({
     { goppi: "0.0.4", eosa: "0.0.5", profile: "default" },
     { goppi: "0.0.6", eosa: "0.0.6", profile: "candidate" },
   ],
+  "0.0.7": [
+    { goppi: "0.0.7", eosa: "0.0.7", profile: "default" },
+    { goppi: "0.0.6", eosa: "0.0.7", profile: "default" },
+    { goppi: "0.0.7", eosa: "0.0.6", profile: "default" },
+    { goppi: "0.0.5", eosa: "0.0.6", profile: "default" },
+    { goppi: "0.0.7", eosa: "0.0.7", profile: "candidate" },
+  ],
 })
 
 export class ReleaseError extends Error {}
+
+/** npm could not be read this time. The same read can succeed later. */
+class RegistryReadError extends ReleaseError {}
 
 /**
  * The installed pairs of the release `tag`, such as v0.0.6. They must include the release itself
@@ -159,7 +181,7 @@ export function parseTagMessage(message) {
   }
 }
 
-function run(argv, { cwd, env, input, capture = true } = {}) {
+function run(argv, { cwd, env, input, capture = true, timeoutMs } = {}) {
   const result = spawnSync(argv[0], argv.slice(1), {
     cwd,
     env,
@@ -167,32 +189,111 @@ function run(argv, { cwd, env, input, capture = true } = {}) {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: [input === undefined ? "ignore" : "pipe", capture ? "pipe" : 2, capture ? "pipe" : 2],
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: "SIGKILL" }),
   })
-  return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" }
+  return {
+    status: result.status ?? -1,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    // Why the command did not start or did not end by itself, such as ENOENT or ETIMEDOUT.
+    ...(result.error === undefined ? {} : { error: result.error }),
+    ...(result.signal ? { signal: result.signal } : {}),
+  }
+}
+
+/**
+ * `text` without the tokens of the environment, GitHub and npm tokens of the usual forms, the login
+ * and the token parameters of a URL, and the values of npm's login settings, such as `_authToken=`.
+ * The names of npm's variables stay. So does a token of 40 hex digits: it looks like a commit.
+ */
+function withoutSecrets(text) {
+  const tokens = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+    .map((name) => process.env[name]?.trim())
+    .filter(Boolean)
+  return tokens
+    .reduce((rest, token) => rest.replaceAll(token, "***"), text)
+    .replace(/\b(?:gh[a-z]_|github_pat_)[\w.-]+/g, "***")
+    .replace(/(_(?:auth(?:_?token)?|password)\s*=\s*["']?)[^\s&#"']+/gi, "$1***")
+    .replace(/\bnpm_(?!config_|[a-z_]+\b)\w+/g, "***")
+    .replace(/([?&][\w.-]*token=)[^\s&#"']+/gi, "$1***")
+    .replace(/(\bauthorization:\s*(?:(?:basic|bearer|token)\s+)?)\S+/gi, "$1***")
+    .replace(/(:\/\/)[^\s/@]+@/g, "$1***@")
+}
+
+/** What a failed command said, on one line and never empty. */
+function failureText({ status, stderr = "", error, signal }) {
+  const said = withoutSecrets(stderr)
+    .trim()
+    .replace(/\s*\n\s*/g, " ")
+  const ended =
+    error !== undefined
+      ? error.message
+      : signal !== undefined
+        ? `it was ended by ${signal}`
+        : `it exited ${status} and printed no reason`
+  if (said === "") return ended
+  return error === undefined && signal === undefined ? said : `${ended}: ${said}`
 }
 
 function git(cwd, args) {
   const result = run(["git", ...args], { cwd })
   if (result.status !== 0)
-    throw new ReleaseError(`git ${args.join(" ")} failed: ${result.stderr.trim()}`)
+    throw new ReleaseError(`git ${args.join(" ")} failed: ${failureText(result)}`)
   return result.stdout
 }
 
-function ghCommand(args) {
-  return run(["gh", ...args])
+export function ghCommand(args, { timeoutMs } = {}) {
+  return run(["gh", ...args], { timeoutMs })
+}
+
+/** The network failures gh prints without an HTTP status: its own text, and those of Go. */
+const NO_CONNECTION =
+  /error connecting to|\bdial (?:tcp|udp)\b|no such host|connection (?:refused|reset)|(?:connection|operation) timed out|network is unreachable|TLS handshake|\btls: |\bx509: |i\/o timeout|deadline exceeded|Client\.Timeout exceeded|\bEOF\b|connection lost|GOAWAY|broken pipe/i
+
+/**
+ * Why a `gh api` read failed, from what gh reported. Only an HTTP 404 means that `missing` may not
+ * exist. A failure of no known kind is called unknown.
+ */
+function ghFailureReason(result, missing) {
+  const { status, stderr, error } = result
+  if (error?.code === "ENOENT") return "the GitHub CLI (gh) is not installed or not on PATH"
+  if (error?.code === "ETIMEDOUT")
+    return `gh did not answer within ${GH_API_TIMEOUT_MS / 1000} seconds and was stopped`
+  const http = Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1])
+  // gh exits 4 when it has no login at all.
+  if (http === 401 || status === 4)
+    return "GitHub did not accept the login: gh has no token, or the token is wrong or expired"
+  if (http === 429 || (http === 403 && /rate limit/i.test(stderr)))
+    return "GitHub refused the read because of its rate limit; wait before the next try"
+  if (http === 403) return "GitHub refused the permission: the token may not read this repository"
+  if (http === 404) return `${missing} may not exist`
+  if (http >= 500) return "GitHub had an error on its side; try again later"
+  if (Number.isNaN(http) && NO_CONNECTION.test(stderr))
+    return "GitHub could not be reached; check the network connection"
+  return "the reason is unknown"
 }
 
 /** What each commit in the eosa tag did, for the messages of `checkEosaTag`. */
 const ACCEPTED_ROLE = "which accepted the exchange contract"
 const TESTED_ROLE = "which the release gate tested"
 
-/** GitHub's comparison `<base>...<head>`: its status, such as "ahead", "identical" or "behind". */
-function compareOnGitHub(repository, base, head, gh, query = ".status") {
+/**
+ * GitHub's comparison `<base>...<head>`: its status, such as "ahead", "identical" or "behind".
+ * `missing` names what may not exist when GitHub answers 404.
+ */
+function compareOnGitHub(repository, base, head, gh, missing, query = ".status") {
   const path = `repos/${repository}/compare/${base}...${head}`
-  const result = gh(["api", path, "--jq", query])
-  if (result.status !== 0) throw new ReleaseError(`gh api ${path} failed: ${result.stderr.trim()}`)
+  const result = gh(["api", path, "--jq", query], { timeoutMs: GH_API_TIMEOUT_MS })
+  if (result.status !== 0)
+    throw new ReleaseError(
+      `${ghFailureReason(result, missing)}: gh api ${path} failed: ${failureText(result)}`,
+    )
   return result.stdout.trim()
 }
+
+/** The reason for an answer that is not one of a comparison: it says nothing about the commit. */
+const unknownAnswer = (answer) =>
+  `GitHub gave an answer of no known form: ${JSON.stringify(withoutSecrets(answer))}`
 
 /**
  * How GitHub compares `commit` with the release branch: "identical" or "behind" when the branch
@@ -204,7 +305,22 @@ export function compareWithReleaseBranch(
 ) {
   if (!repository)
     throw new ReleaseError(`GITHUB_REPOSITORY is not set, so ${RELEASE_BRANCH} cannot be read`)
-  return compareOnGitHub(repository, RELEASE_BRANCH, commit, gh)
+  try {
+    const status = compareOnGitHub(
+      repository,
+      RELEASE_BRANCH,
+      commit,
+      gh,
+      "the branch or the commit",
+    )
+    if (!/^(?:identical|behind|ahead|diverged)$/.test(status))
+      throw new ReleaseError(unknownAnswer(status))
+    return status
+  } catch (error) {
+    throw new ReleaseError(
+      `cannot confirm that ${RELEASE_BRANCH} of ${repository} contains ${commit}; ${error.message}`,
+    )
+  }
 }
 
 /**
@@ -216,7 +332,7 @@ export function compareWithReleaseBranch(
  * says by how many commits.
  */
 export async function checkEosaTag(testedCommit, { cwd = process.cwd(), gh = ghCommand } = {}) {
-  if (!/^[0-9a-f]{40}$/.test(testedCommit ?? ""))
+  if (!isCommit(testedCommit))
     throw new ReleaseError(
       `the eosa commit that the release gate tested is not 40 lowercase hex digits: ${JSON.stringify(testedCommit)}`,
     )
@@ -233,19 +349,26 @@ export async function checkEosaTag(testedCommit, { cwd = process.cwd(), gh = ghC
         base,
         `refs/tags/${tag}`,
         gh,
+        "the tag or the commit",
         '"\\(.status) \\(.ahead_by)"',
       )
     } catch (error) {
       throw new ReleaseError(
-        `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; the tag or the commit may not exist: ${error.message}`,
+        `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; ${error.message}`,
       )
     }
-    const ahead = /^(?:identical|ahead) (\d+)$/.exec(answer)?.[1]
-    if (ahead === undefined)
+    const [, status, count] = /^(identical|ahead|behind|diverged) (\d+)$/.exec(answer) ?? []
+    const ahead = Number(count)
+    const expectsZero = status === "identical" || status === "behind"
+    if (!Number.isSafeInteger(ahead) || (expectsZero ? ahead !== 0 : ahead <= 0))
+      throw new ReleaseError(
+        `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; ${unknownAnswer(answer)}`,
+      )
+    if (status === "behind" || status === "diverged")
       throw new ReleaseError(
         `eosa tag ${tag} does not contain ${base}, ${role} (GitHub compares it as ${JSON.stringify(answer)})`,
       )
-    return Number(ahead)
+    return ahead
   }
   return {
     eosa_tag: tag,
@@ -370,6 +493,55 @@ export function publicationAction(expectedSha256, registrySha256) {
   )
 }
 
+/** The statuses that say "not now": the server, or a limit on the number of requests, is the cause. */
+const isTemporaryStatus = (status) => status >= 500 || status === 408 || status === 429
+
+/** An error and its causes: `fetch` names a DNS failure or a lost connection only in the cause. */
+function errorText(error) {
+  const messages = []
+  for (let item = error; item instanceof Error && messages.length < 4; item = item.cause)
+    messages.push(item.message || item.code || item.name)
+  return messages.join(": ") || String(error)
+}
+
+/**
+ * GET `url` and read its body with `body`; undefined for a 404 when `optional`. A lost connection,
+ * a timeout, a temporary status and a body that `body` cannot read are RegistryReadErrors.
+ */
+async function getFromRegistry(
+  url,
+  { fetch, headers, signal, optional = false, deadline, now = monotonicNow },
+  body,
+) {
+  const unreadable = (error) =>
+    new RegistryReadError(withoutSecrets(`GET ${url} failed: ${errorText(error)}`))
+  if (signal?.aborted || (deadline !== undefined && !(now() < deadline)))
+    throw unreadable(
+      signal?.aborted
+        ? signal.reason
+        : new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    )
+  let response
+  try {
+    response = await fetch(url, { headers, signal })
+  } catch (error) {
+    throw unreadable(error)
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
+    if (optional && response.status === 404) return undefined
+    const Failure = isTemporaryStatus(response.status) ? RegistryReadError : ReleaseError
+    throw new Failure(withoutSecrets(`GET ${url} answered ${response.status}`))
+  }
+  try {
+    return await body(response)
+  } catch (error) {
+    throw unreadable(error)
+  }
+}
+
+const MAX_TIMER_MS = 2_147_483_647
+
 /**
  * The tarball npm serves for `name@version` with the `integrity` npm recorded for it, or undefined
  * when npm has no such version. A version npm recorded and then removed can never be published
@@ -378,26 +550,70 @@ export function publicationAction(expectedSha256, registrySha256) {
 export async function registryTarball(
   name,
   version,
-  { fetch = globalThis.fetch, registry = REGISTRY } = {},
+  {
+    fetch = globalThis.fetch,
+    registry = REGISTRY,
+    timeoutMs = REGISTRY_READ_TIMEOUT_MS,
+    deadline,
+    now = monotonicNow,
+  } = {},
 ) {
   const url = `${registry}/${name.replace("/", "%2f")}`
-  const response = await fetch(url, {
-    headers: { accept: "application/json", "cache-control": "no-cache" },
-  })
-  if (response.status === 404) return undefined
-  if (!response.ok) throw new ReleaseError(`GET ${url} answered ${response.status}`)
-  const document = await response.json()
-  const dist = document.versions?.[version]?.dist
-  if (dist === undefined) {
-    if (document.time?.[version] !== undefined)
-      throw new ReleaseError(
-        `npm recorded ${name}@${version} and it was removed; npm never accepts that version again`,
-      )
-    return undefined
-  }
-  const tarball = await fetch(dist.tarball, { headers: { "cache-control": "no-cache" } })
-  if (!tarball.ok) throw new ReleaseError(`GET ${dist.tarball} answered ${tarball.status}`)
-  return { bytes: Buffer.from(await tarball.arrayBuffer()), integrity: dist.integrity }
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_TIMER_MS)
+    throw new ReleaseError(
+      `the registry read time limit must be between 0 and ${MAX_TIMER_MS} ms: ${timeoutMs}`,
+    )
+  if (deadline !== undefined && !Number.isFinite(deadline))
+    throw new ReleaseError(`the registry read deadline must be a finite number: ${deadline}`)
+  const startedAt = now()
+  const limitMs = Math.floor(timeoutMs)
+  const effectiveLimitMs = Math.floor(
+    deadline === undefined ? limitMs : Math.min(limitMs, deadline - startedAt),
+  )
+  if (!Number.isFinite(startedAt) || !(effectiveLimitMs >= 1))
+    throw new RegistryReadError(
+      withoutSecrets(`GET ${url} failed: The operation was aborted due to timeout`),
+    )
+  const readDeadline =
+    deadline === undefined
+      ? startedAt + effectiveLimitMs
+      : Math.min(deadline, startedAt + effectiveLimitMs)
+  const signal = AbortSignal.timeout(effectiveLimitMs)
+  const found = await getFromRegistry(
+    url,
+    {
+      fetch,
+      signal,
+      deadline: readDeadline,
+      now,
+      headers: { accept: "application/json", "cache-control": "no-cache" },
+      optional: true,
+    },
+    async (response) => {
+      const document = await response.json()
+      if (document === null || typeof document !== "object" || Array.isArray(document))
+        throw new Error("the answer is not a JSON object")
+      const entry = document.versions?.[version]
+      if (entry !== undefined && !URL.canParse(entry?.dist?.tarball))
+        throw new Error(`the answer has no tarball address for ${version}`)
+      return {
+        dist: entry?.dist,
+        removed: entry === undefined && document.time?.[version] !== undefined,
+      }
+    },
+  )
+  if (found?.removed)
+    throw new ReleaseError(
+      `npm recorded ${name}@${version} and it was removed; npm never accepts that version again`,
+    )
+  if (found?.dist === undefined) return undefined
+  const { tarball, integrity } = found.dist
+  const bytes = await getFromRegistry(
+    tarball,
+    { fetch, signal, deadline: readDeadline, now, headers: { "cache-control": "no-cache" } },
+    async (response) => Buffer.from(await response.arrayBuffer()),
+  )
+  return { bytes, integrity }
 }
 
 /** The SHA-256 of the tarball npm serves for `name@version`, or undefined when npm has none. */
@@ -432,6 +648,9 @@ const npmEnvironment = () => ({
   PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`,
 })
 
+/** Monotonic milliseconds: wall-clock jumps cannot extend or shorten a deadline. */
+const monotonicNow = () => performance.now()
+
 /**
  * Publish the verified tarball unless npm already has those exact bytes, then read the registry's
  * tarball back until it appears and require the same SHA-256. With `dryRun`, read npm only and run
@@ -450,6 +669,8 @@ export async function publish({
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
   readBackAttempts = READ_BACK_ATTEMPTS,
   readBackDelayMs = READ_BACK_DELAY_MS,
+  readBackTimeoutMs = READ_BACK_TIMEOUT_MS,
+  now = monotonicNow,
 }) {
   const bytes = await verifiedTarball(tarball, expectedSha256)
   const { name, version } = tarballPackage(bytes)
@@ -479,6 +700,8 @@ export async function publish({
       sleep,
       readBackAttempts,
       readBackDelayMs,
+      readBackTimeoutMs,
+      now,
     }),
   }
 }
@@ -492,6 +715,8 @@ export async function readBack({
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
   readBackAttempts = READ_BACK_ATTEMPTS,
   readBackDelayMs = READ_BACK_DELAY_MS,
+  readBackTimeoutMs = READ_BACK_TIMEOUT_MS,
+  now = monotonicNow,
 }) {
   const bytes = await verifiedTarball(tarball, expectedSha256)
   const { name, version } = tarballPackage(bytes)
@@ -506,10 +731,19 @@ export async function readBack({
     sleep,
     readBackAttempts,
     readBackDelayMs,
+    readBackTimeoutMs,
+    now,
   })
   return { name, version, sha256: expectedSha256, registry_sha256: registrySha }
 }
 
+/**
+ * The SHA-256 of the tarball npm serves, which must be the expected one. The registry can answer
+ * before the new version reaches every reader, so a missing version is read again, and so is a read
+ * that failed for now. Other bytes and any other refusal stop at once. The whole wait runs under
+ * one monotonic deadline: every read and any sleep stay within the remaining budget, and a response
+ * received at or after expiry fails even if its bytes match.
+ */
 async function readBackRegistry({
   name,
   version,
@@ -518,21 +752,54 @@ async function readBackRegistry({
   sleep,
   readBackAttempts,
   readBackDelayMs,
+  readBackTimeoutMs,
+  now,
 }) {
-  // The registry can answer before the new version reaches every reader, so wait for it.
-  for (let attempt = 1; ; attempt += 1) {
-    const published = await readRegistry(name, version)
+  if (!Number.isFinite(readBackTimeoutMs) || readBackTimeoutMs < 1)
+    throw new ReleaseError(
+      `the npm read-back time limit must be at least 1 millisecond: ${readBackTimeoutMs}`,
+    )
+  if (!Number.isInteger(readBackAttempts) || readBackAttempts < 1)
+    throw new ReleaseError(
+      `the npm read-back attempt limit must be a positive integer: ${readBackAttempts}`,
+    )
+  if (!Number.isFinite(readBackDelayMs) || readBackDelayMs < 0)
+    throw new ReleaseError(
+      `the npm read-back delay must be a non-negative number of milliseconds: ${readBackDelayMs}`,
+    )
+  const deadline = now() + readBackTimeoutMs
+  const failures = []
+  let reads = 0
+  for (let attempt = 1; attempt <= readBackAttempts; attempt += 1) {
+    const remaining = deadline - now()
+    const timeoutMs = Math.floor(Math.min(REGISTRY_READ_TIMEOUT_MS, remaining))
+    if (!(timeoutMs >= 1)) break
+    reads = attempt
+    let published
+    try {
+      published = await readRegistry(name, version, { timeoutMs, deadline, now })
+    } catch (error) {
+      if (!(error instanceof RegistryReadError)) throw error
+      failures.push(error.message)
+    }
     if (published !== undefined) {
       if (published !== expectedSha256)
         throw new ReleaseError(
           `npm serves ${name}@${version} with SHA-256 ${published}, not the verified ${expectedSha256}`,
         )
+      if (!(now() < deadline))
+        throw new ReleaseError(
+          `npm did not serve ${name}@${version} within the deadline after ${reads} reads (response arrived at or after expiry)${failures.length === 0 ? "" : `; ${failures.length} earlier reads failed, the last one with: ${failures.at(-1)}`}`,
+        )
       return published
     }
-    if (attempt >= readBackAttempts)
-      throw new ReleaseError(`npm did not serve ${name}@${version} after ${attempt} reads`)
-    await sleep(readBackDelayMs)
+    const left = deadline - now()
+    if (attempt >= readBackAttempts || !(left - readBackDelayMs >= 1)) break
+    if (readBackDelayMs > 0) await sleep(Math.min(readBackDelayMs, left))
   }
+  throw new ReleaseError(
+    `npm did not serve ${name}@${version} after ${reads} reads${failures.length === 0 ? "" : `; ${failures.length} of them failed, the last one with: ${failures.at(-1)}`}`,
+  )
 }
 
 /**
@@ -595,7 +862,7 @@ export function viewRelease(tag, gh = ghCommand) {
   const result = gh(["release", "view", ...(tag === undefined ? [] : [tag]), "--json", fields])
   if (result.status === 0) return JSON.parse(result.stdout)
   if (/release not found/i.test(result.stderr)) return undefined
-  throw new ReleaseError(`gh release view ${tag ?? "(latest)"} failed: ${result.stderr.trim()}`)
+  throw new ReleaseError(`gh release view ${tag ?? "(latest)"} failed: ${failureText(result)}`)
 }
 
 /**
@@ -628,7 +895,7 @@ export async function githubRelease({
   const call = (args) => {
     const result = gh(args)
     if (result.status !== 0)
-      throw new ReleaseError(`gh ${args.slice(0, 2).join(" ")} failed: ${result.stderr.trim()}`)
+      throw new ReleaseError(`gh ${args.slice(0, 2).join(" ")} failed: ${failureText(result)}`)
     return result
   }
   const existing = viewRelease(releaseTag, gh)
@@ -702,7 +969,7 @@ export async function githubRelease({
         }
         if (bytes === undefined)
           throw new ReleaseError(
-            `could not download ${asset} from the GitHub Release ${releaseTag} to check it after ${downloadAttempts} attempts (${download.stderr.trim() || "no file"}); ${keep()}`,
+            `could not download ${asset} from the GitHub Release ${releaseTag} to check it after ${downloadAttempts} attempts (${download.status === 0 ? "no file" : failureText(download)}); ${keep()}`,
           )
         const attached = sha256(bytes)
         if (attached !== expectedSha256)
@@ -1034,16 +1301,7 @@ export async function main(args) {
   return result
 }
 
-/** Whether Node started this file, not another module that imports it. */
-function isEntryPoint() {
-  try {
-    return fileURLToPath(import.meta.url) === realpathSync(process.argv[1] ?? "")
-  } catch {
-    return false
-  }
-}
-
-if (isEntryPoint()) {
+if (isDirectRun(import.meta)) {
   try {
     process.stdout.write(`${JSON.stringify(await main(process.argv.slice(2)))}\n`)
   } catch (error) {

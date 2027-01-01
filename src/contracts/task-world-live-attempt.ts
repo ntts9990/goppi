@@ -1,5 +1,11 @@
 import { z } from "zod"
 
+import {
+  describeProviderError,
+  type ProviderError,
+  providerErrorOfStatus,
+} from "./provider-error.js"
+
 /**
  * The public outcome of one live policy attempt, in its policy's model, as its v6 journal seals it. Each
  * dimension is read from the one record that seals it and none is derived from another: provider
@@ -215,6 +221,58 @@ export function taskWorldLiveProviderContactLabel(
   return contact.state === "http_response_received"
     ? `http_response_received(${contact.status})`
     : contact.state
+}
+
+/** The gateway's reasons for an answer that arrived with status 2xx but is no complete model answer. */
+const INCOMPLETE_ANSWER_REASONS: ReadonlySet<string> = new Set([
+  "truncated",
+  "unsupported_content_encoding",
+  "malformed_stream",
+  "missing_terminal_event",
+  "missing_finish_reason",
+  "provider_finish_reason",
+])
+/** The gateway's reasons for a request it forwarded without an answer. */
+const FAILED_CONNECTION_REASONS: ReadonlySet<string> = new Set([
+  "relay_connect_failed",
+  "tunnel_refused",
+  "tls_failed",
+  "send_failed",
+  "closed_before_headers",
+])
+
+/**
+ * The provider error of a live attempt as a fixed kind and the HTTP status, or null when the
+ * attempt names none. It reads the status and the gateway's own reason, never the provider's text.
+ * An error inside an answer with status 2xx has no status code of its own: it is an incomplete
+ * response. A limit of Goppi, such as a budget or the deadline, is no provider error.
+ */
+export function taskWorldLiveProviderError(attempt: TaskWorldLiveAttempt): ProviderError | null {
+  const contact = attempt.provider_contact
+  const withoutStatus = (reason: string): ProviderError | null =>
+    reason === "timeout"
+      ? { kind: "timeout", status_code: null }
+      : INCOMPLETE_ANSWER_REASONS.has(reason)
+        ? { kind: "incomplete_response", status_code: null }
+        : FAILED_CONNECTION_REASONS.has(reason)
+          ? { kind: "connection_failed", status_code: null }
+          : reason === "http_status" || reason === "unexpected_upgrade"
+            ? { kind: "unknown", status_code: null }
+            : null
+  if (contact.state === "contact_unknown_after_forward") return withoutStatus(contact.reason)
+  if (contact.state !== "http_response_received") return null
+  return (
+    providerErrorOfStatus(contact.status) ??
+    (attempt.model_completion.state === "incomplete"
+      ? withoutStatus(attempt.model_completion.reason)
+      : null)
+  )
+}
+
+/** The sentence that names a live attempt's provider error, or none. */
+export function taskWorldLiveProviderErrorLines(attempt: TaskWorldLiveAttempt): readonly string[] {
+  const error = taskWorldLiveProviderError(attempt)
+  return error === null ? [] : [`Provider error: ${describeProviderError(error)}.`]
 }
 
 /**

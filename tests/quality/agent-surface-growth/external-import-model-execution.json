@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.model_visible_bytes",
+  "subject": "execution",
+  "bytes": 601,
+  "reason": "The execution profile also advertises the two read-only external import tools. On integration/0.1.0 of 2026-12-24 (227cbef4) its model-visible surface measured 9,310 bytes before and 10,542 after. The cap is 10,543 bytes. Independent review remains required."
+}

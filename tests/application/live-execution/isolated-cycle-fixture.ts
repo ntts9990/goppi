@@ -30,6 +30,8 @@ export async function isolatedCycleProject(
     caseCount: number
     repeats: number
     holdoutExposure?: boolean
+    /** Authoring version 5, which seals which arm starts each case. */
+    armSchedule?: boolean
     realDockerRunner?: boolean
   }>,
 ) {
@@ -154,7 +156,7 @@ export async function isolatedCycleProject(
 
   const generated = JSON.parse(await readFile(join(root, paths.docker_plan_authoring), "utf8"))
   const measurementPolicy =
-    input.holdoutExposure === true
+    input.holdoutExposure === true || input.armSchedule === true
       ? {
           ...generated.measurement_policy,
           schema: "goppi.measurement_policy.v2",
@@ -173,12 +175,7 @@ export async function isolatedCycleProject(
       : { ...generated.measurement_policy, expected_repeats: input.repeats }
   const planAuthoring = {
     ...generated,
-    schema:
-      input.holdoutExposure === true
-        ? "goppi.local_docker_cycle_plan_authoring.v4"
-        : input.repeats === 1
-          ? "goppi.local_docker_cycle_plan_authoring.v1"
-          : "goppi.local_docker_cycle_plan_authoring.v2",
+    schema: "goppi.local_docker_cycle_plan_authoring.v5",
     plan_id: `isolated-plan-${input.caseCount}-${input.repeats}`,
     approved_draft: evalsetId,
     proposal: proposalId,
@@ -205,6 +202,7 @@ export async function isolatedCycleProject(
   const sealed = await command("config", [
     "docker-plan",
     "seal",
+    "--for-self-improvement-gate",
     "--spec",
     paths.docker_plan_authoring,
   ])

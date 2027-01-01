@@ -146,18 +146,24 @@ describe("external paired assessment", () => {
       grader_isolation: "prompt_only",
       human_review: "required",
       counts: { observed: 8, missing: 0, format_error: 0, grader_failure: 0 },
-      common_input: { additional_repeat_slots_excluded: 4 },
+      common_input: {
+        schema: "goppi_eosa.paired_binary_common_input.v2",
+        source: "external",
+        one_means: "pass",
+        mixed_order_kept: null,
+        additional_repeat_slots_excluded: 4,
+      },
     })
     expect(graded.data.common_input.cases).toEqual([
       {
         case_id: "one",
-        baseline: { status: "observed", value: 0 },
-        candidate: { status: "observed", value: 1 },
+        baseline: { run: null, status: "observed", value: 0 },
+        candidate: { run: null, status: "observed", value: 1 },
       },
       {
         case_id: "two",
-        baseline: { status: "observed", value: 0 },
-        candidate: { status: "observed", value: 1 },
+        baseline: { run: null, status: "observed", value: 0 },
+        candidate: { run: null, status: "observed", value: 1 },
       },
     ])
     const stored = JSON.parse(
@@ -230,6 +236,17 @@ describe("external paired assessment", () => {
     expect((await cli(root, ["paired-seal", "--spec", "plan.json"])).exit).toBe(0)
     const graded = await cli(root, ["paired-grade", "--assessment", "pair-a"])
     expect(graded.exit).toBe(0)
+    const reportPath = join(root, ".goppi/external-paired/pair-a/report.json")
+    const original = await readFile(reportPath, "utf8")
+    const repeated = original.replace(
+      '"mixed_order_kept":null',
+      '"mixed_order_kept":true,"mixed_order_kept":null',
+    )
+    expect(JSON.parse(repeated)).toEqual(JSON.parse(original))
+    await writeFile(reportPath, repeated)
+    expect((await cli(root, ["paired-show", "--assessment", "pair-a"])).exit).toBe(3)
+    await writeFile(reportPath, original)
+    expect((await cli(root, ["paired-show", "--assessment", "pair-a"])).exit).toBe(0)
     const commonPath = graded.data.common_input_path
     const pairPath = graded.data.pair_binary_input_path
     const common = await readFile(commonPath)
@@ -373,6 +390,12 @@ describe("external paired assessment", () => {
     ).toBe(0)
     const first = await cli(root, ["paired-grade", "--assessment", "pair-a"])
     expect(first.data.counts).toMatchObject({ format_error: 1, missing: 7, grader_failure: 0 })
+    expect(
+      first.data.common_input.cases.flatMap((item: { baseline: unknown; candidate: unknown }) => [
+        item.baseline,
+        item.candidate,
+      ]),
+    ).toContainEqual({ status: "endpoint_failure", reason: "agent_answer", run: null })
     const second = await cli(root, ["paired-grade", "--assessment", "pair-b"])
     expect(second.data.counts).toMatchObject({ format_error: 0, missing: 7, grader_failure: 1 })
   })
@@ -766,10 +789,10 @@ while (!fs.existsSync("second")) { if (!flip) fs.mkdirSync("second") }`,
 })
 
 /**
- * `text-report.json` was written before a grading closed the empty slots. ROOT replaces the project
+ * `text-report.json` records the v2 common input with empty slots. ROOT replaces the project
  * folder. The digest and the tag cover that folder and the local key, so they are left out.
  */
-it("writes the earlier report for a plan with empty slots", async () => {
+it("writes the v2 common input without dropping empty slots", async () => {
   const fixture = (name: string) =>
     readFile(new URL(`../fixtures/external-paired/${name}`, import.meta.url), "utf8")
   const { root } = await setup()

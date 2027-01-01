@@ -8,6 +8,8 @@ import {
   storeLocalDockerCyclePlan,
 } from "../../../src/application/live-execution/plan.js"
 import { resolveLocalReference } from "../../../src/application/live-execution/references.js"
+import { developmentStageCaseIds } from "../../../src/evalset/stage-partition.js"
+import { loadApprovedEvalset } from "../../../src/evalset/storage.js"
 import { exampleDeclaredModel } from "../../support/provider-selection.js"
 
 export const DOCKER_PLAN_IMAGE =
@@ -25,6 +27,10 @@ export async function prepareDockerPiCycle(
     maxConsecutiveTransportFailures?: number
     caseIds?: readonly string[]
     rolloutCostUsd?: number
+    /** The proposal's session-count limit; the example's own limit unless a test lowers it. */
+    maxRuns?: number
+    /** How often the plan runs each case; the example runs it once. At least 2. */
+    repeats?: number
     caseCostUsd?: number
     /** Replaces fields of the Pi runner that the plan seals; `undefined` removes a field. */
     runner?: Readonly<Record<string, unknown>>
@@ -105,7 +111,11 @@ export async function prepareDockerPiCycle(
     join(root, paths.proposal_import),
     JSON.stringify({
       ...proposal,
-      rollout_budget: { ...proposal.rollout_budget, max_cost_usd: options.rolloutCostUsd ?? 5 },
+      rollout_budget: {
+        ...proposal.rollout_budget,
+        max_cost_usd: options.rolloutCostUsd ?? 5,
+        ...(options.maxRuns === undefined ? {} : { max_runs: options.maxRuns }),
+      },
     }),
     "utf8",
   )
@@ -162,8 +172,12 @@ export async function prepareDockerPiCycle(
         : { workload_timeout_ms: options.attemptTimeoutMs }),
       ...options.resources,
     },
+    ...(options.repeats === undefined
+      ? {}
+      : { schema: "goppi.local_docker_cycle_plan_authoring.v5", repeats: options.repeats }),
     measurement_policy: {
       ...authoring.measurement_policy,
+      ...(options.repeats === undefined ? {} : { expected_repeats: options.repeats }),
       completeness: {
         maximum_case_drop_rate:
           options.maximumCaseDropRate ??
@@ -173,9 +187,17 @@ export async function prepareDockerPiCycle(
   }
   for (const [name, value] of Object.entries(options.runner ?? {}))
     if (value === undefined) Reflect.deleteProperty(spec.runner, name)
+  const approvedDraftDigest = await resolveLocalReference(root, "draft", spec.approved_draft)
+  const approved = await loadApprovedEvalset(join(root, "goppi.project.json"), approvedDraftDigest)
   const plan = createLocalDockerCyclePlan(spec, {
-    approvedDraftDigest: await resolveLocalReference(root, "draft", spec.approved_draft),
+    forSelfImprovementGate: true,
+    approvedDraftDigest,
     proposalDigest: await resolveLocalReference(root, "proposal", spec.proposal),
+    stageCases: developmentStageCaseIds(approved.partition),
   })
-  return { root, plan: await storeLocalDockerCyclePlan(root, plan), command }
+  return {
+    root,
+    plan: await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true }),
+    command,
+  }
 }

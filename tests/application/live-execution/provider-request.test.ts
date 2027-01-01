@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { hasToolResult } from "../../support/fake-openai-provider.js"
+import { PI_THINKING_LEVELS } from "../../../src/application/live-execution/pi-declared-model.js"
+import { type FakeProviderRequest, hasToolResult } from "../../support/fake-openai-provider.js"
 import { realPiRequests } from "../../support/pi-provider-requests.js"
 import { exampleDeclaredModel } from "../../support/provider-selection.js"
 
@@ -45,6 +46,118 @@ describe("the reasoning level in the request that a provider receives", () => {
       expect(deepSeek).toEqual({ reasoning_effort: "max" })
       expect(other).toEqual({ reasoning_effort: "high" })
       expect(none).toEqual({})
+    },
+    TIMEOUT_MS,
+  )
+})
+
+/** A request without the values that Pi makes new for each run: its temporary folder and its UUID. */
+function comparable(request: FakeProviderRequest | undefined) {
+  return JSON.parse(
+    JSON.stringify({ path: request?.path, body: request?.body })
+      .replaceAll(/goppi-provider-request-\w+/gu, "ROOT")
+      .replaceAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gu, "UUID"),
+  )
+}
+
+const APIS = [
+  ["chat_completions", exampleDeclaredModel({ reasoning: true }), "/v1/chat/completions"],
+  ["responses", exampleDeclaredModel({ api: "responses" }), "/v1/responses"],
+] as const
+
+describe.each(APIS)("each level in %s", (api, declaredModel, path) => {
+  it.each(PI_THINKING_LEVELS)(
+    "%s is sent unchanged, in the request that Pi sends when it starts with this level",
+    async (level) => {
+      const input = { thinkingLevel: level, declaredModel }
+      const [[mapped], [direct]] = await Promise.all([
+        realPiRequests(input),
+        realPiRequests({ ...input, startWithLevel: true }),
+      ])
+      expect(comparable(mapped)).toEqual(comparable(direct))
+      expect(mapped?.path.endsWith(path.slice(3))).toBe(true)
+      expect(mapped?.body["reasoning_effort"]).toBe(api === "responses" ? undefined : level)
+      expect(mapped?.body["reasoning"]).toEqual(api === "responses" ? { effort: level } : undefined)
+      expect(mapped?.body["include"]).toEqual(
+        api === "responses" && level !== "none" ? ["reasoning.encrypted_content"] : undefined,
+      )
+    },
+    TIMEOUT_MS,
+  )
+})
+
+describe("a request of the Responses API", () => {
+  it(
+    "keeps the reasoning over tool turns without a level",
+    async () => {
+      const requests = await realPiRequests({
+        declaredModel: exampleDeclaredModel({ api: "responses" }),
+        finish: (request) => (hasToolResult(request) ? "stop" : "tool_calls"),
+        reasoning: () => ({ encrypted: "encrypted-1" }),
+      })
+      expect(requests).toHaveLength(2)
+      expect(requests.map(({ body }) => body["reasoning"])).toEqual([undefined, undefined])
+      expect(requests[1]?.body["input"]).toContainEqual(
+        expect.objectContaining({ type: "reasoning", encrypted_content: "encrypted-1" }),
+      )
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    "has no reasoning field without a level, and never asks the provider to store it",
+    async () => {
+      const [request] = await realPiRequests({
+        declaredModel: exampleDeclaredModel({ api: "responses" }),
+      })
+      expect(Object.keys(request?.body ?? {}).sort()).toEqual([
+        "include",
+        "input",
+        "max_output_tokens",
+        "model",
+        "prompt_cache_key",
+        "store",
+        "stream",
+        "tools",
+      ])
+      expect(request?.body["include"]).toEqual(["reasoning.encrypted_content"])
+      expect(request?.body["store"]).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
+
+  it.each([
+    [16, 1_000_000],
+    [OUTPUT_LIMIT, 10],
+  ])(
+    "keeps the output limit %i and gives the reasoning back unchanged over five tool turns",
+    async (maxTokens, inputTokens) => {
+      const answered = (request: FakeProviderRequest) =>
+        (request.body["input"] as { type?: string }[]).filter(
+          ({ type }) => type === "function_call_output",
+        ).length
+      const secret = (turn: number) => `encrypted-${turn}-${"x".repeat(2_000)}`
+      const requests = await realPiRequests({
+        maxTokens,
+        declaredModel: exampleDeclaredModel({ api: "responses" }),
+        thinkingLevel: "medium",
+        usage: {
+          prompt_tokens: inputTokens,
+          completion_tokens: 15,
+          total_tokens: inputTokens + 15,
+        },
+        finish: (request) => (answered(request) < 5 ? "tool_calls" : "stop"),
+        reasoning: (_request, turn) => ({ encrypted: secret(turn), summary: "a summary" }),
+      })
+      expect(requests).toHaveLength(6)
+      expect(requests.map(({ body }) => body["max_output_tokens"])).toEqual(
+        Array.from({ length: 6 }, () => maxTokens),
+      )
+      const returned = ((requests.at(-1)?.body["input"] ?? []) as Record<string, unknown>[])
+        .filter(({ type }) => type === "reasoning")
+        .map(({ encrypted_content }) => encrypted_content)
+      expect(returned).toEqual([1, 2, 3, 4, 5].map(secret))
+      expect(JSON.stringify(requests)).not.toContain("a summary")
     },
     TIMEOUT_MS,
   )

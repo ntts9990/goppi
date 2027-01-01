@@ -24,7 +24,7 @@ describe("manual cycle execution identity", () => {
         gatePolicy: context.gatePolicy,
         measurementPolicy: context.measurementPolicy,
       }),
-    ).toBe("sha256:a3c6bf84602fe4a35bd9cde4c00f9164d0c138c24a1afdc4e767b41f64d0e672")
+    ).toBe("sha256:542f957184df998693c0389237d9ee8650265e9c655eabf8208b511a6b9db8ca")
     expect(() =>
       parseCycleRequest({ ...fixture.input, execution_identity_digest: EXECUTION_A }),
     ).toThrow()

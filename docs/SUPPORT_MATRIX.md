@@ -1,18 +1,20 @@
 # OSS support matrix
 
-This policy covers Goppi `0.0.6`. It follows `0.0.5`; see [Quickstart](QUICKSTART.en.md).
+This policy covers Goppi `0.0.7`. It follows `0.0.6`; see [Quickstart](QUICKSTART.en.md).
+Versions `0.0.x` do not keep backward compatibility. This page says what this version reads and
+runs, not what a later version will read; see [Versions and compatibility](../README.md#versions-and-compatibility).
 It covers the existing evaluation/report/Pi path, reviewed one-case answer assessment,
 stored-run recovery, and `goppi try` onboarding. The `compare` user command is not wired or supported.
 Demo scenarios and future evaluation designs are not candidate prerequisites.
 
 | Surface | Supported runtime/platform | Compatibility policy |
 | --- | --- | --- |
-| SDK root facade | Node.js `24.x`, or `26.15.1` and later `26.x`; ESM only | The sole intended SDK entry point is `@ntts9990/goppi`. The `0.0.6` package exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. Canonical digests and the retained v1 root contracts remain compatible. CommonJS `require` is intentionally unsupported. |
-| CLI | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS and Linux | CLI JSON and file artifacts are a `0.x` compatibility surface. `evalset inventory` requires Git `>=2.45`, reads source bytes only to derive metadata/digests, and never executes historical code. CLI surfaces must be versioned, documented, and exercised by a packed-package consumer before a release. |
-| One-case answer assessment | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS/Linux; native local verifier | `goppi assessment` binds one strict UTF-8 final-message file to one reviewed binary case and two operator-declared controls. Preparation and review start no verifier or model; execution uses the captured unsandboxed CommonJS verifier with ordinary filesystem and network access. Goppi injects no model credentials. Reviewer and producer identities and source claims are unauthenticated declarations; the result has no comparative-effect claim. Historical `goppi.offline_answer_assessment.v1` show/export/verify/compare remains read-only compatible. |
+| SDK root facade | Node.js `24.x`, or `26.15.1` and later `26.x`; ESM only | The sole intended SDK entry point is `@ntts9990/goppi`. The `0.0.7` package exposes only its curated root named-export allowlist, which the packed-package consumer checks exactly; domain modules and internal application layers are not public subpaths. This version keeps the canonical digests and the retained v1 root contracts. CommonJS `require` is intentionally unsupported. |
+| CLI | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS and Linux | CLI JSON and file artifacts can change between `0.0.x` versions. `evalset inventory` requires Git `>=2.45`, reads source bytes only to derive metadata/digests, and never executes historical code. CLI surfaces must be versioned, documented, and exercised by a packed-package consumer before a release. |
+| One-case answer assessment | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS/Linux; native local verifier | `goppi assessment` binds one strict UTF-8 final-message file to one reviewed binary case and two operator-declared controls. Preparation and review start no verifier or model; execution uses the captured unsandboxed CommonJS verifier with ordinary filesystem and network access. Goppi injects no model credentials. Reviewer and producer identities and source claims are unauthenticated declarations; the result has no comparative-effect claim. Historical `goppi.offline_answer_assessment.v1` records can be shown, exported, verified and compared, but not changed. |
 | Reviewed answer exchange | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS/Linux; CLI only | `goppi assessment export` writes a new private five-file exchange from a locally authenticated terminal reviewed assessment and, outside it, a private salt directory; the exchange carries only a salted commitment to the retained answer. `assessment verify-exchange` checks the portable content closure and, given both the retained answer and its salt directory, that commitment. Portable verification does not reauthenticate the project key or establish provenance, result quality, insurance coverage, payment authority or ROI. The historical `evalset export-assessment` path remains separate. No SDK root export, subpath or MCP tool is added. |
 | Local A/A CLI | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS/Linux; native and explicit Docker backends | Installed `goppi aa` runs conformance-only pairs with frozen enrollment, authenticated observations and offline replay; it does not establish statistical calibration or authorize confirmation/merge/revert. |
-| Pi extension | Pi `1.8.0`, host Node.js `24.x`, or `26.15.1` and later `26.x`; acceptance on the `.nvmrc` version | Real Pi resource loading and slash-command dispatch are exercised through native evaluation, visible reports, cancellation, shutdown and fresh-session recovery. `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)); compatibility with and migration from earlier specifications and records (including `0.0.2` and Pi `1.5.0`) are outside the guarantee. |
+| Pi extension | Pi `1.8.0`, host Node.js `24.x`, or `26.15.1` and later `26.x`; acceptance on the `.nvmrc` version | Real Pi resource loading and slash-command dispatch are exercised through native evaluation, visible reports, cancellation, shutdown and fresh-session recovery. New runs refuse other Pi versions. |
 | Claude evaluated runner | Opt-in native baseline and paired runs; the [tested Claude Code versions](#claude-code-versions); an API key | The real CLI passed the macOS arm64 and Linux x64 product paths with a sandboxed loopback provider. Goppi binds the executable, CLI version, model, key variable name, plan, grant or approved cycle, and budget. Another version is refused with `CLAUDE_VERSION_UNSUPPORTED`. A `claude.ai` login is not supported yet, and Goppi does not read or copy it. New calls through the old preview are refused. Docker and environment tools are unsupported. A small check with a real API key (macOS arm64, 12 cases, `claude-haiku-5-5`, Claude Code `2.1.341` and `2.1.355`) worked as expected. Other models, billing, and answer quality are unverified. |
 | OMP | Structural capability compatibility only, same legacy `pi` manifest | The package contains no OMP-specific branch, adapter or runtime import. A structural host test registers six commands. OMP-native execution and equivalent trust semantics are not claimed. |
 | Codex skill setup | Node.js `24.x`, or `26.15.1` and later `26.x`, on macOS/Linux; CLI only | `goppi setup codex` installs into a repository whose root and `.agents` directories other users cannot write. On Linux it also accepts group write for the account's user private group (login.defs `USERGROUPS_ENAB`: not root, UID equal to GID, named after the account in `/etc/group`, no other member), the default Ubuntu umask-002 shape; anything it cannot decide is refused with a `chmod go-w` fix. It reads no POSIX ACL and no account source but `/etc/group`. That rule is tested with injected account data; `goppi setup codex` has not yet been checked on a real Ubuntu host. See [answer assessment](OPERATOR_ANSWER_ASSESSMENT.md). |
@@ -131,13 +133,13 @@ registry or dynamic plugin surface. Additional agent runners remain an explicit 
 decision rather than an unversioned public SDK commitment.
 
 The internal AgentRunner port separates event interpretation from native/Docker
-process execution. Pi 1.8.0 is selected for new work; `0.0.3` is the first forward-compatibility baseline (maintainer decision (2026-12-14)), and compatibility with pre-`0.0.3` records is outside the guarantee. Deterministic conformance retains its
+process execution. Pi 1.8.0 is selected for new work; deterministic conformance retains its
 plain-process path. New Pi model calls require an explicit OpenAI-compatible endpoint.
 The opt-in `claude_code_2_1_341_native` profile uses an installed Claude CLI and an API key.
 The profile name is the name of the run protocol. It is not the CLI version, and it stays the same
 for each of the [tested versions](#claude-code-versions).
 The profile accepts `system_prompt` and `memory` content, with no environment tools.
-The historical `claude_code_2_1_283_preview` records remain readable. New preview execution
+The historical `claude_code_2_1_283_preview` baseline records remain readable. New preview execution
 is refused before credential resolution or grant consumption. Claude runs require a native
 backend. The macOS arm64 and Linux x64 product paths passed with the real CLI, a sandboxed loopback
 provider and a fake API key. On 2026-12-22, a small check used a real API key on macOS arm64: 12 cases
@@ -156,12 +158,12 @@ initialize sessions over local stdio. The modern
 carries protocol version and client capabilities on every request; clientInfo is
 optional and valid extension metadata is accepted. Packaged raw-wire tests
 exercise this model and same-connection recovery after rejected versions.
-The supported transport is local stdio with eight read-only tools by default and
+The supported transport is local stdio with [read-only tools](MCP.md) by default and
 attached evaluation explicitly enabled at startup. Request cancellation and owned native process cleanup on EOF/SIGTERM are tested. This does not assert compatibility with
 every named AI client or add HTTP or draft Tasks support. Legacy sessions use the
 same project binding, startup execution gate, and cancellation path. A connection
 does not switch protocol modes after its initial negotiation.
-See [MCP usage](MCP.md). All six Pi commands include `/goppi-runs` for stored queries.
+See [MCP usage](MCP.md). The Pi commands include `/goppi-runs` and `/goppi-external` for stored queries.
 
 `executeApplicationCommand` retains the spawn-free refusal port. Its legacy seam still accepts only
 the unavailable tuple. CLI and Pi composition roots supply an internal LocalCommandPort for explicit
@@ -203,8 +205,10 @@ Then run the comparison again with a new alias. Goppi does not give `HTTPS_PROXY
 `ANTHROPIC_BASE_URL` to Claude Code. On a computer that needs a proxy, set `HTTPS_PROXY` in the `env`
 of the administrator file `managed-settings.json`.
 
-Records from `0.0.3` and later stay readable. A plan or record that names a `claude.ai` login from
-`0.0.5` also stays readable, but it cannot start a new run.
+This version reads the Claude Code baseline records of earlier versions that had this runner. It also
+reads a baseline plan or record of `0.0.5` that names a `claude.ai` login, but it starts no new run from
+it. It refuses each comparison run of `0.0.6` or earlier with `VERSION_NOT_READ`. Read such a run with the
+version that made it.
 [Claude Code versions](https://github.com/ntts9990/goppi/blob/main/docs/CLAUDE_CODE_VERSIONS.md)
 explains how a maintainer adds a version without a real account.
 
@@ -290,6 +294,9 @@ reserves no attempt. If the harness imports a file that is only in the project, 
 [Where a native process runs](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.md#where-a-native-process-runs).
 On the Docker route, the evaluated model gets only a read-only harness snapshot of the project, so it
 cannot open the hidden answers or the signing keys. `goppi baseline` has only the native route.
+Each result shows this as `private_data_access`: `possible` for a native run, `blocked` for a Docker
+run of `goppi cycle` or `goppi aa`, and `unknown` when the record does not tell. See
+[Private data access in a result](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.md#private-data-access-in-a-result).
 POSIX process-group cleanup cannot contain descendants that escape into another session/group.
 Native win32 is refused. WSL2 may use the Linux path but remains an unverified compatibility route.
 Native Pi runs use the Pi 1.8.0 that the user installs ([Install Pi](QUICKSTART.en.md#install-pi)); the

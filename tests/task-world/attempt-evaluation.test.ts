@@ -6,7 +6,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { evaluateTaskWorldPiAttempt } from "../../src/application/task-world/attempt-evaluation.js"
 import { readTaskWorldTask } from "../../src/application/task-world/task-service.js"
 import { taskWorldAttemptRawSha256 } from "../../src/contracts/task-world-attempt-evaluation.js"
+import { GOPPI_IGNORE_FILE } from "../../src/project/layout.js"
 import { openDockerAttemptReader } from "../../src/runtime/docker-store.js"
+import { openTaskWorldExecutionStore } from "../../src/runtime/task-world-execution-store.js"
 import { scanTaskWorldWorkspace } from "../../src/runtime/task-world-workspace-reader.js"
 import {
   acceptanceCreates,
@@ -283,6 +285,14 @@ describeFlow("sealing a fixture attempt's patch and running its sealed test (fak
     expect((await expectOneTaskResult(attempt.project, attempt.taskId)).attempt).toMatchObject({
       reason_code: "docker_unavailable",
     })
+    // The note itself adds the ignore file that a project of an earlier version does not have. The
+    // call above made the file with an earlier write, so this records the same note alone.
+    const store = await openTaskWorldExecutionStore(attempt.project, attempt.taskId)
+    const note = await store.readEvaluationNotRun()
+    if (note === null) throw new Error("no note")
+    await rm(join(attempt.project, GOPPI_IGNORE_FILE.path))
+    await store.recordEvaluationNotRun(note)
+    expect(await readFile(join(attempt.project, GOPPI_IGNORE_FILE.path), "utf8")).toBe("*\n")
     // The calibrated image gone: the next refused call replaces the note.
     await attempt.fake.configure({
       missingImageAfter: { reference: CALIBRATION_IMAGE, inspections: 0 },

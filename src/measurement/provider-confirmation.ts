@@ -9,9 +9,20 @@ import {
   type ConfirmationReadinessResult,
 } from "./confirmation-readiness.js"
 import type { PairedBinarySample } from "./paired.js"
-import type { MeasurementPolicy } from "./policy.js"
 
-type StableConfirmationPolicy = Extract<MeasurementPolicy, { profile: "stable" }>["confirmation"]
+type StableConfirmationPolicy =
+  | Readonly<{ readonly mode: "disabled" }>
+  | Readonly<{
+      readonly mode: "enabled"
+      readonly human_approved_non_inferiority_margin: number
+      readonly gate_policy_digest: string
+      readonly baseline_pilot_digest: string
+      readonly calibration_bundle_digests: readonly string[]
+      readonly missingness: Readonly<{
+        readonly active: true
+        readonly maximum_arm_missing_rate_difference: number
+      }>
+    }>
 
 type ConfirmationAssessmentInput = Readonly<{
   policy: StableConfirmationPolicy

@@ -11,6 +11,7 @@ import { prepareLocalNativeCycle } from "../../../src/application/live-execution
 import { loadAuthenticatedNativePairedRun } from "../../../src/application/live-execution/paired-run-projection.js"
 import { loadPairedTrajectoryForRun } from "../../../src/application/live-execution/paired-trajectory-source.js"
 import { executeApplicationCommand } from "../../../src/application/orchestration/command-service.js"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 import { ProjectConfigSchema } from "../../../src/project/contracts.js"
 import { addOrdinaryPrivateFiles } from "../../project/ordinary-private-files.js"
 import {
@@ -32,6 +33,7 @@ describe("paired trajectory native cycle composition", () => {
     const fixture = await preparePairedTrajectoryCycleFixture(root)
     const alias = "trajectory-legacy-v1"
     const prepared = await prepareLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan: fixture.plan,
       runAlias: alias,
@@ -49,7 +51,7 @@ describe("paired trajectory native cycle composition", () => {
       request,
       approval: prepared.approved.receipt,
       projectConfigDigest: config.content_digest,
-      measurementPolicy: fixture.plan.measurement_policy,
+      measurementPolicy: MeasurementPolicyV2Schema.parse(fixture.plan.measurement_policy),
       gatePolicy: fixture.plan.gate_policy,
     })
     await loadLocalIntegrityKey(root, { create: true })
@@ -71,6 +73,7 @@ describe("paired trajectory native cycle composition", () => {
     const credentialCalls = fixture.credentialCalls()
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: root,
         plan: fixture.plan,
         runAlias: alias,
@@ -91,13 +94,17 @@ describe("paired trajectory native cycle composition", () => {
     roots.add(root)
     const fixture = await preparePairedTrajectoryCycleFixture(root)
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: fixture.root,
       plan: fixture.plan,
       runAlias: "trajectory-f2",
       resolveCredential: fixture.resolveCredential,
       nativeExecutor: fixture.executor,
     })
-    expect(result.reservation.schema).toBe("goppi.local_run_reservation.v3")
+    expect(result.reservation).toMatchObject({
+      schema: "goppi.local_run_reservation.v3",
+      for_self_improvement_gate: true,
+    })
     if (result.reservation.schema !== "goppi.local_run_reservation.v3")
       throw new Error("expected inventory reservation")
     expect(result.reservation.trajectory_admission).toBeDefined()
@@ -187,6 +194,7 @@ describe("paired trajectory native cycle composition", () => {
     const before = await readdir(verifier)
 
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan: fixture.plan,
       runAlias: alias,

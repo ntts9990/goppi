@@ -11,12 +11,14 @@ import {
   ProviderCredentialEnvNameSchema,
 } from "../../contracts/pi-provider.js"
 import {
-  PI_NO_THINKING_LEVEL,
+  acceptsPlanThinkingLevel,
   PI_THINKING_LEVELS,
   type PiLaunchThinkingLevel,
   type PiModelRunner,
   type PiThinkingLevel,
   piLaunchThinkingLevel,
+  piThinkingLevelRequest,
+  sentRequestApi,
 } from "./pi-declared-model.js"
 import {
   type KnownPiProfileDescriptor,
@@ -192,17 +194,19 @@ export function buildPiControlContents(
   assertValidPiProviderSelection(input)
   const provider = input.provider
   const prices = input.declaredModel?.token_prices_usd_per_million
+  const level = selectedLevel(input)
+  const responses = sentRequestApi(modelRunner(input)) === "responses"
   const providerConfig =
     provider === OPENAI_COMPATIBLE_PROVIDER || input.endpoint !== undefined
       ? {
-          api: "openai-completions",
+          api: responses ? "openai-responses" : "openai-completions",
           apiKey: `\${${input.credentialEnvName}}`,
           baseUrl: input.endpoint,
           models: [
             {
               id: input.model,
               name: input.model,
-              input: ["text"],
+              input: input.declaredModel?.input_types ?? ["text"],
               // Without declared prices the endpoint reports its own cost, or nothing runs.
               cost: {
                 input: prices?.input ?? 0,
@@ -212,10 +216,9 @@ export function buildPiControlContents(
               },
               contextWindow: PI_UNKNOWN_CONTEXT_TOKENS,
               maxTokens: input.maxTokens,
-              ...requestControl(
-                selectedLaunchThinkingLevel(input),
-                input.declaredModel?.output_limit_request_field,
-              ),
+              ...(responses
+                ? responsesControl(level)
+                : chatControl(level, input.declaredModel?.output_limit_request_field)),
             },
           ],
         }
@@ -240,31 +243,65 @@ export function buildPiControlContents(
   })
 }
 
+/** The level of the plan, and the one that Pi starts with for it. */
+type SelectedLevel = Readonly<{ launch: PiLaunchThinkingLevel; sent: PiThinkingLevel }>
+
+function selectedLevel(input: PiProviderSelection): SelectedLevel | undefined {
+  const launch = selectedLaunchThinkingLevel(input)
+  const request = piThinkingLevelRequest(modelRunner(input))
+  return request.sent ? { launch, sent: request.level } : undefined
+}
+
 /**
- * Pi lowers a level that its model does not list and guesses the request field from the address. The
- * control therefore lists only the selected level and names the field, so Pi sends that level in
- * `reasoning_effort` or nothing. Pi also guesses the field of the output limit, so the control names
- * the field of the plan.
+ * Pi lowers a level that its model does not list. The control therefore lists only the level that Pi
+ * starts with, and maps it to the level of the plan, which is what Pi sends.
  */
-function requestControl(
-  level: PiLaunchThinkingLevel,
+function levelMap({ launch, sent }: SelectedLevel) {
+  return {
+    off: null,
+    minimal: null,
+    low: null,
+    medium: null,
+    high: null,
+    xhigh: null,
+    max: null,
+    [launch]: sent,
+  }
+}
+
+/**
+ * Pi guesses the request field of the level and of the output limit from the address, so the control
+ * names both. Pi then sends the level in `reasoning_effort`, or nothing.
+ */
+function chatControl(
+  level: SelectedLevel | undefined,
   outputLimitField: PiDeclaredModel["output_limit_request_field"],
 ) {
   const compat = { supportsStore: false, maxTokensField: outputLimitField ?? "max_tokens" }
-  if (level === PI_NO_THINKING_LEVEL) return { reasoning: false, compat }
+  if (level === undefined) return { reasoning: false, compat }
   return {
     reasoning: true,
-    thinkingLevelMap: {
-      off: null,
-      minimal: null,
-      low: null,
-      medium: null,
-      high: null,
-      xhigh: null,
-      max: null,
-      [level]: level,
-    },
+    thinkingLevelMap: levelMap(level),
     compat: { ...compat, supportsReasoningEffort: true, thinkingFormat: "openai" },
+  }
+}
+
+/**
+ * Pi asks the Responses API for a summary of the reasoning with each level. Goppi does not use it,
+ * and a provider can refuse it for an account, so `samplingParams` replaces the field with the level
+ * alone. Pi writes `samplingParams` over the request as its last step.
+ *
+ * Without a level, Pi does not ask for the encrypted reasoning, but still gives the reasoning item back
+ * after a tool call. The provider did not store it (`store: false`), so it refuses that request. A
+ * model can reason by default, so the control asks for the encrypted reasoning itself.
+ */
+function responsesControl(level: SelectedLevel | undefined) {
+  if (level === undefined)
+    return { reasoning: false, samplingParams: { include: ["reasoning.encrypted_content"] } }
+  return {
+    reasoning: true,
+    thinkingLevelMap: levelMap(level),
+    samplingParams: { reasoning: { effort: level.sent } },
   }
 }
 
@@ -272,16 +309,22 @@ function requestControl(
 export function selectedLaunchThinkingLevel(
   input: Pick<PiProviderSelection, "provider" | "thinkingLevel" | "declaredModel">,
 ): PiLaunchThinkingLevel {
-  if (input.thinkingLevel !== undefined && !PI_THINKING_LEVELS.includes(input.thinkingLevel))
+  if (!acceptsPlanThinkingLevel(input.provider, input.thinkingLevel))
     throw new PiProfileError(
       "INVALID_THINKING_LEVEL",
-      `Pi thinking level must be one of ${PI_THINKING_LEVELS.join(", ")}`,
+      `Pi thinking level must be one of ${PI_THINKING_LEVELS.filter((level) => acceptsPlanThinkingLevel(input.provider, level)).join(", ")}`,
     )
-  return piLaunchThinkingLevel({
+  return piLaunchThinkingLevel(modelRunner(input))
+}
+
+function modelRunner(
+  input: Pick<PiProviderSelection, "provider" | "thinkingLevel" | "declaredModel">,
+): PiModelRunner {
+  return {
     provider: input.provider,
     thinking_level: input.thinkingLevel,
     declared_model: input.declaredModel,
-  })
+  }
 }
 
 /** The selection a sealed runner makes, for every path that launches Pi from a plan. */

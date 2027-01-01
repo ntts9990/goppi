@@ -1,5 +1,6 @@
 type HostEnvironment = Readonly<{
   readonly CI?: string
+  readonly HOME?: string
   readonly GOPPI_CONTAINER_READY?: string
   readonly GOPPI_DOCKER_EXECUTABLE?: string
   readonly GOPPI_GIT_EXECUTABLE?: string
@@ -13,6 +14,7 @@ export function safeHostEnvironment(
 ): Readonly<Record<string, string | undefined>> {
   return {
     CI: environment.CI,
+    HOME: environment.HOME,
     GOPPI_CONTAINER_READY: environment.GOPPI_CONTAINER_READY,
     // A path, not a secret: the same value the CLI/extension already read straight from
     // process.env to configure the live Docker executor. Forwarding it here lets `doctor`

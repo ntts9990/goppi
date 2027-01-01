@@ -434,6 +434,8 @@ describePosix("live task policy and grant", { timeout: 120_000 }, () => {
     const home = await newDirectory("goppi-live-policy-home-")
     for (const [override, cause] of [
       [{ provider: "other-provider" }, "provider_unsupported"],
+      [{ input_types: ["text", "image"] }, "input_types_unsupported"],
+      [{ declared_model: { input_types: ["text", "image"] } }, "input_types_unsupported"],
       [{ endpoint: "http://api.example-provider.test/v1" }, "endpoint_invalid"],
       [{ endpoint: "https://127.0.0.1/v1" }, "endpoint_invalid"],
       [{ model: "bad model!" }, "model_invalid"],

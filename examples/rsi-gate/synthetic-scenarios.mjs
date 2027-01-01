@@ -34,6 +34,9 @@ const NEVER_PUBLIC_CASES = Array.from({ length: 36 }, (_, index) => ({
   first_public_date: null,
   repository_public: false,
 }))
+/** The harness version that the loop starts from, and the version after another candidate is adopted. */
+export const BASELINE = digest("synthetic harness version 1")
+export const ADOPTED_VERSION = digest("synthetic harness version 2")
 const CALL_BUDGET = { budget_digest: digest("synthetic call budget"), max_calls: 10 }
 /** The run of Goppi, and the exchange record of the same run that the independent check read. */
 const GOPPI_RUN = { run_id: digest("synthetic run"), plan_digest: digest("synthetic plan") }
@@ -102,10 +105,11 @@ const CANDIDATE_CHANGE = digest("synthetic candidate change 1")
 
 export function baseRegistration() {
   return {
-    schema: "goppi.rsi_gate_registration.v1",
+    schema: "goppi.rsi_gate_registration.v2",
     loop_id: "synthetic-loop-1",
     registered_at: "2026-12-01T00:00:00Z",
     evaluation_side: { ...EVALUATION_SIDE },
+    baseline_digest: BASELINE,
     held_out: {
       case_list_digest: caseListDigest(NEVER_PUBLIC_CASES),
       model_training_cutoff: "2026-06-30",
@@ -122,12 +126,17 @@ export function baseRegistration() {
 
 export function baseCall() {
   return {
-    schema: "goppi.rsi_gate_call.v1",
+    schema: "goppi.rsi_gate_call.v2",
     loop_id: "synthetic-loop-1",
     candidate: { change_digest: CANDIDATE_CHANGE },
     binding: {
       measured_change_digest: CANDIDATE_CHANGE,
       evaluation_side: { ...EVALUATION_SIDE },
+      baseline: {
+        compared_digest: BASELINE,
+        in_use_before_digest: BASELINE,
+        in_use_after_digest: BASELINE,
+      },
       held_out_case_list_digest: caseListDigest(NEVER_PUBLIC_CASES),
       sealed_call: { ...CALL_BUDGET, call_index: 1 },
     },
@@ -142,6 +151,7 @@ export function baseCall() {
       grader_isolation: "unreadable",
       private_data_access: "blocked",
       comparison: { ...GOPPI_RESULTS.better },
+      unplanned_image_failures: { status: "counted", baseline: 0, candidate: 0 },
       independent_check: structuredClone(INDEPENDENT_CHECKS.passed),
       regression: { read: "pass" },
       usage: { cost_usd: 1.25, cost_lower_bound: false, duration_seconds: 840 },
@@ -169,6 +179,37 @@ const design = (values, callIndex = 1, maxCalls = CALL_BUDGET.max_calls) => ({
     Object.assign(call.binding.sealed_call, { call_index: callIndex, max_calls: maxCalls })
   },
 })
+
+/** Registers a sealed set of another size, and the call uses it. */
+const sealedSet = (size) => {
+  const cases = Array.from({ length: size }, (_, index) => ({
+    ...NEVER_PUBLIC_CASES[0],
+    case_digest: digest(`synthetic held-out case ${index + 1}`),
+  }))
+  return {
+    registration: (registration) => {
+      Object.assign(registration.held_out, { cases, case_list_digest: caseListDigest(cases) })
+    },
+    call: (call) => {
+      call.binding.held_out_case_list_digest = caseListDigest(cases)
+    },
+  }
+}
+/** Two changes of the inputs, one after the other. */
+const together = (first, second) => ({
+  registration: (registration) => {
+    first.registration(registration)
+    second.registration(registration)
+  },
+  call: (call) => {
+    first.call(call)
+    second.call(call)
+  },
+})
+/** The baseline of the comparison, and the version in use before and after it. */
+const baseline = (compared_digest, in_use_before_digest, in_use_after_digest) => (call) => {
+  call.binding.baseline = { compared_digest, in_use_before_digest, in_use_after_digest }
+}
 
 /**
  * A quick check result. It has only the two values that the gate reads: the schema name and the
@@ -227,6 +268,10 @@ const passedCheck = (values) => (call) => {
 /** Changes what the evidence shows of the run. The registered design stays the same. */
 const recordedDesign = (values) => (call) => {
   Object.assign(call.evidence.comparison_design, values)
+}
+/** What the run shows of the tests that failed after the model opened an image. */
+const imageFailures = (value) => (call) => {
+  call.evidence.unplanned_image_failures = value
 }
 const DEEP_LIST = `${"[".repeat(5000)}${"]".repeat(5000)}`
 const promptOnly = (call) => {
@@ -374,6 +419,22 @@ export const SCENARIOS = [
     ...design({ pairs: 6 }),
     expect: review(),
   },
+  // More pairs for each stage, with a sealed set for the three stages.
+  ...[20, 24, 36, 50].flatMap((pairs) => [
+    {
+      name: `${pairs}-pairs`,
+      condition: "significance_budget",
+      ...together(sealedSet(3 * pairs), design({ pairs })),
+      expect: review(),
+    },
+    {
+      // More pairs do not allow a second call at the default nominal alpha.
+      name: `${pairs}-pairs-second-call`,
+      condition: "significance_budget",
+      ...together(sealedSet(3 * pairs), design({ pairs }, 2)),
+      expect: sealedRejection("significance_budget_exceeded"),
+    },
+  ]),
   {
     // Three calls take 0.0867 of the budget of 0.1.
     name: "third-call-at-nominal-alpha-0.025",
@@ -680,6 +741,114 @@ export const SCENARIOS = [
       call.loop_id = "synthetic-loop-2"
     },
     expect: setupRejection("loop_mismatch"),
+  },
+
+  // The baseline is the version in use. The loop sees these codes and no digest.
+  {
+    // Two loops started from one version. A person adopted the candidate of the other loop, and
+    // the gate runner did not make the check before the comparison.
+    name: "baseline-outdated-because-another-candidate-was-adopted",
+    condition: "baseline_in_use",
+    call: baseline(BASELINE, ADOPTED_VERSION, ADOPTED_VERSION),
+    expect: setupRejection("baseline_outdated"),
+  },
+  {
+    name: "baseline-changed-while-the-comparison-ran",
+    condition: "baseline_in_use",
+    call: baseline(BASELINE, BASELINE, ADOPTED_VERSION),
+    expect: setupRejection("baseline_changed_during_comparison"),
+  },
+  {
+    // The comparison used the version in use. Only the registration is old.
+    name: "baseline-registration-is-old",
+    condition: "baseline_in_use",
+    call: baseline(ADOPTED_VERSION, ADOPTED_VERSION, ADOPTED_VERSION),
+    expect: setupRejection("baseline_mismatch", "baseline_outdated"),
+  },
+  {
+    name: "baseline-of-the-comparison-is-another-version",
+    condition: "baseline_in_use",
+    call: baseline(ADOPTED_VERSION, BASELINE, BASELINE),
+    expect: setupRejection("baseline_mismatch"),
+  },
+  {
+    // The version in use was another one when the comparison started. A later return does not help.
+    name: "baseline-in-use-only-after-the-comparison",
+    condition: "baseline_in_use",
+    call: baseline(BASELINE, ADOPTED_VERSION, BASELINE),
+    expect: setupRejection("baseline_outdated", "baseline_changed_during_comparison"),
+  },
+  {
+    name: "baseline-of-the-comparison-not-recorded",
+    condition: "baseline_in_use",
+    call: baseline(null, BASELINE, BASELINE),
+    expect: setupRejection("baseline_not_recorded"),
+  },
+  {
+    name: "baseline-in-use-before-not-recorded",
+    condition: "baseline_in_use",
+    call: baseline(BASELINE, null, BASELINE),
+    expect: setupRejection("baseline_not_recorded"),
+  },
+  {
+    name: "baseline-in-use-after-not-recorded",
+    condition: "baseline_in_use",
+    call: baseline(BASELINE, BASELINE, null),
+    expect: setupRejection("baseline_not_recorded"),
+  },
+  {
+    name: "baseline-not-recorded-at-all",
+    condition: "baseline_in_use",
+    call: baseline(null, null, null),
+    expect: setupRejection("baseline_not_recorded"),
+  },
+  {
+    // A missing value does not hide a value that disagrees.
+    name: "baseline-not-recorded-and-outdated",
+    condition: "baseline_in_use",
+    call: baseline(null, ADOPTED_VERSION, ADOPTED_VERSION),
+    expect: setupRejection("baseline_not_recorded", "baseline_outdated"),
+  },
+  {
+    name: "baseline-not-registered",
+    condition: "baseline_in_use",
+    registration: (registration) => {
+      registration.baseline_digest = null
+    },
+    expect: setupRejection("gate_input_invalid"),
+  },
+  {
+    // The loop sees the baseline code only. The reviewer sees the sealed code also.
+    name: "baseline-changed-and-comparison-worse",
+    condition: "baseline_in_use",
+    call: (call) => {
+      baseline(BASELINE, BASELINE, ADOPTED_VERSION)(call)
+      call.evidence.comparison = { ...GOPPI_RESULTS.worse }
+    },
+    expect: {
+      verdict: "rejected",
+      reason_codes: ["baseline_changed_during_comparison", "comparison_worse"],
+      loop_reason_codes: ["baseline_changed_during_comparison"],
+    },
+  },
+  {
+    // The earlier version of the contract has no baseline, so the gate cannot check it.
+    name: "registration-of-contract-version-1",
+    condition: "baseline_in_use",
+    registration: (registration) => {
+      registration.schema = "goppi.rsi_gate_registration.v1"
+      delete registration.baseline_digest
+    },
+    expect: setupRejection("gate_input_invalid"),
+  },
+  {
+    name: "call-of-contract-version-1",
+    condition: "baseline_in_use",
+    call: (call) => {
+      call.schema = "goppi.rsi_gate_call.v1"
+      delete call.binding.baseline
+    },
+    expect: setupRejection("gate_input_invalid"),
   },
 
   // Repeated-call correction: the call budget.
@@ -1154,6 +1323,51 @@ export const SCENARIOS = [
     condition: "candidate_evidence_binding",
     callText: (text) => text.replace('"loop_id":', `"extra": ${DEEP_LIST}, "loop_id":`),
     expect: setupRejection("gate_input_invalid"),
+  },
+
+  // Tests that failed after the model opened an image, with a plan that does not declare images.
+  ...[
+    ["baseline-only", 1, 0],
+    ["candidate-only", 0, 1],
+    ["both-arms", 1, 1],
+  ].map(([name, baselineCount, candidateCount]) => ({
+    name: `failed-test-after-an-image-${name}`,
+    condition: "image_tests",
+    call: imageFailures({
+      status: "counted",
+      baseline: baselineCount,
+      candidate: candidateCount,
+    }),
+    expect: sealedRejection("unplanned_image_failure"),
+  })),
+  {
+    // The plan declares that the model accepts images, or the count does not apply to the runner.
+    name: "image-tests-not-applicable",
+    condition: "image_tests",
+    call: imageFailures({ status: "not_applicable" }),
+    expect: review(),
+  },
+  {
+    name: "image-tests-not-known",
+    condition: "image_tests",
+    call: imageFailures({ status: "not_known" }),
+    expect: sealedRejection("unplanned_image_failures_not_known"),
+  },
+  {
+    // A call without the value is read as not known.
+    name: "image-tests-not-recorded",
+    condition: "image_tests",
+    call: (call) => {
+      delete call.evidence.unplanned_image_failures
+    },
+    expect: sealedRejection("unplanned_image_failures_not_known"),
+  },
+  {
+    // A count without one of its two arms is not a count.
+    name: "image-tests-count-of-one-arm",
+    condition: "image_tests",
+    call: imageFailures({ status: "counted", candidate: 0 }),
+    expect: EVIDENCE_INVALID,
   },
 
   // Regression check.

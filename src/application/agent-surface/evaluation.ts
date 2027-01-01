@@ -12,7 +12,11 @@ export type { LocalExecutionProgressEvent }
 
 /** One sealed-plan evaluation as the evaluation tool runs it; tests replace it. */
 export type AgentPlanEvaluation = (
-  input: Readonly<{ readonly plan: string; readonly run_alias: string }>,
+  input: Readonly<{
+    readonly plan: string
+    readonly run_alias: string
+    readonly for_self_improvement_gate?: boolean | undefined
+  }>,
   options: Readonly<{
     readonly signal: AbortSignal
     readonly onProgress: (event: LocalExecutionProgressEvent) => void
@@ -61,6 +65,7 @@ export function createPlanEvaluation(
         input.plan,
         "--run",
         input.run_alias,
+        ...(input.for_self_improvement_gate === true ? ["--for-self-improvement-gate"] : []),
       ],
       format: "json",
       host: { kind: "mcp", trusted: true, has_ui: false },

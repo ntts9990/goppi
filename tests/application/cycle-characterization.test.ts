@@ -24,7 +24,7 @@ it("preserves the sealed cycle bytes and stage identity across pause and resume"
     status: "paused",
     classification: "screened",
     next_stage: "held_in",
-    content_digest: "sha256:56f6f1ca5fb69918d58f85b6dcb8e6615b862878b784d61eac731a9de4be9ac5",
+    content_digest: "sha256:d97fe89412936e1f4e63e78be30c3eead98f06c40d1cb711271befbd0152e0d6",
   })
   expect(resumed).toMatchObject({
     schema: "goppi.manual_cycle_result.v1",
@@ -34,22 +34,22 @@ it("preserves the sealed cycle bytes and stage identity across pause and resume"
     human_review: "required",
     merge_authorized: false,
     revert_authorized: false,
-    content_digest: "sha256:1ab123307275a88cd4ec430eac618ffce6043361bfd9472d511873deaf5ff3c9",
+    content_digest: "sha256:1a1211893f699464f7050f4aa5f648c6fde513fff3022be6293c94563b710553",
   })
   expect(resumed.run_id).toBe(
-    "sha256:a3c6bf84602fe4a35bd9cde4c00f9164d0c138c24a1afdc4e767b41f64d0e672",
+    "sha256:542f957184df998693c0389237d9ee8650265e9c655eabf8208b511a6b9db8ca",
   )
   expect(
     resumed.stage_artifacts.map((artifact) => [artifact.stage, artifact.content_digest]),
   ).toEqual([
-    ["same_batch", "sha256:5e3d02b9856c5ecf7d329291d6506e66101089339d8421895afa17b18f019f68"],
-    ["held_in", "sha256:97366e38eac5bc8e30b066e383edaef5feb0170af2b69fead8e6d4980a61dd14"],
-    ["held_out", "sha256:263da3740d26bee18ab83bbe3732c27bf3e0ac0dd5308ff3c9c76a4ed8304b52"],
+    ["same_batch", "sha256:d7d6efdfa91886c0be3140fc65fa614d0ae87ee724ff7d113d27e7b2487869c5"],
+    ["held_in", "sha256:152d899fc9fd481ea955bc52c80d2586c17a2092f457d0e4cb26807fd59c3661"],
+    ["held_out", "sha256:45bba2a4e2671b8204b71d592003bc5ec83ea4eec4ad445b6eb2acab51dd8f41"],
   ])
   const bytes = canonicalJson(resumed)
-  expect(Buffer.byteLength(bytes)).toBe(21423)
+  expect(Buffer.byteLength(bytes)).toBe(21787)
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-    "3e91be39430fd9ed6e4f07bce33cefadcac574a2b9c02af9c6cd5822e876cdaa",
+    "e4b02a76848678d853baab7beec5aef8bf92f5f5bf04120232c6645e8667593b",
   )
   expect(canonicalJson(replayed)).toBe(bytes)
 })
@@ -72,22 +72,22 @@ it("preserves closed stop evidence without redispatch on replay", async () => {
     lifecycle_state: "proposed",
     human_review: "required",
     merge_authorized: false,
-    content_digest: "sha256:37f84c3e124b0625d9d23a06decc0317c46697663a43cc41855cbf55141f2887",
+    content_digest: "sha256:d899d3080c48c4fc4db6c95ba6f71a171638e5ac7fcf3d69c4882c3763de162f",
   })
   expect(stopped.stage_artifacts).toHaveLength(1)
   const artifact = stopped.stage_artifacts[0]
   expect(artifact?.status).toBe("closed")
   if (artifact?.status !== "closed") throw new TypeError("expected closed stage")
   expect(artifact.content_digest).toBe(
-    "sha256:5eb91aee01270f4d1fcbc4660b0fdfedf3d973b07b5bd2bee6747ddc9fdd20b1",
+    "sha256:253d04d6158e27378b1dd5c4c1d5d365d1c192abf34292b8d9dcec5c435257a1",
   )
   expect(artifact.stop_receipt.content_digest).toBe(
-    "sha256:5eb63773e065e840c1ab3d2a4ef02ff767bf5b938fdcc605b1c07d8da8799a27",
+    "sha256:70c96291024df9b1a140bb748f6f30882c4876e1148024f5da0c9afd4040c306",
   )
   const bytes = canonicalJson(stopped)
   expect(Buffer.byteLength(bytes)).toBe(1438)
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-    "753aa9fb6f386aebb18f946c19e13120959acf192140d082810e9c861729fa9e",
+    "2f9f5cfe822d0a06283ff07cdac35687d25f229db17cac76b16cdd701f3f9bb0",
   )
   expect(canonicalJson(replayed)).toBe(bytes)
 })

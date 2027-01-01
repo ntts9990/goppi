@@ -81,5 +81,5 @@ No new Node runtime dependency was added for the optional method.
 The earlier public exchange fixture has no missing result.
 The installed synthetic exchange now covers observed `0` and missing status.
 The local Goppi and Eosa installation check compares the same seven files.
-It checks nine direct fixtures, two Monte Carlo thresholds, and nine invalid
+It checks 15 direct fixtures, two Monte Carlo thresholds, and nine invalid
 inputs. Its GitHub result is a separate required check.

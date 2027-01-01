@@ -284,12 +284,14 @@ describe("held-out exposure view v4", () => {
       use: "exploratory_advisory",
     })
     for (const text of [human, report.markdown ?? ""]) {
+      expect(text).toContain("catastrophe_absence: not measured")
+      expect(text).toContain("selection_validity: not measured")
       expect(text).toContain("best-effort and project-local")
       expect(text).toContain("concurrent or untracked admissions may be absent")
       expect(text).toContain("Actual workload reads of released held-out material are not measured")
       expect(text).toContain("freshness and cross-run independence are not established")
       expect(text).toContain(
-        "selection_validity only records that this run's candidate was predeclared",
+        "selection_validity is not measured. The gate only records that this run's candidate was predeclared",
       )
     }
     expect(report.markdown).toContain("## Held-out exposure receipts")
@@ -302,7 +304,7 @@ describe("held-out exposure view v4", () => {
 
   it("renders not_reached with the same permanent scope and no receipt reads", async () => {
     const root = await projectRoot()
-    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v4", 1), {
+    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5-receipt", 1), {
       pauseAfterStage: "same_batch",
     })
     const reservation = await reserveFixtureRun(root, plan, cycle, "view-not-reached")
@@ -337,8 +339,8 @@ describe("held-out exposure view v4", () => {
   it("keeps every measurement and gate byte identical to the equivalent plan v3 cycle", async () => {
     // Receipts sit beside the cycle; measurement claims, including selection_validity when a
     // policy requires it, never see the plan version.
-    const v3 = await runFixtureCycle(await projectRoot(), fixtureAuthoring("v3", 1))
-    const v4 = await runFixtureCycle(await projectRoot(), fixtureAuthoring("v4", 1))
+    const v3 = await runFixtureCycle(await projectRoot(), fixtureAuthoring("v5", 1))
+    const v4 = await runFixtureCycle(await projectRoot(), fixtureAuthoring("v5-receipt", 1))
 
     expect(canonicalJson(v4.cycle)).toBe(canonicalJson(v3.cycle))
   })
@@ -411,7 +413,7 @@ async function exposureFixture(input: {
   const root = input.root ?? (await projectRoot())
   const key = input.key ?? FIXTURE_KEY
   for (const prior of input.priors) await admit(root, prior.seed, prior.cases, key)
-  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v4", 1))
+  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5-receipt", 1))
   const reservation = await reserveFixtureRun(root, plan, cycle, "view-current")
   const receipt = await admitHoldoutExposure({
     projectRoot: root,
@@ -459,12 +461,10 @@ function commandResult(view: unknown) {
   }
 }
 
-describe("legacy plans never touch exposure receipts", () => {
+describe("plans without holdout exposure never touch exposure receipts", () => {
   it.each([
-    ["v1", 1],
-    ["v2", 2],
-    ["v3", 1],
-    ["v3", 2],
+    ["v5", 1],
+    ["v5", 2],
   ] as const)(
     "loads and renders a plan-%s result with %i repeats without a receipt read",
     async (plan, repeats) => {
@@ -481,9 +481,7 @@ describe("legacy plans never touch exposure receipts", () => {
       }
       await publishHistoricalLocalRunResult(
         root,
-        cycle.schema === "goppi.manual_cycle_result.v2"
-          ? { schema: "goppi.local_run_result.v2", ...common }
-          : { schema: "goppi.local_run_result.v1", ...common },
+        { schema: "goppi.local_run_result.v4", ...common },
         FIXTURE_KEY,
       )
       // Any receipt read or discovery would fail on a regular file where the receipts root belongs.
@@ -496,7 +494,7 @@ describe("legacy plans never touch exposure receipts", () => {
         for (const action of ["measure", "gate", "report"] as const)
           views.push(await localRunView(root, result, action, VIEW_OPTIONS))
 
-      expect(result.schema).not.toBe("goppi.local_run_result.v3")
+      expect(result.schema).toBe("goppi.local_run_result.v4")
       for (const view of views) expect(view).not.toHaveProperty("holdout_exposure")
       expect(await storageInventory(root)).toEqual(inventory)
     },
@@ -523,7 +521,7 @@ describe("shared run queries for plan-v4 runs", () => {
 
     expect(listed.data).toMatchObject({
       assessment_status: "complete",
-      items: [{ storage_state: "complete", result_schema: "goppi.local_run_result.v3" }],
+      items: [{ storage_state: "complete", result_schema: "goppi.local_run_result.v4" }],
     })
     expect(shown).toMatchObject({ merge_authorized: false, revert_authorized: false })
     expect(shown.data).toMatchObject({

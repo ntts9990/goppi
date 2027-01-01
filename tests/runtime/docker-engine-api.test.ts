@@ -283,7 +283,7 @@ describe("Engine API credential delivery", () => {
 
   it.each([
     [400, { kind: "refused", code: "DOCKER_ENGINE_REQUEST_REJECTED" }],
-    [500, { kind: "unavailable", code: "DOCKER_ENGINE_SERVER_ERROR" }],
+    [500, { kind: "unavailable", code: "DOCKER_ENGINE_SERVER_ERROR", outcomeUnconfirmed: true }],
   ] as const)("drops an Engine %i body that echoes the key", async (status, expected) => {
     fixture.routes.set(
       "POST /v1.44/containers/create?name=goppi-tr3e-gateway",
@@ -478,6 +478,7 @@ describe("Engine API credential delivery", () => {
     expect(await createDockerEngineContainer(await open(), spec(), limits)).toEqual({
       kind: "refused",
       code: "DOCKER_DAEMON_BINDING_MISMATCH",
+      outcomeUnconfirmed: true,
     })
   })
 
@@ -496,6 +497,7 @@ describe("Engine API credential delivery", () => {
     expect(await createDockerEngineContainer(connection, spec(), limits)).toEqual({
       kind: "unavailable",
       code: "DOCKER_ENGINE_OUTCOME_UNCONFIRMED",
+      outcomeUnconfirmed: true,
     })
   })
 
@@ -506,6 +508,7 @@ describe("Engine API credential delivery", () => {
     expect(await createDockerEngineContainer(connection, spec(), { timeoutMs: 300 })).toEqual({
       kind: "unavailable",
       code: "DOCKER_ENGINE_TIMEOUT",
+      outcomeUnconfirmed: true,
     })
     expect(Date.now() - started).toBeLessThan(1_500)
 
@@ -515,7 +518,35 @@ describe("Engine API credential delivery", () => {
     expect(await createDockerEngineContainer(connection, spec(), limits)).toEqual({
       kind: "unavailable",
       code: "DOCKER_ENGINE_RESPONSE_INVALID",
+      outcomeUnconfirmed: true,
     })
+  })
+
+  it("keeps the create unconfirmed when the Engine received it and then disconnected", async () => {
+    const connection = await open()
+    fixture.routes.set("POST /v1.44/containers/create?name=goppi-tr3e-gateway", (_, response) => {
+      response.destroy()
+    })
+    expect(await createDockerEngineContainer(connection, spec(), limits)).toMatchObject({
+      kind: "unavailable",
+      outcomeUnconfirmed: true,
+    })
+    expect(creates()).toBe(1)
+  })
+
+  it("keeps an aborted create unconfirmed after the Engine receives the request", async () => {
+    const connection = await open()
+    const controller = new AbortController()
+    fixture.routes.set("POST /v1.44/containers/create?name=goppi-tr3e-gateway", () => {
+      controller.abort()
+    })
+    expect(
+      await createDockerEngineContainer(connection, spec(), {
+        ...limits,
+        signal: controller.signal,
+      }),
+    ).toEqual({ kind: "unavailable", code: "ABORTED", outcomeUnconfirmed: true })
+    expect(creates()).toBe(1)
   })
 
   it("reports an aborted request and an unreachable socket without error text", async () => {

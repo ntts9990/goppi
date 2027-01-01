@@ -93,7 +93,7 @@ export function spawnNativeAaController(input: {
   readonly alias: string
 }) {
   const service = new URL("../../../src/application/local-aa/index.ts", import.meta.url).href
-  const script = `import {runLocalAaPair} from ${JSON.stringify(service)}; await runLocalAaPair({projectRoot:process.cwd(),plan:JSON.parse(process.argv[1]),alias:process.argv[2]});`
+  const script = `import {runLocalAaPair} from ${JSON.stringify(service)}; await runLocalAaPair({forSelfImprovementGate:true,projectRoot:process.cwd(),plan:JSON.parse(process.argv[1]),alias:process.argv[2]});`
   return spawn(
     process.execPath,
     [

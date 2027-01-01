@@ -8,7 +8,10 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
-import { ResponseModelRecordSchema } from "../../contracts/response-model.js"
+import {
+  ResponseModelRecordSchema,
+  SelectedModelRecordSchema,
+} from "../../contracts/response-model.js"
 import {
   writeImmutableProjectBatch,
   writeImmutableProjectJson,
@@ -20,6 +23,7 @@ import {
   ObservedUsageSchema,
   UnknownAttemptCostSchema,
 } from "../live-execution/attempt-accounting-contracts.js"
+import { ImageDeliverySchema } from "../live-execution/image-delivery.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
 import { readBaselineObservation } from "../observations/store.js"
 import {
@@ -167,7 +171,9 @@ const ReceiptArtifactSchema = z
     runner_unknown_cost: UnknownAttemptCostSchema.optional(),
     runner_provider_outage: BaselineProviderOutageSchema.optional(),
     answer_stop: AnswerStopSchema.optional(),
+    image_delivery: ImageDeliverySchema.optional(),
     runner_response_model: ResponseModelRecordSchema.optional(),
+    runner_selected_model: SelectedModelRecordSchema.optional(),
   })
   .strict()
   .readonly()

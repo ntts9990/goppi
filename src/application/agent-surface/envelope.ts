@@ -154,6 +154,10 @@ function cliVia(
         if ("flag" in token) continue
         return undefined
       }
+      if (typeof value === "boolean" && "flag" in token) {
+        if (value) argv.push(token.flag)
+        continue
+      }
       argv.push(...("flag" in token ? [token.flag] : []), String(value))
     }
   }

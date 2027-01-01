@@ -2,6 +2,7 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { CANDIDATE_JSON_SCORER_ID } from "../../evalset/candidate-call-contracts.js"
 import { type LocalPrivateCase, loadLocalPrivateCases } from "../../evalset/local-authoring.js"
 import {
+  developmentStageCaseIds,
   orderedDevelopmentStageCaseIds,
   partitionForDevelopmentStage,
 } from "../../evalset/stage-partition.js"
@@ -11,16 +12,19 @@ import type { LocalDockerExecutor } from "../../runtime/docker-contracts.js"
 import type { LocalNativeExecutor } from "../../runtime/native-contracts.js"
 import type { StageExecutionResult } from "../cycle/contracts.js"
 import type { StageExecutionRequest } from "../cycle/service.js"
+import type { FinishedSessionGrades } from "./arm-execution-contracts.js"
+import { assertArmScheduleCases, sealedFirstArms } from "./arm-schedule.js"
 import { recordedProviderOutage } from "./attempt-accounting-contracts.js"
 import { calculateLocalAttemptId } from "./attempt-identity.js"
 import type { LocalExecutionProgressEvent } from "./cancellation.js"
 import { throwIfLocalExecutionCancelled } from "./cancellation.js"
 import { assertCaseImageCoverage } from "./case-images.js"
+import { type GradingEnd, ROLLOUT_BUDGET_LIMITATION } from "./early-stop.js"
 import type { HarnessSnapshot } from "./harness-snapshot.js"
 import { HoldoutExposureError } from "./holdout-exposure.js"
 import type { IsolatedEvidencePort } from "./isolated-evidence-port.js"
 import { createIsolatedScorerProgram } from "./isolated-scorer-program.js"
-import { localPlanRequiresHoldoutReceipt } from "./local-plan.js"
+import { localPlanArmSchedule, localPlanRequiresHoldoutReceipt } from "./local-plan.js"
 import type { AnyNativePiProfileMaterialization } from "./native-pi-profile.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
 import type { NativeHarnessSnapshot } from "./native-snapshot.js"
@@ -32,16 +36,31 @@ import {
   type PairedProcessFact,
   type PairedSettledAnswerFact,
   type PairedTrajectoryCaptureFact,
+  type UnfinishedArm,
 } from "./paired-execution.js"
 import type { AnyPiProfileMaterialization } from "./pi-profile.js"
 import type { LocalDockerCyclePlan } from "./plan.js"
+import { checkExecutionPolicy } from "./plan-policy.js"
 import type { LocalReceiptObservation } from "./run-store.js"
+import {
+  projectStoppedStageGradeRows,
+  type StoppedStageGradeRow,
+  type StoppedStageGrades,
+  stoppedStageGrades,
+} from "./stopped-stage-grades.js"
 import type { TransportWaitPorts, TransportWaitRecord } from "./transport-wait.js"
 
 export type { LocalRolloutBudgetLedger }
 export { LocalDockerStageError }
 
+/**
+ * The arms by position: baseline is position 0 and candidate position 1 in every attempt and
+ * verifier identity. Under a plan without an arm schedule this is also the run order of the
+ * arms; under a sealed schedule the sessions run per case, the sealed first arm first.
+ */
 export const LOCAL_PAIRED_ARM_ORDER = ["baseline", "candidate"] as const
+
+export type GradeStoppedStage = () => Promise<StoppedStageGrades | undefined>
 
 export type LocalSettledAnswer = PairedSettledAnswerFact &
   Readonly<{
@@ -51,6 +70,7 @@ export type LocalSettledAnswer = PairedSettledAnswerFact &
   }>
 
 type LocalStageCommon = Readonly<{
+  readonly forSelfImprovementGate?: boolean
   readonly projectRoot: string
   readonly privateEnvironment?: () =>
     | Readonly<Record<string, string>>
@@ -65,6 +85,13 @@ type LocalStageCommon = Readonly<{
   readonly onProgress?: (event: LocalExecutionProgressEvent) => void
   readonly recordResumeReplay?: (attemptId: string) => Promise<void> | void
   readonly recordPairedTrajectory?: (fact: PairedTrajectoryCaptureFact) => Promise<void> | void
+  /**
+   * Called when this stage stopped early, before any finished session of it is graded. `grade`
+   * runs that grading; the caller stores the stop first and calls it once. Its result is nothing
+   * when no session has a grade and none was cut off. The stage result, its stop receipt and its
+   * artifact do not change.
+   */
+  readonly onStageStopped?: (grade: GradeStoppedStage) => void
   /** Durable exposure record awaited before plan-v4 held-out cases are released. */
   readonly admitHeldOutRelease?: (cases: readonly LocalPrivateCase[]) => Promise<void>
   readonly repeat?: Readonly<{ index: number; runId: string }>
@@ -112,6 +139,12 @@ export async function executeLocalStage(
   context: LocalStageContext,
 ): Promise<StageExecutionResult> {
   throwIfLocalExecutionCancelled(context.signal)
+  await checkExecutionPolicy(context.projectRoot, context.plan, context, "start")
+  if (context.plan.measurement_policy.schema === "goppi.measurement_policy.v3")
+    assertArmScheduleCases(
+      context.plan.arm_schedule,
+      developmentStageCaseIds(request.approved.partition),
+    )
   const isolatedDeclared = request.approved.evalset.cases.some(
     (item) => item.candidate_call_digest !== undefined,
   )
@@ -173,7 +206,21 @@ export async function executeLocalStage(
         { ...context, repeat: { index, runId } },
         privateCases,
       )
-      if (result.kind === "stopped") return result
+      if (result.kind === "stopped") {
+        return closeStoppedStage(
+          request,
+          context,
+          result,
+          repeats.flatMap((repeat) =>
+            (["baseline", "candidate"] as const).flatMap((arm) =>
+              projectStoppedStageGradeRows(
+                { repeatIndex: repeat.repeat_index, arm },
+                repeat[arm].outcomes,
+              ),
+            ),
+          ),
+        )
+      }
       repeats.push({
         repeat_index: index,
         repeat_run_id: runId,
@@ -183,7 +230,32 @@ export async function executeLocalStage(
     }
     return { kind: "completed_repeats", repeats }
   }
-  return executeRepeat(request, context, privateCases)
+  const result = await executeRepeat(request, context, privateCases)
+  return result.kind === "stopped" ? closeStoppedStage(request, context, result, []) : result
+}
+
+type StoppedRepeat = Readonly<{
+  kind: "stopped"
+  execution: Extract<StageExecutionResult, { kind: "stopped" }>
+  /** Grades every session of this repeat that has an outcome: a finished arm and the stopped arm. */
+  grade: () => Promise<Readonly<{ rows: readonly StoppedStageGradeRow[]; endedBy?: GradingEnd }>>
+}>
+
+/**
+ * Hands the grading of a stopped stage to the caller and returns the stop unchanged. The stage
+ * closes exactly as before: the grades travel beside the stop, never inside it.
+ */
+function closeStoppedStage(
+  request: StageExecutionRequest,
+  context: LocalStageContext,
+  stopped: StoppedRepeat,
+  finishedRepeats: readonly StoppedStageGradeRow[],
+): StoppedRepeat["execution"] {
+  context.onStageStopped?.(async () => {
+    const { rows, endedBy } = await stopped.grade()
+    return stoppedStageGrades(request.stage, [...finishedRepeats, ...rows], endedBy)
+  })
+  return stopped.execution
 }
 
 function assertIsolatedJsonStageAdmission(
@@ -245,11 +317,15 @@ function heldOutReleaseAdmission(
   return context.admitHeldOutRelease
 }
 
+async function gradeUnfinishedArm(arm: UnfinishedArm): Promise<FinishedSessionGrades> {
+  return (await arm.gradeFinished?.()) ?? { outcomes: arm.partialOutcomes }
+}
+
 async function executeRepeat(
   request: StageExecutionRequest,
   context: LocalStageContext,
   privateCases: readonly LocalPrivateCase[],
-): Promise<Extract<StageExecutionResult, { kind: "completed" | "stopped" }>> {
+): Promise<Extract<StageExecutionResult, { kind: "completed" }> | StoppedRepeat> {
   const paired = await executeLocalPairedEvaluation(
     createPairedInput(request, context, privateCases),
   )
@@ -260,7 +336,36 @@ async function executeRepeat(
       candidate: paired.arms.candidate,
     }
   }
-  return paired.reason === "budget" ? budgetStop(request) : partialStop(request, paired.limitation)
+  const repeatIndex = context.repeat?.index ?? 0
+  return {
+    kind: "stopped",
+    execution:
+      paired.reason === "budget" ? budgetStop(request) : partialStop(request, paired.limitation),
+    grade: async () => {
+      const { stoppedArm, interruptedArm, completedArms } = paired
+      const stopped = await gradeUnfinishedArm(stoppedArm)
+      // With a sealed per-case arm order both arms can be unfinished at the stop. Once the grading
+      // of one arm was cut off, no verifier starts for the other arm either.
+      const interrupted =
+        interruptedArm === undefined
+          ? undefined
+          : stopped.endedBy === undefined
+            ? await gradeUnfinishedArm(interruptedArm)
+            : { outcomes: interruptedArm.partialOutcomes }
+      const endedBy = stopped.endedBy ?? interrupted?.endedBy
+      return {
+        rows: LOCAL_PAIRED_ARM_ORDER.flatMap((arm) =>
+          projectStoppedStageGradeRows(
+            { repeatIndex, arm },
+            arm === stoppedArm.arm
+              ? stopped.outcomes
+              : (interrupted?.outcomes ?? completedArms[arm]?.outcomes ?? []),
+          ),
+        ),
+        ...(endedBy === undefined ? {} : { endedBy }),
+      }
+    },
+  }
 }
 
 function createPairedInput(
@@ -268,6 +373,12 @@ function createPairedInput(
   context: LocalStageContext,
   privateCases: readonly LocalPrivateCase[],
 ): PairedExecutionInput {
+  const firstArms = sealedFirstArms(
+    localPlanArmSchedule(context.plan),
+    request.stage,
+    context.repeat?.index ?? 0,
+    privateCases.map((privateCase) => privateCase.case_id),
+  )
   const common = {
     projectRoot: context.projectRoot,
     approved: request.approved,
@@ -278,6 +389,7 @@ function createPairedInput(
       stageInputDigest: request.stage_input_digest,
       projectConfigDigest: request.project_config_digest,
       armOrder: LOCAL_PAIRED_ARM_ORDER,
+      firstArms,
       harnessIdentities: {
         baseline: {
           harnessVersion: request.patch.parent.harness_version,
@@ -365,8 +477,10 @@ function createPairedInput(
                 ? {}
                 : { provider_outage: recordedProviderOutage(fact.providerOutage) }),
               ...(fact.answerStop === undefined ? {} : { answer_stop: fact.answerStop }),
+              ...(fact.imageDelivery === undefined ? {} : { image_delivery: fact.imageDelivery }),
               ...(fact.runnerReport === undefined ? {} : { runner_report: fact.runnerReport }),
               ...(fact.responseModel === undefined ? {} : { response_model: fact.responseModel }),
+              ...(fact.selectedModel === undefined ? {} : { selected_model: fact.selectedModel }),
             }),
         }),
   }
@@ -435,7 +549,7 @@ function budgetStop(request: StageExecutionRequest) {
       stage_input_digest: request.stage_input_digest,
       reason: "budget",
       hard_failures: ["budget_exceeded"],
-      limitations: ["The approved rollout budget was exhausted before all stage attempts."],
+      limitations: [ROLLOUT_BUDGET_LIMITATION],
     }),
   }
 }

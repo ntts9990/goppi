@@ -64,6 +64,7 @@ describe("whole isolated JSON Docker cycles", () => {
       const toRecord = vi.spyOn(fixedProgramVersion, "fixedProgramVersionToRecord")
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "isolated-complete",
@@ -103,6 +104,7 @@ describe("whole isolated JSON Docker cycles", () => {
       })
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "isolated-complete",
@@ -131,6 +133,7 @@ describe("whole isolated JSON Docker cycles", () => {
 
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "isolated-over-cap",
@@ -160,6 +163,7 @@ describe("whole isolated JSON Docker cycles", () => {
 
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "isolated-resume",
@@ -175,6 +179,7 @@ describe("whole isolated JSON Docker cycles", () => {
 
       stageStoreCrash.afterPut = undefined
       const resumed = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "isolated-resume",

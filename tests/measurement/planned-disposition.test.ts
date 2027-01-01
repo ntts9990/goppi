@@ -13,6 +13,23 @@ import {
 const DIGEST = `sha256:${"a".repeat(64)}`
 
 describe("planned disposition of an unresolved outcome", () => {
+  it.each([
+    ["agent_build", "endpoint_failure"],
+    ["unplanned_image", "missing"],
+    ["abstained", "missing"],
+  ])("preserves %s through the sealed disposition", (reason, kind) => {
+    const routed = plannedDisposition({ kind: "unknown", reason }, DIGEST)
+    expect(PlannedUnitDispositionV1Schema.parse(routed)).toMatchObject({ kind, reason })
+  })
+  it("only changes a wrong verdict when the input image was unplanned", () => {
+    expect(plannedDisposition({ kind: "binary", value: true }, DIGEST, true)).toMatchObject({
+      kind: "observed",
+    })
+    expect(plannedDisposition({ kind: "binary", value: false }, DIGEST, true)).toMatchObject({
+      kind: "missing",
+      reason: "unplanned_image",
+    })
+  })
   it.each(AGENT_ANSWER_REJECTIONS)(
     "routes the verifier's %s refusal to agent_answer and keeps it as the detail",
     (reason) => {

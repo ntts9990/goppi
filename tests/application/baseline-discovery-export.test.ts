@@ -73,6 +73,7 @@ describe("baseline case exchange", () => {
     expect(human.trimEnd().split("\n")).toEqual([
       "Baseline evidence exchange complete",
       `Output: ${await realpath(output)}`,
+      `Baseline run: complete; ${source.caseIds.length} of ${source.caseIds.length} planned cases observed, 0 missing.`,
       `Rows: ${source.caseIds.length}`,
       `Manifest: ${receiptManifest.content_digest}`,
       "Evaluation-set split salt: fixed by the synthetic fixture spec (public by design)",
@@ -604,7 +605,15 @@ describe("baseline case exchange", () => {
       now: new Date("2026-10-11T01:00:00.000Z"),
       createExecutor: fakeNativeExecutorFactory(),
     })
-    expect(result).toMatchObject({ status: "partial", observed_cases: 0, missing: 2 })
+    // The grant admits one session. It finished, so it is graded; the other never started.
+    expect(result).toMatchObject({
+      status: "partial",
+      terminal_reason: "budget",
+      stop: { cause: "rollout_budget" },
+      observed_cases: 1,
+      observed_true: 1,
+      missing: 1,
+    })
     const output = await freshOutput("missing")
     await exportBaselineDiscovery({
       projectRoot: source.root,
@@ -615,9 +624,11 @@ describe("baseline case exchange", () => {
 
     const rows = await readRows(output)
     expect(rows).toHaveLength(source.caseIds.length)
-    expect(rows.every((row) => row.outcome.primary_status === "missing")).toBe(true)
-    expect(rows.filter((row) => row.attempt.status === "available")).toHaveLength(1)
-    expect(rows.filter((row) => row.attempt.status === "missing")).toHaveLength(1)
+    // The session that never started stays missing: it is not a pass and not a failure.
+    expect(rows.map((row) => [row.attempt.status, row.outcome.primary_status]).sort()).toEqual([
+      ["available", "observed_true"],
+      ["missing", "missing"],
+    ])
     expect(rows.find((row) => row.attempt.status === "available")?.answer.availability).toBe(
       "included_private",
     )

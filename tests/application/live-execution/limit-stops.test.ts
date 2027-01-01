@@ -155,6 +155,9 @@ describe("attempts that a limit of the plan stopped, with a real Pi and a fake p
           `${LINE} stdout limit: baseline ${stopped} attempts, candidate 0 attempts. ${stdoutLimit(65_536)}`,
         )
         expect(lines[at + 2]).toContain(`${FACTS} They can change the comparison result.`)
+        expect(lines[at + 3]).toContain(
+          `Selected models: cannot tell for the baseline (${stopped} of ${stopped} answers).`,
+        )
       }
     },
     TIMEOUT_MS,

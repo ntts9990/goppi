@@ -145,9 +145,41 @@ export const UnreportedAttemptCostSchema = z
   .strict()
   .readonly()
 
+/**
+ * An attempt that goppi ended at its time limit while its first request was open. What it cost is
+ * unknown. `at_most` is what the budget counts for it: the size of the request and its output
+ * limit, at the token prices of the plan. It is never a reported cost.
+ */
+export const OpenRequestCostSchema = z
+  .object({
+    kind: z.literal("open_request"),
+    completed_assistant_messages: z.literal(0),
+    lower_bound: z
+      .object({
+        input_tokens: z.literal(0),
+        output_tokens: z.literal(0),
+        total_tokens: z.literal(0),
+        pi_reported_cost_usd: z.literal(0),
+      })
+      .strict()
+      .readonly(),
+    at_most: z
+      .object({
+        input_tokens: z.number().int().nonnegative(),
+        output_tokens: z.number().int().nonnegative(),
+        cost_usd: z.number().finite().nonnegative(),
+      })
+      .strict()
+      .readonly(),
+  })
+  .strict()
+  .readonly()
+export type OpenRequestCost = z.infer<typeof OpenRequestCostSchema>
+
 export const UnknownAttemptCostSchema = z.union([
   TransportAttemptCostSchema,
   UnreportedAttemptCostSchema,
+  OpenRequestCostSchema,
 ])
 
 export const ClaudeUnknownAttemptCostSchema = z

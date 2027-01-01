@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
+import { MCP_READ_TOOLS } from "./installed-surface.mjs"
 
 // Opt-in after build: Node 24, installed Codex and Claude Code, no model turn.
 // Exit 0 when both connect, 1 on a failed connection, 2 when a client is missing.
@@ -44,16 +45,6 @@ const report = {
   project: options.project,
   clients: {},
 }
-const READ_TOOLS = [
-  "goppi_get_execution_state",
-  "goppi_get_run",
-  "goppi_get_task",
-  "goppi_get_world_check",
-  "goppi_inspect_project",
-  "goppi_list_runs",
-  "goppi_list_tasks",
-  "goppi_validate_plan",
-]
 
 try {
   report.clients.claude = await checkClaude(environment, options)
@@ -156,8 +147,8 @@ async function checkCodex(env, { bin, project }) {
     return {
       status:
         server?.runtimeStatus === "connected" &&
-        tools.length === READ_TOOLS.length &&
-        READ_TOOLS.every((tool, index) => tools[index] === tool)
+        tools.length === MCP_READ_TOOLS.length &&
+        MCP_READ_TOOLS.every((tool, index) => tools[index] === tool)
           ? "connected"
           : "failed",
       version: version.stdout.trim(),

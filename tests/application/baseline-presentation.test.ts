@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import {
   BaselinePreparationOutputSchema,
+  createBaselineExecuteOutput,
   createBaselinePrepareOutput,
 } from "../../src/application/baseline-discovery/command-output.js"
 import { sealBaselineResult } from "../../src/application/baseline-discovery/contracts.js"
@@ -296,6 +297,15 @@ describe("first baseline human outcomes", () => {
       schema: "goppi.local_command_output.v1",
       action: "baseline_execute",
       result: stored,
+      // The plan of this result cannot be read, and the record does not name the source of its 0.
+      runner_reading: {
+        schema: "goppi.baseline_runner_reading.v1",
+        cost_status: "unknown",
+        cost_usd: null,
+        cost_source: null,
+        provider_billing_verified: false,
+        thinking_level_sent: null,
+      },
       // This result has no counts, so all its planned answers are not checked.
       cut_answers: {
         checked: 0,
@@ -306,9 +316,14 @@ describe("first baseline human outcomes", () => {
         limit_unknown: 0,
         other_cut_responses: 0,
       },
+      private_data_access: "possible",
       next_discovery: next,
     }
-    const expectedInspected = { ...inspectedView, next_discovery: next }
+    const expectedInspected = {
+      ...inspectedView,
+      private_data_access: "possible",
+      next_discovery: next,
+    }
     expect(executed.data).toEqual(expectedExecuted)
     expect(inspected.data).toEqual(expectedInspected)
     expect(JSON.stringify(executed.data)).toBe(JSON.stringify(expectedExecuted))
@@ -357,9 +372,36 @@ describe("first baseline human outcomes", () => {
     expect(text).toContain("Baseline complete")
     expect(text).toContain("0 passed; 3 failed; 0 missing")
     expect(text).toContain("aggregate failures can include endpoint failures")
-    expect(text).toContain("provider billing is not verified")
+    expect(text).toContain("Goppi does not count an unknown cost as 0")
     expect(text).not.toContain("All cases passed")
   })
+  it("shows a stored cost of 0 without a plan and without a source as unknown", () => {
+    const complete = { passed: 1, failed: 1, missing: 0 }
+    const older = result(1, complete, false)
+    expect(older).toMatchObject({ pi_reported_cost_usd: 0, cost_is_lower_bound: false })
+    const executed = createBaselineExecuteOutput(older, undefined)
+    expect(executed.runner_reading).toMatchObject({ cost_status: "unknown", cost_usd: null })
+    const { runner_reading: _reading, ...withoutReading } = executed
+    for (const shown of [executed, withoutReading, view("complete", older)]) {
+      expect(render(shown)).toContain("Reported cost: unknown.")
+      expect(render(shown)).not.toContain("$0")
+    }
+    // A cost above 0, and a 0 that names its source, are what the record says.
+    expect(render(view("complete", result(2, complete, false)))).toContain(
+      "Reported cost estimate: $0.012;",
+    )
+    const free = result(2, complete, false, {
+      runner_profile: "pi_1_8_0",
+      support_scope: "existing_pi",
+      runner_reported_cost_usd: 0,
+      cost_source: "user_declared_token_prices",
+    })
+    expect(render(view("complete", free))).toContain("Reported cost estimate: $0;")
+    // Nothing ran, so nothing was charged.
+    const nothingRan = result(1, { passed: 0, failed: 0, missing: 2 }, false)
+    expect(render(view("partial", nothingRan))).toContain("Reported cost estimate: $0;")
+  })
+
   it("does not infer proposal eligibility from aggregate observed failures", () => {
     const text = render({
       schema: "goppi.local_command_output.v1",
@@ -716,6 +758,7 @@ describe("first baseline human outcomes", () => {
     expect(outcome).toMatchObject({ status: "success", exit_code: 0 })
     expect(outcome.data).toEqual({
       ...inspectedView,
+      private_data_access: "possible",
       next_discovery: {
         schema: "goppi.baseline_next_discovery.v1",
         run_alias: stored.alias,

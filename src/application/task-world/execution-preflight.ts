@@ -34,6 +34,7 @@ import {
   type DockerExactImageResult,
   inspectExactDockerImage,
 } from "../../runtime/docker-image-identity.js"
+import { isTaskWorldPiLiveCredential } from "../../runtime/docker-pi-live-contracts.js"
 import {
   type DockerUserNamespace,
   readDockerUserNamespace,
@@ -291,8 +292,8 @@ export function taskWorldPiVersionProbe(
 }
 
 /**
- * Whether the provider credential is present and well formed, through the shared resolver and its
- * shape owner. The value is dropped here and never stored or returned.
+ * Whether the provider credential is present and one the live gateway accepts, so a malformed key is
+ * refused before the grant is spent. The value is dropped here and never stored or returned.
  */
 export async function taskWorldCredentialReadiness(
   projectRoot: string,
@@ -301,11 +302,12 @@ export async function taskWorldCredentialReadiness(
 ): Promise<"ready" | "missing" | "invalid"> {
   try {
     // The shared owner rechecks presence and shape; the value is dropped here and never stored.
-    normalizeLocalProviderCredential(
+    const credential = normalizeLocalProviderCredential(
       (await resolve(projectRoot, credentialEnvName)) as Readonly<Record<string, string>>,
       credentialEnvName,
     )
-    return "ready"
+    // The shared shape is wider than the gateway's: other commands accept keys it exits on.
+    return isTaskWorldPiLiveCredential(credential[credentialEnvName]) ? "ready" : "invalid"
   } catch (cause) {
     return cause instanceof LocalCredentialError && cause.code === "PROVIDER_CREDENTIAL_MISSING"
       ? "missing"

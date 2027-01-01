@@ -29,10 +29,20 @@ import {
   replaceContractTables,
 } from "../../examples/rsi-gate/contract-tables.mjs"
 import {
+  combineEosaChecks,
+  independentCheckFromEosaOutput,
+  parseEosaHarmMargin,
+  readEosaOutput,
+  SUPPORTED_SYNTHESIS_POLICY_SCHEMAS,
+  SUPPORTED_SYNTHESIS_SCHEMAS,
+} from "../../examples/rsi-gate/eosa-output.mjs"
+import {
   COMPARISON_REASONS,
   CONCLUSION_TABLE,
   CONDITION_RULES,
   CONTRACT_SCHEMA_URL,
+  caseListDigest,
+  checkPlanPolicyBeforeComparison,
   conforms,
   DEFAULT_COMPARISON_DESIGN,
   DEFAULT_SIGNIFICANCE_BUDGET,
@@ -42,6 +52,7 @@ import {
   INDEPENDENT_CHECK_ITEMS,
   loopView,
   MINIMUM_PAIRS,
+  PLAN_POLICY_UNSUPPORTED_CODE,
   REJECTION_REASONS,
   REVIEW_FACTS,
   REVIEW_REASONS,
@@ -59,12 +70,24 @@ import {
 } from "../../examples/rsi-gate/synthetic-scenarios.mjs"
 import { HumanLocalRunViewSchema } from "../../src/application/command-presentation.ts"
 import {
+  pairedSessionOrder,
+  scheduleFirstArms,
+} from "../../src/application/live-execution/arm-schedule.ts"
+import {
+  projectLocalRunClassification,
+  projectLocalRunComparison,
+} from "../../src/application/live-execution/run-classification.ts"
+import {
   LOCAL_RUN_COMPARISON_RESULT_REASONS,
   LOCAL_RUN_QUALITY_EXIT_CODES,
   LocalRunComparisonResultSchema,
 } from "../../src/application/local-run-classification.ts"
 import { tangoScoreInterval } from "../../src/measurement/fixed-horizon.ts"
+import { MeasurementPolicySchema } from "../../src/measurement/policy.ts"
+import { measureStableBinary } from "../../src/measurement/provider.ts"
+import { readImprovementRule } from "../../src/measurement/provider-claims.ts"
 import { worstCasePassProbability } from "../../src/measurement/tango-worst-case.ts"
+import { createProviderFixture } from "../measurement/fixed-horizon-fixtures.ts"
 
 const EXAMPLE_DIRECTORY = fileURLToPath(new URL("../../examples/rsi-gate/", import.meta.url))
 const contract = JSON.parse(readFileSync(CONTRACT_SCHEMA_URL, "utf8"))
@@ -296,7 +319,7 @@ describe("the RSI gate has no approval path", () => {
   const start = (script, ...args) =>
     spawnSync(process.execPath, [script, ...args], { encoding: "utf8" })
   const REJECTED_INPUT = {
-    schema: "goppi.rsi_gate_loop_view.v1",
+    schema: "goppi.rsi_gate_loop_view.v2",
     verdict: "rejected",
     reason_codes: ["gate_input_invalid"],
   }
@@ -432,7 +455,7 @@ describe("the RSI gate has no approval path", () => {
   it("rejects when its contract schema is missing or is not JSON", () => {
     const { registration, call, result } = inputFiles()
     const root = copiedExample()
-    const schema = join(root, "resources/rsi-gate/rsi_gate_result.v1.schema.json")
+    const schema = join(root, "resources/rsi-gate/rsi_gate_result.v2.schema.json")
     const copy = join(root, "examples/rsi-gate/rsi-gate.mjs")
     expect(start(copy, ...registration, ...call, ...result).status).toBe(4)
     writeFileSync(schema, "{")
@@ -534,7 +557,7 @@ describe("what the loop receives from the RSI gate", () => {
         JSON.stringify({
           exitCode: 3,
           stdout:
-            '{"schema":"goppi.rsi_gate_loop_view.v1","verdict":"rejected","reason_codes":["sealed_evidence_rejected"]}\n',
+            '{"schema":"goppi.rsi_gate_loop_view.v2","verdict":"rejected","reason_codes":["sealed_evidence_rejected"]}\n',
           stderr: "",
         }),
       ]),
@@ -561,7 +584,7 @@ describe("what the loop receives from the RSI gate", () => {
         JSON.stringify({
           exitCode: 4,
           stdout:
-            '{"schema":"goppi.rsi_gate_loop_view.v1","verdict":"human_review_required","reason_codes":["improvement_observed_unconfirmed"]}\n',
+            '{"schema":"goppi.rsi_gate_loop_view.v2","verdict":"human_review_required","reason_codes":["improvement_observed_unconfirmed"]}\n',
           stderr: "",
         }),
       ]),
@@ -676,6 +699,7 @@ describe("input of the RSI gate", () => {
   /** A record without one of these values is read as the cautious value. It stays valid. */
   const OPTIONAL = [
     "evidence.private_data_access",
+    "evidence.unplanned_image_failures",
     "evidence.comparison_design.arms_run_separately",
   ]
 
@@ -699,6 +723,9 @@ describe("input of the RSI gate", () => {
     const unrecorded = evaluate(scenario("arm-separation-not-recorded"))
     expect(unrecorded.significance_budget.arms_run_separately).toBe(false)
     expect(unrecorded.reason_codes).toEqual(["arm_separation_not_declared"])
+    expect(evaluate(scenario("image-tests-not-recorded")).reason_codes).toEqual([
+      "unplanned_image_failures_not_known",
+    ])
   })
 
   it.each(
@@ -829,7 +856,7 @@ describe("input of the RSI gate with very deep nesting", () => {
   const sealed = {
     status: 3,
     stdout:
-      '{"schema":"goppi.rsi_gate_loop_view.v1","verdict":"rejected","reason_codes":["sealed_evidence_rejected"]}\n',
+      '{"schema":"goppi.rsi_gate_loop_view.v2","verdict":"rejected","reason_codes":["sealed_evidence_rejected"]}\n',
     stderr: "",
   }
 
@@ -1171,6 +1198,204 @@ describe("conclusion of the RSI gate from the two results", () => {
     )
   })
 
+  describe("the two tables of the better pairs that a pass needs", () => {
+    /** The rows after the line `title`, up to the first line that is not a row of the table. */
+    const rowsAfter = (title) => {
+      const [, after, ...more] = contractDocument.split(`\n${title}\n\n`)
+      expect(more).toEqual([])
+      const lines = after.split("\n")
+      const cells = lines
+        .slice(
+          0,
+          lines.findIndex((line) => !line.startsWith("|")),
+        )
+        .map((line) => line.split("|").slice(1, -1))
+        .map((row) => row.map((value) => value.trim()))
+      expect(cells[0]).toEqual([
+        "Pairs",
+        "Goppi, improvement rule",
+        "Eosa, harm margin 0.05",
+        "Eosa, harm margin 0.1",
+        "Eosa, harm margin 0.2",
+      ])
+      return cells.slice(2)
+    }
+    const tables = [
+      { worse: 0, title: "No worse pair:" },
+      { worse: 1, title: "One worse pair:" },
+    ]
+    const { nominal_alpha: alpha, minimum_meaningful_improvement: criterion } =
+      baseRegistration().comparison_design
+    const basePolicy = MeasurementPolicySchema.parse({
+      ...createProviderFixture().request.policy,
+      schema: "goppi.measurement_policy.v2",
+      primary_metric: {
+        kind: "paired_binary_task_success_rate",
+        success_source: "independent_verifier",
+        analysis_unit: "case",
+        contrast: "candidate_minus_baseline",
+      },
+      fixed_horizon: {
+        alpha,
+        minimum_meaningful_improvement: criterion,
+        non_inferiority_margin: 0.1,
+        minimum_pairs: MINIMUM_PAIRS,
+      },
+    })
+    const passes = (pairs, worse, better, nominalAlpha = alpha) =>
+      readImprovementRule(
+        {
+          counts: {
+            pass_pass: pairs - worse - better,
+            pass_fail: worse,
+            fail_pass: better,
+            fail_fail: 0,
+          },
+          observed_pairs: pairs,
+        },
+        {
+          ...basePolicy,
+          fixed_horizon: { ...basePolicy.fixed_horizon, alpha: nominalAlpha },
+        },
+      ) === "pass"
+    /** The least number of better pairs that passes, or null when no number passes. */
+    const least = (pairs, worse, nominalAlpha) => {
+      const counts = Array.from({ length: pairs - worse + 1 }, (_, better) => better)
+      const first = counts.find((better) => passes(pairs, worse, better, nominalAlpha))
+      return first ?? null
+    }
+
+    it("names the numbers of pairs that this contract version can register", () => {
+      const accepted = new Set(FALSE_PASS_TABLE.map((row) => String(row.pairs)))
+      expect([...accepted]).toEqual(["6", "12", "20", "24", "36", "50"])
+      for (const { title } of tables)
+        expect(rowsAfter(title).every(([pairs]) => accepted.has(pairs))).toBe(true)
+      expect(contractText).toContain(
+        "**With this contract version, you can register each number of pairs in these tables, and 6 pairs.**",
+      )
+      // Twelve pairs and more have the three nominal alphas. Six pairs have one.
+      for (const pairs of accepted)
+        expect(
+          FALSE_PASS_TABLE.filter((row) => String(row.pairs) === pairs).map(
+            (row) => row.nominal_alpha,
+          ),
+        ).toEqual(pairs === "6" ? [0.05] : [0.05, 0.025, 0.01])
+    })
+
+    it("does not say that more pairs give a smaller false pass probability", () => {
+      const value = (pairs) =>
+        FALSE_PASS_TABLE.find((row) => row.pairs === pairs && row.nominal_alpha === 0.05)
+          .max_false_pass_probability
+      expect(value(20)).toBeGreaterThan(value(12))
+      expect(contractText).toContain(
+        `More pairs do not always give a smaller false pass probability. With the nominal alpha 0.05, one call takes ${value(12)} with 12 pairs and ${value(20)} with 20 pairs.`,
+      )
+    })
+
+    it.each(tables)(
+      "has the numbers of the pass rule of Goppi with $worse worse pairs",
+      (table) => {
+        const rows = rowsAfter(table.title)
+        expect(rows.map(([pairs]) => pairs)).toEqual(["12", "20", "24", "36", "50"])
+        for (const [text, shown] of rows) {
+          const pairs = Number(text)
+          const passing = Array.from({ length: pairs - table.worse + 1 }, (_, better) =>
+            passes(pairs, table.worse, better),
+          )
+          // One more better pair never stops a pass, so the least number describes each result.
+          expect(passing).toEqual(passing.map((_, better) => better >= Number(shown)))
+        }
+        expect([alpha, criterion]).toEqual([0.05, 0.05])
+        expect(contractText).toContain("with the criterion 0.05 and the nominal alpha 0.05.")
+      },
+    )
+
+    it("has the numbers of Goppi for a smaller nominal alpha and for 6 pairs", () => {
+      const [first, second] = [0.025, 0.01].map((value) =>
+        [0, 1].map((worse) => least(12, worse, value)),
+      )
+      expect(contractText).toContain(
+        `With a smaller nominal alpha, the rule of Goppi needs more better pairs. With 12 pairs and the nominal alpha 0.025, it needs ${first[0]} with no worse pair and ${first[1]} with one worse pair. With 0.01, it needs ${second[0]} and ${second[1]}.`,
+      )
+      // The 6 pairs of Eosa come from Eosa 0.0.6. No code of this repository counts them.
+      expect(contractText).toContain(
+        `You can also register 6 pairs with the nominal alpha 0.05. With no worse pair, Goppi then needs ${least(6, 0, 0.05)} better pairs, and Eosa needs 6 for each of the three harm margins.`,
+      )
+      expect(
+        FALSE_PASS_TABLE.filter((row) => row.pairs === 6).map((row) => row.nominal_alpha),
+      ).toEqual([0.05])
+    })
+
+    it("needs more better pairs for each further worse pair", () => {
+      for (const pairs of [12, 20, 24, 36, 50])
+        for (const worse of [2, 3, 4]) {
+          const [before, now] = [least(pairs, worse - 1), least(pairs, worse)]
+          if (now !== null) expect(now).toBeGreaterThan(before)
+          else expect(pairs).toBe(12)
+        }
+      expect(contractText).toContain(
+        "With two or more worse pairs, a call needs more better pairs than with one worse pair, or no number of better pairs is sufficient.",
+      )
+    })
+
+    it("has the numbers of Eosa as Eosa 0.0.6 gave them", () => {
+      // No code of this repository counts them. They are the output of the command below, so change
+      // them only together with a new count and the version in the document.
+      expect(tables.map(({ title }) => rowsAfter(title).map((row) => row.slice(2)))).toEqual([
+        [
+          ["8", "7", "5"],
+          ["8", "6", "0"],
+          ["8", "6", "0"],
+          ["7", "4", "0"],
+          ["6", "0", "0"],
+        ],
+        [
+          ["9", "9", "7"],
+          ["10", "9", "6"],
+          ["10", "8", "4"],
+          ["10", "7", "0"],
+          ["9", "5", "0"],
+        ],
+      ])
+      for (const line of [
+        "/tmp/eosa-count/bin/pip install eosa==0.0.6",
+        "/tmp/eosa-count/bin/python examples/rsi-gate/count_eosa_better_pairs.py",
+      ])
+        expect(contractDocument).toContain(`\n${line}\n`)
+      expect(existsSync(join(EXAMPLE_DIRECTORY, "count_eosa_better_pairs.py"))).toBe(true)
+    })
+
+    it("says what a 0 means, what the tables do not show and why the example keeps its design", () => {
+      for (const sentence of [
+        "0 means that the rule passes also when no pair is better.",
+        "The tables recommend no margin and no number of pairs, and they do not show how probable a pass is.",
+        "The two rules assume independent cases. The rule of Goppi also assumes a random sample of cases, and two arms that ran separately.",
+        "The numbers are for a run in which all pairs are complete. Do not use them for a run with a missing result.",
+        "In a better pair, only the candidate passes the case. In a worse pair, only the baseline passes it.",
+        "A call needs the two rules. So read the larger of the two numbers for your margin. A smaller number of better pairs is a rejection. This is true only when Eosa reads the held-in stage, as in the example. For another stage, use the number of pairs of that stage for the columns of Eosa, and count its better pairs separately.",
+        "The gate rejects a design that is not in [the false pass table](#significance-level-budget), with the code `false_pass_probability_not_available`.",
+        "The numbers of Eosa come from Eosa 0.0.6. No test of this repository runs Eosa.",
+        "The example keeps 12 pairs and the harm margin 0.1, because it shows the flow with synthetic data. It is not a recommended design.",
+        "With no worse pair, this design needs 7 better pairs. With 4 to 6 better pairs, the result of Goppi can be `better`, but the independent check gives `worsening_not_assessed` and the gate rejects the call.",
+        "Read them before you register, and choose the two values together.",
+      ])
+        expect(contractText).toContain(sentence)
+    })
+  })
+
+  it("says which stage and which digest the gate runner writes", () => {
+    for (const sentence of [
+      "With more than one analysis choice, each choice must read the registered stage. If one choice read another stage, write that stage.",
+      "The digest is that of the exact bytes of the file. Another layout of the same content gives another digest. Register the file that the gate runner uses.",
+      "| `policy_digest` | The SHA-256 of the policy file that has the harm margin | `sha256:` and 64 lowercase hexadecimal digits |",
+    ])
+      expect(contractText).toContain(sentence)
+    const registration = baseRegistration()
+    const { independent_check_design: design } = registration
+    design.policy_digest = design.policy_digest.replace(/[0-9a-f]{64}$/u, "A".repeat(64))
+    expect(RegistrationSchema.safeParse(registration).success).toBe(false)
+  })
+
   it("accepts each margin of the policy of Eosa and each stage, and the used value must be equal", () => {
     const answer = (values, used = values) => {
       const registration = baseRegistration()
@@ -1505,6 +1730,42 @@ describe("the rule list has one place", () => {
         }
     expect(accepted).toEqual([["improvement_rule_met", "better", "improvement_observed"]])
   })
+
+  it("rejects a run with too few pairs and shows the reason to the reviewer", () => {
+    for (const reason of ["observed_better_too_few_pairs", "observed_worse_too_few_pairs"]) {
+      const result = judge((call) => {
+        Object.assign(call.evidence.comparison, {
+          classification: "indeterminate",
+          quality_exit_code: LOCAL_RUN_QUALITY_EXIT_CODES.indeterminate,
+          comparison_result: "unchanged",
+          comparison_result_reason: reason,
+        })
+      })
+
+      expect(ResultSchema.parse(result)).toMatchObject({
+        verdict: "rejected",
+        comparison_result_reason: reason,
+      })
+      expect(result.reason_codes).not.toContain("comparison_not_usable")
+    }
+  })
+
+  it("still reads each result with a reason of an earlier Goppi version", () => {
+    const added = ["observed_better_too_few_pairs", "observed_worse_too_few_pairs"]
+    const earlier = COMPARISON_REASONS.filter(
+      (entry) => !added.includes(entry.comparison_result_reason),
+    )
+    expect(earlier).toHaveLength(14)
+    const stored = judge((call) => {
+      call.evidence.comparison.comparison_result = "unchanged"
+    })
+    expect(stored.verdict).toBe("rejected")
+
+    for (const { comparison_result, comparison_result_reason } of earlier)
+      expect(
+        ResultSchema.safeParse({ ...stored, comparison_result, comparison_result_reason }).success,
+      ).toBe(true)
+  })
 })
 
 describe("the table from the output of Eosa to the independent check slot", () => {
@@ -1587,6 +1848,7 @@ describe("the check of the harm margin together with the cost and time check", (
   const rejectWith = (finding, ...codes) => ({
     exit_code: 0,
     output: {
+      schema: "statistics_synthesis.v3",
       conclusion: "reject",
       reasons: codes,
       evidence_state: "criteria_not_met",
@@ -1738,6 +2000,7 @@ describe("the check of the harm margin together with the cost and time check", (
     const { checked, not_checked: notChecked } = result.independent_check
     expect(checked.includes("cost_time_limit")).toBe(answered && status !== "not_checked")
     expect(notChecked.includes("cost_time_limit")).toBe(!answered || status === "not_checked")
+    expect(combineEosaChecks(HARM[harm], COST[cost])).toEqual(combine(HARM[harm], COST[cost]))
     if (status === "passed") {
       expect(result.verdict).toBe("human_review_required")
       return
@@ -1745,6 +2008,385 @@ describe("the check of the harm margin together with the cost and time check", (
     expect(result.verdict).toBe("rejected")
     expect(result.reason_codes).toEqual([`independent_check_${status}`])
     if (status === "not_checked") expect(result.independent_check.checked).toEqual([])
+  })
+
+  it("maps VIOLATIONS_AND_BLANKS_ABOVE_LIMIT from statistics_synthesis_policy.v4 / statistics_synthesis.v7 to limit_exceeded", () => {
+    expect(SUPPORTED_SYNTHESIS_POLICY_SCHEMAS).toContain("statistics_synthesis_policy.v4")
+    expect(SUPPORTED_SYNTHESIS_SCHEMAS).toContain("statistics_synthesis.v7")
+
+    const blanksLimit = real.policy_v4_checks["violations and blanks above limit"]
+    expect(readEosaOutput(blanksLimit)).toEqual({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+    })
+    expect(tableAnswer(blanksLimit)).toEqual({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+    })
+
+    // End-to-end through independentCheckFromEosaOutput and evaluateRsiGate: rejected as limit_exceeded, not not_checked.
+    const registered = baseRegistration()
+    registered.independent_check_design.policy_digest = blanksLimit.output.policy.file_sha256
+    const slot = independentCheckFromEosaOutput(blanksLimit, {
+      stage: "held_in",
+      record: baseCall().evidence.independent_check.record,
+      checkerVersion: "0.0.6",
+    })
+    expect(slot).toMatchObject({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+      checked: [],
+      design: {
+        harm_margin: null,
+        stage: "held_in",
+        policy_digest: blanksLimit.output.policy.file_sha256,
+      },
+    })
+    const gated = judge((call) => {
+      call.evidence.independent_check = slot
+    }, registered)
+    expect(gated.verdict).toBe("rejected")
+    expect(gated.reason_codes).toEqual(["independent_check_rejected"])
+    expect(gated.independent_check).toMatchObject({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+    })
+    expect(loopView(gated).reason_codes).toEqual([SEALED_EVIDENCE_REJECTED])
+
+    // Combined with HARM_PAIRED_DIFFERENCE_BELOW_MARGIN and decimal text harm_margin "0.1".
+    const both = real.policy_v4_checks["harm and violations with blanks"]
+    expect(readEosaOutput(both)).toEqual({
+      status: "rejected",
+      reasons: ["worsening_confirmed", "limit_exceeded"],
+    })
+    const bothSlot = independentCheckFromEosaOutput(both, {
+      stage: "held_in",
+      record: baseCall().evidence.independent_check.record,
+      checkerVersion: "0.0.6",
+    })
+    expect(bothSlot).toMatchObject({
+      status: "rejected",
+      reasons: ["worsening_confirmed", "limit_exceeded"],
+      checked: ["paired_statistics", "worsening"],
+      design: {
+        harm_margin: 0.1,
+        stage: "held_in",
+        policy_digest: both.output.policy.file_sha256,
+      },
+    })
+
+    // Combined with cost-and-time check and deduplication when both violation codes appear.
+    expect(combineEosaChecks(blanksLimit, COST["limit exceeded"])).toEqual({
+      status: "rejected",
+      reasons: ["limit_exceeded", "cost_time_limit_exceeded"],
+      checked: ["cost_time_limit"],
+    })
+    expect(
+      readEosaOutput(
+        rejectWith("limit_exceeded", "VIOLATIONS_ABOVE_LIMIT", "VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"),
+      ),
+    ).toEqual({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+    })
+    expect(
+      readEosaOutput(
+        rejectWith("limit_exceeded", "VIOLATIONS_AND_BLANKS_ABOVE_LIMIT", "A_LATER_CODE"),
+      ),
+    ).toEqual({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+    })
+    // Even when compare_versions finds no_harm_found, VIOLATIONS_AND_BLANKS_ABOVE_LIMIT rejects.
+    const noHarmWithBlankLimit = {
+      exit_code: 0,
+      output: {
+        schema: "statistics_synthesis.v7",
+        conclusion: "reject",
+        reasons: ["VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"],
+        evidence_state: "criteria_not_met",
+        goals: [
+          {
+            goal: "compare_versions",
+            criterion: "harm_margin",
+            finding: "no_harm_found",
+            codes: [],
+          },
+          {
+            goal: "violation_rate",
+            criterion: "max_violations",
+            finding: "limit_exceeded",
+            codes: ["VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"],
+          },
+        ],
+        policy: {
+          file_sha256: blanksLimit.output.policy.file_sha256,
+          harm_margin: "0.1",
+          max_violations: 1,
+          blanks: "count_as_failures",
+        },
+      },
+    }
+    expect(
+      independentCheckFromEosaOutput(noHarmWithBlankLimit, {
+        stage: "held_in",
+        record: baseCall().evidence.independent_check.record,
+        checkerVersion: "0.0.6",
+      }),
+    ).toMatchObject({
+      status: "rejected",
+      reasons: ["limit_exceeded"],
+      checked: ["paired_statistics", "worsening"],
+      design: { harm_margin: 0.1, stage: "held_in" },
+    })
+
+    // Policy v4 refusal codes that do not confirm worsening fail closed as check_not_supported.
+    for (const key of ["missing outcome refused", "harm with blanks below margin"]) {
+      expect(readEosaOutput(real.policy_v4_checks[key])).toEqual({
+        status: "not_checked",
+        reasons: ["check_not_supported"],
+      })
+    }
+
+    // parseEosaHarmMargin reads v1 numbers (normalizing -0 to 0) and v4 shortest decimal strings in [0, 0.2].
+    expect(parseEosaHarmMargin(0.1)).toBe(0.1)
+    expect(parseEosaHarmMargin(0.999999)).toBe(0.999999)
+    expect(Object.is(parseEosaHarmMargin(-0), 0)).toBe(true)
+    expect(parseEosaHarmMargin("0")).toBe(0)
+    expect(parseEosaHarmMargin("0.000001")).toBe(0.000001)
+    expect(parseEosaHarmMargin("0.05")).toBe(0.05)
+    expect(parseEosaHarmMargin("0.1")).toBe(0.1)
+    expect(parseEosaHarmMargin("0.199999")).toBe(0.199999)
+    expect(parseEosaHarmMargin("0.2")).toBe(0.2)
+    for (const bad of [
+      "0.20",
+      "0.200001",
+      "0.21",
+      "0.999999",
+      "1",
+      "-0",
+      "-0.1",
+      "0.10",
+      "01",
+      "NaN",
+      null,
+      undefined,
+    ])
+      expect(parseEosaHarmMargin(bad)).toBeNull()
+
+    // B-1: reject unreleased/unknown/missing schemas and unknown conclusions fail-closed.
+    for (const hostile of [
+      {
+        exit_code: 0,
+        output: {
+          schema: "statistics_synthesis.v6",
+          conclusion: "needs_human_review",
+          evidence_state: "criteria_met",
+          goals: [{ goal: "compare_versions", finding: "no_harm_found", codes: [] }],
+        },
+      },
+      {
+        exit_code: 0,
+        output: {
+          schema: "statistics_ledger.v8",
+          conclusion: "needs_human_review",
+          evidence_state: "criteria_met",
+          goals: [{ goal: "compare_versions", finding: "no_harm_found", codes: [] }],
+        },
+      },
+      {
+        exit_code: 0,
+        output: {
+          conclusion: "needs_human_review",
+          evidence_state: "criteria_met",
+          goals: [{ goal: "compare_versions", finding: "no_harm_found", codes: [] }],
+        },
+      },
+      {
+        exit_code: 0,
+        output: {
+          schema: "statistics_synthesis.v7",
+          conclusion: "unexpected_future_conclusion",
+          evidence_state: "criteria_met",
+          goals: [{ goal: "compare_versions", finding: "no_harm_found", codes: [] }],
+        },
+      },
+    ])
+      expect(readEosaOutput(hostile)).toEqual({
+        status: "not_checked",
+        reasons: ["check_not_supported"],
+      })
+
+    // B-2: codes cannot spoof criteria_met/passed or evidence_insufficient/worsening_not_assessed.
+    for (const spoofed of [
+      { finding: "undetermined", codes: ["no_harm_found"] },
+      { finding: "limit_not_exceeded", codes: ["criteria_met"] },
+      { finding: "limit_not_exceeded", codes: ["compare_versions"] },
+    ])
+      expect(
+        readEosaOutput({
+          exit_code: 0,
+          output: {
+            schema: "statistics_synthesis.v7",
+            conclusion: "needs_human_review",
+            evidence_state: "criteria_met",
+            goals: [{ goal: "compare_versions", ...spoofed }],
+          },
+        }),
+      ).toEqual({
+        status: "not_checked",
+        reasons: ["arms_not_compared"],
+      })
+    expect(
+      readEosaOutput({
+        exit_code: 0,
+        output: {
+          schema: "statistics_synthesis.v7",
+          conclusion: "needs_human_review",
+          evidence_state: "evidence_insufficient",
+          goals: [
+            {
+              goal: "compare_versions",
+              finding: "undetermined",
+              codes: ["evidence_insufficient", "no_harm_found"],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      status: "not_checked",
+      reasons: ["evidence_insufficient"],
+    })
+
+    // NB-1: harmCheckedItems allowlist does not report worsening when given a cost finding.
+    expect(combineEosaChecks(COST["limit met"], COST["limit exceeded"])).toEqual({
+      status: "rejected",
+      reasons: ["cost_time_limit_exceeded"],
+      checked: ["cost_time_limit"],
+    })
+
+    // Prevent checked-item leakage when harm or cost is unsupported / not_checked.
+    const unreleasedV6Harm = {
+      exit_code: 0,
+      output: {
+        schema: "statistics_synthesis.v6",
+        conclusion: "needs_human_review",
+        evidence_state: "criteria_met",
+        goals: [{ goal: "compare_versions", finding: "no_harm_found", codes: [] }],
+      },
+    }
+    const unreleasedV6Cost = {
+      exit_code: 0,
+      output: {
+        schema: "statistics_synthesis.v6",
+        conclusion: "needs_human_review",
+        evidence_state: "criteria_met",
+        goals: [{ goal: "compare_versions", finding: "limit_not_exceeded", codes: [] }],
+      },
+    }
+    expect(
+      combineEosaChecks(real.policy_v4_checks["missing outcome refused"], COST["limit exceeded"]),
+    ).toEqual({
+      status: "rejected",
+      reasons: ["cost_time_limit_exceeded"],
+      checked: ["cost_time_limit"],
+    })
+    expect(
+      combineEosaChecks(
+        real.policy_v4_checks["harm with blanks below margin"],
+        COST["limit exceeded"],
+      ),
+    ).toEqual({
+      status: "rejected",
+      reasons: ["cost_time_limit_exceeded"],
+      checked: ["cost_time_limit"],
+    })
+    expect(combineEosaChecks(unreleasedV6Harm, COST["limit exceeded"])).toEqual({
+      status: "rejected",
+      reasons: ["cost_time_limit_exceeded"],
+      checked: ["cost_time_limit"],
+    })
+    expect(combineEosaChecks(HARM["worsening not assessed"], unreleasedV6Cost)).toEqual({
+      status: "worsening_not_assessed",
+      reasons: [],
+      checked: ["paired_statistics"],
+    })
+
+    // Reject backtick-delimiter substring spoofing on reject reasons and exit-code-2 reasons.
+    for (const spoofedCode of [
+      " or ",
+      "reject",
+      "VIOLATIONS_ABOVE_LIMIT` or `VIOLATIONS_AND_BLANKS_ABOVE_LIMIT",
+    ])
+      expect(readEosaOutput(rejectWith("limit_exceeded", spoofedCode))).toEqual({
+        status: "not_checked",
+        reasons: ["check_not_supported"],
+      })
+    for (const spoofedReason of [", ", " or "])
+      expect(readEosaOutput({ exit_code: 2, error: { reason: spoofedReason } })).toEqual({
+        status: "not_checked",
+        reasons: ["input_refused"],
+      })
+
+    // Reject duplicate compare_versions goals fail-closed.
+    const duplicateCompareGoals = {
+      exit_code: 0,
+      output: {
+        schema: "statistics_synthesis.v7",
+        conclusion: "needs_human_review",
+        evidence_state: "criteria_met",
+        goals: [
+          { goal: "compare_versions", finding: "no_harm_found", codes: [] },
+          {
+            goal: "compare_versions",
+            finding: "harm_established",
+            codes: ["HARM_PAIRED_DIFFERENCE_BELOW_MARGIN"],
+          },
+        ],
+      },
+    }
+    expect(readEosaOutput(duplicateCompareGoals)).toEqual({
+      status: "not_checked",
+      reasons: ["check_not_supported"],
+    })
+    expect(combineEosaChecks(duplicateCompareGoals)).toEqual({
+      status: "not_checked",
+      reasons: ["check_not_supported"],
+      checked: [],
+    })
+
+    // Schema-aware parseEosaHarmMargin: v7 accepts only ["0", "0.2"] decimal strings; v1..v5 accept only [0, 1) numbers.
+    expect(parseEosaHarmMargin(0.5, "statistics_synthesis.v7")).toBeNull()
+    expect(parseEosaHarmMargin(0.1, "statistics_synthesis.v7")).toBeNull()
+    expect(parseEosaHarmMargin("0.1", "statistics_synthesis.v7")).toBe(0.1)
+    expect(parseEosaHarmMargin("0.1", "statistics_synthesis.v5")).toBeNull()
+    expect(parseEosaHarmMargin(0.1, "statistics_synthesis.v5")).toBe(0.1)
+    expect(Object.is(parseEosaHarmMargin(-0, "statistics_synthesis.v1"), 0)).toBe(true)
+    expect(parseEosaHarmMargin(0.1, "statistics_synthesis.v6")).toBeNull()
+    const v7NumericMargin = {
+      exit_code: 0,
+      output: {
+        schema: "statistics_synthesis.v7",
+        conclusion: "needs_human_review",
+        evidence_state: "criteria_met",
+        goals: [{ goal: "compare_versions", finding: "no_harm_found", codes: [] }],
+        policy: {
+          file_sha256: blanksLimit.output.policy.file_sha256,
+          harm_margin: 0.5,
+          max_violations: null,
+          blanks: null,
+          multiverse: null,
+          test_family: null,
+        },
+      },
+    }
+    expect(
+      independentCheckFromEosaOutput(v7NumericMargin, {
+        stage: "held_in",
+        record: baseCall().evidence.independent_check.record,
+        checkerVersion: "0.0.6",
+      }).design.harm_margin,
+    ).toBeNull()
   })
 
   it("does not take a goal without a criterion from the cost and time check", () => {
@@ -1757,6 +2399,38 @@ describe("the check of the harm margin together with the cost and time check", (
     expect(result.reason_codes).toEqual(["sealed_evidence_invalid"])
     expect(contractText).toContain(
       "Take also `record` and `goals_without_criterion` from that check",
+    )
+  })
+
+  it("says that the check is optional, and that a started check always counts", () => {
+    expect(contractText).toContain(
+      "The cost and time check is optional. Decide before the run whether the gate runner makes this check. When the gate runner started it, the four lines apply, also when Eosa refused the input. When the gate runner does not run it, `passed` stays and the result has `cost_time_limit` in `not_checked`. The call does not name the record of that check. So the gate cannot tell that the record is of the same run.",
+    )
+  })
+
+  it("gives the reason for a check that stopped the meaning that fits it", () => {
+    const { description } = contract.$defs.independent_check_not_checked.oneOf.find(
+      (entry) => entry.const === "check_not_supported",
+    )
+    expect(description).toContain(
+      "or the check did not end normally: it stopped, ran out of time or ended with an exit code other than 0 and 2.",
+    )
+    expect(description).toContain(
+      "When the check did not end normally, find the cause and run the check again before you write the call. In each other case, update the tool or correct its command. A value that is not known can also mean that this contract is older than the tool.",
+    )
+  })
+
+  it("rejects a second call of the default design, so a check runs again only before the call", () => {
+    const registration = baseRegistration()
+    registration.call_budget.max_calls = 2
+    const at = (index) =>
+      judge((call) => {
+        Object.assign(call.binding.sealed_call, { max_calls: 2, call_index: index })
+      }, registration)
+    expect(at(1).verdict).toBe("human_review_required")
+    expect(at(2).reason_codes).toEqual(["significance_budget_exceeded"])
+    expect(contractText).toContain(
+      "Run a check again only before you write the call. After that, a new check needs a second call, and with the default values the gate rejects the second call with `significance_budget_exceeded`.",
     )
   })
 
@@ -1800,28 +2474,54 @@ describe("the RSI gate contract document", () => {
     )
   })
 
-  it("shows how many calls the default budget allows for each nominal alpha", () => {
-    const rows = FALSE_PASS_TABLE.filter((row) => row.pairs === defaults.pairs).map((row) => [
+  it("shows how many calls the default budget allows for each design", () => {
+    const rows = FALSE_PASS_TABLE.map((row) => [
+      row.pairs,
       row.nominal_alpha,
       `${(row.calculated * 100).toFixed(2)}%`,
       callsInBudget(row.max_false_pass_probability, defaults.loop_budget),
     ])
 
-    expect(rows).toEqual([
-      [0.05, "5.86%", 1],
-      [0.025, "2.89%", 3],
-      [0.01, "1.00%", 10],
+    expect(rows.map(([pairs, alpha, , calls]) => [pairs, alpha, calls])).toEqual([
+      [6, 0.05, 2],
+      [12, 0.05, 1],
+      [12, 0.025, 3],
+      [12, 0.01, 10],
+      [20, 0.05, 1],
+      [20, 0.025, 2],
+      [20, 0.01, 9],
+      [24, 0.05, 1],
+      [24, 0.025, 3],
+      [24, 0.01, 10],
+      [36, 0.05, 1],
+      [36, 0.025, 3],
+      [36, 0.01, 7],
+      [50, 0.05, 1],
+      [50, 0.025, 3],
+      [50, 0.01, 9],
     ])
     for (const row of rows) expect(contractDocument).toContain(`| ${row.join(" | ")} |`)
     // The gate gives the same number of calls as the table.
-    for (const row of FALSE_PASS_TABLE.filter((item) => item.pairs === defaults.pairs)) {
-      const allowed = callsInBudget(row.max_false_pass_probability, defaults.loop_budget)
+    for (const { pairs, nominal_alpha, max_false_pass_probability: value } of FALSE_PASS_TABLE) {
+      const allowed = callsInBudget(value, defaults.loop_budget)
       const registration = baseRegistration()
-      registration.comparison_design.nominal_alpha = row.nominal_alpha
+      Object.assign(registration.comparison_design, { pairs, nominal_alpha })
       registration.call_budget.max_calls = 20
+      registration.held_out.cases = Array.from({ length: 50 }, (_, index) => ({
+        ...registration.held_out.cases[0],
+        case_digest: `sha256:${String(index).padStart(64, "0")}`,
+      }))
+      const listDigest = caseListDigest(registration.held_out.cases)
+      registration.held_out.case_list_digest = listDigest
       const at = (index) =>
         judge((call) => {
-          call.evidence.comparison_design.nominal_alpha = row.nominal_alpha
+          call.binding.held_out_case_list_digest = listDigest
+          Object.assign(call.evidence.comparison_design, {
+            pairs,
+            nominal_alpha,
+            minimum_pairs: pairs,
+            independent_units: pairs,
+          })
           Object.assign(call.binding.sealed_call, { max_calls: 20, call_index: index })
         }, registration)
       expect(at(allowed).verdict).toBe("human_review_required")
@@ -1884,7 +2584,8 @@ describe("the RSI gate contract document", () => {
       "docs/RSI_GATE_PLUGIN_HARNESS_TEAM.md",
       "examples/rsi-gate/README.md",
       "examples/rsi-gate/synthetic-scenarios.mjs",
-      "resources/rsi-gate/rsi_gate_result.v1.schema.json",
+      "examples/rsi-gate/synthetic-gate-runner.mjs",
+      "resources/rsi-gate/rsi_gate_result.v2.schema.json",
     ])
       expect(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8")).not.toMatch(
         /0\.1\.0|0\.0\.7/u,
@@ -1937,7 +2638,8 @@ describe("real output of goppi gate as the input of the RSI gate", () => {
   /**
    * The files are the standard output of `goppi gate --run ALIAS --json` for synthetic local runs.
    * No run called a model. The other two values come from the sealed plan and the exported rows of
-   * the same run.
+   * the same run. The files are older than `unplanned_image_failures`. That value was added to them
+   * as a current Goppi gives it for these runs.
    */
   const RUNS = [
     {
@@ -2024,6 +2726,7 @@ describe("real output of goppi gate as the input of the RSI gate", () => {
     // Without the values of the sealed plan, the base design shows the rule for the result alone.
     const result = judge((call) => {
       call.evidence.comparison = evidence.comparison
+      call.evidence.unplanned_image_failures = evidence.unplanned_image_failures
       call.evidence.independent_check.record = {
         ...EXPORTED,
         cycle_run_id: evidence.comparison.run_id,
@@ -2072,6 +2775,155 @@ describe("real output of goppi gate as the input of the RSI gate", () => {
     expect(codes(failed, { ...values, minimumPairs: 12 })).toEqual(["hard_failure"])
   })
 
+  describe("tests that failed after the model opened an image", () => {
+    const NOT_KNOWN = { status: "not_known" }
+    const counted = (baseline, candidate) => ({ status: "counted", baseline, candidate })
+    const images = (attempts) => ({
+      attempts_with_images: attempts,
+      attempts_with_not_sent: attempts,
+      images: attempts,
+      not_sent: attempts,
+      resized: 0,
+    })
+    /** The better run with other image facts. A value of `undefined` removes the field. */
+    const read = (values) => {
+      const goppi = output("better")
+      for (const [name, value] of Object.entries(values))
+        if (value === undefined) delete goppi.data[name]
+        else goppi.data[name] = value
+      const evidence = evidenceFromGoppiOutput(goppi, {
+        planDigest: EXPORTED.plan_digest,
+        minimumPairs: 12,
+        heldInPairs: 12,
+        independentUnits: 12,
+        armsRunSeparately: true,
+      })
+      return {
+        value: evidence.unplanned_image_failures,
+        result: judge((call) => {
+          Object.assign(call.evidence, evidence)
+          call.evidence.independent_check.record = EXPORTED
+        }),
+      }
+    }
+    const pi = { profile: "pi_1_8_0" }
+    const imageInput = { input_types: ["text", "image"] }
+    const delivery = { baseline: images(3), candidate: images(3) }
+
+    it.each([
+      ["the baseline only", counted(1, 0)],
+      ["the candidate only", counted(0, 1)],
+      ["both arms", counted(1, 1)],
+      ["each attempt with an image", counted(3, 3)],
+    ])("rejects a better run with such a test of %s", (_name, failures) => {
+      const { value, result } = read({
+        ...pi,
+        image_delivery: delivery,
+        unplanned_image_failures: failures,
+      })
+      expect(value).toEqual(failures)
+      expect(result.reason_codes).toEqual(["unplanned_image_failure"])
+      expect(result.conditions.image_tests).toBe("fail")
+      expect(loopView(result).reason_codes).toEqual([SEALED_EVIDENCE_REJECTED])
+    })
+
+    it.each([
+      ["only right answers after an image", { ...pi, image_delivery: delivery }, counted(0, 0)],
+      ["no image", pi, counted(0, 0)],
+      [
+        "a model that the plan declares with images",
+        { ...pi, ...imageInput, image_delivery: delivery },
+        { status: "not_applicable" },
+      ],
+      ["a synthetic run", {}, { status: "not_applicable" }],
+      [
+        "a Claude Code run",
+        { profile: "claude_code_2_1_341_native" },
+        { status: "not_applicable" },
+      ],
+    ])("sends a better run with %s to a person as before", (_name, facts, failures) => {
+      const { value, result } = read({ ...facts, unplanned_image_failures: failures })
+      expect(value).toEqual(failures)
+      expect(result.verdict).toBe("human_review_required")
+      expect(result.conditions.image_tests).toBe("pass")
+    })
+
+    it.each([
+      ["an output of an earlier Goppi", { unplanned_image_failures: undefined }],
+      ["an output of an earlier Goppi with Pi", { ...pi, unplanned_image_failures: undefined }],
+      ["null", { ...pi, unplanned_image_failures: null }],
+      ["a number", { ...pi, unplanned_image_failures: 0 }],
+      ["a list", { ...pi, unplanned_image_failures: [] }],
+      ["an unknown status", { ...pi, unplanned_image_failures: { status: "none" } }],
+      ["a status of Goppi that says not known", { ...pi, unplanned_image_failures: NOT_KNOWN }],
+      ["one arm", { ...pi, unplanned_image_failures: { status: "counted", baseline: 0 } }],
+      ["a negative count", { ...pi, unplanned_image_failures: counted(-1, 0) }],
+      ["a count that is not an integer", { ...pi, unplanned_image_failures: counted(0, 0.5) }],
+      ["a count as text", { ...pi, unplanned_image_failures: counted("0", 0) }],
+      ["one more field", { ...pi, unplanned_image_failures: { ...counted(0, 0), other: 1 } }],
+      [
+        "a count without a profile",
+        { profile: undefined, unplanned_image_failures: counted(0, 0) },
+      ],
+      ["a count for a runner without the count", { unplanned_image_failures: counted(0, 0) }],
+      [
+        "a count with a plan that declares images",
+        { ...pi, ...imageInput, unplanned_image_failures: counted(0, 0) },
+      ],
+      [
+        "not applicable for a plan that does not declare images",
+        { ...pi, image_delivery: delivery, unplanned_image_failures: { status: "not_applicable" } },
+      ],
+      [
+        "not applicable with input types that no plan can have",
+        {
+          ...pi,
+          input_types: ["text"],
+          unplanned_image_failures: { status: "not_applicable" },
+        },
+      ],
+      [
+        "not applicable for an unknown runner",
+        { profile: "other_runner", unplanned_image_failures: { status: "not_applicable" } },
+      ],
+      [
+        "not applicable without a profile",
+        { profile: undefined, unplanned_image_failures: { status: "not_applicable" } },
+      ],
+      [
+        "not applicable for a runner that opens no images, with images",
+        { image_delivery: delivery, unplanned_image_failures: { status: "not_applicable" } },
+      ],
+      [
+        "more failed tests than attempts with an image",
+        {
+          ...pi,
+          image_delivery: { ...delivery, candidate: images(1) },
+          unplanned_image_failures: counted(0, 2),
+        },
+      ],
+      [
+        "a failed test of an arm without an image",
+        {
+          ...pi,
+          image_delivery: { candidate: images(1) },
+          unplanned_image_failures: counted(1, 1),
+        },
+      ],
+      ["a failed test without images", { ...pi, unplanned_image_failures: counted(1, 0) }],
+      [
+        "images that are not valid",
+        { ...pi, image_delivery: "none", unplanned_image_failures: counted(0, 0) },
+      ],
+    ])("does not accept %s", (_name, facts) => {
+      const { value, result } = read(facts)
+      expect(value).toEqual(NOT_KNOWN)
+      expect(result.verdict).toBe("rejected")
+      expect(result.reason_codes).toEqual(["unplanned_image_failures_not_known"])
+      expect(result.conditions.image_tests).toBe("fail")
+    })
+  })
+
   it("rejects the check of the exported record when the comparison is of another run", () => {
     const codes = (name) =>
       judge((call) => {
@@ -2089,13 +2941,64 @@ describe("real output of goppi gate as the input of the RSI gate", () => {
     expect(codes("better-measurement-policy-v1")).toEqual(["independent_check_record_mismatch"])
   })
 
-  it("refuses the output of an earlier run view, which has no reason", () => {
+  it("refuses the output of an earlier run view, which has no reason, and a v7 comparison view", () => {
     const earlier = output("better")
     earlier.data.schema = "goppi.local_run_view.v5"
+    const v7 = output("better")
+    v7.data.schema = "goppi.local_run_view.v7"
     const incomplete = output("better")
     delete incomplete.data.hard_failures
-    for (const value of [earlier, incomplete, {}, null])
+    for (const value of [earlier, v7, incomplete, {}, null])
       expect(() => evidenceFromGoppiOutput(value, {})).toThrow("RSI_GATE_GOPPI_OUTPUT_UNKNOWN")
+  })
+
+  it("blocks measurement_policy.v3 across all three gate defenses", () => {
+    // 1. Pre-call plan policy check rejects v3 before any comparison runs.
+    const preCall = checkPlanPolicyBeforeComparison({
+      measurement_policy: { schema: "goppi.measurement_policy.v3" },
+    })
+    expect(preCall.proceed).toBe(false)
+    expect(preCall.code).toBe(PLAN_POLICY_UNSUPPORTED_CODE)
+    expect(preCall.exit_code).toBe(3)
+
+    // 2. goppi-output.mjs rejects goppi.local_run_view.v7.
+    const v7View = output("better")
+    v7View.data.schema = "goppi.local_run_view.v7"
+    expect(() => evidenceFromGoppiOutput(v7View, {})).toThrow("RSI_GATE_GOPPI_OUTPUT_UNKNOWN")
+
+    // 3. The gate rejects a comparison method that differs from the registered design.
+    const mismatch = judge((call) => {
+      call.evidence.comparison_design.method = "comparison_question_v1"
+    })
+    expect(mismatch.verdict).toBe("rejected")
+    expect(mismatch.reason_codes).toEqual(["comparison_design_mismatch"])
+
+    // 4. non_regression / not_worse records from v7 or direct calls are rejected fail-closed.
+    const v7NotWorse = {
+      schema: "goppi.command_result.v1",
+      command: "gate",
+      status: "success",
+      code: "COMMAND_COMPLETED",
+      exit_code: 0,
+      data: {
+        schema: "goppi.local_run_view.v7",
+        run_id: output("better").data.run_id,
+        result: "not_worse",
+        classification: "not_worse",
+        reason: "margin_met",
+        hard_failures: [],
+      },
+    }
+    expect(() => evidenceFromGoppiOutput(v7NotWorse, {})).toThrow("RSI_GATE_GOPPI_OUTPUT_UNKNOWN")
+
+    const notWorseCall = judge((call) => {
+      Object.assign(call.evidence.comparison, {
+        comparison_result: "not_worse",
+        comparison_result_reason: "margin_met",
+      })
+    })
+    expect(notWorseCall.verdict).toBe("rejected")
+    expect(notWorseCall.reason_codes).toContain("comparison_not_usable")
   })
 })
 
@@ -2146,4 +3049,206 @@ describe("confirmation evidence v2 as a design", () => {
     ])
       expect(read(change)).toEqual({ valid: false })
   })
+})
+
+describe("RSI gate order invariance across 12 scenarios (including missing values)", () => {
+  const SEED_A = "sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc6"
+  const CASE_IDS = Array.from(
+    { length: 12 },
+    (_, index) => `case-${String(index + 1).padStart(2, "0")}`,
+  )
+
+  const repeatPair = (count, baseline, candidate) =>
+    Array.from({ length: count }, () => [baseline, candidate])
+
+  const TWELVE_SCENARIOS = [
+    ["all_improved", repeatPair(12, false, true)],
+    ["clear_improvement_with_ties", [...repeatPair(7, false, true), ...repeatPair(5, true, true)]],
+    [
+      "borderline_improvement_pass",
+      [...repeatPair(6, false, true), ...repeatPair(1, true, false), ...repeatPair(5, true, true)],
+    ],
+    [
+      "below_improvement_threshold",
+      [...repeatPair(4, false, true), ...repeatPair(1, true, false), ...repeatPair(7, true, true)],
+    ],
+    ["all_pass_unchanged", repeatPair(12, true, true)],
+    ["all_fail_unchanged", repeatPair(12, false, false)],
+    [
+      "balanced_discordance_unchanged",
+      [...repeatPair(3, false, true), ...repeatPair(3, true, false), ...repeatPair(6, true, true)],
+    ],
+    ["clear_regression_worse", repeatPair(12, true, false)],
+    [
+      "partial_regression_worse",
+      [...repeatPair(8, true, false), ...repeatPair(1, false, true), ...repeatPair(3, true, true)],
+    ],
+    ["missing_candidate_one_case", [...repeatPair(11, false, true), [true, "missing"]]],
+    ["missing_baseline_one_case", [...repeatPair(11, false, true), ["missing", true]]],
+    [
+      "missing_two_cases_both_arms",
+      [...repeatPair(9, false, true), [true, "missing"], ["missing", false], [true, true]],
+    ],
+  ]
+
+  const BASELINE_DIGEST = `sha256:${"a".repeat(64)}`
+  const CANDIDATE_DIGEST = `sha256:${"b".repeat(64)}`
+  const CONDITION_DIGEST = `sha256:${"c".repeat(64)}`
+
+  function observationEntry(arm, caseId, value) {
+    return {
+      case_id: caseId,
+      repeat_index: 0,
+      variant: arm,
+      config_digest: arm === "baseline" ? BASELINE_DIGEST : CANDIDATE_DIGEST,
+      condition_digest: CONDITION_DIGEST,
+      outcome:
+        value === "missing" ? { kind: "missing", reason: "infra" } : { kind: "binary", value },
+    }
+  }
+
+  function evaluateInOrder(pairs, firstArms) {
+    // Emit observations in the exact session execution order of the schedule.
+    const sessions =
+      firstArms === "baseline_first"
+        ? ["baseline", "candidate"].flatMap((arm) =>
+            CASE_IDS.map((caseId, caseIndex) => ({ arm, caseId, caseIndex })),
+          )
+        : pairedSessionOrder(CASE_IDS, firstArms)
+
+    const observations = sessions.map(({ arm, caseId, caseIndex }) => {
+      const pair = pairs[caseIndex]
+      return observationEntry(arm, caseId, arm === "baseline" ? pair[0] : pair[1])
+    })
+
+    const fixture = createProviderFixture({
+      stage: "held_in",
+      expectedCaseIds: CASE_IDS,
+      minimumPairs: 12,
+      margin: 0.1,
+    })
+
+    const measured = measureStableBinary({
+      ...fixture,
+      stage: "held_in",
+      expected_case_ids: CASE_IDS,
+      request: {
+        ...fixture.request,
+        input: {
+          ...fixture.request.input,
+          observations,
+        },
+      },
+    })
+
+    const targetClaim = measured.measurement.claims.find(
+      (claim) => claim.claim_id === "target_improvement",
+    )
+    const completenessClaim = measured.measurement.claims.find(
+      (claim) => claim.claim_id === "data_completeness",
+    )
+    const completePairs = measured.accounting.primary_complete_pairs
+    const missingUnits = measured.accounting.missing_units.total
+    const stageScreened =
+      missingUnits === 0 && completenessClaim?.read === "pass" && targetClaim?.read === "pass"
+    const syntheticRun = {
+      schema: "goppi.local_run_result.v4",
+      cycle: {
+        classification: "indeterminate",
+        stage_artifacts: [
+          {
+            stage: "held_in",
+            status: "evaluated",
+            evidence: { hard_failures: [] },
+            decision: { classification: stageScreened ? "screened" : "rejected" },
+            measurement_receipt: {
+              accounting: measured.accounting,
+              missingness_sensitivity: measured.missingness_sensitivity,
+              signals: measured.measurement.claims,
+            },
+          },
+        ],
+      },
+    }
+    const projection = projectLocalRunClassification(syntheticRun)
+    const comparison = projectLocalRunComparison(syntheticRun, projection, fixture.request.policy)
+    const { classification } = projection
+    const { comparison_result, comparison_result_reason } = comparison
+
+    const goppiOutput = {
+      schema: "goppi.command_result.v1",
+      command: "gate",
+      status: "success",
+      code: "COMMAND_COMPLETED",
+      exit_code: 0,
+      data: {
+        schema: "goppi.local_run_view.v6",
+        run_id: baseCall().evidence.comparison.run_id,
+        classification,
+        quality_exit_code: LOCAL_RUN_QUALITY_EXIT_CODES[classification],
+        comparison_result,
+        comparison_result_reason,
+        hard_failures: [...comparison.hard_failures],
+        criteria: {
+          method: "paired_binary_score_v1",
+          minimum_meaningful_improvement: 0.05,
+          alpha: 0.05,
+        },
+      },
+    }
+
+    const call = baseCall()
+    const extracted = evidenceFromGoppiOutput(goppiOutput, {
+      planDigest: call.evidence.comparison.plan_digest,
+      minimumPairs: 12,
+      heldInPairs: completePairs,
+      independentUnits: true,
+      armsRunSeparately: true,
+    })
+    call.evidence.comparison = extracted.comparison
+    call.evidence.comparison_design = extracted.comparison_design
+
+    const gateResult = evaluateRsiGate({
+      registrationText: JSON.stringify(baseRegistration()),
+      callText: JSON.stringify(call),
+    })
+
+    return {
+      sessionCount: sessions.length,
+      firstSession: `${sessions[0].arm}:${sessions[0].caseId}`,
+      measurement: {
+        claims: measured.measurement.claims,
+        accounting: measured.accounting,
+        missingness_sensitivity: measured.missingness_sensitivity,
+      },
+      extracted,
+      gateResult: {
+        verdict: gateResult.verdict,
+        exit_code: gateResult.exit_code,
+        reason_codes: gateResult.reason_codes,
+        loop_view: loopView(gateResult),
+      },
+    }
+  }
+
+  it.each(TWELVE_SCENARIOS)(
+    "produces identical measurement numbers, gate verdict, exit code, and reason codes for %s regardless of arm order",
+    (_name, pairs) => {
+      const balanced = scheduleFirstArms(SEED_A, "held_in", 0, CASE_IDS)
+      const flipped = balanced.map((arm) => (arm === "baseline" ? "candidate" : "baseline"))
+      expect(balanced).not.toEqual(flipped)
+
+      const fixedBaselineFirst = evaluateInOrder(pairs, "baseline_first")
+      const scheduledBalanced = evaluateInOrder(pairs, balanced)
+      const scheduledFlipped = evaluateInOrder(pairs, flipped)
+
+      expect(scheduledBalanced.firstSession).not.toBe(scheduledFlipped.firstSession)
+      expect(scheduledBalanced.measurement).toEqual(fixedBaselineFirst.measurement)
+      expect(scheduledFlipped.measurement).toEqual(fixedBaselineFirst.measurement)
+      expect(scheduledBalanced.extracted).toEqual(fixedBaselineFirst.extracted)
+      expect(scheduledFlipped.extracted).toEqual(fixedBaselineFirst.extracted)
+      expect(scheduledBalanced.gateResult).toEqual(fixedBaselineFirst.gateResult)
+      expect(scheduledFlipped.gateResult).toEqual(fixedBaselineFirst.gateResult)
+    },
+  )
 })

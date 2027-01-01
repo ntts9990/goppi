@@ -30,6 +30,7 @@ describe("native local A/A", () => {
     roots.push(value.root)
     // When both arms execute through the real native adapter.
     const result = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: value.root,
       plan: value.plan,
       alias: "native",
@@ -42,6 +43,8 @@ describe("native local A/A", () => {
       status: "complete",
       complete_pairs: 2,
       missing_pairs: 0,
+      // Nothing of the system kept the two programs from the private data.
+      private_data_access: "possible",
       execution_assurance: {
         backend: "native",
         process_separation: "observed",
@@ -85,6 +88,7 @@ describe("native local A/A", () => {
     expect(
       canonicalJson(
         await runLocalAaPair({
+          forSelfImprovementGate: true,
           projectRoot: value.root,
           plan: value.plan,
           alias: "native",
@@ -101,7 +105,12 @@ describe("native local A/A", () => {
     // Given an authenticated completed pair.
     const value = await createNativeAaFixture()
     roots.push(value.root)
-    await runLocalAaPair({ projectRoot: value.root, plan: value.plan, alias: "tampered" })
+    await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: value.root,
+      plan: value.plan,
+      alias: "tampered",
+    })
     const path = join(value.root, ".goppi/aa-pairs/tampered/result.json")
     const result = LocalAaPairResultV2Schema.parse(JSON.parse(await readFile(path, "utf8")))
     const changed = {
@@ -115,7 +124,12 @@ describe("native local A/A", () => {
     // When replay encounters changed result bytes.
     // Then authentication fails closed.
     await expect(
-      runLocalAaPair({ projectRoot: value.root, plan: value.plan, alias: "tampered" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: value.root,
+        plan: value.plan,
+        alias: "tampered",
+      }),
     ).rejects.toThrow("LOCAL_AA_COMMITTED_RESULT_INVALID")
   }, 90000)
   it("rejects harness drift before the second arm starts", async () => {
@@ -147,7 +161,12 @@ describe("native local A/A", () => {
     })
     // When candidate execution encounters the changed frozen snapshot.
     await expect(
-      runLocalAaPair({ projectRoot: value.root, plan: value.plan, alias: "drift" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: value.root,
+        plan: value.plan,
+        alias: "drift",
+      }),
     ).rejects.toThrow("SNAPSHOT_IDENTITY_MISMATCH")
     // Then only the baseline reserved real attempts and no result was committed.
     expect(await readdir(join(value.root, ".goppi/native-attempts"))).toHaveLength(4)
@@ -172,6 +191,7 @@ describe("native local A/A", () => {
     try {
       await expect(
         runLocalAaPair({
+          forSelfImprovementGate: true,
           projectRoot: value.root,
           plan: value.plan,
           alias: "cancel",
@@ -191,6 +211,7 @@ describe("native local A/A", () => {
       await stat(join(value.root, ".goppi/native-attempts", first, "cleanup.json")),
     ).toBeDefined()
     const replay = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: value.root,
       plan: value.plan,
       alias: "cancel",
@@ -230,6 +251,7 @@ describe("native local A/A", () => {
       expect(initialAttempts.length).toBeGreaterThan(0)
       // Then fresh owner election preserves the unknown attempt and commits honest partial evidence.
       const replay = await runLocalAaPair({
+        forSelfImprovementGate: true,
         projectRoot: value.root,
         plan: value.plan,
         alias: "dead-owner",

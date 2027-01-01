@@ -19,17 +19,21 @@ import { SALTED_COMMITMENT_PROFILE } from "../content-addressing/salted-commitme
 import { DigestSchema } from "../contracts/common.js"
 import { DevelopmentStageSchema } from "../contracts/stage.js"
 import {
+  checkPairedTextLimit,
   PAIRED_EXECUTION_SCHEMA_V2,
   PAIRED_EXECUTION_SCHEMA_V3,
+  PAIRED_EXECUTION_SCHEMA_V4,
   PAIRED_MAX_ROWS,
   PairedAssignmentBindingSchema,
   type PairedExchangeBytes,
   type PairedRunExchangeExecution,
   type PairedRunExchangeExecutionV2,
   type PairedRunExchangeExecutionV3,
+  type PairedRunExchangeExecutionV4,
   type PairedRunExchangeManifest,
   type PairedRunExchangeRow,
   type PairedRunExchangeRowV2,
+  type PairedRunExchangeRowV3,
 } from "./paired-run-exchange.js"
 
 export const TRAJECTORY_DOCUMENT_SCHEMA = "goppi.paired_trajectory_exchange.document.v1" as const
@@ -145,8 +149,11 @@ export type PairedClosure = Readonly<{
 }>
 /** v3 adds only the analysis plan, so it shares the v2 companion. */
 export type PairedClosureV2 = Readonly<{
-  rows: readonly PairedRunExchangeRowV2[]
-  execution: PairedRunExchangeExecutionV2 | PairedRunExchangeExecutionV3
+  rows: readonly (PairedRunExchangeRowV2 | PairedRunExchangeRowV3)[]
+  execution:
+    | PairedRunExchangeExecutionV2
+    | PairedRunExchangeExecutionV3
+    | PairedRunExchangeExecutionV4
   manifest: PairedRunExchangeManifest
   bytes: PairedExchangeBytes
 }>
@@ -155,7 +162,8 @@ type AnyPairedClosure = PairedClosure | PairedClosureV2
 function hasSaltedAssignment(paired: AnyPairedClosure): paired is PairedClosureV2 {
   return (
     paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V2 ||
-    paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V3
+    paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V3 ||
+    paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V4
   )
 }
 
@@ -341,6 +349,8 @@ function validateParsedTrajectoryExchange(
   paired: AnyPairedClosure,
 ): void {
   const { document, manifest } = input
+  if (paired.execution.schema === PAIRED_EXECUTION_SCHEMA_V4)
+    checkPairedTextLimit(input.bytes["trajectory.json"])
   const v2 = document.schema === TRAJECTORY_DOCUMENT_SCHEMA_V2
   if (v2 !== hasSaltedAssignment(paired)) throw new TypeError("PAIRED_TRAJECTORY_FORMAT_MISMATCH")
   if (
@@ -515,7 +525,9 @@ function closedStages(paired: AnyPairedClosure) {
     .filter((stage) => stage.execution_status === "closed")
     .map((stage) => stage.stage)
 }
-function rowIdentity(row: PairedRunExchangeRow | PairedRunExchangeRowV2): string {
+function rowIdentity(
+  row: PairedRunExchangeRow | PairedRunExchangeRowV2 | PairedRunExchangeRowV3,
+): string {
   return canonicalJson(PairedTrajectoryRowKeySchema.unwrap().strip().parse(row))
 }
 function fileClaim(path: "trajectory.json" | "schema.json", bytes: Buffer) {

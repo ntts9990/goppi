@@ -448,6 +448,7 @@ async function snapshot(
     independent_acceptance: acceptance.status,
     acceptance_test_count: acceptance.test_count,
     execution_gate: execution.gate,
+    ...(execution.gateway_cleanup_unconfirmed ? { gateway_cleanup_unconfirmed: true } : {}),
     attempt_outcome: execution.outcome,
     policy_attempt: execution.policy_attempt,
     candidate_access: "not_authorized",
@@ -497,6 +498,7 @@ function taskNextAction(
 function executionNextAction(
   execution: TaskWorldExecutionAttemptState,
 ): TaskWorldTaskView["next_action"] | null {
+  if (execution.gateway_cleanup_unconfirmed) return "create_new_task"
   switch (execution.gate) {
     case "execution_evidence_invalid":
       return "preserve_evidence"
@@ -609,6 +611,8 @@ export function taskWorldResultCommand(taskId: string, project: string): string 
 /** One human sentence about the execution gate, shared by the CLI and MCP projections. */
 export function describeTaskWorldExecution(view: TaskWorldTaskView, project: string): string {
   const gate = `Execution gate ${view.execution_gate}${view.attempt_outcome === null ? "" : ` (${view.attempt_outcome})`}`
+  if (view.gateway_cleanup_unconfirmed)
+    return `${gate}. Goppi could not confirm whether a gateway container holding the API key remains. To check again, run goppi task recover --project ${shellSingleQuote(project)} --task ${view.task_id} on the host that started this attempt. You can create a new task.`
   switch (view.execution_gate) {
     case "not_prepared":
       return `${gate}: no execution policy is stored, so no attempt can start. ${NO_POLICY_COMMAND}`
@@ -679,7 +683,7 @@ function describeTaskWorldAttemptEvaluation(
         case "not_applicable":
           return `Its patch is sealed; no acceptance test run with an observed start has concluded (a run whose start Docker did not observe is retried, at most three runs in all). ${evaluate}`
         case "in_progress":
-          return `Its patch is sealed and an acceptance test run is journaled without a record. Evaluating again resumes that run and never starts another: the next call records a run that has already concluded; a run that has not concluded stays in progress while a process with its owner's PID exists on this host, is recovered and recorded once no such process exists, and never finishes on this host when its owner was recorded on another host. ${evaluate}`
+          return `Its patch is sealed and an acceptance test run is journaled without a record. Evaluating again resumes that run without rerunning a started test: for a concluded exercise it runs or retries the judge (at most three tries) and records the verdict; an unfinished run stays in progress while a process with its owner's PID exists on this host, is recovered and recorded once no such process exists, and never finishes on this host when its owner was recorded on another host. ${evaluate}`
         case "observed_accept_local_unverified":
           return "Its sealed patch was accepted by the sealed acceptance test in a local run. This is unverified: the candidate's code can steer what the test observes, and under the retired profile it shared the test's process and could forge or disable the verdict; the accept grants no merge authority."
         case "observed_reject":
@@ -687,7 +691,7 @@ function describeTaskWorldAttemptEvaluation(
         case "apply_failed":
           return "Its sealed patch left no file to test, so the acceptance test did not run."
         case "unknown":
-          return "Its patch is sealed, but the acceptance test established no verdict (a run that ended without its output or without an observation for its judge, or no observed start in three runs), or its record could not be verified."
+          return "Its patch is sealed, but the acceptance test established no verdict (a run that ended without its output or without an observation for its judge, or no observed start in three start attempts), or its record could not be verified."
       }
   }
 }

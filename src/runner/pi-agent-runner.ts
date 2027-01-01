@@ -3,6 +3,7 @@ import {
   Pi18SystemMessageProjection,
   type PiSystemMessageProjection,
 } from "../adapters/pi-events.js"
+import type { SelectedModel } from "../contracts/response-model.js"
 import {
   AGENT_RUNNER_STREAM_END_REJECTIONS,
   type AgentRunnerAdapter,
@@ -14,7 +15,9 @@ import {
 } from "./agent-runner.js"
 import {
   assertPiEventRepresentable,
+  capturedSelectedModel,
   completedAssistantReporting,
+  completedMessageImages,
   completedResponseModel,
   createPiLiveCaptureController,
   createPiStdoutLines,
@@ -151,7 +154,8 @@ export const pi130AgentRunner: AgentRunnerAdapter = Object.freeze({
 
 /**
  * Selected Pi 1.8.0 adapter; it keeps the validated system-message boundary under a new digest
- * domain. It also reports the other model names, which were checked for this version of Pi only.
+ * domain. It also reports the other model names and the images, which were checked for this version of
+ * Pi only.
  */
 export const pi180AgentRunner: AgentRunnerAdapter = Object.freeze({
   profile: "pi_1_8_0",
@@ -159,18 +163,25 @@ export const pi180AgentRunner: AgentRunnerAdapter = Object.freeze({
   parse: (input) => {
     const parsed = pi130AgentRunner.parse(input)
     return parsed.disposition === "completed"
-      ? { ...parsed, usage: withResponseModel(parsed.usage, input.capture) }
+      ? { ...parsed, usage: withPi180Facts(parsed.usage, input.capture) }
       : parsed
   },
   estimateCompletedUsage: (capture) => {
     const usage = pi130AgentRunner.estimateCompletedUsage(capture)
-    return usage === undefined ? undefined : withResponseModel(usage, capture)
+    return usage === undefined ? undefined : withPi180Facts(usage, capture)
   },
+  selectedModel: (capture, plan) => capturedSelectedModel(piCapture(capture).captures, plan),
 })
 
-function withResponseModel(usage: AgentRunnerUsage, capture: AgentRunnerCapture): AgentRunnerUsage {
-  const responseModel = completedResponseModel(piCapture(capture).captures)
-  return responseModel === undefined ? usage : { ...usage, responseModel }
+function withPi180Facts(usage: AgentRunnerUsage, capture: AgentRunnerCapture): AgentRunnerUsage {
+  const { captures } = piCapture(capture)
+  const responseModel = completedResponseModel(captures)
+  const images = completedMessageImages(captures)
+  return {
+    ...usage,
+    ...(responseModel === undefined ? {} : { responseModel }),
+    ...(images === undefined ? {} : { images }),
+  }
 }
 
 function createPi130CaptureController(input: {
@@ -183,33 +194,82 @@ function createPi130CaptureController(input: {
 function createPi180CaptureController(input: {
   readonly maxSteps: number
   readonly abortController: AbortController
+  readonly stopOnOtherModel?: SelectedModel
 }): AgentRunnerCaptureController {
   return createPiCaptureController(input, new Pi18SystemMessageProjection())
 }
 
 function createPiCaptureController(
-  input: { readonly maxSteps: number; readonly abortController: AbortController },
+  input: {
+    readonly maxSteps: number
+    readonly abortController: AbortController
+    readonly stopOnOtherModel?: SelectedModel
+  },
   projection: PiSystemMessageProjection,
 ): AgentRunnerCaptureController {
   const delegate = createPiLiveCaptureController(input)
   let malformed = false
   let rejection: AgentRunnerOutputRejection | undefined
 
+  /** Bytes of the messages that Pi printed. Pi prints a message before the request that sends it. */
+  let messageBytes = 0
+  let userMessageSeen = false
+  let answerSeen = false
+  let openNonAssistantMessage = false
+  let firstRequestClosed = false
+  let nonTextContentSeen = false
+  const countMessage = (event: unknown, line: string): void => {
+    const { type, message } = event as {
+      type?: unknown
+      message?: { role?: unknown; content?: unknown }
+    }
+    if (
+      type === "turn_end" ||
+      type === "agent_end" ||
+      type === "tool_execution_start" ||
+      type === "auto_retry_start"
+    ) {
+      firstRequestClosed = true
+      return
+    }
+    if (type === "message_start") {
+      if (message?.role !== "assistant") {
+        openNonAssistantMessage = true
+        if (message?.content !== undefined && !isTextOnlyMessageContent(message.content))
+          nonTextContentSeen = true
+      }
+      return
+    }
+    if (type !== "message_end") return
+    messageBytes += Buffer.byteLength(line, "utf8")
+    if (message?.role === "user") userMessageSeen = true
+    if (message?.role === "assistant") answerSeen = true
+    else {
+      openNonAssistantMessage = false
+      if (!isTextOnlyMessageContent(message?.content)) nonTextContentSeen = true
+    }
+  }
+
   const reject = (value: AgentRunnerOutputRejection | undefined): void => {
     rejection ??= value
     malformed = true
     input.abortController.abort()
   }
+  // The event reader stops at the step budget. The stdout reader still records a cut last line.
+  const shouldStopReading = (): boolean =>
+    malformed || (input.abortController.signal.aborted && !delegate.stoppedAtStepBudget())
+
   // Lines the system-message projection does not consume go on to the Pi event reader under the
   // same numbers, so either layer's rejection names the line of stdout it refused.
   const consumeLine = (line: string, observedAtUnixNano: string, lineNumber: number): void => {
-    if (line.length === 0 || malformed) return
+    if (line.length === 0 || shouldStopReading()) return
     try {
       const event: unknown = JSON.parse(line)
       // A system-message line the projection consumed is checked here, whole, as the event
       // reader checks every other line.
       if (projection.consume(event)) assertPiEventRepresentable(event)
       else delegate.consumeLine(line, observedAtUnixNano, lineNumber)
+      countMessage(event, line)
     } catch (cause) {
       reject(piLineRejection(cause, lineNumber))
     }
@@ -222,7 +282,7 @@ function createPiCaptureController(
 
   return Object.freeze({
     onStdoutChunk: (chunk, observedAtUnixNano) => {
-      if (malformed) return
+      if (shouldStopReading()) return
       try {
         lines.push(chunk, observedAtUnixNano)
       } catch (cause) {
@@ -230,14 +290,14 @@ function createPiCaptureController(
       }
     },
     finish: () => {
-      if (!malformed) {
+      if (!shouldStopReading()) {
         try {
           lines.end()
         } catch (cause) {
           notUtf8(cause)
         }
       }
-      if (!malformed) {
+      if (!shouldStopReading()) {
         try {
           projection.finish()
         } catch (cause) {
@@ -254,6 +314,7 @@ function createPiCaptureController(
           ? undefined
           : captured.rejection
       const first = firstRejection(rejection, inner)
+      const streamIntact = !malformed && first?.reason === "stream_unfinished"
       return Object.freeze({
         captures: captured.captures,
         ...(captured.controllerCause === undefined
@@ -262,7 +323,34 @@ function createPiCaptureController(
         malformed: malformed || captured.malformed,
         ...(first === undefined ? {} : { rejection: first }),
         turnStarts: captured.turnStarts,
+        ...(userMessageSeen &&
+        !answerSeen &&
+        !openNonAssistantMessage &&
+        !firstRequestClosed &&
+        !nonTextContentSeen &&
+        captured.turnStarts === 1 &&
+        captured.controllerCause === undefined &&
+        streamIntact
+          ? { onlyOpenRequestBytes: messageBytes }
+          : {}),
       })
     },
   })
+}
+
+/**
+ * The byte-count bound rests on every token being at least one byte of text. An image (or any
+ * non-text block) can be billed for more tokens than its encoded bytes, so only plain text
+ * messages qualify.
+ */
+function isTextOnlyMessageContent(content: unknown): boolean {
+  if (typeof content === "string") return true
+  if (!Array.isArray(content)) return false
+  return content.every(
+    (block) =>
+      typeof block === "object" &&
+      block !== null &&
+      (block as { type?: unknown }).type === "text" &&
+      typeof (block as { text?: unknown }).text === "string",
+  )
 }

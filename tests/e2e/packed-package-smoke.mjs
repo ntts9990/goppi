@@ -17,6 +17,7 @@ import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/support
 import { installConsumerDependencies } from "./consumer-install.mjs"
 import { assertPackedMcpReads } from "./mcp-client.mjs"
 import { assertReviewedInstall, npmInstalledPackages } from "./package-dependencies.mjs"
+import { installedVersionLine } from "./package-dir-hash.mjs"
 import { releaseTarballIn } from "./release-tarball.mjs"
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
@@ -46,7 +47,10 @@ try {
   assert.equal(installedPackage.name, "@ntts9990/goppi")
   const version = spawnSync(bin, ["--version"], { cwd: consumerDirectory, encoding: "utf8" })
   assert.equal(version.status, 0)
-  assert.equal(version.stdout, `${installedPackage.name} ${installedPackage.version}\n`)
+  assert.equal(
+    version.stdout,
+    await installedVersionLine(join(consumerDirectory, "node_modules/@ntts9990/goppi")),
+  )
   assert.equal(version.stderr, "")
   const help = spawnSync(bin, ["--help"], { cwd: consumerDirectory, encoding: "utf8" })
   assert.equal(help.status, 0)

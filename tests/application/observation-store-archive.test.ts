@@ -115,7 +115,10 @@ it("backs up all observation roots and restores digest-identical private evidenc
     retention_pins: 1,
     retention_tombstones: 1,
   })
-  expect(await readdir(join(destination, ".goppi"))).toEqual(["imported-observation-stores"])
+  expect((await readdir(join(destination, ".goppi"))).sort()).toEqual([
+    ".gitignore",
+    "imported-observation-stores",
+  ])
   for (const [path, text] of original.snapshot.records)
     expect(await readFile(join(destination, restored.evidence_root, "source", path), "utf8")).toBe(
       text,

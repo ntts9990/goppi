@@ -12,8 +12,8 @@
   "entries": [
     ["application/agent-surface/tools.ts", "path_segment", 1, "C2-b-2", "S1 executor attempt ID of the world tools' attempt_id, moved from mcp/protocol.ts with the input schemas (AX-1); the attempt ID owner in contracts/ replaces it through the app-kernel lookup contract"],
     ["application/baseline-discovery/verifier-control-contracts.ts", "open_colon_token", 1, "C2-b-3", "D9 baseline verifier control ID; named or merged once its exchange path is checked"],
+    ["application/field-paths.ts", "executor_environment_name", 1, "design", "A plain identifier step of an issue path, printed with a dot; no environment name"],
     ["application/live-execution/command.ts", "application_failure_code", 1, "C2-b-1b", "S11 application failure code passed through from a cause"],
-    ["application/live-execution/command.ts", "executor_environment_name", 1, "design", "A plain identifier step of an issue path, printed with a dot; no environment name"],
     ["application/live-execution/harness-snapshot.ts", "path_segment", 1, "C2-b-3", "#d1"],
     ["application/live-execution/native-snapshot-validation.ts", "workspace_leaf_hex_namespace", 1, "C2-b-3", "#s14"],
     ["application/live-execution/plan.ts", "image_reference_without_space_or_at", 1, "C2-b-3", "#d2"],

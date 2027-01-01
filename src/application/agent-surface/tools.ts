@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { DigestSchema } from "../../contracts/common.js"
+import { ExternalImportAliasSchema } from "../../contracts/external-run.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { TASK_WORLD_RESULT_PATH_LIMIT } from "../../contracts/task-world-execution.js"
 import { TaskWorldTaskIdSchema } from "../../contracts/task-world-task.js"
@@ -13,6 +14,9 @@ import type {
 } from "../agent-result.js"
 import type { TaskWorldLiveHostDependencies } from "../assembly/task-world.js"
 import type { ApplicationCommandResult } from "../command-contracts.js"
+import { ExternalRunError } from "../offline-assessment/external-run/errors.js"
+import { readExternalSummary } from "../offline-assessment/external-run/read-summary.js"
+import { listExternal } from "../offline-assessment/external-run/service.js"
 import { runReadQuery } from "../orchestration/command-service.js"
 import { executeReadQuery, ReadQueryArgumentError } from "../run-query.js"
 import {
@@ -26,6 +30,8 @@ import {
   AgentArgumentError,
   type AgentCall,
   agentError,
+  agentNextAction,
+  agentResult,
   agentSurfaceProfile,
   type JsonObject,
 } from "./envelope.js"
@@ -37,7 +43,7 @@ import { taskListEnvelope, taskResultEnvelope, worldCheckEnvelope } from "./task
  * boundary within the first 512 characters, the one entry tool, and how to read every result.
  */
 export const AGENT_SURFACE_INSTRUCTIONS =
-  "Goppi judges AI agent and harness changes for this one project against sealed evaluation criteria and direct local observations. Search these tools when the user asks whether an agent change or patch passed, what an evaluation run concluded, which evidence and limits a verdict has, or what is missing before an evaluation. A verdict is evidence for a person, never merge, deploy or approval authority (merge_authorized is always false). Call an execution tool only after an explicit user decision. Every tool works on the one project this server was started with. Execution tools exist only when the operator enabled them at startup and spend local compute or model budget. Start with goppi_inspect_project when setup is unknown. Every result has the same envelope: status says whether the call did its job; verdict says what the evidence shows; limits says what it does not establish; next_actions names a tool, an operator CLI command or a human decision, with its effects. No result is permission to run anything, by tool or CLI. Plans, evaluation-set approval and hidden-test review are CLI or human steps."
+  "Goppi judges AI agent and harness changes for this one project against sealed evaluation criteria and direct local observations. Search these tools when the user asks whether an agent change or patch passed, what an evaluation run concluded, which evidence and limits a verdict has, or what is missing before an evaluation. A verdict is evidence for a person, never merge, deploy or approval authority (merge_authorized is always false). Call an execution tool only after an explicit user decision. Every tool works on the one project this server was started with. Execution tools exist only when the operator enabled them at startup and spend local compute or model budget. Start with goppi_inspect_project when setup is unknown. Every result has the same envelope: status says whether the call did its job; verdict says what the evidence shows; limits says what it does not establish; next_actions names a tool, an operator CLI command or a human decision, with its effects. No result is permission to run anything, by tool or CLI. Plans, evaluation-set approval and hidden-test review are CLI or human steps. External imports have read-only list and get tools. They do not authenticate external execution or expose private answers."
 
 // Input schemas carry no zod .readonly(): it adds readOnly: true to the JSON Schema a client shows
 // the model, which says nothing about an argument. The shared DigestSchema is readonly, so a plan
@@ -128,7 +134,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_inspect_project",
     title: "Inspect project readiness",
     description:
-      "Check whether this project is set up for Goppi evidence review and what is missing before an evaluation. Use first when setup is unknown. Not for reading results; use goppi_list_runs or goppi_list_tasks. Effects: read-only; no Docker, model calls or writes. Returns the project state, its checks and next actions; the limits say whether execution readiness stays unknown.",
+      "Check Goppi evidence review setup. Use first if setup is unknown. Not for results (goppi_list_runs or goppi_list_tasks). Effects: read-only, no Docker or model calls. Returns project state, checks, execution readiness limits and next actions.",
     input: z.object({}).strict(),
     operation: "project.inspect",
     profile: "read_only",
@@ -140,7 +146,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_get_world_check",
     title: "Read a saved task-world Docker check",
     description:
-      "Read a model-free Docker wiring check by exact attempt ID. Use to diagnose its process status and, when recorded, its immutable observation and delta. A successful process with a missing observation is unavailable evidence; failed or unfinished processes can correctly have no observation. Not for agent results or acceptance; use goppi_get_task. Effects: read-only; starts no process. Returns the attempt, the observation state, evidence limits and next actions.",
+      "Read a model-free Docker wiring check by attempt ID. Use to diagnose its process status, observation and delta. A succeeded process missing an observation is unavailable evidence; failed or unfinished ones may lack one. Not for agent results or acceptance; use goppi_get_task. Effects: read-only; starts no process. Returns the attempt, observation state, limits and next actions.",
     input: AttemptInput,
     operation: "world.check",
     profile: "read_only",
@@ -154,7 +160,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_list_tasks",
     title: "List stored coding task IDs",
     description:
-      "List stored coding task IDs (historical bug-fix tasks prepared for agent evaluation) in this project. Use to find a task ID before goppi_get_task. Not for evaluation runs; use goppi_list_runs. Effects: read-only; reads no private reference fix and starts nothing. Returns a bounded page of task IDs; the next action continues the list.",
+      "List stored coding task IDs (bug-fix tasks for agent evaluation). Use to find a task ID before goppi_get_task. Not for evaluation runs; use goppi_list_runs. Effects: read-only; reads no private reference fix, starts nothing. Returns a bounded page of task IDs; next action continues.",
     input: z
       .object({
         limit: z
@@ -183,7 +189,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_get_task",
     title: "Get a coding task's verdict and evidence",
     description:
-      "Get one stored coding task's verdict and evidence: whether the sealed patch of its single agent attempt passed the sealed acceptance test. Use when the user names a task ID or asks whether an agent's fix passed; find IDs with goppi_list_tasks. Not for listing tasks or running, recovering or evaluating an attempt; an operator evaluates with goppi task evaluate. Effects: read-only; it starts and writes nothing, grants no candidate access, and check_workspace only rereads the task workspace. Returns the verdict, limits, next action and the task result, its changed paths paged: a file review is an unverified operator declaration and an accept stays local and unverified. A verdict is not merge approval.",
+      "Check whether one agent attempt's sealed patch passed sealed acceptance. Use a coding task ID from the user or goppi_list_tasks. Not for listing, running, recovering or evaluating attempts (operators use goppi task evaluate). Effects: read-only, no execution or candidate access. check_workspace only rereads the workspace. Returns verdict, limits, next action, result and paged changed paths. Limits: a file review is an unverified operator declaration and an accept stays local and unverified. No merge approval.",
     input: z
       .object({
         task_id: TaskWorldTaskIdSchema.describe("Exact task ID returned by goppi task create"),
@@ -214,14 +220,84 @@ const AGENT_TOOLS: readonly AgentTool[] = [
       }),
   }),
   tool({
+    name: "goppi_list_external",
+    title: "List external imports",
+    description:
+      "List external import aliases in this project. Use to find an alias before goppi_get_external. Not for reading case material or verifying an external runner. Effects: read-only; starts no process or write. Returns the aliases and the next read action.",
+    input: z.object({}).strict(),
+    operation: "external.list",
+    profile: "read_only",
+    action: "list_external",
+    annotations: READ_ONLY,
+    call: async (_input, context) => {
+      const data = await listExternal(context.projectRoot)
+      const profile = agentSurfaceProfile(context.executionTools, context.projectRoot)
+      return agentResult({
+        operation: "external.list",
+        status: "complete",
+        summary: `Stored external imports: ${data.items.length}.`,
+        subject: data,
+        limits: ["agent_execution_not_observed", "producer_origin_not_established"],
+        next_actions:
+          data.items[0] === undefined
+            ? []
+            : [
+                agentNextAction("get_external", profile, {
+                  import_alias: data.items[0].import_alias,
+                }),
+              ],
+      })
+    },
+  }),
+  tool({
+    name: "goppi_get_external",
+    title: "Read an external import summary",
+    description:
+      "Read one external import's state and counts. Use after goppi_list_external or with an exact alias. Not for private answers, verifier source, attached bytes or execution approval. Effects: read-only; starts no process or write. Returns the state, mismatch count or staged gates, evidence limits and next human review action.",
+    input: z
+      .object({
+        import_alias: ExternalImportAliasSchema.describe("Exact stored external import alias"),
+      })
+      .strict(),
+    operation: "external.get",
+    profile: "read_only",
+    action: "get_external",
+    annotations: READ_ONLY,
+    call: async (input, context) => {
+      const profile = agentSurfaceProfile(context.executionTools, context.projectRoot)
+      let data: Awaited<ReturnType<typeof readExternalSummary>>
+      try {
+        data = await readExternalSummary(context.projectRoot, input.import_alias)
+      } catch (cause) {
+        if (cause instanceof ExternalRunError && cause.code === "EXTERNAL_IMPORT_NOT_FOUND")
+          return agentError("external.get", "external_import_not_found", profile, {
+            args: { import_alias: input.import_alias },
+          })
+        throw cause
+      }
+      return agentResult({
+        operation: "external.get",
+        status: "complete",
+        summary: `External import ${input.import_alias}: ${data.state}.`,
+        subject: data,
+        limits: [
+          "agent_execution_not_observed",
+          "file_review_unverified",
+          "producer_origin_not_established",
+        ],
+        next_actions: [agentNextAction("review_result", profile)],
+      })
+    },
+  }),
+  tool({
     name: "goppi_validate_plan",
     title: "Validate a sealed plan",
     description:
-      "Check that a sealed evaluation plan and its local prerequisites are valid before an evaluation, and get the exact evaluate arguments. Use before goppi_evaluate_plan. Not for creating or editing plans, which are CLI steps. Effects: read-only. Returns valid or invalid for the checks performed and the next actions; evaluating needs an explicit user decision and startup execution permission, else the action names its CLI command.",
+      "Check a sealed plan and local prerequisites. Use before goppi_evaluate_plan. Not for authoring (CLI only). Effects: read-only. Returns validity and evaluate arguments. Execution requires user decision and startup permission, else use CLI.",
     input: z
       .object({
         plan: PlanReference.describe(
-          "Existing sealed local plan alias or sha256 digest, not a file path. Create/seal plans through the CLI first.",
+          "Sealed local plan alias or sha256 digest, not a file path. Seal plans via CLI first.",
         ),
       })
       .strict(),
@@ -235,7 +311,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_list_runs",
     title: "List stored runs",
     description:
-      "List stored Goppi evaluation runs (paired harness-change evaluations) with their classification. Use to find a run alias before goppi_get_run. Not for coding tasks; use goppi_list_tasks. Effects: read-only; a synthetic try it may suggest is not run. Returns a bounded page of aliases, storage states and classifications; the next action continues the list.",
+      "List paired harness evaluation runs. Use to find aliases for goppi_get_run. Not for tasks (goppi_list_tasks). Effects: read-only, never runs a suggested synthetic try. Returns paged aliases, storage states, classifications and continuation action.",
     input: z
       .object({
         limit: z
@@ -272,7 +348,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_get_run",
     title: "Inspect a stored run",
     description:
-      "Get the verdict of one stored evaluation run of an AI agent or harness change. Use after goppi_list_runs or with a known run alias. Not for billing or liveness after an interruption; use goppi_get_execution_state. Effects: read-only; never starts or resumes work. Returns the classification (screened, confirmed, improvement_observed, indeterminate, rejected or incomplete), limits and next actions; only subject.data.storage_state=complete includes a locally authenticated stored result, and subject.data.view.evidence_scope states per-stage source binding. A verdict is not merge approval.",
+      "Get an agent or harness evaluation verdict. Use a known alias or goppi_list_runs first. Not for billing or liveness (goppi_get_execution_state). Effects: read-only, no start or resume. Returns the gate classification or comparison result, limits and next actions. Only subject.data.storage_state=complete includes a locally authenticated stored result. See subject.data.view.evidence_scope for stage source binding. No merge approval.",
     input: z
       .object({
         run_alias: RunAlias,
@@ -305,7 +381,7 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_get_execution_state",
     title: "Inspect execution and decision separately",
     description:
-      "After an interrupted or timed-out evaluation, check whether its stored result record is complete, its quality decision and whether it may have charged model budget. Use before deciding to resume or rerun. Not for the full verdict or provenance; use goppi_get_run. Effects: read-only; starts zero attempts and never resumes work. Returns the record state, decision, resume_possible and may_have_charged; the limits keep activity, cleanup and billing unknown.",
+      "Check result completion, decision and possible model charges after interruption or timeout. Use before resume or rerun. Not for verdict details or provenance (goppi_get_run). Effects: read-only, no attempts or resume. Returns stored result record state, decision, resume_possible and may_have_charged. Activity, cleanup and billing remain unknown.",
     input: z.object({ run_alias: RunAlias }).strict(),
     operation: "run.state",
     profile: "read_only",
@@ -319,14 +395,18 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     name: "goppi_evaluate_plan",
     title: "Evaluate a sealed plan",
     description:
-      "Run, resume or replay one sealed-plan evaluation of the baseline and candidate harness on the approved evaluation set. Use only after goppi_validate_plan and an explicit user decision to spend local compute and model budget. Not for reading past results; use goppi_get_run. Effects: starts local processes, may call model providers, spend budget and take long; cancelling stops owned work and waits for cleanup. Returns the run's classification, or a failure code with next actions; reuse the run_alias to recover. Never approves a merge or an evaluation set.",
+      "Run, resume or replay a sealed baseline/candidate comparison on approved cases. Use after goppi_validate_plan and explicit user consent to spend compute and model budget. Not for past results (goppi_get_run). Effects: starts processes, may call providers, spend budget and take time. Cancellation stops owned work and awaits cleanup. Returns classification or failure code and next actions. Reuse run_alias to recover. Never approves merges or evaluation sets.",
     input: z
       .object({
         plan: PlanReference.describe(
-          "Existing sealed plan alias or digest. Check it with goppi_validate_plan before a new evaluation.",
+          "Sealed plan alias or digest. First call goppi_validate_plan.",
         ),
+        for_self_improvement_gate: z
+          .boolean()
+          .optional()
+          .describe("Set true only for a v2 self-improvement gate."),
         run_alias: LocalAliasSchema.describe(
-          "Explicit stable alias for this evaluation. Reuse it to recover/replay the same identity; use goppi_get_run to inspect prior work. A different plan under the same alias is refused.",
+          "Stable alias. Reuse it to recover or replay the same plan. Other plans are refused. Inspect prior work with goppi_get_run.",
         ),
       })
       .strict(),
@@ -343,12 +423,12 @@ const AGENT_TOOLS: readonly AgentTool[] = [
     },
     call: async (input, context) => {
       if (context.evaluate === undefined) throw new TypeError("AGENT_EVALUATION_UNAVAILABLE")
-      const result = await context.evaluate(
-        { plan: input.plan, run_alias: input.run_alias },
-        { signal: context.signal, onProgress: context.onProgress },
-      )
+      const result = await context.evaluate(input, {
+        signal: context.signal,
+        onProgress: context.onProgress,
+      })
       return planEvaluationEnvelope(
-        { plan: input.plan, run_alias: input.run_alias },
+        input,
         result,
         agentSurfaceProfile(context.executionTools, context.projectRoot),
       )

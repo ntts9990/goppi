@@ -177,6 +177,8 @@ export type TaskWorldPiAttemptState = Readonly<{
   exit_code: number | null
   binding_check: TaskWorldPiBindingCheck | null
   cleanup: "not_started" | "unknown" | DockerCleanupState
+  /** The live gateway may remain after a recovery that got a not-found answer. */
+  gateway_cleanup_unconfirmed?: true
   delta: TaskWorldPiAttemptResult["delta"]
   ledger: TaskWorldPiAttemptResult["ledger"]
   policy_attempt: TaskWorldPiAttemptResult["policy_attempt"]
@@ -471,12 +473,14 @@ export function classifyTaskWorldAttemptEvaluation(
   // Another generation may run after an unobserved start; anything else awaits its record.
   const startsNew =
     latest.state === "unobserved" && latest.generation < TASK_WORLD_ACCEPTANCE_GENERATIONS - 1
+  const unobservedJudge =
+    latest.state === "concluded" && latest.judges.at(-1)?.state === "unobserved"
   return {
     patch_receipt: "sealed",
     acceptance_run: startsNew ? "not_run" : "in_progress",
     evaluation_reason: startsNew
       ? (retired ?? "evaluation_infrastructure_unobserved")
-      : latest.state === "unobserved"
+      : latest.state === "unobserved" || unobservedJudge
         ? "evaluation_infrastructure_unobserved"
         : null,
     evaluation_attempt_id: latest.attempt_id,
@@ -1489,6 +1493,7 @@ async function readTaskWorldLiveExecutionAttempt(
     exit_code: live.exit_code,
     binding_check: live.binding_check,
     cleanup: live.cleanup,
+    ...(journaled?.gatewayRecoveryMissing ? { gateway_cleanup_unconfirmed: true as const } : {}),
     delta: liveDelta(live, observation),
     ledger: { status: journaled?.journal.ledger?.status ?? "not_recorded", summary: null },
     policy_attempt: live.policy_attempt,

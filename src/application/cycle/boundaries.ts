@@ -5,18 +5,22 @@ import type { VerifierEvidenceBundle } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import type { PatchManifestV2 } from "../../contracts/patch-manifest-v2.js"
-import type { DevelopmentStage } from "../../contracts/stage.js"
+import { type DevelopmentStage, stageStopCode } from "../../contracts/stage.js"
 import { EvalsetApprovalReceiptSchema } from "../../evalset/authoring.js"
 import { createAuthoringView, verifyPartitionReceipt } from "../../evalset/split.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
 import type { ApprovedEvalsetBundle } from "../../evalset/storage.js"
 import { AuthoringViewSchema, EvalsetSchema, PartitionReceiptSchema } from "../../evalset/types.js"
 import type { GateClaimPolicy } from "../../evidence/gate-claim-policy.js"
+import { sealAcceptanceDecision } from "../../gates/decision-contract.js"
 import { evaluateAcceptance } from "../../gates/evaluate-acceptance.js"
+import { comparisonScreen } from "../../measurement/comparison-question.js"
+import { plannedDisposition } from "../../measurement/planned-disposition.js"
 import {
   calculateMeasurementPolicyDigest,
   type MeasurementPolicy,
 } from "../../measurement/policy.js"
+import type { MeasurementReceipt, StageExecutionAttestation } from "../../measurement/receipts.js"
 import {
   type CompletedStageExecution,
   type ManualCycleRequest,
@@ -200,6 +204,31 @@ export function verifyStageProvenance(
   }
 }
 
+/** Creation and reuse require the same attested repeat set before opening the next stage. */
+export function stageRepeatsMatch(
+  single: boolean,
+  receipt: MeasurementReceipt,
+  attestation: StageExecutionAttestation,
+  expected: number | undefined,
+) {
+  if (single)
+    return (
+      expected === 1 &&
+      receipt.schema === "goppi.measurement_receipt.v1" &&
+      attestation.schema === "goppi.stage_execution_attestation.v1" &&
+      receipt.observations.runs_per_task === 1
+    )
+  return (
+    receipt.schema === "goppi.measurement_receipt.v2" &&
+    attestation.schema === "goppi.stage_execution_attestation.v2" &&
+    receipt.repeats.length === expected &&
+    receipt.observations.runs_per_task === expected &&
+    attestation.expected_repeats === expected &&
+    receipt.repeat_set_digest === attestation.repeat_set_digest &&
+    canonicalJson(receipt.repeats) === canonicalJson(attestation.repeats)
+  )
+}
+
 export function verifyReusableStageArtifact(
   request: ManualCycleRequest,
   approved: ApprovedEvalsetBundle,
@@ -212,6 +241,7 @@ export function verifyReusableStageArtifact(
     readonly state: CycleMachineState
     readonly projectConfigDigest: string
     readonly measurementPolicy: MeasurementPolicy
+    readonly comparison?: ComparisonContext
   }>,
 ): void {
   const identityMatches =
@@ -223,12 +253,7 @@ export function verifyReusableStageArtifact(
   if (artifact.status === "closed") {
     const rejected = artifact.classification === "rejected"
     const receipt = artifact.stop_receipt
-    const expectedReason =
-      receipt.reason === "partial"
-        ? "partial_stage"
-        : receipt.reason === "budget"
-          ? "budget_stop"
-          : "hard_failure"
+    const expectedReason = stageStopCode[receipt.reason]
     const semanticsMatch =
       artifact.next_state === (rejected ? "rejected" : expected.state.lifecycle) &&
       rejected === artifact.hard_failures.length > 0 &&
@@ -253,26 +278,42 @@ export function verifyReusableStageArtifact(
     artifact.evidence.provenance.split_policy_digest === approved.partition.split_policy_digest &&
     artifact.evidence.provenance.assignment_digest === approved.partition.assignment_digest &&
     artifact.evidence.provenance.config_hash === expected.projectConfigDigest &&
+    (expected.measurementPolicy.schema !== "goppi.measurement_policy.v2" ||
+      artifact.measurement_receipt.missingness_sensitivity?.worst_case_interval !== null) &&
     artifact.measurement_receipt.measurement_policy_digest ===
       calculateMeasurementPolicyDigest(expected.measurementPolicy)
+  const expectedRepeats =
+    expected.measurementPolicy.schema === "goppi.measurement_policy.v3"
+      ? expected.comparison?.repeats
+      : expected.measurementPolicy.expected_repeats
+  // A v2 gate can seal an indeterminate single run when its repeat policy was unmet.
+  const single = artifact.schema === "goppi.cycle_stage_artifact.v1"
   const repeatsMatch =
-    artifact.schema === "goppi.cycle_stage_artifact.v1" ||
-    (artifact.measurement_receipt.schema === "goppi.measurement_receipt.v2" &&
-      artifact.execution_attestation.schema === "goppi.stage_execution_attestation.v2" &&
-      artifact.measurement_receipt.repeats.length === expected.measurementPolicy.expected_repeats &&
-      artifact.execution_attestation.expected_repeats ===
-        expected.measurementPolicy.expected_repeats &&
-      artifact.measurement_receipt.repeat_set_digest ===
-        artifact.execution_attestation.repeat_set_digest &&
-      canonicalJson(artifact.measurement_receipt.repeats) ===
-        canonicalJson(artifact.execution_attestation.repeats))
-  const expectedDecision = evaluateAcceptance({
-    schema: "goppi.gate_evaluation_request.v1",
-    policy: gatePolicy,
-    evidence: artifact.evidence,
-    current_state: expected.state.lifecycle,
-  })
+    (single && expected.measurementPolicy.schema === "goppi.measurement_policy.v2") ||
+    stageRepeatsMatch(
+      single,
+      artifact.measurement_receipt,
+      artifact.execution_attestation,
+      expectedRepeats,
+    )
+  const expectedDecision =
+    expected.measurementPolicy.schema === "goppi.measurement_policy.v3"
+      ? comparisonStageDecision(
+          expected.measurementPolicy,
+          gatePolicy,
+          approved,
+          artifact.evidence,
+          expected.state.lifecycle,
+          expected.comparison,
+        )
+      : evaluateAcceptance({
+          schema: "goppi.gate_evaluation_request.v1",
+          policy: gatePolicy,
+          evidence: artifact.evidence,
+          current_state: expected.state.lifecycle,
+        })
   if (
+    artifact.next_state !== expectedDecision.next_state ||
     !evidenceMatches ||
     !repeatsMatch ||
     canonicalJson(expectedDecision) !== canonicalJson(artifact.decision)
@@ -287,4 +328,91 @@ function sameValues(left: readonly string[], right: readonly string[]): boolean 
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
+}
+
+export type ComparisonContext = Readonly<{
+  repeats: number
+  independenceDeclared: boolean | null
+  primary: Readonly<Record<"baseline" | "candidate", VerifierEvidenceBundle>>
+  unplannedImage: (caseId: string, arm: "baseline" | "candidate", repeatIndex?: number) => boolean
+}>
+
+/** The opening mark is recalculated from the same primary bundles on creation and reuse.
+ * No stage of a comparison can authorize a merge or confirm a patch. */
+export function comparisonStageDecision(
+  policy: Extract<MeasurementPolicy, { schema: "goppi.measurement_policy.v3" }>,
+  gate: GateClaimPolicy,
+  approved: ApprovedEvalsetBundle,
+  evidence: Extract<StageArtifact, { status: "evaluated" }>["evidence"],
+  state: CycleMachineState["lifecycle"],
+  context?: ComparisonContext,
+) {
+  if (!context) throw new CycleError("STALE_CYCLE_INPUT")
+  const { primary } = context
+  const other = evidence.hard_failures.length === 0
+  let passed = evidence.basis === "same_batch" && other
+  if (evidence.basis === "held_in") {
+    const { schema: _schema, ...fields } = policy
+    const cases = (split: string) =>
+      approved.partition.assignments
+        .filter((item) => item.split === split)
+        .map((item) => ({ case: item.case_id }))
+    const heldIn = cases("explore")
+    const outcomes = (["baseline", "candidate"] as const).flatMap((arm) => {
+      const bundle = primary[arm]
+      if (
+        bundle.content_digest !== evidence[arm].verifier_evidence_digest ||
+        bundle.outcomes.length !== heldIn.length
+      )
+        throw new CycleError("STALE_CYCLE_INPUT")
+      return bundle.outcomes.map((item) => {
+        const disposition = plannedDisposition(
+          item.outcome,
+          bundle.content_digest,
+          context.unplannedImage(item.case_id, arm),
+        )
+        if (disposition.kind === "observed" && disposition.outcome.kind !== "binary")
+          throw new CycleError("STAGE_RESULT_INVALID")
+        const outcome =
+          disposition.kind === "observed"
+            ? disposition.outcome.value
+              ? "pass"
+              : "fail"
+            : disposition.reason
+        return { case: item.case_id, arm, repeat: 0, run: bundle.content_digest, outcome }
+      })
+    })
+    passed = comparisonScreen({
+      ...fields,
+      source: "goppi",
+      independence_declared: context.independenceDeclared,
+      third_arm: false,
+      has_groups: false,
+      mixed_order_kept: null,
+      screen_requires: gate.required_claims.held_in.map((item) => item.claim_id),
+      stages: {
+        held_in: {
+          state: "evaluated",
+          cases: heldIn,
+          outcomes,
+          other_claims_passed: other,
+          screen_passed: false,
+        },
+        held_out: { state: "not_run", cases: cases("confirm") },
+      },
+    })
+  }
+  return sealAcceptanceDecision({
+    schema: "goppi.acceptance_decision.v1",
+    patch_id: evidence.patch_id,
+    stage: evidence.basis,
+    classification: passed ? "screened" : "indeterminate",
+    from_state: state,
+    next_state: passed ? "screened" : state,
+    evidence_digest: evidence.content_digest,
+    claim_policy_digest: gate.content_digest,
+    reason_codes: [passed ? "stage_screened" : other ? "claim_not_measured" : "hard_failure"],
+    human_review: "required",
+    merge_authorized: false,
+  })
 }

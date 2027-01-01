@@ -36,10 +36,10 @@ jobs:
     # The same runner image as ci.yml, so the release runs on the image the pull request gates used.
     runs-on: ubuntu-26.04
     # Pack, acceptance, then check the packed tarball. scripts/quality.mjs bounds each stage; this limit only ends a
-    # run that is slow overall. A measured rehearsal took 119 min 33 s: the full gate 87 min 32 s
-    # (the eight product test shards run one after another on this one runner) and the 14
-    # acceptance stages 26 min 23 s. 240 minutes leaves about twice that.
-    timeout-minutes: 240
+    # run that is slow overall. Of the two goppi 0.0.6 runs, the rehearsal was the slower one, with
+    # 145 minutes: the full gate 110 min 28 s (the nine product test shards run one after another on
+    # this one runner) and the acceptance stages 30 min 36 s. The limit is about twice that.
+    timeout-minutes: 300
     outputs:
       package: ${{ steps.pack.outputs.package }}
       sha256: ${{ steps.pack.outputs.sha256 }}

@@ -4,14 +4,19 @@ import {
   ExternalPairedSubmissionSchema,
   ExternalPairedSubmissionV2Schema,
 } from "../../contracts/external-paired-submission.js"
+import { REPO_HEAD_BUNDLE_MAX_BYTES } from "./repo-head-contract.js"
 
 const NEW_ID = "seal the plan again with a new ID and submit all answers there"
-const NOTHING_STORED = "This command stored nothing. If the slot was empty, it is still open."
+export const NOTHING_STORED =
+  "This command stored nothing. If the slot was empty, it is still open."
 const OTHER_SLOTS =
   "You can still submit to the empty slots. Do this before you run paired-grade, because it closes every empty slot."
 const BEFORE_GRADE =
   "If the assessment still has empty slots that you want to use, submit to them before you run paired-grade, because it closes every empty slot."
-const SLOT_USED = `Goppi recorded a format error for this slot, and paired-grade counts it with no value. You cannot submit this slot again. ${OTHER_SLOTS} To use this result, correct the file, then ${NEW_ID}.`
+export const SLOT_USED = `Goppi recorded a format error for this slot, and paired-grade counts it with no value. You cannot submit this slot again. ${OTHER_SLOTS} To use this result, correct the file, then ${NEW_ID}.`
+
+export const NOT_GRADED =
+  "Nothing was graded, and no report was written. Run paired-grade again after the correction."
 
 /**
  * What a person can do after each refusal of an external paired assessment. A code without an entry
@@ -21,7 +26,22 @@ const SLOT_USED = `Goppi recorded a format error for this slot, and paired-grade
 export const EXTERNAL_PAIRED_REMEDIATIONS = {
   EXTERNAL_PAIRED_SUBMISSION_FORMAT_INVALID: `The file does not agree with the submission format. ${SLOT_USED}`,
   EXTERNAL_PAIRED_SUBMISSION_SLOT_MISMATCH: `The file is for a different slot: the listed fields do not agree with --case, --arm, or --repeat. ${NOTHING_STORED} Correct the options or the file, then submit again.`,
-  EXTERNAL_PAIRED_REPO_HEAD_NOT_GRADED: `This version of Goppi cannot grade a repo_head artifact, so it always refuses this file. ${NOTHING_STORED} You can submit a final_answer or patch artifact for the slot.`,
+  EXTERNAL_PAIRED_ARTIFACT_KIND_MISMATCH: `The file holds an artifact of a kind that this case does not take. ${NOTHING_STORED} Submit a file of the kind that the case takes.`,
+  EXTERNAL_PAIRED_BUNDLE_REQUIRED: `A repo_head artifact needs its bundle file. Add --bundle <project-relative-private.bundle>. ${NOTHING_STORED}`,
+  EXTERNAL_PAIRED_BUNDLE_UNEXPECTED: `Only a repo_head artifact has a bundle file. Remove --bundle. ${NOTHING_STORED}`,
+  EXTERNAL_PAIRED_BUNDLE_UNREADABLE: `Goppi could not read the bundle file. Give a project-relative path to a regular file that has one name and mode 0600. For example: install -m 600 <bundle> <project>/submission.bundle. ${NOTHING_STORED}`,
+  EXTERNAL_PAIRED_BUNDLE_TOO_LARGE: `The bundle file is larger than ${REPO_HEAD_BUNDLE_MAX_BYTES} bytes. A bundle holds the full history of HEAD. Make a commit of the same tree that has no parent, and make the bundle from that commit. ${NOTHING_STORED}`,
+  EXTERNAL_PAIRED_BUNDLE_DIGEST_MISMATCH: `The SHA-256 of the bundle file is not the bundle_digest of the submission. Goppi did not open the bundle. Use the bundle that the submission names, or correct bundle_digest with: shasum -a 256 <bundle>. ${NOTHING_STORED}`,
+  EXTERNAL_PAIRED_BUNDLE_INVALID: `Goppi could not take the commit from the bundle. Goppi ran nothing from the bundle. ${NOTHING_STORED} Make the bundle again, then submit again.`,
+  EXTERNAL_PAIRED_BUNDLE_READ_UNAVAILABLE: `This computer could not read the bundle. ${NOTHING_STORED} Correct the computer, then submit again.`,
+  EXTERNAL_PAIRED_REPO_HEAD_REFUSED: `Goppi refused the files of the commit. Goppi ran nothing. ${SLOT_USED}`,
+  EXTERNAL_PAIRED_CONTROL_SUBMISSION_INVALID:
+    "Goppi refused the files of a control_submission. Nothing was sealed. Correct the plan file and seal it again.",
+  EXTERNAL_PAIRED_GIT_UNAVAILABLE: `Goppi found no Git that it can use to read the submitted bundles. ${NOT_GRADED}`,
+  EXTERNAL_PAIRED_DOCKER_UNAVAILABLE: `A repo_head case needs Docker, and Goppi could not use it. ${NOT_GRADED}`,
+  EXTERNAL_PAIRED_IMAGE_UNAVAILABLE: `Docker does not have the sealed image of a repo_head case. Goppi never pulls an image. ${NOT_GRADED}`,
+  EXTERNAL_PAIRED_GRADING_STOPPED:
+    "The grading was stopped before its end, and no report was written. Run paired-grade again. It grades each submitted slot again, and it builds each submitted repository again.",
   EXTERNAL_PAIRED_SLOT_INVALID:
     "The sealed plan does not have this slot. This command stored nothing. Correct the listed options: --case must be a case_id in the plan, and --repeat must be from 0 to one less than repeats in the plan. Then submit again.",
   EXTERNAL_PAIRED_CAPTURE_TOO_LARGE: `The record that Goppi makes from this file is too large. ${NOTHING_STORED} Make the text in the file shorter, then submit again.`,
@@ -37,6 +57,9 @@ export const EXTERNAL_PAIRED_REMEDIATIONS = {
     "This is a defect in Goppi: a case has no first repeat. No report was written. The submissions are closed, and Goppi keeps them. Keep the project files and report the defect.",
   EXTERNAL_PAIRED_REPORT_INVALID: `The report does not agree with its digest or with the sealed plan. Do not use its results. Find out what changed the files. Restore the original report.json and seal.json with mode 0600, then run the command again. If you cannot, ${NEW_ID}.`,
   EXTERNAL_PAIRED_EXPORT_INVALID: `An eosa input file is not the file that the report names. Do not give it to eosa. Find out what changed it. Restore the original file with mode 0600, then run the command again. If you cannot, ${NEW_ID}.`,
+  // The refusal of `goppi run verify-paired` for an exchange that `goppi external` wrote.
+  EXTERNAL_PAIRED_EXCHANGE_INVALID:
+    "A file of the exchange is missing, added, or changed, or does not agree with the others. Do not use its results. Copy the complete exchange directory again without a change. If Goppi refuses it again, run goppi external export-paired in the source project with a new output directory.",
 } as const satisfies Readonly<Record<`EXTERNAL_PAIRED_${string}`, string>>
 
 export type ExternalPairedErrorCode = keyof typeof EXTERNAL_PAIRED_REMEDIATIONS

@@ -12,6 +12,7 @@ import {
   resolveOptionalProjectDirectoryWithIdentity,
 } from "../project/artifacts.js"
 import { writeImmutableProjectJson } from "../project/immutable-artifacts.js"
+import { GOPPI_IGNORE_FILE } from "../project/layout.js"
 import {
   canonicalProjectRoot,
   isMissing,
@@ -329,6 +330,7 @@ async function expectedDestinationClosure(
   const portableHex = portable.archive_id.slice(7)
   const identityHex = archive.identity_archive_id.slice(7)
   const importFiles = new Set<string>([
+    GOPPI_IGNORE_FILE.path,
     `.goppi/imported-observations/private/${portableHex}/completion.json`,
     `.goppi/imported-identities/private/${identityHex}/source.json`,
     `.goppi/imported-identities/private/${identityHex}/completion.json`,

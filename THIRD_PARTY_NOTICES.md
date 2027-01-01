@@ -81,4 +81,43 @@ repository uses them. They are not in the npm package. The attribution above app
 | [`contracts/goppi_eosa.paired_binary_common_result.v1.schema.json`](https://github.com/ntts9990/eosa/blob/ee17e5ed76c7dd2a7e0e1ae25dd6705b188c2d4e/contracts/goppi_eosa.paired_binary_common_result.v1.schema.json) | `a5dc696454b729a1cea46ccd2eb859227db5a9663c6ce34f67ad747656d8df86` |
 | [`contracts/goppi_eosa.paired_binary_common_report.v1.schema.json`](https://github.com/ntts9990/eosa/blob/ee17e5ed76c7dd2a7e0e1ae25dd6705b188c2d4e/contracts/goppi_eosa.paired_binary_common_report.v1.schema.json) | `c60206995cd9e6cc27aab4aa08c6d2d057c853bbf662d5e335e71d48ca444cfa` |
 
+Two more schemas in that directory are byte-identical copies from
+[eosa commit `6d4fa00a05479c443eddc649f4fbd7693166fd66`](https://github.com/ntts9990/eosa/commit/6d4fa00a05479c443eddc649f4fbd7693166fd66)
+(Apache-2.0). They have the same use, and the attribution above applies to them.
+
+| eosa source, copied verbatim | SHA-256 |
+| --- | --- |
+| [`contracts/goppi_eosa.paired_binary_common_result.v3.schema.json`](https://github.com/ntts9990/eosa/blob/6d4fa00a05479c443eddc649f4fbd7693166fd66/contracts/goppi_eosa.paired_binary_common_result.v3.schema.json) | `ff2a71c1dda0464cdb4dfb2d83a204d5bbc16084bbf881cb9f060219ec3aaf2e` |
+| [`contracts/goppi_eosa.paired_binary_common_report.v3.schema.json`](https://github.com/ntts9990/eosa/blob/6d4fa00a05479c443eddc649f4fbd7693166fd66/contracts/goppi_eosa.paired_binary_common_report.v3.schema.json) | `8cbbf3bb9a7d00053cb9aa9e78e3c671c2396e747b339d21edd8fa96ac5dfb7b` |
+
+The repository also keeps the paired decision samples from
+[eosa commit `42521b45d8ef5e4ad5d9cf662facd3e6f1fb3090`](https://github.com/ntts9990/eosa/commit/42521b45d8ef5e4ad5d9cf662facd3e6f1fb3090)
+(Apache-2.0) in `fixtures/conformance/paired-decision-v1/samples.json`. The file is copied verbatim.
+Its SHA-256 is `7337a4a41b393932bbb09458c6ad3d6d5c160a4090f3e8e712003d82b85b1e4a`. It is kept in the
+source repository only. It is not in the npm package. The
+[NOTICE at that commit](https://github.com/ntts9990/eosa/blob/42521b45d8ef5e4ad5d9cf662facd3e6f1fb3090/NOTICE)
+gives the same attribution.
+
+The repository also keeps the paired case decision samples from
+[eosa commit `8078f4df9df190ab2151d5bd64bd061be87d86df`](https://github.com/ntts9990/eosa/commit/8078f4df9df190ab2151d5bd64bd061be87d86df)
+(Apache-2.0) in `fixtures/conformance/paired-case-decision-v1/samples.json`. The file is copied
+verbatim. Its SHA-256 is `945fed713858cdd439a495f8b548654d1b24c2fb5c2666f99134f5544b4c71ce`. It is kept
+in the source repository only. It is not in the npm package. The
+[NOTICE at that commit](https://github.com/ntts9990/eosa/blob/8078f4df9df190ab2151d5bd64bd061be87d86df/NOTICE)
+gives the same attribution.
+
+The repository also keeps the comparison question samples from
+[eosa commit `73fac1773b45842f9fe6824c979cb84cb7b8da13`](https://github.com/ntts9990/eosa/commit/73fac1773b45842f9fe6824c979cb84cb7b8da13)
+(Apache-2.0) in `fixtures/conformance/comparison-question-v1/samples.json`. The file is copied verbatim.
+Its SHA-256 is `a99b4f6e9398f4c9d567055fd19da46093fb30d58c1c7114bae9c336efcde686`. It is kept in the
+source repository only. It is not in the npm package. The
+[NOTICE at that commit](https://github.com/ntts9990/eosa/blob/73fac1773b45842f9fe6824c979cb84cb7b8da13/NOTICE)
+gives the same attribution.
+
 These copies do not change the license of the eosa material.
+
+The repository also holds 45 questions from two public collections in `experiments/aa-rate-tasks/`:
+39 from [BIG-Bench Hard](https://github.com/suzgunmirac/BIG-Bench-Hard) (MIT) and six from
+[BIG-bench](https://github.com/google/BIG-bench) (Apache-2.0). They have their own notice,
+`experiments/aa-rate-tasks/THIRD_PARTY_NOTICES.md`, with the source files, the changes and the
+licenses. The npm package does not contain these questions.

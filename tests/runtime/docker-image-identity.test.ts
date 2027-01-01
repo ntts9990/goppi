@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { inspectExactDockerImage } from "../../src/runtime/docker-image-identity.js"
 
@@ -84,6 +84,30 @@ describe("exact Docker image identity", () => {
       }),
     ).resolves.toEqual({ kind: "unavailable", code: "ABORTED", retryable: false })
   })
+
+  it.each(["version", "image"] as const)(
+    "aborts a hung docker %s call",
+    async (hangs) => {
+      const docker = await fakeDocker({ repoDigests: [reference], hangs })
+      const controller = new AbortController()
+      const inspection = inspectExactDockerImage({
+        executable: docker.path,
+        reference,
+        timeoutMs: 60_000,
+        signal: controller.signal,
+      })
+      await vi.waitFor(async () => expect((await docker.calls()).at(-1)).toMatch(`${hangs} `), {
+        timeout: 30_000,
+      })
+      controller.abort()
+      await expect(inspection).resolves.toEqual({
+        kind: "unavailable",
+        code: "ABORTED",
+        retryable: false,
+      })
+    },
+    60_000,
+  )
 })
 
 function inspect(executable: string, requested: string) {
@@ -99,6 +123,7 @@ async function fakeDocker(
     raw?: string
     inspectExit?: number
     versionExit?: number
+    hangs?: "version" | "image"
   }>,
 ): Promise<Readonly<{ path: string; calls: () => Promise<string[]> }>> {
   const root = await mkdtemp(join(tmpdir(), "goppi-image-identity-"))
@@ -121,6 +146,7 @@ async function fakeDocker(
       'import { appendFileSync, existsSync } from "node:fs"',
       "const argv = process.argv.slice(2)",
       `appendFileSync(${JSON.stringify(log)}, argv.join(" ") + "\\n")`,
+      `if (argv[0] === ${JSON.stringify(options.hangs ?? "none")}) await new Promise((done) => setTimeout(done, 60_000))`,
       "if (argv[0] === 'version') {",
       `  if (${options.versionExit ?? 0} !== 0) process.exit(${options.versionExit ?? 0})`,
       "  process.stdout.write('29.9.2\\n'); process.exit(0)",

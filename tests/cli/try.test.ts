@@ -577,9 +577,15 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
         "docker-plan",
         "seal",
         "--spec",
-        ".goppi/examples/local/better/docker-plan-authoring.json",
+        ".goppi/examples/local/better/comparison-docker-plan-authoring.json",
       ],
-      ["cycle", "--docker-plan", "synthetic-local-better-proposal-v1-plan", "--run", "try-1"],
+      [
+        "cycle",
+        "--docker-plan",
+        "synthetic-local-better-proposal-v1-comparison-docker-plan",
+        "--run",
+        "try-1",
+      ],
       ["report", "--run", "try-1"],
     ])
     for (const request of run.requests) {
@@ -659,7 +665,7 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
     })
     expect(output.stdout.trimEnd().split("\n")).toHaveLength(1)
     expect(JSON.parse(output.stdout)).toMatchObject({ status: "success" })
-    expect(output.stderr.split("\n").filter((line) => /^\[\d\/7\]/u.test(line))).toHaveLength(7)
+    expect(output.stderr.split("\n").filter((line) => /^\[\d\/8\]/u.test(line))).toHaveLength(7)
     expect(output.stderr).toContain("goppi cycle: same-batch stage started (run run-1)")
   })
 
@@ -722,13 +728,13 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
     )
     expect(output.stderr.trimEnd().split("\n")).toEqual([
       'goppi try: synthetic example "better" in goppi-try (Docker; no model call, no credential)',
-      "[1/7] init project",
-      "[2/7] generate synthetic example (scenario better)",
-      "[3/7] draft evalset",
-      "[4/7] approve evalset (filled by goppi try for this generated synthetic fixture; not a human leakage review)",
-      "[5/7] import proposal and seal local plan",
-      "[6/7] run cycle (runner 72 / verifier up to 72 in Docker; result alias try-1, completed runs are replayed)",
-      "[7/7] report",
+      "[1/8] init project",
+      "[2/8] generate synthetic example (scenario better)",
+      "[3/8] draft evalset",
+      "[4/8] approve evalset (filled by goppi try for this generated synthetic fixture; not a human leakage review)",
+      "[5/8] import proposal and seal local plan",
+      "[6/8] run cycle (runner up to 72 / verifier up to 72 in Docker; result alias try-1, completed runs are replayed)",
+      "[7/8] report",
     ])
     expect(output.stdout.trimEnd().split("\n")).toEqual([
       "Result: classification improvement_observed; observed change better; 36 paired / 0 missing (synthetic example, not model or harness evidence)",
@@ -786,12 +792,99 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
         context(output, cwd),
         preparedDocker(cwd, recordingService({ report: malformed })),
       ),
-    ).toBe(0)
+    ).toBe(3)
     expect(output.stdout).not.toContain("# canned report")
     expect(output.stdout).not.toContain("Result:")
-    expect(output.stdout).not.toContain("999 paired")
-    expect(output.stdout).toContain("Authority: human_review required")
-    expect(output.stdout).toContain("cannot show that the stored run is clean")
+    expect(output.stdout).not.toContain("999")
+    expect(output.stdout).not.toContain("improvement_observed")
+    expect(output.stdout).toMatch(
+      /^goppi try: refused \(LOCAL_RUN_VIEW_UNREADABLE\) at `goppi report --run try-1 --json`\nRemediation: The local run view cannot be read: accounting\.paired: /u,
+    )
+    expect(output.stdout).toContain(
+      ". Keep the stored run and report this as a goppi defect, with the cause above. A new run can fail in the same way and can cost money. Running the same goppi try again stops in the same way. The directory and the stored run are kept.\n",
+    )
+  })
+
+  it.each([
+    ["cycle", { schema: "goppi.local_run_view.v7" }, [], "LOCAL_RUN_VIEW_UNREADABLE"],
+    ["report", {}, ["schema"], "LOCAL_RUN_VIEW_UNREADABLE"],
+    [
+      "report",
+      { classification: "rejected", quality_exit_code: 4 },
+      [],
+      "LOCAL_RUN_VIEW_UNREADABLE",
+    ],
+    [
+      "report",
+      {},
+      ["schema", "quality_exit_code", "command_completed"],
+      "SYNTHETIC_EXAMPLE_OUTPUT_INVALID",
+    ],
+  ] as const)("refuses a %s whose view has %j and lost %j", async (command, change, lost, code) => {
+    const cwd = await directory()
+    const output = capture()
+    const outcome = runView(command, change)
+    const data = Object.fromEntries(
+      Object.entries(outcome.data as object).filter(
+        ([key]) => !(lost as readonly string[]).includes(key),
+      ),
+    )
+    const dependencies = preparedDocker(cwd, recordingService({ [command]: { ...outcome, data } }))
+
+    expect(await runTry(["--json"], context(output, cwd), dependencies)).toBe(3)
+    expect(JSON.parse(output.stdout)).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      failure_code: code,
+    })
+    expect(output.stdout).not.toMatch(/"classification"|improvement_observed|"report":/u)
+  })
+
+  it("says that the run view was left out when a cycle that measured nothing lost it", async () => {
+    const cwd = await directory()
+    const output = capture()
+    const message =
+      "No finished stage of this comparison has a case with an outcome on both sides. The run view is left out because it cannot be read: schema: a later name."
+    const cycle = refused("RUN_MEASURED_NOTHING", "Use a new run alias.")
+    const data = { ...(cycle.data as object), message }
+
+    expect(
+      await runTry(
+        ["--human"],
+        context(output, cwd),
+        preparedDocker(cwd, recordingService({ cycle: { ...cycle, data } })),
+      ),
+    ).toBe(3)
+    expect(output.stdout).toContain("goppi try: refused (RUN_MEASURED_NOTHING) at `goppi cycle ")
+    expect(output.stdout).toContain(
+      `\nRemediation: ${message} goppi try counts the example as not finished. To run it again, use a new alias: `,
+    )
+  })
+
+  it("does not advise a new run after a signal when the finished cycle cannot be read", async () => {
+    const cwd = await directory()
+    const source = new EventEmitter()
+    const output = capture()
+    const run = recordingService(
+      { cycle: runView("cycle", { schema: "goppi.local_run_view.v7" }) },
+      (request) => {
+        if (request.command === "cycle") source.emit("SIGINT")
+      },
+    )
+
+    expect(
+      await runTry(
+        ["--json"],
+        { ...context(output, cwd), signalSource: source },
+        preparedDocker(cwd, run),
+      ),
+    ).toBe(130)
+    const { failure_code, remediation } = JSON.parse(output.stdout)
+    expect(failure_code).toBe("LOCAL_RUN_VIEW_UNREADABLE")
+    expect(remediation).toMatch(
+      /Running the same goppi try again stops in the same way\. The directory and the stored run are kept\.$/u,
+    )
+    expect(remediation).not.toContain("new alias")
   })
 
   it.each([
@@ -1022,10 +1115,10 @@ describe("goppi try: the run", { timeout: 30_000 }, () => {
 
     expect(exitCode).toBe(3)
     expect(output.stdout).toContain(
-      "goppi try: refused (DOCKER_TRANSPORT_FAILED) at `goppi cycle --docker-plan synthetic-local-better-proposal-v1-plan --run try-1 --json`",
+      "goppi try: refused (DOCKER_TRANSPORT_FAILED) at `goppi cycle --docker-plan synthetic-local-better-proposal-v1-comparison-docker-plan --run try-1 --json`",
     )
     expect(output.stdout).toContain("Remediation: Inspect the Docker daemon.")
-    expect(output.stdout).not.toContain("[7/7]")
+    expect(output.stdout).not.toContain("[7/8]")
   })
 
   it.each([

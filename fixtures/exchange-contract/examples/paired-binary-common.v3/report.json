@@ -1,0 +1,62 @@
+{
+  "schema": "goppi_eosa.paired_binary_common_report.v3",
+  "source": {
+    "kind": "verified_goppi_exchange",
+    "identity": "sha256:8773acc2002b037c62172cb074add9a81a45b6b47656b8829a93f857fb03d48a",
+    "identity_scope": "paired_manifest_content",
+    "portable_content_verified": true,
+    "authentication": "not_independently_verified"
+  },
+  "policy": {
+    "file_sha256": "sha256:f73f04a0f32be927247187e46d285722c407470af9741fea650ee68128f38aa0"
+  },
+  "selection": {
+    "stage": "same_batch",
+    "split": "explore",
+    "primary_repeat_index": 0
+  },
+  "limitations": [
+    "source_authentication_not_independently_verified",
+    "independence_not_verified",
+    "resampling_declaration_not_verified",
+    "statistical_result_advisory"
+  ],
+  "result": {
+    "schema": "goppi_eosa.paired_binary_common_result.v3",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "state": "not_measured",
+    "reason": "independent_units_unasserted",
+    "reasons": [
+      "independent_units_unasserted",
+      "fixed_sample_unasserted"
+    ],
+    "stage": "same_batch",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "counts": {
+      "planned_cases": 12,
+      "complete_cases": 12,
+      "missing_cases": 0,
+      "planned_slots": 24,
+      "observed_zero_slots": 11,
+      "observed_one_slots": 13,
+      "endpoint_failure_slots": 0,
+      "missing_slots": 0,
+      "additional_repeat_slots_excluded": 24
+    },
+    "transitions": {
+      "fail_fail": 0,
+      "fail_pass": 11,
+      "pass_fail": 0,
+      "pass_pass": 1
+    },
+    "unavailable_by_reason": [],
+    "effect": null,
+    "direction": null,
+    "interval": null,
+    "test": null,
+    "human_review": "required",
+    "merge_authorized": false,
+    "execution_authorized": false
+  }
+}

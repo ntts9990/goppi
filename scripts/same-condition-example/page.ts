@@ -31,6 +31,7 @@
  *   claim for any product, before any number appears.
  */
 
+import { isLocalNativeCyclePlan } from "../../src/application/live-execution/local-plan.js"
 import type { RunSummarySource, RunSummaryTable } from "../run-summary-table/table.js"
 import { SameConditionError } from "./errors.js"
 import type { PolicySource, ScenarioRun } from "./scenario.js"
@@ -209,7 +210,7 @@ export function buildSameConditionPage(input: SameConditionInput): SameCondition
  */
 function dockerPlan(run: SameConditionRunInput) {
   const plan = run.source.plan
-  if (plan.schema === "goppi.local_native_cycle_plan.v1") {
+  if (isLocalNativeCyclePlan(plan)) {
     throw new SameConditionError(
       `run "${run.record.alias}" requires a Docker plan for this export; nothing is written.`,
     )

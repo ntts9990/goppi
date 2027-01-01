@@ -49,6 +49,7 @@ import { z } from "zod"
 import { HumanLocalRunViewSchema } from "../../src/application/command-presentation.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
 import { loadLocalCyclePlan } from "../../src/application/live-execution/local-plan.js"
+import { assertGatePlan } from "../../src/application/live-execution/plan-policy.js"
 import {
   loadLocalRunReservation,
   loadLocalRunResult,
@@ -134,6 +135,7 @@ export async function loadRunSummarySource(options: {
       `loaded from ${root}: ${describe(cause)}. The table would have to omit every declared ` +
       "value, so no table is written.",
   )
+  assertGatePlan(plan)
   readPaths.push(
     `.goppi/${result.reservation.backend === "native" ? "native-plans" : "docker-plans"}/${plan.content_digest.slice("sha256:".length)}.json`,
   )

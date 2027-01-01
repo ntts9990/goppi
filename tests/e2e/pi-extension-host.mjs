@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
+import { PI_COMMANDS } from "./installed-surface.mjs"
 import { openMcpClient } from "./mcp-client.mjs"
 import {
   attemptIds,
@@ -98,17 +99,12 @@ async function exerciseEvaluateAndReport(consumer, sdk) {
     casesPerSplit: 1,
   })
   const host = await newHost(consumer, sdk, projectRoot, "agent-evaluate")
-  assert.deepEqual(host.commandNames(), [
-    "goppi-cancel",
-    "goppi-doctor",
-    "goppi-evaluate",
-    "goppi-init",
-    "goppi-report",
-    "goppi-runs",
-  ])
+  assert.deepEqual(host.commandNames(), PI_COMMANDS.toSorted())
 
   const evaluateMessage = await within(
-    host.prompt(`/goppi-evaluate --docker-plan ${fixture.plan} --run pi-host-evaluate`),
+    host.prompt(
+      `/goppi-evaluate --docker-plan ${fixture.plan} --for-self-improvement-gate --run pi-host-evaluate`,
+    ),
     300_000,
     "Pi evaluate",
   )
@@ -159,7 +155,11 @@ async function exerciseEvaluateAndReport(consumer, sdk) {
   try {
     const replay = await mcp.request("tools/call", {
       name: "goppi_evaluate_plan",
-      arguments: { plan: fixture.plan, run_alias: "pi-host-evaluate" },
+      arguments: {
+        plan: fixture.plan,
+        for_self_improvement_gate: true,
+        run_alias: "pi-host-evaluate",
+      },
     })
     assert.equal(replay.result.resultType, "complete")
     assert.equal(replay.result.isError, undefined)
@@ -275,7 +275,7 @@ async function exerciseCancelRecoveryAndShutdown(consumer, sdk, slowHeldOutCaseI
     const request = client
       .request("tools/call", {
         name: "goppi_evaluate_plan",
-        arguments: { plan: fixture.plan, run_alias: alias },
+        arguments: { plan: fixture.plan, for_self_improvement_gate: true, run_alias: alias },
       })
       .catch((error) => error)
     const attempt = await waitForActiveDockerAttempt(projectRoot, before)
@@ -292,7 +292,9 @@ async function exerciseCancelRecoveryAndShutdown(consumer, sdk, slowHeldOutCaseI
   const host = await newHost(consumer, sdk, projectRoot, "agent-cancel")
   const beforeCancel = await attemptIds(projectRoot)
   const evaluatePromise = within(
-    host.prompt(`/goppi-evaluate --docker-plan ${fixture.plan} --run cancel-a`),
+    host.prompt(
+      `/goppi-evaluate --docker-plan ${fixture.plan} --for-self-improvement-gate --run cancel-a`,
+    ),
     90_000,
     "cancelled Pi evaluate",
   )
@@ -342,13 +344,20 @@ async function exerciseCancelRecoveryAndShutdown(consumer, sdk, slowHeldOutCaseI
 
   const fresh = await newHost(consumer, sdk, projectRoot, "agent-cancel-recovery")
   const retryMessage = await within(
-    fresh.prompt(`/goppi-evaluate --docker-plan ${fixture.planDigest} --run cancel-a`),
+    fresh.prompt(
+      `/goppi-evaluate --docker-plan ${fixture.planDigest} --for-self-improvement-gate --run cancel-a`,
+    ),
     300_000,
     "fresh Pi recovery",
   )
   const retry = sdk.resultMessage(retryMessage)
-  assert.equal(retry.status, "success")
+  // The cancelled attempt is reused, so no case has an outcome for both versions: the run is stored,
+  // but the command is refused.
+  assert.equal(retry.status, "refused")
+  assert.equal(retry.exit_code, 3)
+  assert.equal(retry.data.failure_code, "RUN_MEASURED_NOTHING")
   assert.ok(["incomplete", "indeterminate"].includes(retry.data.classification))
+  assert.equal(retry.data.accounting.paired, 0)
   assert.ok(retry.data.accounting.missing > 0)
   const recovered = await readRunResult(projectRoot, retry.data.run_id)
   const matchingAborted = recovered.observations.filter(
@@ -396,7 +405,7 @@ async function exerciseCancelRecoveryAndShutdown(consumer, sdk, slowHeldOutCaseI
   const shutdown = await newHost(consumer, sdk, projectRoot, "agent-shutdown")
   const beforeShutdown = await attemptIds(projectRoot)
   const shutdownEvaluation = shutdown.session.prompt(
-    `/goppi-evaluate --docker-plan ${fixture.plan} --run shutdown-a`,
+    `/goppi-evaluate --docker-plan ${fixture.plan} --for-self-improvement-gate --run shutdown-a`,
   )
   const shutdownActive = await waitForActiveDockerAttempt(projectRoot, beforeShutdown)
   await within(shutdown.session.reload(), 90_000, "Pi session shutdown")
@@ -454,7 +463,9 @@ async function exerciseHeldOutCancellation(consumer, sdk, projectRoot, fixture) 
   const alias = "cancel-held-out"
   const host = await newHost(consumer, sdk, projectRoot, "agent-held-out-cancel")
   const evaluatePromise = within(
-    host.prompt(`/goppi-evaluate --docker-plan ${fixture.plan} --run ${alias}`),
+    host.prompt(
+      `/goppi-evaluate --docker-plan ${fixture.plan} --for-self-improvement-gate --run ${alias}`,
+    ),
     300_000,
     "held-out Pi evaluate",
   )
@@ -500,7 +511,9 @@ async function exerciseHeldOutCancellation(consumer, sdk, projectRoot, fixture) 
 
   const fresh = await newHost(consumer, sdk, projectRoot, "agent-held-out-resume")
   const resumedMessage = await within(
-    fresh.prompt(`/goppi-evaluate --docker-plan ${fixture.planDigest} --run ${alias}`),
+    fresh.prompt(
+      `/goppi-evaluate --docker-plan ${fixture.planDigest} --for-self-improvement-gate --run ${alias}`,
+    ),
     300_000,
     "held-out Pi resume",
   )

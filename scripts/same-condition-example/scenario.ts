@@ -83,10 +83,8 @@ export type ScenarioRequest = Readonly<{
   alias: string
   /**
    * Replaces the example's own measurement policy before the plan is sealed, and seals the
-   * plan at authoring v3. The shipped examples declare policy v2 only for `policy-better`,
-   * so this is how a second scenario is put under the same declared criteria. The value is
-   * always another scenario's own generated policy, never one written here, and it carries
-   * where it came from because the page has to print that.
+   * plan at authoring v5. The value is always another scenario's own generated policy, never one
+   * written here, and it carries where it came from because the page has to print that.
    */
   declaredPolicy?: Readonly<{
     value: unknown
@@ -177,7 +175,7 @@ async function preparePlan(path: string, declaredPolicy: unknown): Promise<unkno
   }
   await writeJson(path, {
     ...authoring,
-    schema: "goppi.local_docker_cycle_plan_authoring.v3",
+    schema: "goppi.local_docker_cycle_plan_authoring.v5",
     measurement_policy: declaredPolicy,
   })
   return declaredPolicy

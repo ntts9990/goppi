@@ -17,6 +17,7 @@ import {
   describeTaskWorldDockerFixtureLookupFailure,
   inspectTaskWorldDockerFixtureAttempt,
   isSafeTaskWorldFixtureAttemptId,
+  taskWorldDockerFixtureReadFailure,
 } from "../application/task-world/docker-fixture-query.js"
 import {
   printableJson,
@@ -126,7 +127,9 @@ export async function runWorldProbeCli(
           : `${JSON.stringify(observation)}\n`,
       )
       return 0
-    } catch {
+    } catch (cause) {
+      if (taskWorldDockerFixtureReadFailure(cause) === "changed")
+        return attemptChanged(context, attemptId, human)
       context.stderr(
         human
           ? `${describeTaskWorldAttemptObservationLookupFailure(attemptId, "read_failed")}\n`
@@ -154,7 +157,9 @@ export async function runWorldProbeCli(
         human ? `${describeTaskWorldDockerFixtureAttempt(view)}\n` : `${JSON.stringify(view)}\n`,
       )
       return 0
-    } catch {
+    } catch (cause) {
+      if (taskWorldDockerFixtureReadFailure(cause) === "changed")
+        return attemptChanged(context, attemptId, human)
       context.stderr(
         human
           ? `${describeTaskWorldDockerFixtureLookupFailure(attemptId, "read_failed")}\n`
@@ -253,9 +258,11 @@ export async function runWorldProbeCli(
         ...(cause.nextAction === undefined ? {} : { next_action: cause.nextAction }),
       }
       context.stderr(
-        human
-          ? `Model-free Docker probe failed: ${error.code}${cause.underlyingCode === undefined ? "" : ` (${cause.underlyingCode})`}. Attempt: ${printableText(attemptId)}. Check ${printableJsonString(error.attempt_path)} before starting a new ID.\n`
-          : `${guidedCliError({ error })}\n`,
+        human && cause.code === "fixture_attempt_changed"
+          ? `${describeTaskWorldDockerFixtureLookupFailure(attemptId, "changed")}\n`
+          : human
+            ? `Model-free Docker probe failed: ${error.code}${cause.underlyingCode === undefined ? "" : ` (${cause.underlyingCode})`}. Attempt: ${printableText(attemptId)}. Check ${printableJsonString(error.attempt_path)} before starting a new ID.\n`
+            : `${guidedCliError({ error })}\n`,
       )
     } else
       context.stderr(
@@ -305,6 +312,16 @@ function parseOptions(
     index += 1
   }
   return { values, human, envelope }
+}
+
+/** A folder on the attempt's path moved during the read: nothing is known about the record yet. */
+function attemptChanged(context: WorldCliContext, attemptId: string, human: boolean): 3 {
+  context.stderr(
+    human
+      ? `${describeTaskWorldDockerFixtureLookupFailure(attemptId, "changed")}\n`
+      : `${guidedCliError({ error: { code: "world_attempt_changed", attempt_id: attemptId } })}\n`,
+  )
+  return 3
 }
 
 function usageError(context: WorldCliContext, human = false): 3 {

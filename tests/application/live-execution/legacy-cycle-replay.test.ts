@@ -8,25 +8,24 @@ import { runLocalDockerCycle } from "../../../src/application/live-execution/cyc
 import { loadLocalIntegrityKey } from "../../../src/application/live-execution/integrity-key.js"
 import * as preparation from "../../../src/application/live-execution/preparation.js"
 import * as repeatReplay from "../../../src/application/live-execution/repeat-replay.js"
+import { DocumentVersionError } from "../../../src/measurement/document-version.js"
 import {
   createHistoricalLocalRunReservation,
   publishHistoricalLocalRunReservation,
   publishHistoricalLocalRunResult,
+  writeRemovedLocalRunResultFixture,
 } from "./historical-run-artifacts.js"
 import { fixtureAuthoring, runFixtureCycle } from "./stored-run-fixtures.js"
 
-describe("sealed historical cycle replay", () => {
-  it.each([
-    ["v1", 1],
-    ["v2", 2],
-  ] as const)(
-    "replays a sealed %s result before preparing an execution",
-    async (planVersion, repeats) => {
-      const root = await mkdtemp(join(tmpdir(), "goppi-legacy-cycle-replay-"))
+describe("sealed cycle replay", () => {
+  it.each([1, 2] as const)(
+    "replays a sealed v4 result (%i repeat) before preparing an execution",
+    async (repeats) => {
+      const root = await mkdtemp(join(tmpdir(), "goppi-sealed-cycle-replay-"))
       try {
         const key = await loadLocalIntegrityKey(root, { create: true })
-        const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring(planVersion, repeats))
-        const alias = `legacy-${planVersion}`
+        const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", repeats))
+        const alias = `sealed-r${repeats}`
         const reservation = createHistoricalLocalRunReservation({
           schema: "goppi.local_run_reservation.v1",
           alias,
@@ -41,7 +40,7 @@ describe("sealed historical cycle replay", () => {
         const stored = await publishHistoricalLocalRunResult(
           root,
           {
-            schema: repeats === 1 ? "goppi.local_run_result.v1" : "goppi.local_run_result.v2",
+            schema: "goppi.local_run_result.v4",
             reservation,
             cycle,
             profile: "synthetic_conformance",
@@ -73,6 +72,72 @@ describe("sealed historical cycle replay", () => {
         if (repeats === 1) expect(verify).not.toHaveBeenCalled()
         else expect(verify).toHaveBeenCalledOnce()
         expect((await readdir(join(root, ".goppi"), { recursive: true })).sort()).toEqual(before)
+      } finally {
+        vi.restoreAllMocks()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each([
+    ["goppi.local_run_result.v1", 1],
+    ["goppi.local_run_result.v2", 2],
+    ["goppi.local_run_result.v3", 1],
+  ] as const)(
+    "refuses removed %s on replay with VERSION_NOT_READ before preparing an execution",
+    async (schema, repeats) => {
+      const root = await mkdtemp(join(tmpdir(), "goppi-removed-cycle-replay-"))
+      try {
+        const key = await loadLocalIntegrityKey(root, { create: true })
+        const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", repeats))
+        const alias = `removed-${schema.slice(-2)}`
+        const reservation = createHistoricalLocalRunReservation({
+          schema: "goppi.local_run_reservation.v1",
+          alias,
+          plan_digest: plan.content_digest,
+          execution_identity_digest: plan.content_digest,
+          run_id: cycle.run_id,
+          workspace_namespace: "a".repeat(64),
+          baseline_snapshot_digest: plan.content_digest,
+          candidate_snapshot_digest: plan.content_digest,
+        })
+        await publishHistoricalLocalRunReservation(root, reservation)
+        await writeRemovedLocalRunResultFixture(
+          root,
+          {
+            schema,
+            reservation,
+            cycle,
+            profile: "synthetic_conformance",
+            observations: [],
+            ...(schema === "goppi.local_run_result.v3"
+              ? { holdout_exposure: { status: "not_reached" } }
+              : {}),
+          },
+          key,
+        )
+        const prepare = vi
+          .spyOn(preparation, "prepareLocalDockerCycle")
+          .mockRejectedValue(new Error("removed replay prepared an execution"))
+
+        await expect(
+          runLocalDockerCycle({
+            forSelfImprovementGate: true,
+            projectRoot: root,
+            plan,
+            runAlias: alias,
+            resolveCredential: async () => {
+              throw new Error("removed replay resolved credentials")
+            },
+            dockerExecutable: "/missing-docker-on-removed-replay",
+          }),
+        ).rejects.toMatchObject({
+          name: DocumentVersionError.name,
+          code: "VERSION_NOT_READ",
+          version: schema,
+          remediation: "Read the run with goppi 0.0.6.",
+        })
+        expect(prepare).not.toHaveBeenCalled()
       } finally {
         vi.restoreAllMocks()
         await rm(root, { recursive: true, force: true })

@@ -6,6 +6,7 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { DigestSchema } from "../../contracts/common.js"
 import {
   atomicWriteCanonicalJson,
+  ensureIgnoreFile,
   type ReadProjectByteBudget,
   type ReadProjectFileOptions,
   readProjectFile,
@@ -106,8 +107,10 @@ export async function persistLocalTransportWait(
     }
     if (canonicalJson(existing) === canonicalJson(wait)) return
     if (!continuesWait(existing, wait)) throw new Error("LOCAL_TRANSPORT_WAIT_CONFLICT")
+    const target = await resolveProjectArtifactPath(root, path)
+    await ensureIgnoreFile(root, path)
     await atomicWriteCanonicalJson({
-      target: await resolveProjectArtifactPath(root, path),
+      target,
       value: envelope,
       parent,
     })

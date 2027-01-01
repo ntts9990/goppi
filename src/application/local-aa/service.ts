@@ -4,6 +4,10 @@ import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { loadFrozenLocalExploreCases } from "../../evalset/local-authoring.js"
 import { type ApprovedEvalsetBundle, loadApprovedEvalset } from "../../evalset/storage.js"
 import {
+  assertGateStatement,
+  assertNotRemovedGoppiDocumentWithPolicy,
+} from "../../measurement/document-version.js"
+import {
   ensurePrivateProjectDirectory,
   projectDirectoryExists,
   type ReadProjectByteBudget,
@@ -29,6 +33,7 @@ import { inventoryHarness } from "../live-execution/harness-snapshot.js"
 import { loadLocalIntegrityKey } from "../live-execution/integrity-key.js"
 import { assertHarnessImportsInside } from "../live-execution/native-harness-imports.js"
 import { assertVerifierImportsInside } from "../live-execution/native-verifier-imports.js"
+import { hasGateRecord } from "../live-execution/plan-policy.js"
 import { resolveLocalReference } from "../live-execution/references.js"
 import {
   calculateLocalAaAuthoringDigest,
@@ -101,6 +106,7 @@ type ArmWork = Readonly<{ arm: LocalAaArm; position: 0 | 1; start: number }>
 export async function runLocalAaPair(
   input: Readonly<{
     projectRoot: string
+    forSelfImprovementGate?: boolean
     plan: unknown
     alias: string
     dockerExecutable?: string
@@ -109,7 +115,9 @@ export async function runLocalAaPair(
 ): Promise<LocalAaPairSummary> {
   throwIfLocalExecutionCancelled(input.signal)
   const alias = LocalAliasSchema.parse(input.alias)
+  assertNotRemovedGoppiDocumentWithPolicy(input.plan)
   const authoring = LocalAaPairPlanAuthoringSchema.parse(input.plan)
+  const stated = input.forSelfImprovementGate === true
   const projectRoot =
     authoring.schema === "goppi.local_aa_pair_plan_authoring.v2"
       ? await canonicalProjectRoot(input.projectRoot)
@@ -130,6 +138,7 @@ export async function runLocalAaPair(
     if (!stored) throw new LocalAaError("LOCAL_AA_ARTIFACT_INVALID")
     assertAuthoring(stored, authoring)
     if (!(await session.store.readEnrollment())) {
+      await requireAaGate(session, stored, stated)
       if ((await session.store.readResult()) || (await session.store.readCompletion()))
         throw new LocalAaError("LOCAL_AA_ARTIFACT_INVALID")
       if (stored.schema === "goppi.local_aa_pair_plan.v2")
@@ -137,6 +146,7 @@ export async function runLocalAaPair(
       await prepareEnrollment(session, stored, input.signal)
     }
   } else {
+    assertGateStatement("lock", stated)
     if (authoring.schema === "goppi.local_aa_pair_plan_authoring.v2")
       await assertNativeAutomationAllowed(projectRoot)
     // Public preflight precedes even integrity-key initialization.
@@ -159,11 +169,12 @@ export async function runLocalAaPair(
     }
     session = makeSession(projectRoot, alias, key, budget)
     const plan = createLocalAaPairPlan({
+      forSelfImprovementGate: stated,
       authoring,
       approvedDraftDigest: target,
       integrityKey: key,
     })
-    await session.store.writePlan(plan)
+    await session.store.writePlan(plan, { forSelfImprovementGate: stated })
     await prepareEnrollment(session, plan, input.signal, prepared)
   }
   let state = await readFrozenState(session)
@@ -171,6 +182,7 @@ export async function runLocalAaPair(
   if (state.completion && state.result)
     return createLocalAaPairSummary(state.result, state.completion)
   if (state.result) throw new LocalAaError("LOCAL_AA_FINALIZATION_INCOMPLETE")
+  await requireAaGate(session, state.plan, stated)
   const pendingWork = validateHistory(state)
   if (pendingWork.length > 0) assertRunnerProgramUnchanged(state, session.root)
   if (state.plan.schema === "goppi.local_aa_pair_plan.v2" && pendingWork.length > 0)
@@ -340,6 +352,15 @@ export async function finalizeLocalAaPairCommit(
   }
 }
 
+async function requireAaGate(session: Session, plan: LocalAaPairPlan, stated: boolean) {
+  assertGateStatement(
+    "continue",
+    stated,
+    await hasGateRecord(session.root, plan.content_digest, session.store.paths.gate, {
+      budget: session.budget,
+    }),
+  )
+}
 function makeSession(
   root: string,
   alias: string,

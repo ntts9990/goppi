@@ -1,9 +1,7 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
-
 import {
   type ApplicationCommandRequest,
   ApplicationCommandResultSchema,
@@ -23,6 +21,7 @@ import {
   createHistoricalLocalRunReservation,
   publishHistoricalLocalRunReservation,
 } from "./historical-run-artifacts.js"
+import { recordFixtureGate } from "./plan-version-fixtures.js"
 
 const roots = new Set<string>()
 const discovery =
@@ -158,10 +157,12 @@ describe("stored-run discovery guidance", () => {
       const root = await project()
       const planDigest = `sha256:${"c".repeat(64)}`
       const key = await loadLocalIntegrityKey(root, { create: true })
+      await recordFixtureGate(root, backend ?? "docker", planDigest)
       await reserveLocalRun(
         root,
         createLocalRunReservation({
           schema: "goppi.local_run_reservation.v3",
+          for_self_improvement_gate: true,
           backend: backend ?? "docker",
           alias: "interrupted",
           plan_digest: planDigest,
@@ -186,7 +187,7 @@ describe("stored-run discovery guidance", () => {
       ).toBe(0)
 
       expect(human.stdout).toContain(
-        `Next: goppi cycle ${selector} ${planDigest} --run interrupted --human`,
+        `Next: goppi cycle ${selector} ${planDigest} --run interrupted --for-self-improvement-gate --human`,
       )
       expect(human.stdout).toContain(cost)
       // Reading a run must not resume it, nor write anything at all.
@@ -194,6 +195,69 @@ describe("stored-run discovery guidance", () => {
       expect(await snapshot(root)).toEqual(before)
     },
   )
+
+  it("names the commands for external records also when runs exist or cannot be read", async () => {
+    const commands = [
+      "goppi assessment paired-show --assessment <assessment-id> --human",
+      "goppi external show --import <alias> --human",
+      "goppi external staged-show --import <alias> --human",
+    ]
+    const expectEachOnce = (text: string) => {
+      for (const command of commands) expect(text.split(command), command).toHaveLength(2)
+    }
+    const list = async (root: string) => {
+      const output = capture()
+      expect(await runCli(["run", "list", "--human"], context(root, output))).toBe(0)
+      return output.stdout
+    }
+    const root = await project()
+    const empty = await list(root)
+    expect(empty).toContain("Saved evidence uses distinct ID scopes")
+    expect(empty).not.toContain("This list shows runs only.")
+    expectEachOnce(empty)
+
+    const key = await loadLocalIntegrityKey(root, { create: true })
+    await reserveLocalRun(
+      root,
+      createLocalRunReservation({
+        schema: "goppi.local_run_reservation.v3",
+        backend: "native",
+        alias: "saved",
+        plan_digest: digest,
+        execution_identity_digest: digest,
+        run_id: digest,
+        workspace_namespace: "a".repeat(64),
+        baseline_snapshot_digest: digest,
+        candidate_snapshot_digest: digest,
+        result_contract: {
+          schema: "goppi.local_run_result.v4",
+          holdout_exposure: "prohibited",
+        },
+      }),
+      key,
+      null,
+    )
+    const saved = await list(root)
+    expect(saved).toContain("Stored runs: 1")
+    expect(saved).toContain(
+      "\nInspect: goppi run show --run saved --human\nThis list shows runs only.",
+    )
+    expectEachOnce(saved)
+
+    // The list does not open external records, so a damaged one changes nothing.
+    await mkdir(join(root, ".goppi/external/broken/events"), { recursive: true })
+    await writeFile(join(root, ".goppi/external/broken/events/00000000.json"), "not JSON")
+    await writeFile(join(root, ".goppi/external/stray"), "")
+    expect(await list(root)).toBe(saved)
+
+    // A damaged inventory must not hide the way to the other records.
+    const directory = join(root, ".goppi/runs/by-alias")
+    await rm(directory, { recursive: true })
+    await writeFile(directory, "not a directory")
+    const unreadable = await list(root)
+    expect(unreadable).toContain("Run inventory is incomplete")
+    expectEachOnce(unreadable)
+  })
 
   it("prints no resume command for a run that has nothing to resume", async () => {
     const root = await project()

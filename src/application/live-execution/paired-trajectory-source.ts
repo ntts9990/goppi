@@ -2,6 +2,7 @@ import {
   buildPairedTrajectoryCapture,
   calculatePairedTrajectoryRosterDigest,
   createUnavailablePairedTrajectoryResolvedUnit,
+  PAIRED_TRAJECTORY_LIMITS,
   type PairedTrajectoryCapture,
   PairedTrajectoryCaptureSchema,
   type PairedTrajectoryResolvedUnit,
@@ -13,12 +14,14 @@ import {
 import type { VerifierEvidenceBundle } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
+import type { SelectedModel } from "../../contracts/response-model.js"
+import type { EvalTrace } from "../../contracts/trace.js"
 import type { ReadProjectByteBudget } from "../../project/artifacts.js"
 import { isMissing } from "../../project/private-filesystem.js"
 import { calculateNativeVerifierRuntimeDigest } from "../../verifier/native-runtime-identity.js"
 import { loadLocalIntegrityKey } from "./integrity-key.js"
 import { receiptDisposition } from "./paired-attempt-classification.js"
-import type { AuthenticatedNativePairedRun } from "./paired-run-projection.js"
+import type { PairedRunSource } from "./paired-run-projection.js"
 import { createPairedTrajectorySourceContext } from "./paired-trajectory-context.js"
 import {
   authenticatePairedTrajectoryAdmission,
@@ -28,12 +31,14 @@ import {
 import {
   calculateLocalRunReservationCoreDigest,
   type LocalReceiptObservation,
+  type LocalRunReservation,
+  type LocalRunResult,
 } from "./run-store.js"
 
 export async function loadPairedTrajectoryForRun(
   input: Readonly<{
     projectRoot: string
-    source: AuthenticatedNativePairedRun
+    source: PairedRunSource
     budget: ReadProjectByteBudget
     deadline: number
   }>,
@@ -44,13 +49,7 @@ export async function loadPairedTrajectoryForRun(
     budget: input.budget,
   })
   const reservation = input.source.result.reservation
-  const admission =
-    reservation.schema === "goppi.local_run_reservation.v2"
-      ? authenticatePairedTrajectoryAdmission(reservation.trajectory_admission, key)
-      : reservation.schema === "goppi.local_run_reservation.v3" &&
-          reservation.trajectory_admission !== undefined
-        ? authenticatePairedTrajectoryAdmission(reservation.trajectory_admission, key)
-        : undefined
+  const admission = authenticatedAdmission(reservation, key)
   if (
     admission !== undefined &&
     (admission.core_reservation_digest !== calculateLocalRunReservationCoreDigest(reservation) ||
@@ -145,9 +144,139 @@ export async function loadPairedTrajectoryForRun(
   return units
 }
 
+function authenticatedAdmission(reservation: LocalRunReservation, key: Uint8Array) {
+  return reservation.schema === "goppi.local_run_reservation.v1" ||
+    reservation.trajectory_admission === undefined
+    ? undefined
+    : authenticatePairedTrajectoryAdmission(reservation.trajectory_admission, key)
+}
+
+/** The models that Pi named in the messages of each answer. An answer without a record is not there. */
+export type SelectedModelRecords = ReadonlyMap<string, readonly SelectedModel[]>
+
+export function selectedModelAnswerKey(
+  answer: Pick<LocalReceiptObservation, "stage" | "variant" | "case_id"> &
+    Readonly<{ repeat_index?: number }>,
+): string {
+  return JSON.stringify([answer.stage, answer.variant, answer.repeat_index ?? 0, answer.case_id])
+}
+
+const SELECTED_MODEL_READ_MS = 30_000
+
+/**
+ * Reads the stored model names of a paired run for a view. Unlike an export, a view must not fail
+ * when a trajectory is absent, damaged or too large: the answers in it then have no record. The
+ * models of a stage that closed early count too, because those answers were given.
+ */
+export async function loadSelectedModelRecords(
+  input: Readonly<{
+    projectRoot: string
+    result: LocalRunResult
+    key: Uint8Array
+    budget?: ReadProjectByteBudget
+    deadline?: number
+  }>,
+): Promise<SelectedModelRecords> {
+  const { result, key } = input
+  const records = new Map<string, readonly SelectedModel[]>()
+  const budget = input.budget ?? { remainingBytes: PAIRED_TRAJECTORY_LIMITS.maxRunBytes }
+  const deadline = input.deadline ?? performance.now() + SELECTED_MODEL_READ_MS
+  const admission = await orNoRecord(() => authenticatedAdmission(result.reservation, key))
+  if (
+    admission === undefined ||
+    admission.core_reservation_digest !== calculateLocalRunReservationCoreDigest(result.reservation)
+  )
+    return records
+  for (const unit of runnerUnits(result)) {
+    const envelope = await orNoRecord(() => {
+      assertWithinDeadline(deadline)
+      return loadPairedTrajectoryCaptureEnvelope({
+        projectRoot: input.projectRoot,
+        unit,
+        maxBytes: admission.retention_policy.slot_quota_bytes,
+        key,
+        readBudget: budget,
+      })
+    })
+    if (
+      envelope?.admission_digest !== admission.content_digest ||
+      envelope.capture.source_availability !== "retained" ||
+      canonicalJson(envelope.capture.unit) !== canonicalJson(unit)
+    )
+      continue
+    for (const [case_id, models] of selectedModelsByCase(envelope.capture.trace))
+      records.set(
+        selectedModelAnswerKey({
+          stage: unit.stage,
+          variant: unit.arm,
+          repeat_index: unit.repeat_index,
+          case_id,
+        }),
+        models,
+      )
+  }
+  return records
+}
+
+async function orNoRecord<T>(read: () => T | Promise<T>): Promise<T | undefined> {
+  try {
+    return await read()
+  } catch {
+    return undefined
+  }
+}
+
+/** Each stage, arm and repeat that has a runner attempt, once. */
+function runnerUnits(result: LocalRunResult): readonly PairedTrajectoryUnitIdentity[] {
+  const units = new Map<string, PairedTrajectoryUnitIdentity>()
+  for (const stage of result.cycle.stage_artifacts)
+    for (const observation of result.observations) {
+      if (observation.operation !== "runner" || observation.stage !== stage.stage) continue
+      const unit: PairedTrajectoryUnitIdentity = {
+        cycle_run_id: result.cycle.run_id,
+        stage_run_id: stage.run_id,
+        stage: stage.stage,
+        stage_input_digest: stage.stage_input_digest,
+        repeat_index: "repeat_index" in observation ? observation.repeat_index : 0,
+        repeat_run_id: "repeat_index" in observation ? observation.repeat_run_id : stage.run_id,
+        arm: observation.variant,
+      }
+      units.set(canonicalJson(unit), unit)
+    }
+  return [...units.values()]
+}
+
+function selectedModelsByCase(trace: EvalTrace): ReadonlyMap<string, readonly SelectedModel[]> {
+  const cases = new Map<string, readonly SelectedModel[]>()
+  for (const { resource, scopeSpans } of trace.resourceSpans) {
+    const caseId = stringAttribute(resource.attributes, "eval.case_id")
+    const messages = scopeSpans
+      .flatMap(({ spans }) => spans)
+      .filter(({ attributes }) => stringAttribute(attributes, "openinference.span.kind") === "LLM")
+      .map(({ attributes }) => ({
+        provider: stringAttribute(attributes, "llm.provider"),
+        model: stringAttribute(attributes, "llm.model_name"),
+      }))
+    // One message without a name leaves the whole answer without a record.
+    const named = messages.flatMap(({ provider, model }) =>
+      provider === undefined || model === undefined ? [] : [{ provider, model }],
+    )
+    if (caseId !== undefined && named.length === messages.length) cases.set(caseId, named)
+  }
+  return cases
+}
+
+function stringAttribute(
+  attributes: EvalTrace["resourceSpans"][number]["resource"]["attributes"],
+  key: string,
+): string | undefined {
+  const value = attributes.find((attribute) => attribute.key === key)?.value
+  return value !== undefined && "stringValue" in value ? value.stringValue : undefined
+}
+
 function resolveCurrentCapture(
   input: Readonly<{
-    source: AuthenticatedNativePairedRun
+    source: PairedRunSource
     capture: PairedTrajectoryCapture
     unit: PairedTrajectoryUnitIdentity
     context: ReturnType<typeof sourceContext>
@@ -230,7 +359,7 @@ function resolveCurrentCapture(
 }
 
 function currentReceiptOrigins(
-  source: AuthenticatedNativePairedRun,
+  source: PairedRunSource,
   unit: PairedTrajectoryUnitIdentity,
   caseIds: readonly string[],
 ) {
@@ -252,7 +381,7 @@ function currentReceiptOrigins(
 }
 
 function requiredMatchingRunnerDisposition(
-  source: AuthenticatedNativePairedRun,
+  source: PairedRunSource,
   unit: PairedTrajectoryUnitIdentity,
   caseId: string,
 ) {
@@ -269,7 +398,7 @@ function recordedDisposition(observation: LocalReceiptObservation) {
 }
 
 function validateVerifierObservationReferences(
-  source: AuthenticatedNativePairedRun,
+  source: PairedRunSource,
   unit: PairedTrajectoryUnitIdentity,
   capture: Extract<PairedTrajectoryCapture, { source_availability: "retained" }>,
   bundle: VerifierEvidenceBundle,
@@ -353,7 +482,7 @@ function matchingObservations(
 }
 
 function sourceContext(
-  source: AuthenticatedNativePairedRun,
+  source: PairedRunSource,
   caseIds: readonly string[],
   bundle: VerifierEvidenceBundle,
 ) {

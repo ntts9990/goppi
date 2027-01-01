@@ -4,6 +4,7 @@ import { HardFailureSchema } from "../contracts/common.js"
 import { DevelopmentStageSchema } from "../contracts/stage.js"
 import type { ConditionAudit } from "./condition-audit.js"
 import { type MeasurementOutput, parseMeasurementOutput } from "./contracts.js"
+import { checkGoppiDocumentVersion, readRemovedDocumentVersion } from "./document-version.js"
 import { assessBinaryMissingnessSensitivity } from "./missingness-sensitivity.js"
 import { pairStableBinary } from "./paired.js"
 import { MeasurementRequestSchema } from "./policy.js"
@@ -60,7 +61,7 @@ export function measureStableBinary(
       provider,
       audit,
       completeness_read: audit.audited_pairs < audit.expected_pairs ? "fail" : "not_measured",
-      limitations: contractLimitations(parsed),
+      limitations: contractLimitations(provider.request, parsed),
     })
   }
 
@@ -93,10 +94,7 @@ export function measureStableBinary(
     })
   }
   const dropRate = pairing.sample.missing_pairs / pairing.sample.expected_pairs
-  const maximumArmDifference =
-    request.policy.confirmation.mode === "enabled"
-      ? request.policy.confirmation.missingness.maximum_arm_missing_rate_difference
-      : request.policy.completeness.maximum_case_drop_rate
+  const maximumArmDifference = request.policy.completeness.maximum_case_drop_rate
   const sensitivity = assessBinaryMissingnessSensitivity(pairing.sample.primary_tasks, {
     one_sided_alpha: request.policy.fixed_horizon.alpha,
     non_inferiority_margin: request.policy.fixed_horizon.non_inferiority_margin,
@@ -210,8 +208,23 @@ function withCompleteness(update: CompletenessUpdate): MeasurementOutput {
 }
 
 function contractLimitations(
+  request: unknown,
   parsed: ReturnType<typeof MeasurementRequestSchema.safeParse>,
 ): readonly string[] {
+  if (
+    typeof request === "object" &&
+    request !== null &&
+    !Array.isArray(request) &&
+    Object.hasOwn(request, "policy")
+  ) {
+    const removedVersion = readRemovedDocumentVersion(
+      (request as Readonly<Record<string, unknown>>)["policy"],
+    )
+    if (removedVersion !== undefined) {
+      const checked = checkGoppiDocumentVersion({ version: removedVersion, action: "read" })
+      if (checked.kind === "refused") return [`${checked.code}: ${checked.message}`]
+    }
+  }
   return parsed.success
     ? ["stable profile is required"]
     : [...new Set(parsed.error.issues.map((issue) => issue.message))].sort()

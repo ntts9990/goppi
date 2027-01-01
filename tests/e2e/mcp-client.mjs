@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 
+import { MCP_READ_TOOLS } from "./installed-surface.mjs"
+
 /** Raw protocol client: deliberately independent of the server SDK. */
 export function openMcpClient(bin, project, { allowExecution = false } = {}) {
   const child = spawn(
@@ -101,16 +103,7 @@ export async function assertPackedMcpReads(bin, project, packageVersion) {
       version: packageVersion,
     })
     const listed = await client.request("tools/list")
-    assert.deepEqual(listed.result.tools.map((tool) => tool.name).sort(), [
-      "goppi_get_execution_state",
-      "goppi_get_run",
-      "goppi_get_task",
-      "goppi_get_world_check",
-      "goppi_inspect_project",
-      "goppi_list_runs",
-      "goppi_list_tasks",
-      "goppi_validate_plan",
-    ])
+    assert.deepEqual(listed.result.tools.map((tool) => tool.name).sort(), MCP_READ_TOOLS)
     const read = await client.request("tools/call", { name: "goppi_list_runs", arguments: {} })
     assert.equal(read.result.resultType, "complete")
     // Every result is the agent result envelope, whose subject is the read model.
@@ -134,6 +127,12 @@ export async function assertPackedMcpReads(bin, project, packageVersion) {
     assert.equal(stateData.decision, null)
 
     assert.deepEqual(read.result.structuredContent.subject.data.items, [])
+    const external = await client.request("tools/call", {
+      name: "goppi_list_external",
+      arguments: {},
+    })
+    assert.equal(external.result.structuredContent.operation, "external.list")
+    assert.deepEqual(external.result.structuredContent.subject.items, [])
     const denied = await client.request("tools/call", {
       name: "goppi_evaluate_plan",
       arguments: { plan: "demo", run_alias: "demo" },

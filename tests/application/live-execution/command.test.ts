@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,6 +12,8 @@ import { createLocalDockerCommandPort } from "../../../src/application/live-exec
 import { loadLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
 import { runCli } from "../../../src/cli/run.js"
+import { assignSplit } from "../../../src/evalset/split.js"
+import type { SplitPolicy } from "../../../src/evalset/types.js"
 import { temporaryDirectory } from "../../support/temporary-directory.js"
 import {
   createHistoricalLocalRunReservation,
@@ -18,6 +21,8 @@ import {
 } from "./historical-run-artifacts.js"
 
 const NODE_IMAGE = "node@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e"
+const NO_CHANGE_WITH_12 =
+  "If no held-out pair changes and no outcome is missing, goppi can say at most: not worse by more than 18.4 percentage points. This plan allows a drop of 10 percentage points (non_inferiority_margin), so 12 held-out cases with equal results cannot pass the non-inferiority criterion. For this margin, goppi's rule needs at least 25 such cases. With better results, 12 cases can be enough."
 
 describe("local Docker command port", () => {
   it("refuses unsupported Node through CLI before example writes or credentials", async () => {
@@ -148,7 +153,11 @@ describe("local Docker command port", () => {
       request(root, "config", ["docker-plan", "seal", "--spec", planPath]),
     )
     expect(resealed).toEqual(plan)
-    expect(plan.data).not.toHaveProperty("limitations")
+    // The example uses measurement policy v2 with 12 cases per stage.
+    expect(plan.data).toHaveProperty("limitations", [
+      NO_CHANGE_WITH_12,
+      "A criterion can pass by chance more often than the 5% that this plan allows (alpha). Improvement can pass only if the run ends with 12 complete pairs from its 12 held-in cases. If the true improvement is 5 percentage points or less, this criterion passes by chance in up to 5.87% of runs with 12 pairs. If the true decrease is 10 percentage points or more, non-inferiority passes by chance in up to 6.18% of runs with 12 held-out cases. These values assume that the cases are a random sample. With a fixed set of cases, they can be higher.",
+    ])
     expect(resolveCredential).not.toHaveBeenCalled()
     expect(await stat(join(root, ".goppi/docker-plans"))).toBeDefined()
     await expect(stat(join(root, ".goppi/runs/by-alias"))).rejects.toMatchObject({ code: "ENOENT" })
@@ -180,7 +189,7 @@ describe("local Docker command port", () => {
       join(root, planPath),
       JSON.stringify({
         ...planSpec,
-        schema: "goppi.local_docker_cycle_plan_authoring.v3",
+        schema: "goppi.local_docker_cycle_plan_authoring.v5",
         plan_id: "declared-criteria-plan",
         measurement_policy: {
           ...planSpec.measurement_policy,
@@ -204,10 +213,8 @@ describe("local Docker command port", () => {
     )
     // Each stage has 12 approved cases, and the policy accepts as few as 3 complete pairs.
     const limitations = [
-      "With 3 pairs from a random sample of cases, the improvement criterion can pass in up to 14.5% of evaluations when the true improvement is not more than 0.05. The target is 5%.",
-      "With 12 pairs from a random sample of cases, the improvement criterion can pass in up to 5.87% of evaluations when the true improvement is not more than 0.05. The target is 5%.",
-      "With 3 pairs from a random sample of cases, the non-inferiority criterion can pass in up to 9.12% of evaluations when the true decrease is 0.1 or more. The target is 5%.",
-      "With 12 pairs from a random sample of cases, the non-inferiority criterion can pass in up to 6.18% of evaluations when the true decrease is 0.1 or more. The target is 5%.",
+      NO_CHANGE_WITH_12,
+      "A criterion can pass by chance more often than the 5% that this plan allows (alpha). For improvement, the risk is highest if the run ends with 3 complete pairs from its 12 held-in cases. If the true improvement is 5 percentage points or less, this criterion passes by chance in up to 14.5% of runs with 3 pairs. If a held-in outcome is missing, a run that is not paused answers incomplete or rejected, also when this criterion passes. In a new plan, a minimum_pairs above 3 and up to 12 lowers this risk, but not necessarily to 5% or less. If the true decrease is 10 percentage points or more, non-inferiority passes by chance in up to 6.18% of runs with 12 held-out cases. These values assume that the cases are a random sample. With a fixed set of cases, they can be higher.",
     ]
     expect(declared).toMatchObject({
       status: "success",
@@ -226,7 +233,15 @@ describe("local Docker command port", () => {
     }
     expect(
       await runCli(
-        ["config", "docker-plan", "seal", "--spec", planPath, "--human"],
+        [
+          "config",
+          "docker-plan",
+          "seal",
+          "--for-self-improvement-gate",
+          "--spec",
+          planPath,
+          "--human",
+        ],
         context,
         createApplicationCommandService({
           executeLiveCommand: refuseLiveCommand,
@@ -545,6 +560,168 @@ describe("local Docker command port", () => {
   })
 })
 
+describe("pair counts of a sealed Docker plan", () => {
+  it.each([12, 6])(
+    "names the highest risk for minimum 2 and %d approved cases in each stage",
+    async (approved) => {
+      const { seal } = await approvedExample(approved)
+      const { exit, output } = await seal({ minimum_pairs: 2 })
+
+      expect(exit).toBe(0)
+      expect(output).toContain(
+        `if the run ends with 3 complete pairs from its ${approved} held-in cases. If the true improvement is 5 percentage points or less, this criterion passes by chance in up to 14.5% of runs with 3 pairs.`,
+      )
+      expect(output.match(/^Limitation: /gmu)).toHaveLength(2)
+    },
+  )
+
+  it("seals a plan that can never pass, says so and still exits with 0", async () => {
+    const { seal } = await approvedExample(6)
+    const { exit, output } = await seal({ minimum_pairs: 12 })
+
+    expect(exit).toBe(0)
+    expect(output).toContain("goppi docker_plan_seal: success\n")
+    expect(output).toContain(
+      "Limitation: The improvement criterion can never pass: minimum_pairs is 12, but only 6 held-in cases are approved. The non-inferiority criterion can never pass: minimum_pairs is 12, but only 6 held-out cases are approved. With equal results, goppi's rule needs at least 25 held-out cases for non-inferiority. Even with perfect results, a run of this plan cannot show that the candidate is better, so the run answers indeterminate. Approve more cases and seal a new plan. A new plan with minimum_pairs 6 or lower can also pass, but its evidence is weaker.\nNext: goppi cycle --docker-plan ",
+    )
+  })
+
+  it("tells a comparison with few cases which number it needs, and still seals the plan", async () => {
+    const { sealComparison } = await approvedExample(5)
+    const improvement = { question: "improvement", improvement_threshold: "0.1", minimum_pairs: 1 }
+    const nonRegression = {
+      question: "non_regression",
+      improvement_threshold: "0.05",
+      margin: "0.2",
+    }
+    const independence =
+      "Limitation: Independence is not declared. This comparison cannot establish an improvement or non-regression.\n"
+
+    const few = await sealComparison(improvement, true)
+    expect(few.exit).toBe(0)
+    expect(few.output).toContain(
+      "\nLimitation: This plan has 5 held_in cases. This number cannot give better, even if every case improves. That needs at least 6 held_in cases. This is a minimum, not a recommended number. More repeats do not replace cases.\nPlanned exchange rows: 30\nNext: goppi cycle --docker-plan ",
+    )
+    expect((await sealComparison(nonRegression, true)).output).toContain(
+      "\nLimitation: This plan has 5 held_out cases. If no case changes, this number cannot give not_worse. With no change, not_worse needs at least 15 held_out cases. This is a minimum, not a recommended number. More repeats do not replace cases.\nPlanned",
+    )
+    const enough = await sealComparison({ ...improvement, improvement_threshold: "0.05" }, true)
+    expect(enough.exit).toBe(0)
+    expect(enough.output).not.toContain("Limitation")
+    // Without the declaration, no number of cases is enough. So there is no number.
+    for (const declaration of [false, null]) {
+      const improve = await sealComparison(improvement, declaration)
+      expect(improve.output).toContain(`\n${independence}Planned`)
+      expect((await sealComparison(nonRegression, declaration)).output).toContain(
+        `\n${independence}Limitation: With equal results, these held-out cases cannot establish not_worse (not_worse_not_reachable).\nPlanned`,
+      )
+    }
+  })
+})
+
+/**
+ * The generated example, cut to `approved` cases in each stage. The result seals its plan with
+ * other values of the fixed horizon.
+ */
+async function approvedExample(approved: number) {
+  const root = await temporaryDirectory("goppi-seal-pairs-")
+  const service = createApplicationCommandService({
+    executeLiveCommand: refuseLiveCommand,
+    executeLocalCommand: createLocalDockerCommandPort({ dockerExecutable: await fakeDocker(root) }),
+  })
+  const run = async (args: readonly string[], format = "--json") => {
+    let output = ""
+    const write = (text: string) => {
+      output += text
+    }
+    const system = {
+      cwd: root,
+      env: {},
+      platform: process.platform,
+      nodeVersion: process.versions.node,
+      stdout: write,
+      stderr: write,
+    }
+    return { exit: await runCli([...args, format], system, service), output }
+  }
+  const succeed = async (args: readonly string[]) => {
+    const { exit, output } = await run(args)
+    expect(exit, output).toBe(0)
+    return JSON.parse(output)
+  }
+  const edit = async (path: string, change: (spec: never) => unknown) => {
+    const spec = JSON.parse(await readFile(join(root, path), "utf8")) as never
+    await writeFile(join(root, path), JSON.stringify(change(spec)))
+  }
+
+  const { paths } = LocalPathsSchema.parse(
+    await succeed(["init", "example", "--scenario", "policy-better"]),
+  )
+  let caseIds: readonly string[] = []
+  await edit(
+    paths.evalset_authoring,
+    (spec: { cases: readonly { case_id: string }[]; split_policy: SplitPolicy }) => {
+      const cases = (["explore", "confirm"] as const).flatMap((split) =>
+        spec.cases
+          .filter(({ case_id }) => assignSplit(case_id, spec.split_policy) === split)
+          .slice(0, approved),
+      )
+      caseIds = cases.map(({ case_id }) => case_id)
+      return { ...spec, cases }
+    },
+  )
+  await edit(paths.evalset_approval, (spec: object) => ({
+    ...spec,
+    reviewer_id: "synthetic-test-reviewer",
+    decided_at: "2026-09-20T00:00:00Z",
+    leakage_checklist: {
+      no_solution_diffs: true,
+      no_hidden_verifier_in_authoring: true,
+      split_fixed_before_candidate_results: true,
+      private_confirm_separated: true,
+    },
+    case_ids: caseIds,
+  }))
+  const draft = "synthetic-local-policy-better-v1"
+  await succeed(["evalset", "draft", "--spec", paths.evalset_authoring])
+  await succeed(["evalset", "approve", "--draft", draft, "--spec", paths.evalset_approval])
+  await succeed(["propose", "import", "--spec", paths.proposal_import])
+  const sealPlan = async (path: string, change: (spec: never) => unknown, flags: string[] = []) => {
+    await edit(path, change)
+    return run(["config", "docker-plan", "seal", ...flags, "--spec", path], "--human")
+  }
+  return {
+    seal: (horizon: Readonly<Record<string, number>>) =>
+      sealPlan(
+        paths.docker_plan_authoring,
+        (spec: { measurement_policy: { fixed_horizon: object } }) => ({
+          ...spec,
+          measurement_policy: {
+            ...spec.measurement_policy,
+            fixed_horizon: { ...spec.measurement_policy.fixed_horizon, ...horizon },
+          },
+        }),
+        ["--for-self-improvement-gate"],
+      ),
+    sealComparison: (question: object, independence_declared: boolean | null) =>
+      sealPlan(paths.comparison_docker_plan_authoring, (spec: { plan_id: string }) => ({
+        ...spec,
+        // A sealed plan keeps its alias, so each plan has its own.
+        plan_id: `comparison-${randomUUID()}`,
+        measurement_policy: {
+          schema: "goppi.measurement_policy.v3",
+          one_means: "pass",
+          ...question,
+        },
+        independence_declared,
+        gate_policy: {
+          schema: "goppi.gate_claim_policy.v1",
+          required_claims: { same_batch: [], held_in: [], held_out: [] },
+        },
+      })),
+  }
+}
+
 async function snapshot(root: string): Promise<readonly string[]> {
   const entries: string[] = []
   for (const entry of (await readdir(root, { withFileTypes: true })).sort((a, b) =>
@@ -566,7 +743,7 @@ function request(
   return {
     schema: "goppi.command_request.v1",
     command,
-    args,
+    args: args[1] === "seal" ? [...args, "--for-self-improvement-gate"] : args,
     format: "json",
     host: { kind: "cli", trusted: true, has_ui: false },
     system: { cwd: root, env: {}, node_version: "24.20.0", platform: process.platform },
@@ -586,6 +763,7 @@ const LocalPathsSchema = z.object({
     evalset_approval: z.string(),
     proposal_import: z.string(),
     docker_plan_authoring: z.string(),
+    comparison_docker_plan_authoring: z.string(),
     native_plan_authoring: z.string(),
   }),
 })
@@ -599,9 +777,10 @@ async function reserveGuidedRuns(root: string, outputs: readonly unknown[]): Pro
         next_command: z.string(),
       })
       .parse(output)
-    const match = /^goppi cycle --docker-plan ([A-Za-z0-9:._-]+) --run ([A-Za-z0-9._-]+)$/.exec(
-      parsed.next_command,
-    )
+    const match =
+      /^goppi cycle --docker-plan ([A-Za-z0-9:._-]+) --run ([A-Za-z0-9._-]+) --for-self-improvement-gate$/.exec(
+        parsed.next_command,
+      )
     const selector = match?.[1]
     const alias = match?.[2]
     if (selector === undefined || alias === undefined)

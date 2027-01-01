@@ -32,7 +32,7 @@ historical-store completeness claim is implied.
 | `missingness_sensitivity` | Per-stage sealed complete-case and extreme-imputation counts, missing rates, and confirmation eligibility. Markdown derives recorded paired binary counts from these existing fields without changing a statistical read. |
 | `effects` | Only sealed interval signals, including estimate and interval. |
 | `reliability` | Only sealed reliability signal scores. |
-| `cost` / `time` | Cost sums sealed sequential provider units. Time sums direct local monotonic observations from entry to settlement of each evaluated stage execution call. Its unit is microseconds. If a stage has no valid timing, time is `not_measured`. |
+| `cost` / `time` | Cost sums sealed sequential provider units. Time sums direct local monotonic observations from entry to settlement of each evaluated stage execution call. Its unit is microseconds. If a stage has no valid timing, time is `not_measured`. In the Markdown of a local run, the cost line shows the cost that the run recorded, unless a sequential measurement has its own cost. |
 | `hard_failures` / `limitations` | De-duplicated safety failures and redacted source-limitation digests; visible generic limits remain in the Markdown view. |
 | `claim_reads` | Sealed claim-read summaries plus domain-separated digests of claim and provider-method identifiers. |
 | `gate` | Classification, lifecycle state, reasons, and whether a failing `non_regression` read was recorded. A false flag means only that no such failure read was recorded; it is not evidence that regression was absent. |
@@ -92,16 +92,52 @@ For a current authenticated local result, list, show, diagnose and report also r
 referenced stage copy before describing the run as reviewable. A missing, invalid or differently
 bound copy makes list/show/diagnose mark that run's storage invalid with no review action; the
 direct report command refuses with a typed stored-artifact failure. The sealed result still embeds
-the stage bytes, but reads do not recreate the missing copy. Historical
-v1–v3 results retain their established reader scope; this local availability check does not
+the stage bytes, but reads do not recreate the missing copy. This
+version refuses each comparison run of 0.0.6 or earlier with `VERSION_NOT_READ`, also a run with a
+v4 result, because it does not read the plan of that run. This local availability check does not
 change canonical report bytes or establish producer origin or grading validity.
+
+## Comparison view v7
+
+A [policy v3](MEASUREMENT_PROFILES.md#comparison-policy-v3) comparison keeps the sealed local
+result at v4. Every read checks the original plan, stage records, attestations, measurement
+receipts, assignments and observations. The derived `goppi.local_run_view.v7` has a comparison
+`result` (also `classification`), `reason`, `decided_stage`, `stages`, `locked` rules, `screen_claims`,
+`screen_passed`, `counts`, `other_stage_counts`, `mixed_order_kept`, `other_repeats` and `notices`.
+The report starts with the same answer. Only repeat 0 enters the calculation. A true
+`other_claims_passed` only describes the absence of a recorded critical failure.
+Read-only views (`report`, `measure`, `cycle`, `run show`) do not run or load Eosa checks: their
+human output marks the Eosa check as uninspected (`Gate not checked (eosa check uninspected).` /
+`Eosa check: uninspected ...`), while the separate JSON `gate` stays `refused` with `check_failed`
+(`quality_exit_code: 3`) because no check was run. Run `goppi gate --run <alias>` (or
+[check a native exchange](PAIRED_EXPORT.md#v4-exchange-format) separately) to check with Eosa;
+`goppi gate` populates `eosa_check` and exits 3 for unavailable, failed, mismatched, or rejected
+checks and 4 only when Eosa agrees on `human_review_required`.
+No result is approval. Gate classifications, claim readings, `comparison_result` and the
+exit-code table below describe the v6 self-improvement gate view. Its `catastrophe_absence`
+and `selection_validity` entries are **not measured**. The gate reads recorded failures and
+the candidate declaration.
+
+## Private data access in the local run view
+
+`private_data_access` of the local run view tells whether the evaluated program could read the hidden
+answers and the signing key: `possible`, `unknown` or `blocked`. The run view is the JSON output of
+`goppi cycle`, `goppi report`, `goppi measure`, `goppi gate` and `goppi run show`. The human output has
+the same value in the line `Private data access`. The results of `goppi baseline execute`,
+`goppi baseline inspect` and `goppi aa` have the field too.
+`goppi report --cost-records` does not have it, because it does not read a run view.
+
+Goppi computes the field from the stored receipts each time. It is not a field of
+`goppi.review_report.v1`, and no stored record has it. Read a missing field as `unknown`. It does not
+change a comparison result or an exit code. What each value means, and what `blocked` does not cover,
+is in [Private data access in a result](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.md#private-data-access-in-a-result).
 
 ## Pair outcomes in the local run view
 
 `accounting.pair_outcomes` of the local run view has one entry for each measured stage, in execution
 order. It shows why a difference is 0: the two arms passed together, failed together, or won and
-lost equally often. It also shows a stage that lost when a later stage won. The human output of `goppi cycle`, `goppi measure` and `goppi gate` shows the
-same numbers:
+lost equally often. It also shows a stage that lost when a later stage won. The human output of
+`goppi cycle`, `goppi measure`, `goppi gate` and `goppi run show` shows the same numbers:
 
 ```text
 Pairs: 6; missing: 0
@@ -118,8 +154,8 @@ Observed change: unchanged
 | `both_failed` / `both_passed` | Complete pairs with the same result in the two arms. |
 | `fail_to_pass` / `pass_to_fail` | Complete pairs in which only the candidate, or only the baseline, passed. |
 
-- The four outcomes add up to `complete_pairs`. A view in which they do not is refused, and
-  `goppi gate` exits with 3. A v6 view without the field is read as before.
+- The four outcomes add up to `complete_pairs`. A view in which they do not is
+  [refused](#a-run-view-that-goppi-cannot-read). A v6 view without the field is read as before.
 - The `complete_pairs` of all entries add up to `accounting.paired`, with one exception.
   `accounting.paired` also counts the pass or fail pairs of a stage that has no entry because
   another score of that stage is not pass or fail. `same_batch` and `held_in` measure the same
@@ -127,14 +163,14 @@ Observed change: unchanged
 - `observed_change` reads the last entry only, and the human output marks that line. When a pair is
   missing or a stage closed as partial, `observed_change` is `incomplete` and no line has the mark.
 - `comparison_result` can read another entry: a held-in decline gives `worse` also when the last
-  entry is better. It reads `same_batch` only when no later stage was measured. Losses in an
-  earlier `same_batch` do not change the comparison result, the classification or the exit code.
+  entry is better. [A decline in `same_batch`](#when-goppi-reads-a-decline-in-same_batch) tells when
+  it reads `same_batch`.
 - With repeats, only repeat 0 counts, as in `observed_change`.
 - A pair with a missing arm is in none of the four outcomes. An endpoint failure, such as an agent
   timeout, is a failed result and not a missing one.
 - A stage that closed, has no complete pair, or has scores that are not pass or fail has no entry.
   When no stage has an entry, the field is absent. No zero stands in for a missing measurement.
-- The counts come from the sealed measurement receipts, so an older stored run shows them too. A
+- The counts come from the sealed measurement receipts. A
   view that an earlier version wrote has no such field, and its human output has no such lines.
 - The entry for `held_out` gives totals only. It gives no case result and no case ID.
 
@@ -154,6 +190,36 @@ cycle. The sealed cycle classification does not change. `improvement_observed` n
 the held-in stage passed its screen, its sealed claim met the improvement rule, and the last
 evaluated stage shows a positive paired difference.
 
+### A run view that Goppi cannot read
+
+Goppi makes the local run view again each time from the stored result. It checks each view before it
+shows it. The check includes the schema name, the fields that Goppi reads and their types, and
+whether `quality_exit_code` is the one of the `classification` in the table above.
+
+If the check fails, `goppi gate`, `report`, `measure`, `cycle` and `run show` exit with 3. The JSON
+output is a refusal and has nothing of the view: `status` is `refused`, `exit_code` is 3, and
+`data.failure_code` is `LOCAL_RUN_VIEW_UNREADABLE`. `data.causes` tells why, and `--json` also shows
+it on standard error. No classification was read. Keep the stored run and report this as a defect of
+Goppi, with the cause. A new run can fail in the same way and can cost money. The result stays in
+`.goppi/runs/<id>/local-result.json`, and the reported cost of each attempt is there as
+`pi_reported_cost_usd` or `runner_reported_cost_usd`. Below `lower_bound`, the real cost can be higher.
+`<id>` is the run ID without `sha256:`, and `goppi run diagnose` shows it.
+
+- `goppi try` also exits with 3. The same command stops in the same way, because it shows the stored
+  run again.
+- A `goppi cycle` that is refused for another cause, for example `RUN_MEASURED_NOTHING`, keeps that
+  `failure_code`. Only the view is left out, and `data.message` says so and names
+  `goppi run diagnose`.
+- `goppi run state` exits with 0. It shows `Result record: invalid` and no quality decision.
+- `/goppi-cancel` in Pi shows `completed` for such a run and says that there is no decision.
+- `goppi run list` and `goppi run diagnose` do not use the view. They read the stored result itself, so
+  they still show the run as `complete`. `goppi run diagnose` and the JSON output of `goppi run list`
+  also show its classification.
+
+A stored result that was changed or damaged is a different problem. `goppi gate`, `report`, `measure`
+and `cycle` then refuse the result itself, with another cause. `goppi run show` and `run state` show
+it as `invalid` and exit with 0.
+
 ### Comparison result
 
 The local run view also gives `comparison_result` and `comparison_result_reason`. The comparison
@@ -167,8 +233,10 @@ result reads the paired counts of the stages and the held-in screen. It is not t
 | `unchanged` | `no_observed_difference` | No observed difference in the last evaluated stage. |
 | `unchanged` | `improvement_rule_met_not_screened` | Held-in met the improvement rule, but it did not pass its screen. |
 | `unchanged` | `observed_better_rule_not_met` | Observed better, but the improvement rule was not met. |
+| `unchanged` | `observed_better_too_few_pairs` | Observed better, but held-in has fewer complete pairs than `minimum_pairs` of the plan. No result can meet the improvement rule there. |
 | `unchanged` | `observed_better_held_in_not_evaluated` | Observed better, but held-in was not evaluated, so the improvement rule was not read. |
 | `unchanged` | `observed_worse_rule_not_met` | Observed worse, but the rule was not met with the two arms exchanged. |
+| `unchanged` | `observed_worse_too_few_pairs` | Observed worse, but each stage that the rule reads (held-in, if it was measured, and the last evaluated stage) has fewer complete pairs than `minimum_pairs` of the plan. No result can meet the rule with the two arms exchanged. |
 | `unchanged` | `held_in_met_held_out_opposite` | Held-in met the improvement rule, but held-out was observed worse. |
 | `unchanged` | `held_in_met_held_out_no_difference` | Held-in met the improvement rule, but held-out shows no observed difference. |
 | `not_available` | `evidence_incomplete` | The evidence is incomplete. |
@@ -191,12 +259,22 @@ result reads the paired counts of the stages and the held-in screen. It is not t
   `observed_change`, which reads the last evaluated stage, can be `better` when `comparison_result`
   is `worse`. The last evaluated stage is read first: `decline_rule_met` does not show that held-in
   had no decline. Two stages can give `worse`, so the probability of a wrong `worse` can be higher
-  than for one stage.
+  than for one stage. [How often `worse` occurs by chance](#how-often-worse-occurs-by-chance) gives
+  the numbers.
 - A paused run can also be `worse`. Its classification stays `screened`, with exit code 0. The human
   output then shows a `Decision:` line, because the comparison result is not the decision.
 - The observed direction in a reason is the direction of the last evaluated stage.
-- The rule includes the minimum number of pairs. A stage that has fewer pairs does not meet the
-  rule in either direction.
+- The rule includes the minimum number of pairs (`minimum_pairs`). A stage that has fewer pairs does
+  not meet the rule in either direction. A reason that ends with `_too_few_pairs` shows this cause.
+  For `worse`, one stage with enough pairs is sufficient. Thus, `observed_worse_too_few_pairs`
+  occurs only if each stage that the rule reads has too few pairs: held-in, if it was measured, and
+  the last evaluated stage.
+- If a pair is missing, the reason is `evidence_incomplete` and not `_too_few_pairs`. To correct
+  `_too_few_pairs`, approve more cases and seal a new plan. That is a new evaluation. Do not add cases
+  again and again until the result is good, because this makes a wrong result more likely.
+- `minimum_pairs` can be too small for the rule. With `goppi.measurement_policy.v2` (alpha 0.05,
+  minimum improvement 0.05), no result of 2 pairs meets the rule. If `minimum_pairs` is 2 or less,
+  the reason for such a run is `_rule_not_met`.
 - `unchanged` is not proof of no difference. It means that the conditions of `better` and of
   `worse` are not met.
 - An unchanged run and a `worse` run do not have one classification. The sealed gate policy gives
@@ -213,12 +291,57 @@ result reads the paired counts of the stages and the held-in screen. It is not t
   each required condition was checked.
 - For a decision, use `classification` and `quality_exit_code`. Only `improvement_observed` gives
   exit code 4.
-- When `goppi gate` cannot read the run view, for example because one of the three values is absent,
-  it exits with 3. The human output shows the cause. JSON output shows it on standard error.
+- A view in which one of the three values is absent is [a run view that Goppi cannot
+  read](#a-run-view-that-goppi-cannot-read).
 - A `better` comparison result can have another classification than `improvement_observed`. This
   occurs when the gate policy seals no held-in improvement claim: the classification is then
   `indeterminate`, with exit code 2. The human output shows a `Decision:` line that gives the
   classification.
+
+#### When Goppi reads a decline in `same_batch`
+
+`same_batch` and held-in measure the same cases. Goppi reads the last measured stage and held-in:
+
+- If held-in was measured, Goppi does not read `same_batch`. A decline in `same_batch` does not change
+  the comparison result, the classification or the exit code. The entry of `same_batch` in
+  `accounting.pair_outcomes` shows the losses.
+- If the run stopped at `same_batch`, for example with `--pause-after same_batch`, that stage is the
+  last measured stage. Then a decline in `same_batch` that meets the rule gives `worse`, with the
+  reason `decline_rule_met`.
+- If a later stage closed before its evaluation, the comparison result is `not_available`.
+
+#### How often `worse` occurs by chance
+
+`worse` can occur also when the change has no effect. This table gives the highest probability for
+12 complete pairs in each stage and alpha 0.05:
+
+| Measurement policy | The gate policy requires improvement in held-in (default) | The gate policy does not require it |
+| --- | ---: | ---: |
+| `goppi.measurement_policy.v2` (score interval, minimum improvement 0.05) | 3.67% | 6.97% |
+
+For one stage, the probability is 3.55% with this policy. This is also the value for a
+run that stopped at `same_batch`.
+
+Goppi's own rule function gives these numbers. A test counts them again and compares them with this
+document. The method is:
+
+1. The two arms have the same pass probability `p` for a case. All results are independent. Then the
+   candidate loses a pair with the probability `p * (1 - p)`, and it wins a pair with the same
+   probability.
+2. Read the rule with the two arms exchanged for each possible number of wins and losses in 12 pairs.
+   Add the probabilities of the numbers that meet the rule. The sum is `d`, the probability for one
+   stage.
+3. Use the pass probability of each case that gives the highest `d`. This is 50% for each case.
+4. If the gate policy requires improvement, only a run that meets the improvement rule in held-in
+   continues to held-out. The probability of that is also `d`. Thus, the result is `d + d * d`.
+5. If the gate policy does not require improvement, each run continues to held-out. The result is
+   `1 - (1 - d) * (1 - d)`.
+
+These numbers are for one run. If you run again and select a result, the probability is higher.
+
+They are for this design only. With another alpha, another number of pairs or another
+minimum improvement, the probability is different. If the results of the cases, or of the two arms of
+a case, are not independent, it can be higher.
 
 A newer renderer can derive different Markdown from unchanged canonical report JSON, so historical
 Markdown must remain preserved and is not silently rewritten. Canonical JSON and its report digest
@@ -248,6 +371,33 @@ run report additionally shows **local execution evidence classification** in its
 section; this can be `incomplete` when the sealed cycle is `indeterminate` because primary
 evidence is missing or a stage closed partially. It can be `improvement_observed` when the sealed
 cycle is `indeterminate` and the three facts above apply. Storage completion is a separate fact.
+
+When a stage stopped early, the local run view has an optional `stopped_stage` object. It names
+the stage, the stop reason (`partial` or `budget`), and, when goppi recognizes the sealed stop
+receipt, a `cause` with an `explanation` and a `next_step`. When sessions of that stage had
+finished, `grades` gives the counts for each arm: `planned`, `observed_true`, `observed_false`,
+`observed_scalar` and `missing`. When a signal, a grader error or a lost verifier process cut the
+grading off, `grades.grading_ended_by` names it, and the finished sessions without a verdict are
+counted as `missing`. `grades.comparison` is always `false`. The stage stopped before every planned session had a grade;
+the two arms take turns under the sealed arm order (`arm_schedule`), so both arms can be unfinished
+and both can have counts, and the cases with both sessions graded are only a part of the planned
+cases. These counts are not a comparison. The
+classification, the quality exit code, the observed change, the paired accounting and the
+canonical report JSON do not read them. Grading the finished sessions runs verifier processes, so
+the verifier attempt counts and the observed duration of a stopped run include them. The human
+output and the report Markdown print the same facts under `Stopped stage`. A view of a run that
+completed, or of a stop that goppi does not recognize and that has no grades, has no
+`stopped_stage`.
+
+### Planned arm order
+
+The local run view of a paired cycle has `arm_order`, the planned order of the two arms. It is read
+from the sealed plan, not from the run result, and it is not in the canonical report JSON.
+`planned` is `sealed_first_arm_per_case` (every supported plan seals `arm_schedule`). `observed`
+compares the plan with the stored start times of the runner sessions. The view has a fixed upper number of entries: at most 3 repeats of a stage, and
+case IDs only for `same_batch` and `held_in` of at most 100 cases, and never for `held_out`. The
+sealed plan has the whole table. See
+[Seal the order of the two arms](LOCAL_NATIVE_EVALUATION.md#seal-the-order-of-the-two-arms).
 
 ### Response model names
 
@@ -290,8 +440,9 @@ therefore gives `response_model`:
   name, or it reported no name. A value that is not text counts as no name for `openai-completions`,
   and as `redacted` for the other two APIs below.
 - Goppi records a name only if it differs from the name of the model that Pi asked for. If the harness
-  itself selects another model, for example with `pi.setModel` in an extension, Goppi does not see it.
-  Thus `no_other_name` does not prove that the model of the plan answered.
+  itself selects another model, for example with `pi.setModel` in an extension, `response_model` does
+  not show it. Read [`selected_model`](#selected-models) for this. Thus `no_other_name` does not prove
+  that the model of the plan answered.
 - Goppi stores `redacted` in place of a name that:
   - has more than 128 characters, does not start with a letter or a digit, or has a character other
     than the letters `A` to `Z` and `a` to `z`, digits and `. _ : / + -`;
@@ -311,15 +462,137 @@ therefore gives `response_model`:
 - The names do not change the comparison result, the classification or the exit code. They change
   one thing: `goppi run export-paired` [refuses](PAIRED_EXPORT.md#different-model-names) a run with
   `different`, or with `names_mixed: true`.
-- If `response_model` is absent, Goppi did not check the names. This is so for a run of Goppi 0.0.5
-  and earlier, and for a Pi provider whose API does not report another name. Goppi checks the APIs
-  `openai-completions`, `anthropic-messages` and `pi-messages`. An `openai_compatible` endpoint uses
-  the first one.
+- If `response_model` is absent, Goppi did not check the names. This is so for a baseline run of
+  Goppi 0.0.5 and earlier, and for a Pi provider whose API does not report another name. Goppi checks
+  the APIs `openai-completions`, `anthropic-messages` and `pi-messages`. An `openai_compatible` endpoint uses
+  the first one, or `openai-responses` if the plan selects the Responses API. Goppi cannot check the
+  names of a Responses run, and the screens and the report say `Response model names: not checked.`
 - A Claude Code run has no such field, because Goppi accepts its answer only if it has the model
   name of the plan. An answer with another name stops the run, and the error shows that name.
 - `goppi task` does not check which model name the provider reported.
 - Goppi 0.0.5 and earlier cannot read a stored run that has the names. `goppi run show` gives
-  `run_result_invalid` there. Read such a run with the version that made it or later.
+  `run_result_invalid` there. Read such a run with the version that made it. This version reads no
+  comparison run of 0.0.6 or earlier.
+
+### Selected models
+
+An extension in the harness can select another model than the one in the plan, for example with
+`pi.setModel`. If this occurs in one arm only, the comparison result can come from the model and not
+from your change; if the plan declares token prices, the cost estimate and spending limit can also be
+wrong. Goppi stores the provider and the model of each assistant message per Pi runner attempt (in
+both native paired runs and `goppi baseline`, including attempts that stopped or failed after a model
+message). If an attempt of a native comparison has no such record, Goppi looks in the stored
+`trajectory-v1` files (see **Per-attempt recording** below). It compares the names with the
+plan and gives `selected_model` in the local run view of each Pi run (and in `goppi baseline inspect` / `execute` v2 results):
+
+```json
+"selected_model": {
+  "backend": "native",
+  "requested": { "provider": "openai_compatible", "model": "example-model-1" },
+  "status": "other_model",
+  "model_sets": "different",
+  "models_mixed": false,
+  "cost_can_be_wrong": "yes",
+  "baseline": {
+    "answers": 6,
+    "plan_model_answers": 6,
+    "unknown_answers": 0,
+    "attempts_without_answer": 0,
+    "other_models": [],
+    "other_models_complete": true
+  },
+  "candidate": {
+    "answers": 6,
+    "plan_model_answers": 0,
+    "unknown_answers": 0,
+    "attempts_without_answer": 0,
+    "other_models": [
+      { "provider": "openai_compatible", "model": "bigger-model", "answers": 6, "messages": 6 }
+    ],
+    "other_models_complete": true
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `backend` | `native` or `docker` (paired runs only). Current Pi runs on both backends store per-attempt `selected_model`; answers of a Docker run without it are unknown. |
+| `requested` | The provider and the model in the plan. |
+| `status` | `plan_model`: each stored message names the model of the plan, and no started attempt is without a name. This is not a proof: see the limits below. `other_model`: at least one message certainly names another model. `cannot_tell`: neither is certain. |
+| `model_sets` | Paired runs only. `different`: the names of the two arms are certainly different. `equal`: the names are the same. `not_comparable`: Goppi cannot tell. |
+| `models_mixed` | Paired runs only. `true` if one arm certainly has more than one model name. |
+| `cost_can_be_wrong` | `yes`: another model answered, and Goppi calculated the cost with the token prices of the plan. `cannot_tell`: this is possible. `not_seen`: Goppi saw no other model, or the plan has no token prices (for example OpenRouter). This does not prove that the cost is right. Without token prices, the cost comes from Pi or the provider, and Goppi does not check it. |
+| `answers` | Number of attempts of this arm with a completed or recorded model message. |
+| `plan_model_answers` | Answers in which at least one message names the model of the plan. |
+| `unknown_answers` | Answers for which Goppi has no model name, or cannot compare it. |
+| `attempts_without_answer` | Stored attempts that recorded no assistant model message, for example after a timeout or crash before the first message. Goppi has no model name for them. An attempt whose program did not start counts too. |
+| `other_models` | Each other model, with the number of its answers and messages. The model with the most answers is first. One answer can count for more than one model. |
+| `other_models_complete` | `false` if the arm used more than 16 other models. Goppi shows 16. |
+
+`goppi cycle`, `goppi run show`, `goppi gate` and `goppi report` show this:
+
+| `status` | Lines |
+| --- | --- |
+| `other_model` | `Selected models: not the model of the plan`, with the models and the answers of each arm. More lines give the effect on the comparison, on the cost, and why names are missing. Each one is there only if it applies. |
+| `cannot_tell`, and the run shows an observed change (`better`, `worse` or `unchanged`) | `Selected models: cannot tell`, with the arm, the number of answers, the cause and what to do. One missing name is enough. |
+| `cannot_tell`, and `observed_change` is `incomplete` or `not_measured` | The same line only if an arm has no model name at all. If only some names are missing, only the JSON output shows it. |
+| `cannot_tell` in a Docker run | No line. |
+| `plan_model` | No line. |
+
+- **Stop policy when token prices are declared.** In a Pi plan that declares token prices
+  (`declared_model.token_prices_usd_per_million`, excluding OpenRouter), Goppi stops execution
+  immediately when an extension selects any other model or provider — including a cheaper model or a
+  model whose name is `redacted`. The command exits with code 3 (`failure_code: "SELECTED_MODEL_CHANGED"`),
+  records `stopped_stage.cause: "selected_model_changed"` (paired) or `stop.cause: "selected_model_changed"`
+  (baseline), discards the offending attempt's answer, starts no later session, and still shows the
+  detected model in `selected_model` and the human output. Re-selecting the same provider and model
+  as the plan does not stop the run.
+- **OpenRouter exception.** OpenRouter reports the provider's billed cost on each response, so an
+  OpenRouter run does not stop when an extension selects another model. `selected_model` still
+  records and displays the change, and `cost_can_be_wrong` stays `not_seen`.
+- **Export refusal and missing names.** `goppi run export-paired` (v1, v2 and v3)
+  [refuses](PAIRED_EXPORT.md#different-model-names) any run with `selected_model.status: "other_model"`
+  (`PAIRED_EXPORT_SELECTED_MODEL_CHANGED`, exit code 3), even when both arms selected the same other
+  model. If `selected_model.status` is `cannot_tell` (for example because an attempt reached the time
+  limit before its first model message), export proceeds with a
+  `Warning: Selected models: cannot tell...` line and includes `data.selected_model` in `--json`.
+- **A missing line does not prove that no model changed.** Read `status` in the JSON output, and the limits below.
+- `Selected models: cannot tell` is not an error. It is also there in a run without a model change, for
+  example if an attempt ended before its first model message, or reached the step limit after messages
+  that named only the model of the plan. If your harness never selects a model, ignore it.
+- **Per-attempt recording.** Goppi stores `selected_model` on each completed Pi runner attempt, and
+  on an interrupted or failed attempt (such as a step limit,
+  stdout limit, timeout, or model-change stop) only when an out-of-plan model was already confirmed;
+  an interrupted attempt that saw only the plan model before cutting off stays `cannot_tell`. For
+  such an attempt of a native run, Goppi looks in `trajectory-v1`, but this has no names for an arm
+  in a stage if one of its cases did not end normally.
+- Docker Pi 1.8.0 runs also record per-attempt `selected_model` and enforce the same
+  price-declared stop policy (with the same OpenRouter exception). For a Docker run, Goppi does not look
+  in `trajectory-v1`, and `cannot_tell` shows no line.
+- `goppi baseline` v2 results record `selected_model` and enforce the same price-declared stop policy
+  (with the same OpenRouter exception). Older stored baseline results without `selected_model` stay
+  readable and omit the field.
+- **The names do not prove which model answered.** Pi writes them, and an extension can work around
+  them. Goppi shows `plan_model` and no line (and cannot stop the run) if an extension:
+  - changes the model name in the request itself (`before_provider_request`);
+  - changes the model name in the finished message (`message_end`);
+  - gives the same provider name another address (re-registering the same provider name with a different URL); or
+  - calls a model without Pi (directly from an extension or tool).
+
+  Read the extensions of a harness that you do not trust.
+- The same name rules as in [Response model names](#response-model-names) apply. A hidden part is
+  `redacted`. A model with a hidden name is certainly another model if the name in the plan is not hidden;
+  during live execution, Goppi also compares the raw provider and model against the plan before redaction
+  so a switch between two hidden names still stops a price-declared run and marks `status: "other_model"`.
+- Selected models and response model names are different facts. The first is what the harness asked for.
+  The second is what the provider reported. One run can show both lines.
+- For runs that complete without stopping (such as OpenRouter runs), `selected_model` does not change
+  the comparison result, the classification or the gate exit code; it refuses `goppi run export-paired`
+  when `status` is `other_model`.
+- If each answered attempt has `selected_model`, Goppi reads it from the authenticated run result and
+  reads no trajectory file. If not, Goppi reads `trajectory-v1` of a native run at each reading
+  (`goppi run show` reads at most 64 MiB for one command, and each command stops reading trajectories
+  after 30 seconds).
 
 ### Stops at a limit of the plan
 
@@ -339,11 +612,35 @@ comparison. `limit_stops` in the local run view has one object for each limit th
   attempts of the verifier are not in it.
 - The human output and the report show lines that start with `Stopped by the` below the comparison result,
   also when the result is `better`.
-- Goppi counts from the stored receipts at each reading. Thus a run that Goppi 0.0.5 stored has the field
-  and the lines too.
+- Goppi counts from the stored receipts at each reading. Thus a baseline run that Goppi 0.0.5 stored has
+  the field and the lines too. This version refuses a comparison run of 0.0.6 or earlier.
 - The field does not change the comparison result, the classification or the exit code.
 - The size of the printed output is not the output limit of the model, which is a number of tokens. See
   [Read a stop at a limit of the plan](FIRST_OWN_EVALUATION.md#read-a-stop-at-a-limit-of-the-plan).
+
+### Unknown-cost sessions counted at a calculated maximum
+
+When a Pi run declares token prices and has no Pi extensions (`pi_resources.extension_entrypoints`
+is empty), and a session reaches its time limit while its first model request is still open with
+intact printed messages, Goppi calculates a maximum for that open request:
+`printed message UTF-8 bytes × highest input price + max_tokens × output price`. The budget check
+then continues only if `reported cost + counted maximums + next case's max_cost_usd` fits in the
+approved budget (exact equality fits); otherwise the run stops with `cost_unknown`.
+
+- The calculated maximum is stored apart from reported cost in the attempt's `unknown_cost`
+  (`kind: "open_request"`, `at_most`) and is never added to `pi_reported_estimate_usd`,
+  `runner_reported_cost_usd`, or exported reported costs. `lower_bound` (when `status` is
+  `measured`) / `cost_is_lower_bound` stays `true`.
+- When at least one session was counted at a calculated maximum, `accounting.cost.unknown_cost_budget`
+  in the local run view (and `unknown_cost_budget` in `goppi baseline execute` / `inspect`) holds
+  `unknown_cost_sessions`, `sessions_counted_at_maximum`, and `budget_counted_maximum_usd`, and the
+  human screens and Markdown report print one `Unknown-cost sessions:` line using "at most" (never
+  as a reported cost).
+- Runs still stop immediately with `cost_unknown` for Claude Code (all cases), Pi without declared
+  prices (OpenRouter), a harness with Pi extensions, a first request containing an image or other
+  non-text content, cut or unreadable printed output, or an output size limit.
+- Limits: a later session can still spend more than its own case limit (`max_cost_usd`), and Goppi
+  trusts the provider to keep `max_tokens` and not add hidden input larger than the byte margin.
 
 ### Cut answers
 
@@ -385,3 +682,86 @@ view has one object for `baseline` and one for `candidate`. `goppi baseline insp
 - The exchange files for analysis tools do not contain these counts.
 - The screen of `goppi task` does not show which answers were cut. Its JSON gives only the
   `finish_reason` of the last response.
+
+### Images not sent to the model
+
+Goppi declares a model of an `openai_compatible` provider as a model that accepts only text, unless the plan
+has `input_types` in `runner.declared_model`. If the agent opens an image file, Pi then leaves the image out
+of the request, and the model works without it.
+`image_delivery` in the local run view has one object for each arm that recorded an image. The stored
+result of a baseline run has one object: `data.result.image_delivery`.
+
+| Field | Meaning |
+| --- | --- |
+| `attempts_with_images` | Runner attempts with at least one image in their messages |
+| `images` | Images in these messages. An image that the agent opens two times counts as two |
+| `attempts_with_not_sent` | Runner attempts with at least one image in `not_sent` |
+| `not_sent` | Images that Pi left out of the requests. An image that the model can have got does not count |
+| `resized` | Images that Pi made smaller or compressed again. An image can be in `not_sent` too |
+
+The plan decides how Goppi counts `not_sent`:
+
+- Without `input_types`, each image counts, unless there is a sign that an extension changed the model.
+- With `input_types`, Pi sends the images. Only an image that the `read` tool of Pi marked as unsupported
+  counts. This occurs only if an extension changes to a model that accepts no images.
+
+`input_types` is in the local run view, and in `data.runner_reading` of a baseline run. It is there only if
+the plan declares it, and its value is `["text", "image"]`. It does not show that the provider accepted an
+image: read `provider_errors` too. `image_counts_can_be_wrong` has the value `true` at the same two places if
+the run has counted images and its plan has a Pi extension, which can change the model.
+
+`unplanned_image_failures` in the local run view of a self-improvement gate run tells how many tests failed
+after the agent opened an image, if the plan does not have `input_types`. The self-improvement gate reads this
+field and rejects a run with one such test (`docs/RSI_GATE_CONTRACT.md` in the Goppi repository). Its
+`status` has one of these values:
+
+| `status` | Meaning |
+| --- | --- |
+| `counted` | `baseline` and `candidate` have the number for each arm. Each case counts one time for each evaluated stage and repeat |
+| `not_applicable` | The plan has `input_types`, the run is synthetic and has no model, or the runner is Claude Code |
+| `not_known` | The record does not show the number, for example because the run is older than the image count |
+
+A test failed if the verifier scored the answer as `false`, or if the run counts it as a failure of the arm: a
+refusal, an empty answer, a timeout or a stop at a limit. A test without a result, for example after a
+connection error or a stop by a content filter, does not count. The human output has the line `Tests that failed after the model opened an
+image` only if the number of one arm is more than 0.
+
+- `image_delivery` is absent if no attempt recorded an image. Goppi 0.0.6 and earlier did not count images,
+  and Claude Code runs do not count them. A missing field or arm does not say that there was no image.
+- All runner attempts count, with or without a score. An attempt counts if at least one model response
+  was completed. The last image of an attempt that Goppi stopped can have had no request after it.
+- Pi prints an image several times in its events, so one large image can pass the `stdout_bytes` limit of
+  the plan. Goppi then stops the attempt and can miss its images. The line `Stopped by the stdout limit`
+  shows this, and the lines about images then say `at least`. The fields have no mark for this: read
+  `limit_stops` too.
+- Goppi counts the image itself and not the words of Pi. A text file with the same words does not count.
+- If Pi cannot decode an image, for example because the file is broken, it gives the agent only a text.
+  Goppi does not count this image: a text file can give the same message.
+- A Pi extension in the harness can change to a model that accepts images. Pi then sends them. Goppi
+  sees this if the `read` tool of Pi opens an image and does not mark it as unsupported, if the model name
+  changes during the attempt, or if the first response is from a model with another name than in the plan.
+  It then counts in `not_sent` only the images that Pi marked for the new model.
+  So `not_sent` can be lower than `images`, and lower than the real number.
+- An extension can select a text model only while `read` opens an image, and then select the first model
+  again. The mark of Pi then names a model that did not answer next, so Goppi does not count this image.
+  If the model that answered also accepts only text, `not_sent` can be lower than the real number.
+  The mark has only the name of the model. If the text model has the same name, for example at another
+  provider, Goppi counts the image although the model got it, and `not_sent` is too high.
+- Goppi cannot see the change if the extension keeps the model name and `read` opens no image after the
+  change. Without `input_types`, `not_sent` then counts images that the model got. With `input_types`, it
+  does not count images that an extension added and a text model did not get.
+- A Pi extension in the harness can remove an image from a request, or change the message. Goppi cannot
+  see that.
+- The counts and `unplanned_image_failures` do not change the score, the comparison result, the
+  classification or the exit code of `goppi gate`.
+- No name, content or digest of an image is in the counts. The exchange files for analysis tools do not
+  contain the counts.
+- `goppi task` also sends only text to the model, but it does not count or show the images.
+- Goppi 0.0.6 and earlier refuse a stored run or result that has this field. A run without an image
+  does not have it.
+
+## Cost and score report
+
+`goppi report --cost-records` gives a different report, `goppi.cost_score_report.v1`. It compares
+recorded runs at the same cost and at the same time. It does not read or change a review report,
+and no gate reads it. [Cost and score report](COST_SCORE_REPORT.md) defines its input and its terms.

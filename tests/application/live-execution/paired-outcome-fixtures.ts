@@ -50,10 +50,14 @@ export async function storePairedOutcomeRun(
     pauseAfterStage?: DevelopmentStage
     /** Leaves the improvement claim out of the held-in screen, so a held-in decline passes it. */
     screenWithoutImprovement?: boolean
+    /** The smallest number of pairs of the improvement rule. The fixture policy has 1. */
+    minimumPairs?: number
   }> = {},
 ) {
   const repeated = options.later !== undefined
-  const authoring = repeated ? fixtureAuthoring("v2", 2) : fixtureAuthoring("v1", 1)
+  const authoring = fixtureAuthoring("v5", repeated ? 2 : 1)
+  if (options.minimumPairs !== undefined)
+    authoring.measurement_policy.fixed_horizon.minimum_pairs = options.minimumPairs
   if (options.screenWithoutImprovement === true)
     authoring.gate_policy.required_claims = {
       ...authoring.gate_policy.required_claims,
@@ -79,8 +83,11 @@ export async function storePairedOutcomeRun(
     },
     key,
   )
-  const read = async (action: "gate" | "report") =>
-    (await loadAuthenticatedLocalRunView(root, "six", action)).view
+  const read = async (action: "gate" | "report") => {
+    const { view } = await loadAuthenticatedLocalRunView(root, "six", action)
+    if (view.schema !== "goppi.local_run_view.v6") throw new Error("expected gate view")
+    return view
+  }
   return { read, screen: async (action: "gate" | "report") => renderView(await read(action)) }
 }
 

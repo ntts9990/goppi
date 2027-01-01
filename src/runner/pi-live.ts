@@ -13,7 +13,11 @@ import { calculateTraceDigest } from "../binding/trace-digest.js"
 import { CanonicalJsonError, canonicalJson } from "../content-addressing/canonical-json.js"
 import { exactUtf8 } from "../content-addressing/exact-utf8.js"
 import type { ProviderError } from "../contracts/provider-error.js"
-import type { ResponseModelRecord } from "../contracts/response-model.js"
+import type {
+  ResponseModelRecord,
+  SelectedModel,
+  SelectedModelRecord,
+} from "../contracts/response-model.js"
 import {
   type RunnerVerificationObservationV1,
   RunnerVerificationObservationV1Schema,
@@ -22,13 +26,15 @@ import type { EvalTrace } from "../contracts/trace.js"
 import {
   AGENT_RUNNER_STREAM_END_REJECTIONS,
   type AgentRunnerAnswerEnd,
+  type AgentRunnerImages,
   type AgentRunnerOutputRejection,
   type AgentRunnerUsage,
   outputRejectionField,
 } from "./agent-runner.js"
 import { createRunnerArtifacts } from "./artifacts.js"
+import { countPiImages } from "./pi-images.js"
 import { classifyPiErrorText } from "./pi-provider-error.js"
-import { recordPiResponseModel } from "./pi-response-model.js"
+import { recordPiResponseModel, recordPiSelectedModel } from "./pi-response-model.js"
 import type { RedactedRunLog, RunnerReceipt } from "./types.js"
 
 const JsonEventSchema = z.object({ type: z.string().min(1) }).passthrough()
@@ -217,6 +223,7 @@ export function parsePiLiveExecution(
 
 export type PiLiveCaptureController = Readonly<{
   readonly onStdoutChunk: (chunk: Uint8Array, observedAtUnixNano: string) => void
+  readonly stoppedAtStepBudget: () => boolean
   /**
    * One line of stdout from a caller that splits Pi's stdout itself (`createPiStdoutLines`) and
    * numbered it, instead of `onStdoutChunk`; such a caller calls `finish` with the number of lines
@@ -383,6 +390,7 @@ export function createPiLiveCaptureController(
   input: Readonly<{
     readonly maxSteps: number
     readonly abortController: AbortController
+    readonly stopOnOtherModel?: SelectedModel
   }>,
 ): PiLiveCaptureController {
   if (!Number.isSafeInteger(input.maxSteps) || input.maxSteps < 1) {
@@ -393,6 +401,7 @@ export function createPiLiveCaptureController(
   let malformed = false
   let rejection: AgentRunnerOutputRejection | undefined
   let controllerCause: "agent_budget" | undefined
+  let modelStop = false
   let turnStarts = 0
   const record = (value: AgentRunnerOutputRejection | undefined) => {
     rejection ??= value
@@ -400,7 +409,7 @@ export function createPiLiveCaptureController(
   }
 
   const consumeLine = (line: string, observedAtUnixNano: string, lineNumber: number): void => {
-    if (line.length === 0 || malformed || controllerCause !== undefined) return
+    if (line.length === 0 || malformed || controllerCause !== undefined || modelStop) return
     try {
       const event = JsonEventSchema.parse(JSON.parse(line))
       const capture = PiCaptureEnvelopeSchema.parse({
@@ -422,6 +431,16 @@ export function createPiLiveCaptureController(
           controllerCause = "agent_budget"
           input.abortController.abort()
         }
+      } else if (input.stopOnOtherModel !== undefined && event.type === "message_end") {
+        const used = assistantMessageModel(Reflect.get(event, "message"))
+        if (
+          used !== undefined &&
+          (used.provider !== input.stopOnOtherModel.provider ||
+            used.model !== input.stopOnOtherModel.model)
+        ) {
+          modelStop = true
+          input.abortController.abort()
+        }
       }
     } catch (cause) {
       record(piLineRejection(cause, lineNumber))
@@ -431,8 +450,9 @@ export function createPiLiveCaptureController(
   const lines = createPiStdoutLines(consumeLine)
 
   return Object.freeze({
+    stoppedAtStepBudget: () => controllerCause === "agent_budget",
     onStdoutChunk: (chunk, observedAtUnixNano) => {
-      if (malformed || controllerCause !== undefined) return
+      if (malformed || controllerCause !== undefined || modelStop) return
       try {
         lines.push(chunk, observedAtUnixNano)
       } catch (cause) {
@@ -443,7 +463,7 @@ export function createPiLiveCaptureController(
     },
     consumeLine,
     finish: (linesRead) => {
-      if (!malformed && controllerCause === undefined) {
+      if (!malformed && controllerCause === undefined && !modelStop) {
         try {
           lines.end()
         } catch (cause) {
@@ -654,6 +674,76 @@ export function completedResponseModel(
   captures: readonly PiCaptureEnvelope[],
 ): ResponseModelRecord | undefined {
   return recordPiResponseModel(completedAssistantMessages(captures))
+}
+
+/**
+ * The models that Pi named in every assistant `message_end` of the attempt, including messages
+ * whose request errored or aborted before reporting tokens. If any assistant `message_end` lacked
+ * a valid provider or model name, or an assistant `message_start` never reached `message_end`
+ * (for example after an output or timeout cut mid-stream), and no other model was already
+ * confirmed, returns `undefined` so the attempt cannot be mistaken for `plan_model`.
+ */
+export function capturedSelectedModel(
+  captures: readonly PiCaptureEnvelope[],
+  plan?: SelectedModel,
+): SelectedModelRecord | undefined {
+  const models: SelectedModel[] = []
+  let hasUnnamedAssistant = false
+  let openAssistantMessages = 0
+  for (const capture of captures) {
+    if (capture.event.type === "message_start") {
+      const message = Reflect.get(capture.event, "message")
+      if (
+        typeof message === "object" &&
+        message !== null &&
+        Reflect.get(message, "role") === "assistant"
+      )
+        openAssistantMessages += 1
+      continue
+    }
+    if (capture.event.type !== "message_end") continue
+    const message = Reflect.get(capture.event, "message")
+    if (
+      typeof message !== "object" ||
+      message === null ||
+      Reflect.get(message, "role") !== "assistant"
+    )
+      continue
+    if (openAssistantMessages > 0) openAssistantMessages -= 1
+    const used = assistantMessageModel(message)
+    if (used === undefined) {
+      hasUnnamedAssistant = true
+      continue
+    }
+    models.push(used)
+  }
+  const record = recordPiSelectedModel(models, plan)
+  if (!hasUnnamedAssistant && openAssistantMessages === 0) return record
+  return record?.other_than_plan === true ? record : undefined
+}
+
+function assistantMessageModel(message: unknown): SelectedModel | undefined {
+  if (typeof message !== "object" || message === null) return undefined
+  if (Reflect.get(message, "role") !== "assistant") return undefined
+  const provider = Reflect.get(message, "provider")
+  const model = Reflect.get(message, "model")
+  return typeof provider === "string" &&
+    provider.length > 0 &&
+    typeof model === "string" &&
+    model.length > 0
+    ? { provider, model }
+    : undefined
+}
+
+/** Each message has one `message_end`. The other events of a message repeat its images. */
+export function completedMessageImages(
+  captures: readonly PiCaptureEnvelope[],
+): AgentRunnerImages | undefined {
+  return countPiImages(
+    captures.flatMap(({ event }) =>
+      event.type === "message_end" ? [Reflect.get(event, "message")] : [],
+    ),
+  )
 }
 
 export function estimateCompletedAssistantUsage(

@@ -8,16 +8,20 @@ import { afterAll, describe, expect, it, vi } from "vitest"
 import { createGoppiExtension } from "../../src/extension.js"
 import { runMcpServer } from "../../src/mcp/server.js"
 
-const started = vi.hoisted(() => ({ count: 0 }))
+const started = vi.hoisted(() => ({
+  count: 0,
+  onStart: undefined as ((signal: AbortSignal | undefined) => Promise<void>) | undefined,
+}))
 
 vi.mock("../../src/application/package-measurement.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../src/application/package-measurement.js")>()
   return {
     ...actual,
-    startPackageMeasurement: () => {
+    startPackageMeasurement: async (signal?: AbortSignal) => {
       started.count += 1
-      return actual.startPackageMeasurement()
+      await started.onStart?.(signal)
+      return actual.startPackageMeasurement(signal)
     },
   }
 })
@@ -37,7 +41,7 @@ describe("long-lived hosts start measuring their package when they start", () =>
     expect(started.count).toBe(1)
   })
 
-  it("starts once when goppi mcp serves a project, and not for an argument error", async () => {
+  it("starts once for a valid MCP project and drains the measurement after stdin closes", async () => {
     started.count = 0
     expect(await runMcpServer(["--unknown"])).toBe(3)
     expect(started.count).toBe(0)
@@ -45,11 +49,37 @@ describe("long-lived hosts start measuring their package when they start", () =>
     roots.push(project)
     const stdin = new PassThrough()
     stdin.end()
+    const previousSignalListeners = process.listeners("SIGINT")
+    const stopping = Promise.withResolvers<void>()
+    const cleaned = Promise.withResolvers<void>()
+    started.onStart = async (signal) => {
+      if (signal === undefined) {
+        stopping.reject(new Error("measurement did not receive a shutdown signal"))
+        return
+      }
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      )
+      stopping.resolve()
+      await cleaned.promise
+    }
     const descriptor = Object.getOwnPropertyDescriptor(process, "stdin")
     Object.defineProperty(process, "stdin", { value: stdin, configurable: true })
+    let exited = false
+    const server = runMcpServer(["--project", project]).then((code) => {
+      exited = true
+      return code
+    })
     try {
-      expect(await runMcpServer(["--project", project])).toBe(0)
+      await stopping.promise
+      expect(exited).toBe(false)
+      cleaned.resolve()
+      expect(await server).toBe(0)
+      expect(process.listeners("SIGINT")).toEqual(previousSignalListeners)
     } finally {
+      started.onStart = undefined
+      cleaned.resolve()
+      await server
       if (descriptor !== undefined) Object.defineProperty(process, "stdin", descriptor)
     }
     expect(started.count).toBe(1)

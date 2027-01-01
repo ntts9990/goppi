@@ -51,15 +51,12 @@ export async function refusalFor(
       return changedDuringStep(state.claim.root, cause)
     }
   }
-  if (
-    receivedSignal(signal) !== undefined &&
-    cause instanceof SyntheticExampleError &&
-    cause.invocation?.argv[0] === "cycle"
-  ) {
-    return stepRefusal(cause.invocation, interruptedCycleAdvice(options))
-  }
   if (cause instanceof SyntheticExampleError && cause.invocation?.argv[0] === "cycle") {
     const refusal = stepRefusal(cause.invocation)
+    // The run is complete, so a signal cut off no attempt of it, and a new run is no advice for it.
+    if (refusal.failure_code === "LOCAL_RUN_VIEW_UNREADABLE") return refusal
+    if (receivedSignal(signal) !== undefined)
+      return stepRefusal(cause.invocation, interruptedCycleAdvice(options))
     if (refusal.failure_code === "RUN_MEASURED_NOTHING")
       return { ...refusal, remediation: measuredNothingAdvice(options, cause.invocation.payload) }
   }
@@ -68,7 +65,7 @@ export async function refusalFor(
 
 export function refusalExitCode(signal: AbortSignal): TryRefusalExitCode {
   const code = localCliExitCode(signal, 3)
-  return code === 130 || code === 143 ? code : 3
+  return code === 129 || code === 130 || code === 143 ? code : 3
 }
 
 export function stopIfSignalled(signal: AbortSignal): void {
@@ -109,15 +106,17 @@ function scenarioConflict(
 }
 
 class TryInterrupted extends Error {
-  readonly signal: "SIGINT" | "SIGTERM"
+  readonly signal: "SIGINT" | "SIGTERM" | "SIGHUP"
 
-  constructor(signal: "SIGINT" | "SIGTERM") {
+  constructor(signal: "SIGINT" | "SIGTERM" | "SIGHUP") {
     super(signal)
     this.name = "TryInterrupted"
     this.signal = signal
   }
 }
 
-function receivedSignal(signal: AbortSignal): "SIGINT" | "SIGTERM" | undefined {
-  return signal.reason === "SIGINT" || signal.reason === "SIGTERM" ? signal.reason : undefined
+function receivedSignal(signal: AbortSignal): "SIGINT" | "SIGTERM" | "SIGHUP" | undefined {
+  return signal.reason === "SIGINT" || signal.reason === "SIGTERM" || signal.reason === "SIGHUP"
+    ? signal.reason
+    : undefined
 }

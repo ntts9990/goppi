@@ -39,6 +39,7 @@ import {
   createPairedTrajectoryRetentionPolicy,
 } from "../../../src/binding/paired-trajectory.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
+import { DocumentVersionError } from "../../../src/measurement/document-version.js"
 import * as immutableArtifacts from "../../../src/project/immutable-artifacts.js"
 import { writeImmutableProjectJson } from "../../../src/project/immutable-artifacts.js"
 import { calculateManualCycleResultDigest } from "../../../src/report/contracts.js"
@@ -48,6 +49,7 @@ import {
   createHistoricalLocalRunReservation,
   publishHistoricalLocalRunReservation,
   publishHistoricalLocalRunResult,
+  writeRemovedLocalRunResultFixture,
 } from "./historical-run-artifacts.js"
 import {
   fixtureAuthoring,
@@ -357,41 +359,45 @@ describe("historical local run compatibility goldens", () => {
     )
   })
 
-  it("keeps result v1/v2/v3 canonical bytes and HMACs unchanged", async () => {
-    // The vectors follow the fixture's inputs. They were computed once again on 2026-12-08, when
-    // the fixture began binding a sealed project config and a stored proposal.
-    const vectors = await Promise.all([
-      storedHistoricalResult("goppi.local_run_result.v1"),
-      storedHistoricalResult("goppi.local_run_result.v2"),
-      storedHistoricalResult("goppi.local_run_result.v3"),
-    ])
-
-    expect(vectors).toEqual([
-      {
-        schema: "goppi.local_run_result.v1",
-        byteLength: 22_707,
-        bytesSha256: "sha256:9fa3a53919c6009e5e288e37a770adbfa066f5b7cdd505a9375684649b5379c0",
-        authenticationTag:
-          "sha256:b9164df4f401ed7659932a9f401b1c44dd3f2ad2db417cd4349e6dedff970db9",
-      },
-      {
-        schema: "goppi.local_run_result.v2",
-        byteLength: 29_876,
-        bytesSha256: "sha256:6af46bad60eb49d8f866439859c6249e91ced3f2c9dab20b1c929c04df75201d",
-        authenticationTag:
-          "sha256:1c683cd47f5817662ad59efd7a038d67d5462c0d91277fc28c882e7fc7de98c1",
-      },
-      {
-        schema: "goppi.local_run_result.v3",
-        byteLength: 8_191,
-        bytesSha256: "sha256:af410637981bfb77f19d1ab264827418988ef2c74fc351bc51de3f6b2c5120a0",
-        authenticationTag:
-          "sha256:6ed30d5a3ece7e22444c2ac5ecdab8cad4db89670d91eaa43b888109a6ec2ef2",
-      },
-    ])
+  it("refuses removed result v1/v2/v3 on load with VERSION_NOT_READ and guidance", async () => {
+    for (const schema of [
+      "goppi.local_run_result.v1",
+      "goppi.local_run_result.v2",
+      "goppi.local_run_result.v3",
+    ] as const) {
+      const version = schema.endsWith("v2") ? 2 : 1
+      const root = await mkdtemp(join(tmpdir(), `goppi-${schema.slice(-2)}-refused-`))
+      try {
+        const cycle = await historicalCycle(root, version, schema === "goppi.local_run_result.v3")
+        const reserved = reservation(cycle.run_id, `removed-result-${schema.slice(-2)}`)
+        await publishHistoricalLocalRunReservation(root, reserved)
+        await writeRemovedLocalRunResultFixture(
+          root,
+          {
+            schema,
+            reservation: reserved,
+            cycle,
+            profile: "synthetic_conformance",
+            observations: [],
+            ...(schema === "goppi.local_run_result.v3"
+              ? { holdout_exposure: { status: "not_reached" as const } }
+              : {}),
+          },
+          KEY,
+        )
+        await expect(loadLocalRunResult(root, reserved.alias, KEY)).rejects.toMatchObject({
+          name: DocumentVersionError.name,
+          code: "VERSION_NOT_READ",
+          version: schema,
+          remediation: "Read the run with goppi 0.0.6.",
+        })
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
   })
 
-  it("keeps every historical reservation/result schema pairing accepted", async () => {
+  it("rejects removed historical result schemas in LocalRunResultSchema", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-historical-pairing-"))
     const pausedRoot = await mkdtemp(join(tmpdir(), "goppi-historical-pairing-paused-"))
     try {
@@ -405,12 +411,12 @@ describe("historical local run compatibility goldens", () => {
           historicalPair(reservationVersion, v3Cycle, 3),
         ]),
       ).toEqual([
-        ["goppi.local_run_reservation.v1", "goppi.local_run_result.v1", true],
-        ["goppi.local_run_reservation.v1", "goppi.local_run_result.v2", true],
-        ["goppi.local_run_reservation.v1", "goppi.local_run_result.v3", true],
-        ["goppi.local_run_reservation.v2", "goppi.local_run_result.v1", true],
-        ["goppi.local_run_reservation.v2", "goppi.local_run_result.v2", true],
-        ["goppi.local_run_reservation.v2", "goppi.local_run_result.v3", true],
+        ["goppi.local_run_reservation.v1", "goppi.local_run_result.v1", false],
+        ["goppi.local_run_reservation.v1", "goppi.local_run_result.v2", false],
+        ["goppi.local_run_reservation.v1", "goppi.local_run_result.v3", false],
+        ["goppi.local_run_reservation.v2", "goppi.local_run_result.v1", false],
+        ["goppi.local_run_reservation.v2", "goppi.local_run_result.v2", false],
+        ["goppi.local_run_reservation.v2", "goppi.local_run_result.v3", false],
       ])
     } finally {
       await Promise.all(
@@ -676,9 +682,6 @@ describe("new local run reservation/result pairing", () => {
       const payload = v4Payload(reserved, cycle)
       const authenticationTag = calculateLocalRunResultAuthenticationTag(payload, KEY)
       expect(authenticationTag).toBe(
-        "sha256:c593946865bc428f228a985cc90595b929efa3332ce27426afbb9d455379b725",
-      )
-      expect(authenticationTag).toBe(
         `sha256:${createHmac("sha256", KEY)
           .update("goppi:local-run-result:v4\0")
           .update(canonicalJson(payload))
@@ -811,6 +814,42 @@ describe("attempt accounting contract compatibility", () => {
       { ...accepted, operation: "verifier" },
     ])
       expect(schema.safeParse(wrong).success).toBe(false)
+
+    // Selected models can be stored on any Pi runner attempt, even when usage is absent (e.g. error or stop).
+    const selected_model = {
+      messages: 1,
+      model_count: 1,
+      models: [{ provider: "openai_compatible", model: "bigger-model", messages: 1 }],
+      other_than_plan: true as const,
+    }
+    const withSelected = { ...observation, selected_model }
+    expect(schema.parse(withSelected)).toEqual(withSelected)
+    expect(schema.parse({ ...withSelected, usage: OBSERVED_USAGE })).toEqual({
+      ...withSelected,
+      usage: OBSERVED_USAGE,
+    })
+    for (const wrong of [
+      { ...withSelected, operation: "verifier" },
+      { ...observation, selected_model: { messages: 0, model_count: 0, models: [] } },
+      {
+        ...observation,
+        selected_model: { ...selected_model, models: [] },
+      },
+    ])
+      expect(schema.safeParse(wrong).success).toBe(false)
+
+    // Images are counted in the messages of an attempt that completed at least one response.
+    const image_delivery = { images: 2, not_sent: 2, resized: 1 }
+    const withImages = { ...observation, usage: OBSERVED_USAGE, image_delivery }
+    expect(schema.parse(withImages)).toEqual(withImages)
+    for (const wrong of [
+      { ...observation, image_delivery },
+      { ...withImages, operation: "verifier" },
+      { ...withImages, image_delivery: { images: 0, not_sent: 0, resized: 0 } },
+      { ...withImages, image_delivery: { ...image_delivery, not_sent: 3 } },
+      { ...withImages, image_delivery: { ...image_delivery, name: "chart.png" } },
+    ])
+      expect(schema.safeParse(wrong).success).toBe(false)
   })
 })
 
@@ -886,7 +925,7 @@ async function historicalCycle(root: string, repeats: 1 | 2, pauseBeforeHoldout 
 function historicalRun(root: string, repeats: 1 | 2, pauseBeforeHoldout = false) {
   return runFixtureCycle(
     root,
-    fixtureAuthoring(repeats === 1 ? "v1" : "v2", repeats),
+    fixtureAuthoring("v5", repeats),
     pauseBeforeHoldout ? { pauseAfterStage: "same_batch" } : {},
   )
 }
@@ -902,7 +941,7 @@ async function reservedCurrentRun(
   fixedProgramVersion: number | null,
   pauseBeforeHoldout = false,
 ) {
-  const authoring = fixtureAuthoring("v1", 1)
+  const authoring = fixtureAuthoring("v5", 1)
   const pause = pauseBeforeHoldout ? { pauseAfterStage: "same_batch" as const } : {}
   const plan = await storeFixturePlan(root, authoring)
   const reserved = presenceReservation(
@@ -1023,44 +1062,6 @@ function v4Payload(
 
 function publishReservationFixture(root: string, reserved: LocalRunReservation) {
   return writeImmutableProjectJson(root, `.goppi/runs/by-alias/${reserved.alias}.json`, reserved)
-}
-
-async function storedHistoricalResult(
-  schema: "goppi.local_run_result.v1" | "goppi.local_run_result.v2" | "goppi.local_run_result.v3",
-) {
-  const version = schema.endsWith("v2") ? 2 : 1
-  const root = await mkdtemp(join(tmpdir(), `goppi-${schema.slice(-2)}-golden-`))
-  try {
-    const cycle = await historicalCycle(root, version, schema === "goppi.local_run_result.v3")
-    const reserved = reservation(cycle.run_id, `golden-result-${schema.slice(-2)}`)
-    await publishHistoricalLocalRunReservation(root, reserved)
-    const stored = await publishHistoricalLocalRunResult(
-      root,
-      {
-        schema,
-        reservation: reserved,
-        cycle,
-        profile: "synthetic_conformance",
-        observations: [],
-        ...(schema === "goppi.local_run_result.v3"
-          ? { holdout_exposure: { status: "not_reached" as const } }
-          : {}),
-      },
-      KEY,
-    )
-    const bytes = await readFile(
-      join(root, ".goppi/runs", cycle.run_id.slice(7), "local-result.json"),
-      "utf8",
-    )
-    return {
-      schema,
-      byteLength: Buffer.byteLength(bytes),
-      bytesSha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
-      authenticationTag: stored.authentication_tag,
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
 }
 
 function canonicalBytes(value: unknown) {

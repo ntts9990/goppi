@@ -2,10 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
-
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio"
 import { describe, expect, it, vi } from "vitest"
-
 import { sealApplicationCommandResult } from "../../src/application/command-contracts.js"
 import { initializeProject } from "../../src/application/init.js"
 import { baselineFailureSource } from "../../src/application/live-execution/baseline-failure-source-binding.js"
@@ -21,16 +19,61 @@ import {
   createLocalRunReservation,
   reserveLocalRun,
 } from "../../src/application/live-execution/run-store.js"
+import { COMPARISON_LOCK_INPUT_CODES } from "../../src/contracts/comparison-refusals.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../src/evalset/local-authoring.js"
+import { developmentStageCaseIds } from "../../src/evalset/stage-partition.js"
 import { MCP_FRAME_BYTES, MCP_PROTOCOL_VERSION } from "../../src/mcp/protocol.js"
 import { createGoppiMcpServer } from "../../src/mcp/tools.js"
+import { withServer } from "../agent-surface/l1-harness.js"
+import { recordFixtureGate } from "../application/live-execution/plan-version-fixtures.js"
 
 describe("MCP tool result guards", () => {
+  it("preserves every comparison lock refusal in the validate_plan envelope", async ({
+    onTestFinished,
+  }) => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-mcp-refusals-"))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    let failureCode: string
+    await withServer(
+      root,
+      false,
+      async (invoke) => {
+        for (const code of [
+          ...COMPARISON_LOCK_INPUT_CODES,
+          "VERSION_NOT_READ",
+          "VERSION_ONLY_FOR_THE_GATE",
+        ]) {
+          failureCode = code
+          const response = await invoke("goppi_validate_plan", { plan: "comparison" })
+          expect(response.structuredContent).toMatchObject({ status: "refused", error: { code } })
+        }
+      },
+      {
+        executeRead: async () =>
+          sealApplicationCommandResult({
+            schema: "goppi.command_result.v1",
+            command: "config",
+            status: "refused",
+            code: "COMMAND_INPUT_INVALID",
+            exit_code: 3,
+            data: {
+              failure_code: failureCode,
+              message: failureCode,
+              remediation: "Check the plan.",
+            },
+            human_review: "required",
+            merge_authorized: false,
+            revert_authorized: false,
+          }),
+      },
+    )
+  })
   it("transports authenticated v3 inventory presence as a human-gated unfinished run", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-mcp-v3-query-"))
     const digest = `sha256:${"a".repeat(64)}`
     const reserved = createLocalRunReservation({
       schema: "goppi.local_run_reservation.v3",
+      for_self_improvement_gate: true,
       backend: "docker",
       alias: "future-run",
       plan_digest: digest,
@@ -52,6 +95,7 @@ describe("MCP tool result guards", () => {
     let handle: Awaited<ReturnType<typeof serveStdio>> | undefined
     try {
       const key = await loadLocalIntegrityKey(root, { create: true })
+      await recordFixtureGate(root, "docker", digest)
       await reserveLocalRun(root, reserved, key, null)
       handle = serveStdio(
         () =>
@@ -78,7 +122,10 @@ describe("MCP tool result guards", () => {
             next_actions: [
               {
                 action: "evaluate",
-                arguments: { plan: reserved.plan_digest, run_alias: reserved.alias },
+                arguments: {
+                  plan: reserved.plan_digest,
+                  run_alias: reserved.alias,
+                },
               },
             ],
             requires_user_decision: true,
@@ -114,7 +161,11 @@ describe("MCP tool result guards", () => {
               {
                 kind: "mcp_tool",
                 tool: "goppi_evaluate_plan",
-                arguments: { plan: reserved.plan_digest, run_alias: reserved.alias },
+                arguments: {
+                  plan: reserved.plan_digest,
+                  run_alias: reserved.alias,
+                  for_self_improvement_gate: true,
+                },
                 available: false,
               },
               {
@@ -126,6 +177,7 @@ describe("MCP tool result guards", () => {
                   reserved.plan_digest,
                   "--run",
                   reserved.alias,
+                  "--for-self-improvement-gate",
                 ],
               },
             ],
@@ -268,6 +320,7 @@ describe("MCP tool result guards", () => {
   it("sends an agent to a changed-program run's charges, then to a new alias", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-mcp-changed-"))
     const key = await loadLocalIntegrityKey(root, { create: true })
+    await recordFixtureGate(root, "docker", `sha256:${"a".repeat(64)}`)
     await reserveLocalRun(
       root,
       reservation("changed-program", `sha256:${"a".repeat(64)}`),
@@ -314,6 +367,8 @@ describe("MCP tool result guards", () => {
     const nativePlan = `sha256:${"a".repeat(64)}`
     const dockerPlan = `sha256:${"b".repeat(64)}`
     const key = await loadLocalIntegrityKey(root, { create: true })
+    await recordFixtureGate(root, "native", nativePlan)
+    await recordFixtureGate(root, "docker", dockerPlan)
     await reserveLocalRun(root, reservation("native-resume", nativePlan, "native"), key, null)
     await reserveLocalRun(root, reservation("docker-resume", dockerPlan), key, null)
     const stdin = new PassThrough()
@@ -348,8 +403,16 @@ describe("MCP tool result guards", () => {
     await until(() => frames.some((frame) => frame["id"] === 42))
     const nativeArguments = resumeArguments(resultFor(frames, 41))
     const dockerArguments = resumeArguments(resultFor(frames, 42))
-    expect(nativeArguments).toEqual({ plan: nativePlan, run_alias: "native-resume" })
-    expect(dockerArguments).toEqual({ plan: dockerPlan, run_alias: "docker-resume" })
+    expect(nativeArguments).toEqual({
+      plan: nativePlan,
+      run_alias: "native-resume",
+      for_self_improvement_gate: true,
+    })
+    expect(dockerArguments).toEqual({
+      plan: dockerPlan,
+      run_alias: "docker-resume",
+      for_self_improvement_gate: true,
+    })
 
     stdin.write(
       `${JSON.stringify(call(43, "goppi_evaluate_plan", nativeArguments))}\n${JSON.stringify(
@@ -443,7 +506,11 @@ describe("MCP tool result guards", () => {
     await until(() => frames.some((frame) => frame["id"] === 51))
     const validated = resultFor(frames, 51)
     const evaluateArguments = resumeArguments(validated)
-    expect(evaluateArguments).toEqual({ plan, run_alias: runAlias })
+    expect(evaluateArguments).toEqual({
+      plan,
+      run_alias: runAlias,
+      for_self_improvement_gate: true,
+    })
     expect(JSON.stringify(validated["content"])).toContain(runAlias)
     expect(evaluate).not.toHaveBeenCalled()
     expect(await executionStorageSnapshot(fixture.root)).toEqual(beforeValidation)
@@ -507,13 +574,44 @@ describe("MCP tool result guards", () => {
               code: "COMMAND_COMPLETED",
               exit_code: 0,
               data: {
-                schema: "goppi.local_run_view.v1",
+                schema: "goppi.local_run_view.v6",
                 action: "cycle",
                 run_id: `sha256:${"a".repeat(64)}`,
                 run_alias: "run-1",
                 command_completed: true,
                 classification: "indeterminate",
                 quality_exit_code: 2,
+                comparison_result: "not_available",
+                comparison_result_reason: "not_measured",
+                hard_failures: [],
+                evidence_scope: {
+                  schema: "goppi.local_evidence_scope.v1",
+                  subject: {
+                    run_id: `sha256:${"a".repeat(64)}`,
+                    reservation_digest: `sha256:${"a".repeat(64)}`,
+                    cycle_digest: `sha256:${"a".repeat(64)}`,
+                    result_payload_digest: `sha256:${"a".repeat(64)}`,
+                  },
+                  result_authentication: "checked",
+                  stages: [],
+                  producer_origin: "not_established",
+                  limits: {
+                    verifier_validity: "not_established",
+                    statistical_independence: "not_established",
+                    operator_independence: "not_established",
+                    container_identity_separation: "not_compared",
+                  },
+                },
+                observed_change: "not_measured",
+                accounting: {
+                  paired: 0,
+                  missing: 0,
+                  effects: [],
+                  cost: { status: "not_measured" },
+                  duration: { status: "not_measured" },
+                },
+                limitations: [],
+                next_action: "Review the stored run.",
                 payload: "x".repeat(MCP_FRAME_BYTES),
               },
               human_review: "required",
@@ -737,10 +835,12 @@ async function storedValidPlanFixture() {
     if (proposal.kind !== "proposal") throw new Error("fixture proposal declined")
     const authoring = JSON.parse(await readFile(join(root, paths.docker_plan_authoring), "utf8"))
     const plan = createLocalDockerCyclePlan(authoring, {
+      forSelfImprovementGate: true,
       approvedDraftDigest: authored.draft.content_digest,
       proposalDigest: proposal.artifact.content_digest,
+      stageCases: developmentStageCaseIds(approved.partition),
     })
-    await storeLocalDockerCyclePlan(root, plan)
+    await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
     return { root, planDigest: plan.content_digest }
   } catch (error) {
     await rm(root, { recursive: true, force: true })
@@ -802,6 +902,7 @@ function failureResult(failureCode: string, remediation: string) {
 function reservation(alias: string, planDigest: string, backend?: "native") {
   return createLocalRunReservation({
     schema: "goppi.local_run_reservation.v3",
+    for_self_improvement_gate: true,
     backend: backend ?? "docker",
     alias,
     plan_digest: planDigest,

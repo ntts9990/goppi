@@ -12,7 +12,7 @@ const TRY_USAGE =
   "goppi try [--dir <path>] [--scenario <better|worse|unchanged|incomplete|policy-better>] [--run <safe-alias>] [--backend <native|docker>] [--json|--human]\nRuns the shipped synthetic example end to end in a directory goppi try owns (default goppi-try, scenario better, run try-1). Uses native host processes by default; --backend docker selects optional container isolation. No model call and no credential. Its evalset approval is filled mechanically for the generated synthetic fixture only; it is not a human leakage review."
 
 export function aaUsage(): string {
-  return "goppi aa --plan <project-relative-private.json> --run <safe-alias> [--json|--human|--json-envelope]\ngoppi aa --run <safe-alias> --finalize-existing-result [--json|--human|--json-envelope]\nRuns same-harness A/A conformance with native processes by default. This checks execution conformance and does not measure model improvement.\n"
+  return "goppi aa --plan <project-relative-private.json> --run <safe-alias> --for-self-improvement-gate [--json|--human|--json-envelope]\ngoppi aa --run <safe-alias> --finalize-existing-result [--json|--human|--json-envelope]\nRuns same-harness A/A conformance with native processes by default. This checks execution conformance and does not measure model improvement.\n"
 }
 
 export function tryUsage(): string {

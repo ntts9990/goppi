@@ -334,6 +334,7 @@ function assertFinalArmPreflightIdentity<A extends string, P extends number>(
     ledger.piReportedCostUsd !== 0 ||
     ledger.usageKnownAttemptIds.size !== 0 ||
     ledger.costUnknown ||
+    (ledger.assumedCostUsd ?? 0) !== 0 ||
     ledger.pendingTransportOutage !== undefined ||
     ledger.consecutiveTransportFailures !== 0 ||
     ledger.transportFailures !== 0 ||

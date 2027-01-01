@@ -8,6 +8,7 @@ import { CANDIDATE_JSON_SCORER_ID } from "../../evalset/candidate-call-contracts
 import { loadLocalPrivateCases } from "../../evalset/local-authoring.js"
 import { orderedDevelopmentStageCaseIds } from "../../evalset/stage-partition.js"
 import { loadApprovedEvalset } from "../../evalset/storage.js"
+import { assertNotRemovedGoppiDocumentWithPolicy } from "../../measurement/document-version.js"
 import {
   ProjectArtifactTooLargeError,
   ProjectReadBudgetExceededError,
@@ -90,6 +91,7 @@ export async function inspectLocalEvidenceSources(
   }>,
 ): Promise<readonly LocalStageEvidenceScope[]> {
   const reservation = CurrentLocalRunReservationSchema.parse(input.reservation)
+  assertNotRemovedGoppiDocumentWithPolicy(input.plan)
   const plan = LocalDockerCyclePlanSchema.parse(input.plan)
   const cycle = ManualCycleResultSchema.parse(input.cycle)
   assertSubjectBinding(reservation, plan, cycle)

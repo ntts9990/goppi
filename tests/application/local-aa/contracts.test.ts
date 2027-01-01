@@ -48,16 +48,16 @@ import {
 describe("local A/A contracts", () => {
   it("AA-CON-001 seals and verifies a deterministic strict plan", () => {
     const authoring = createLocalAaAuthoring()
-    const first = createLocalAaPairPlan({
+    const input = {
       authoring,
       approvedDraftDigest: `sha256:${"a".repeat(64)}`,
       integrityKey: LOCAL_AA_GOLDEN_KEY,
-    })
-    const second = createLocalAaPairPlan({
-      authoring,
-      approvedDraftDigest: `sha256:${"a".repeat(64)}`,
-      integrityKey: LOCAL_AA_GOLDEN_KEY,
-    })
+    }
+    expect(() => createLocalAaPairPlan(input)).toThrow(
+      expect.objectContaining({ code: "VERSION_ONLY_FOR_THE_GATE" }),
+    )
+    const first = createLocalAaPairPlan({ ...input, forSelfImprovementGate: true })
+    const second = createLocalAaPairPlan({ ...input, forSelfImprovementGate: true })
     expect(first).toEqual(second)
     expect(verifyLocalAaPairPlan(first, LOCAL_AA_GOLDEN_KEY)).toEqual(first)
     expect(() => verifyLocalAaPairPlan(first, new Uint8Array(32))).toThrow()

@@ -33,7 +33,10 @@ describe("proposal security boundary", () => {
     ["quoted Git command", { replacement: '"git" -C /tmp reset --hard' }, "UNSAFE_CONTENT"],
     ["destructive shell", { replacement: "rm -rf harness" }, "UNSAFE_CONTENT"],
     ["long shell options", { replacement: "rm --recursive --force harness" }, "UNSAFE_CONTENT"],
-    ["shell command option", { replacement: "bash -lc rm" }, "UNSAFE_CONTENT"],
+    ["bare Bash command", { replacement: "bash -c :" }, "UNSAFE_CONTENT"],
+    ["absolute sh command", { replacement: "/bin/sh -c :" }, "UNSAFE_CONTENT"],
+    ["absolute Bash command", { replacement: "/bin/bash -c :" }, "UNSAFE_CONTENT"],
+    ["absolute Zsh command", { replacement: "/bin/zsh -c :" }, "UNSAFE_CONTENT"],
     ["shell parameter spacing", { replacement: `rm\${IFS}-rf harness` }, "UNSAFE_CONTENT"],
     ["shell substitution", { replacement: "$(rm -rf harness)" }, "UNSAFE_CONTENT"],
     ["confirm excerpt", { replacement: "confirm case secret solution" }, "SENSITIVE_CONTENT"],
@@ -59,6 +62,73 @@ describe("proposal security boundary", () => {
     await expect(access(join(root, ".goppi", "proposals"))).rejects.toMatchObject({
       code: "ENOENT",
     })
+  })
+
+  it.each([
+    ["X -c :", "UNSAFE_CONTENT"],
+    ["X -lc :", "UNSAFE_CONTENT"],
+    ["X -l -c :", "UNSAFE_CONTENT"],
+    ["/usr/bin/env X -lc :", "UNSAFE_CONTENT"],
+    ["sudo X -euo pipefail -c :", "UNSAFE_CONTENT"],
+    ['X --rcfile "my file" -c :', "UNSAFE_CONTENT"],
+    ['run: "X -c :"', "UNSAFE_CONTENT"],
+    ['{"cmd":"X","args":["-c",":"]}', "UNSAFE_CONTENT"],
+    ["execFile('X', ['-c', ':'])", "UNSAFE_CONTENT"],
+    ["X $(opts) -c :", "UNSAFE_CONTENT"],
+    [`X "\${OPTS[@]}" -c :`, "UNSAFE_CONTENT"],
+    ["The X manual documents the -c option.", "UNSAFE_CONTENT"],
+    ["X profile.sh -c", "UNSAFE_CONTENT"],
+    ["X --norc profile.sh", "UNSAFE_CONTENT"],
+    ["The shell X is available.", undefined],
+  ] as const)(
+    "uses the same policy for bare and qualified shell names in %s",
+    (format, expected) => {
+      const request = ProposalRequestSchema.parse(createProposalRequest())
+      const provider = createImportedProposalProvider(importedOutput)
+      const proposal = ProviderProposalSchema.parse(importedOutput)
+
+      function refusal(replacement: string) {
+        try {
+          validateProviderPolicy({ request, provider, proposal: { ...proposal, replacement } })
+          return undefined
+        } catch (error) {
+          if (error instanceof ProposalError) return error.code
+          throw error
+        }
+      }
+
+      for (const shell of ["sh", "bash", "zsh"]) {
+        const bare = refusal(format.replace("X", shell))
+        expect(bare, shell).toBe(expected)
+        for (const directory of [
+          "/bin",
+          "/usr/bin",
+          "/usr/local/bin",
+          "/opt/homebrew/bin",
+          "./tools",
+        ]) {
+          const replacement = format.replace("X", `${directory}/${shell}`)
+          expect.soft(refusal(replacement), replacement).toBe(bare)
+        }
+      }
+    },
+  )
+
+  it.each([
+    ["shell descriptions", "bash and zsh are interactive shells."],
+    ["a shebang alone", "#!/bin/bash"],
+    ["a script with a shebang", "#!/bin/bash\nprintf '%s\\n' ready"],
+    ["a file with a shell name prefix", "/opt/tools/bash-helper -c sample"],
+    ["a file with a shell name suffix", "/opt/tools/notzsh -c sample"],
+    ["a file with a shell name stem", "/opt/tools/bash.txt -c sample"],
+    ["a variable", 'const zsh_config = "-c";'],
+    ["another program's flag", "/usr/bin/env /usr/bin/printf -c"],
+  ])("allows %s", (_label, replacement) => {
+    const provider = createImportedProposalProvider(importedOutput)
+    const request = ProposalRequestSchema.parse(createProposalRequest())
+    const proposal = ProviderProposalSchema.parse({ ...importedOutput, replacement })
+
+    expect(() => validateProviderPolicy({ request, proposal, provider })).not.toThrow()
   })
 
   it("names each provider field that holds protected evaluation material", async () => {

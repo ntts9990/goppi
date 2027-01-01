@@ -271,6 +271,7 @@ const ViewObject = z
     ]),
     acceptance_test_count: z.number().int().min(0).max(100_000),
     execution_gate: TaskWorldExecutionGateSchema,
+    gateway_cleanup_unconfirmed: z.literal(true).optional(),
     attempt_outcome: TaskWorldAttemptOutcomeSchema.nullable(),
     policy_attempt: TaskWorldPolicyAttemptSchema,
     candidate_access: z.literal("not_authorized"),
@@ -432,6 +433,11 @@ export function verifyTaskWorldTaskView(input: unknown): TaskWorldTaskView {
     (!journaled && !unknown && view.agent_execution !== "not_started") ||
     // A receipt can precede the owner's cleanup and delta, so only an unjournaled gate lacks one.
     (view.attempt_outcome === null ? gate === "attempt_recorded" : !journaled) ||
+    (view.gateway_cleanup_unconfirmed &&
+      (!journaled ||
+        gate === "attempt_recorded" ||
+        view.attempt_outcome !== "interrupted_before_start" ||
+        view.agent_execution !== "not_started")) ||
     !taskWorldAttemptEvaluationConsistent(gate, view.patch_receipt, view.acceptance_run) ||
     (view.next_action === "evaluate_attempt" &&
       !taskWorldAttemptEvaluable(view.patch_receipt, view.acceptance_run))

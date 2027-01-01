@@ -1,0 +1,105 @@
+{
+  "schema": "goppi.command_result.v1",
+  "command": "run",
+  "status": "success",
+  "code": "COMMAND_COMPLETED",
+  "exit_code": 0,
+  "data": {
+    "schema": "goppi.external_paired_verification.v1",
+    "verified": true,
+    "format_scope": "external_declared_paired_run",
+    "import_id": "water-check",
+    "row_count": 4,
+    "unsupported_units": 4,
+    "outcome_origin": "external_judgment_transcribed",
+    "origin_counts": {
+      "transcribed": 1,
+      "recomputed": 0,
+      "not_evaluated": 3,
+      "transcription_coverage": "partial"
+    },
+    "paired_manifest_digest": "sha256:8697f431690aea46c0bb13a71657673a1df3467d4b8fe5a77d3443a1a7a67ed9",
+    "trajectory_manifest_digest": "sha256:b85a1dea5e23d84f9d47c429ea9474fd4666117ebd5be5550c892dae494e5780",
+    "file_sha256": {
+      "paired": {
+        "rows.jsonl": "sha256:9a2590b92413016f578e92be2973d53ee6fc29c68fd136121d804fb8033d0f03",
+        "execution.json": "sha256:d576def56501631d889400ae8f225f3b6ea8743816336af898759df8eba48c66",
+        "schema.json": "sha256:5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609",
+        "manifest.json": "sha256:aacf1dbbe7d9564154e2d76f7cfe5d3debfce2d5003458c84696bd9880d4e742"
+      },
+      "trajectory": {
+        "trajectory.json": "sha256:58db2703b6a0216373b7d882392bddf689bd808db9ee437153b19e80e2f5f0ee",
+        "schema.json": "sha256:0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92",
+        "manifest.json": "sha256:724273e0a955e214e86f6f91dfe2cdc4fcb9d2a63b9bc31f551e9eae48be90d9"
+      }
+    },
+    "slots": [
+      {
+        "slot_key": "pipe-a:baseline:0",
+        "history": {
+          "reserved": true,
+          "reservation_count": 1,
+          "max_infra_retries": 1,
+          "terminal_state": "abandoned",
+          "outcome_origin": "not_evaluated"
+        },
+        "outcome_origin": "not_evaluated",
+        "result_status": "missing"
+      },
+      {
+        "slot_key": "pipe-a:candidate:0",
+        "history": {
+          "reserved": false,
+          "reservation_count": 0,
+          "max_infra_retries": 1,
+          "terminal_state": "not_started",
+          "outcome_origin": "not_evaluated"
+        },
+        "outcome_origin": "not_evaluated",
+        "result_status": "missing"
+      },
+      {
+        "slot_key": "pipe-b:baseline:0",
+        "history": {
+          "reserved": true,
+          "reservation_count": 2,
+          "max_infra_retries": 1,
+          "terminal_state": "abandoned_retry_limit",
+          "outcome_origin": "not_evaluated"
+        },
+        "outcome_origin": "not_evaluated",
+        "result_status": "missing"
+      },
+      {
+        "slot_key": "pipe-b:candidate:0",
+        "history": {
+          "reserved": true,
+          "reservation_count": 1,
+          "max_infra_retries": 1,
+          "terminal_state": "graded_observed",
+          "outcome_origin": "external_judgment_transcribed"
+        },
+        "outcome_origin": "external_judgment_transcribed",
+        "result_status": "observed"
+      }
+    ],
+    "claims": {
+      "execution_observed_by_goppi": false,
+      "declaration_precedes_attachment": true,
+      "declaration_precedes_external_execution": "unverified",
+      "reviewer_identity_authenticated": false,
+      "source_local_authentication_checked": true,
+      "external_judgment_transcribed": true,
+      "independent_provenance_established": false,
+      "human_review": "required",
+      "merge_authorized": false,
+      "revert_authorized": false
+    },
+    "integrity_scope": "self_consistent_content_closure",
+    "authenticity": "content_digest_only"
+  },
+  "human_review": "required",
+  "merge_authorized": false,
+  "revert_authorized": false,
+  "content_digest": "sha256:2a1d0537bdd70512663860eb57ea7b0cf3ac344ca5828c074bf972b45e51f960"
+}

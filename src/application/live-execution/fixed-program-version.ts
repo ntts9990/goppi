@@ -1,4 +1,5 @@
 import type { EvalCase } from "../../evalset/types.js"
+import { DocumentVersionError } from "../../measurement/document-version.js"
 import type { ReadProjectByteBudget } from "../../project/artifacts.js"
 import {
   type LocalRunInventoryPresence,
@@ -123,6 +124,7 @@ export async function assertLocalRunFixedProgramEvidenceReplayable(input: {
             ...(input.budget === undefined ? {} : { readOptions: { budget: input.budget } }),
           })
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) throw cause
     throw new LocalRunFixedProgramEvidenceUnverifiedError({ cause: markerFailure ?? cause })
   }
   assertFixedProgramEvidenceReplayable(fixedProgramVersion ?? null, candidateFailureClaim)

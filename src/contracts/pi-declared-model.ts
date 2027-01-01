@@ -7,6 +7,14 @@ const TokenPriceSchema = z.number().finite().nonnegative().max(1_000_000)
 
 export const PiOutputLimitFieldSchema = z.enum(["max_tokens", "max_completion_tokens"])
 
+/** The two APIs of an OpenAI-compatible endpoint that Goppi can use. */
+export const PiRequestApiSchema = z.enum(["chat_completions", "responses"])
+export type PiRequestApi = z.infer<typeof PiRequestApiSchema>
+
+/** The one value that a plan can state. A model without it gets text only, so no value says "text". */
+export const PiInputTypesSchema = z.tuple([z.literal("text"), z.literal("image")]).readonly()
+export type PiInputTypes = z.infer<typeof PiInputTypesSchema>
+
 const PiTokenPricesSchema = z
   .object({
     input: TokenPriceSchema,
@@ -25,18 +33,27 @@ export const PiDeclaredModelSchema = z
   .object({
     schema: z.literal(PI_DECLARED_MODEL_SCHEMA),
     token_prices_usd_per_million: PiTokenPricesSchema.optional(),
-    /** The request field in which this model accepts a reasoning level. */
+    /** The API that the requests use. Absent means `chat_completions`. */
+    request_api: PiRequestApiSchema.optional(),
+    /**
+     * The request field in which this model accepts a reasoning level. Only Chat Completions needs
+     * it: the Responses API has one fixed field.
+     */
     reasoning_request_field: z.literal("reasoning_effort").optional(),
     /** The request field in which this model accepts the output limit. Absent means `max_tokens`. */
     output_limit_request_field: PiOutputLimitFieldSchema.optional(),
+    /** What this model accepts as input. Absent means text only: Goppi never reads it from a name. */
+    input_types: PiInputTypesSchema.optional(),
   })
   .strict()
   .readonly()
   .superRefine((model, context) => {
     const facts = [
       "token_prices_usd_per_million",
+      "request_api",
       "reasoning_request_field",
       "output_limit_request_field",
+      "input_types",
     ] as const
     for (const field of facts) {
       if (field in model && model[field] === undefined)
@@ -49,7 +66,7 @@ export const PiDeclaredModelSchema = z
     if (facts.every((field) => model[field] === undefined))
       context.addIssue({
         code: "custom",
-        message: "a declared model must state token prices or a request field",
+        message: "a declared model must state token prices, an API, a request field or input types",
       })
   })
 

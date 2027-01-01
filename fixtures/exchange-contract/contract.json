@@ -1,6 +1,6 @@
 {
   "schema": "goppi_eosa.exchange_contract.v1",
-  "contract_version": "1.1.0",
+  "contract_version": "1.3.0",
   "schemas": {
     "exchange-contract/schemas/goppi.baseline_case_exchange.v2.schema.json": {
       "owner": "goppi"
@@ -48,6 +48,30 @@
     "exchange-contract/schemas/goppi_eosa.paired_binary_common_report.v1.schema.json": {
       "owner": "eosa",
       "eosa_path": "contracts/goppi_eosa.paired_binary_common_report.v1.schema.json"
+    },
+    "exchange-contract/schemas/goppi_eosa.paired_binary_common_result.v3.schema.json": {
+      "owner": "eosa",
+      "eosa_path": "contracts/goppi_eosa.paired_binary_common_result.v3.schema.json"
+    },
+    "exchange-contract/schemas/goppi_eosa.paired_binary_common_report.v3.schema.json": {
+      "owner": "eosa",
+      "eosa_path": "contracts/goppi_eosa.paired_binary_common_report.v3.schema.json"
+    },
+    "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json": {
+      "owner": "goppi"
+    },
+    "exchange-contract/schemas/goppi.paired_run_exchange.manifest.v2.schema.json": {
+      "owner": "goppi"
+    },
+    "exchange-contract/schemas/goppi_eosa.paired_binary_common_input.v2.schema.json": {
+      "owner": "eosa",
+      "eosa_path": "contracts/goppi_eosa.paired_binary_common_input.v2.schema.json"
+    },
+    "exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json": {
+      "owner": "goppi"
+    },
+    "exchange-contract/schemas/goppi.external_trajectory_exchange.v1.schema.json": {
+      "owner": "goppi"
     }
   },
   "formats": [
@@ -878,6 +902,11 @@
           "name": "common-zeros",
           "path": "statistics-contract/common-zeros-v1.json",
           "verdict": "accepted"
+        },
+        {
+          "name": "common-one-rule",
+          "path": "statistics-contract/common-one-rule-v1.json",
+          "verdict": "accepted"
         }
       ]
     },
@@ -903,6 +932,258 @@
             "stage": "same_batch",
             "split": "explore",
             "policy": "exchange-contract/examples/paired-binary-common.v1/policy.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-binary-common.v3",
+      "producer": "both",
+      "consumer": "both",
+      "goppi_command": "goppi run statistics-paired --input",
+      "eosa_command": "eosa statistics-paired --input",
+      "members": {
+        "#/input": {
+          "schema": "exchange-contract/schemas/goppi_eosa.paired_binary_common_input.v1.schema.json",
+          "pointer": ""
+        },
+        "#/policy": {
+          "schema": "exchange-contract/schemas/goppi_eosa.paired_binary_common_policy.v1.schema.json",
+          "pointer": ""
+        },
+        "#/expected": {
+          "schema": "exchange-contract/schemas/goppi_eosa.paired_binary_common_result.v3.schema.json",
+          "pointer": ""
+        }
+      },
+      "examples": [
+        {
+          "name": "common-blank-one-rule",
+          "path": "statistics-contract/common-blank-one-rule-v3.json",
+          "verdict": "accepted"
+        },
+        {
+          "name": "common-blank-all-rules",
+          "path": "statistics-contract/common-blank-all-rules-v3.json",
+          "verdict": "accepted"
+        },
+        {
+          "name": "common-one-case-one-rule",
+          "path": "statistics-contract/common-one-case-one-rule-v3.json",
+          "verdict": "accepted"
+        },
+        {
+          "name": "common-one-case-blank-all-rules",
+          "path": "statistics-contract/common-one-case-blank-all-rules-v3.json",
+          "verdict": "accepted"
+        },
+        {
+          "name": "common-two-rules",
+          "path": "statistics-contract/common-two-rules-v3.json",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "paired-binary-common-report.v3",
+      "producer": "both",
+      "consumer": "both",
+      "goppi_command": "goppi run statistics-paired --exchange",
+      "eosa_command": "eosa statistics-paired --exchange",
+      "members": {
+        "#": {
+          "schema": "exchange-contract/schemas/goppi_eosa.paired_binary_common_report.v3.schema.json",
+          "pointer": ""
+        }
+      },
+      "examples": [
+        {
+          "name": "report",
+          "path": "exchange-contract/examples/paired-binary-common.v3/report.json",
+          "verdict": "accepted",
+          "inputs": {
+            "exchange": "exchange-contract/examples/paired-run-exchange.v2/retained",
+            "stage": "same_batch",
+            "split": "explore",
+            "policy": "exchange-contract/examples/paired-binary-common.v3/policy.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "paired-run-exchange.v4",
+      "producer": "goppi",
+      "consumer": "eosa",
+      "goppi_command": "goppi run export-paired --exchange-format v4",
+      "eosa_command": "eosa check-result",
+      "members": {
+        "manifest.json": {
+          "schema": "exchange-contract/schemas/goppi.paired_run_exchange.manifest.v2.schema.json",
+          "pointer": ""
+        },
+        "paired/execution.json": {
+          "schema": "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json",
+          "pointer": "/$defs/execution"
+        },
+        "paired/manifest.json": {
+          "schema": "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json",
+          "pointer": "/$defs/manifest"
+        },
+        "paired/result.json": {
+          "schema": "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json",
+          "pointer": "/$defs/result"
+        },
+        "paired/rows.jsonl": {
+          "schema": "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json",
+          "pointer": "/$defs/row"
+        },
+        "paired/schema.json": {
+          "copy_of": "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json"
+        },
+        "trajectory/manifest.json": {
+          "schema": "exchange-contract/schemas/goppi.paired_trajectory_exchange.v2.schema.json",
+          "pointer": "/documents/manifest"
+        },
+        "trajectory/schema.json": {
+          "copy_of": "exchange-contract/schemas/goppi.paired_trajectory_exchange.v2.schema.json"
+        },
+        "trajectory/trajectory.json": {
+          "schema": "exchange-contract/schemas/goppi.paired_trajectory_exchange.v2.schema.json",
+          "pointer": "/documents/trajectory"
+        }
+      },
+      "examples": [
+        {
+          "name": "tie",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/tie",
+          "verdict": "accepted"
+        },
+        {
+          "name": "better",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/better",
+          "verdict": "accepted"
+        },
+        {
+          "name": "worse",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/worse",
+          "verdict": "accepted"
+        },
+        {
+          "name": "closed",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/closed",
+          "verdict": "accepted"
+        },
+        {
+          "name": "blank",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/blank",
+          "verdict": "accepted"
+        },
+        {
+          "name": "reverse",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/reverse",
+          "verdict": "accepted"
+        },
+        {
+          "name": "equal",
+          "path": "exchange-contract/examples/paired-run-exchange.v4/equal",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "paired-binary-common-input.v2",
+      "producer": "goppi",
+      "consumer": "eosa",
+      "goppi_command": "goppi assessment paired-grade",
+      "eosa_command": "eosa statistics-paired --input",
+      "members": {
+        "common-input.json": {
+          "schema": "exchange-contract/schemas/goppi_eosa.paired_binary_common_input.v2.schema.json",
+          "pointer": ""
+        }
+      },
+      "examples": [
+        {
+          "name": "empty-slots",
+          "path": "exchange-contract/examples/paired-binary-common-input.v2/empty-slots",
+          "verdict": "accepted"
+        },
+        {
+          "name": "reasons",
+          "path": "exchange-contract/examples/paired-binary-common-input.v2/reasons",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "external-paired-exchange.v1",
+      "producer": "goppi",
+      "consumer": "eosa",
+      "goppi_command": "goppi external export-paired",
+      "eosa_command": "eosa statistics-paired --external --exchange",
+      "members": {
+        "paired/execution.json": {
+          "schema": "exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json",
+          "pointer": "/execution"
+        },
+        "paired/manifest.json": {
+          "schema": "exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json",
+          "pointer": "/manifest"
+        },
+        "paired/rows.jsonl": {
+          "schema": "exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json",
+          "pointer": "/row"
+        },
+        "paired/schema.json": {
+          "copy_of": "exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json"
+        },
+        "trajectory/manifest.json": {
+          "schema": "exchange-contract/schemas/goppi.external_trajectory_exchange.v1.schema.json",
+          "pointer": "/manifest"
+        },
+        "trajectory/schema.json": {
+          "copy_of": "exchange-contract/schemas/goppi.external_trajectory_exchange.v1.schema.json"
+        },
+        "trajectory/trajectory.json": {
+          "schema": "exchange-contract/schemas/goppi.external_trajectory_exchange.v1.schema.json",
+          "pointer": "/document"
+        }
+      },
+      "examples": [
+        {
+          "name": "normal",
+          "path": "exchange-contract/examples/external-paired-exchange.v1/normal",
+          "verdict": "accepted",
+          "verifier": {
+            "command": [
+              "run",
+              "verify-paired"
+            ],
+            "result": "exchange-contract/examples/external-paired-exchange.v1/normal.verify-result.json"
+          }
+        },
+        {
+          "name": "missing",
+          "path": "exchange-contract/examples/external-paired-exchange.v1/missing",
+          "verdict": "accepted",
+          "verifier": {
+            "command": [
+              "run",
+              "verify-paired"
+            ],
+            "result": "exchange-contract/examples/external-paired-exchange.v1/missing.verify-result.json"
+          }
+        },
+        {
+          "name": "unjudged",
+          "path": "exchange-contract/examples/external-paired-exchange.v1/unjudged",
+          "verdict": "accepted",
+          "verifier": {
+            "command": [
+              "run",
+              "verify-paired"
+            ],
+            "result": "exchange-contract/examples/external-paired-exchange.v1/unjudged.verify-result.json"
           }
         }
       ]
@@ -1089,6 +1370,110 @@
       "sha256": "sha256:0bc6cea1376a22b615d18a2476005a218c6fcacf184f831f8694f2359cd5ab4d",
       "bytes": 1050
     },
+    "exchange-contract/examples/external-paired-exchange.v1/missing.verify-result.json": {
+      "sha256": "sha256:a67773fe91b591b508d376833252e6483affb9d8ed01a89bfe8e1bc060cbad0c",
+      "bytes": 3782
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/paired/execution.json": {
+      "sha256": "sha256:d576def56501631d889400ae8f225f3b6ea8743816336af898759df8eba48c66",
+      "bytes": 1840
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/paired/manifest.json": {
+      "sha256": "sha256:aacf1dbbe7d9564154e2d76f7cfe5d3debfce2d5003458c84696bd9880d4e742",
+      "bytes": 622
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/paired/rows.jsonl": {
+      "sha256": "sha256:9a2590b92413016f578e92be2973d53ee6fc29c68fd136121d804fb8033d0f03",
+      "bytes": 3465
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/paired/schema.json": {
+      "sha256": "sha256:5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609",
+      "bytes": 9308
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/trajectory/manifest.json": {
+      "sha256": "sha256:724273e0a955e214e86f6f91dfe2cdc4fcb9d2a63b9bc31f551e9eae48be90d9",
+      "bytes": 673
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/trajectory/schema.json": {
+      "sha256": "sha256:0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92",
+      "bytes": 3209
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/missing/trajectory/trajectory.json": {
+      "sha256": "sha256:58db2703b6a0216373b7d882392bddf689bd808db9ee437153b19e80e2f5f0ee",
+      "bytes": 1654
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal.verify-result.json": {
+      "sha256": "sha256:f949cedebcccc77a61037dbf6cab5d75e2cf3761cea6945597b009a06f9bd777",
+      "bytes": 3880
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/paired/execution.json": {
+      "sha256": "sha256:18eb22da3caf455c5fa6a6fbf05caac3abc0f1edb27c10e5e203b2f08b9bcb13",
+      "bytes": 1845
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/paired/manifest.json": {
+      "sha256": "sha256:8e760d381d7c50fc9fd936ae82286a1a6faf8be2dff86575da76217b91e0154c",
+      "bytes": 622
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/paired/rows.jsonl": {
+      "sha256": "sha256:aa7bf146443fa3d92d43f5acdd5482ebdd0af8ab8d5ea5ae2d7bd2071c3a9893",
+      "bytes": 3580
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/paired/schema.json": {
+      "sha256": "sha256:5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609",
+      "bytes": 9308
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/trajectory/manifest.json": {
+      "sha256": "sha256:960b2e3182abe88b89734b2dd271d5f72b4cce0e7addda0897374788fe4d9cef",
+      "bytes": 673
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/trajectory/schema.json": {
+      "sha256": "sha256:0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92",
+      "bytes": 3209
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/normal/trajectory/trajectory.json": {
+      "sha256": "sha256:a0ae48859991f8067d27fa51efb2f6404caecad0cbd46520ce087365410892e7",
+      "bytes": 1654
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged.verify-result.json": {
+      "sha256": "sha256:6235a122f69e3666cd0bd87015e18a94b94742903454afe10f72f792fe58f708",
+      "bytes": 3738
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/paired/execution.json": {
+      "sha256": "sha256:339e59d57cc973a134d5591b7540a51dde1507238b94e038ea974c00baca2c9b",
+      "bytes": 1835
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/paired/manifest.json": {
+      "sha256": "sha256:eefa70365f622616af5cfb0cd24fb9340be215e793ca23e651f86a7f667395f7",
+      "bytes": 622
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/paired/rows.jsonl": {
+      "sha256": "sha256:645b9d14e2b5d8bf7e2a794327eae6f03025153eaf98dd2fe9cf170ce69282b4",
+      "bytes": 3420
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/paired/schema.json": {
+      "sha256": "sha256:5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609",
+      "bytes": 9308
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/trajectory/manifest.json": {
+      "sha256": "sha256:2b77d72d8df0ddfd774bf197adbe91af1176a6baea5c708ec98d4c102629b4e3",
+      "bytes": 673
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/trajectory/schema.json": {
+      "sha256": "sha256:0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92",
+      "bytes": 3209
+    },
+    "exchange-contract/examples/external-paired-exchange.v1/unjudged/trajectory/trajectory.json": {
+      "sha256": "sha256:53011b213e7566e594af5efcabdf1cfb01520182dc9e7f0d5029bcd786fd4a64",
+      "bytes": 1654
+    },
+    "exchange-contract/examples/paired-binary-common-input.v2/empty-slots/common-input.json": {
+      "sha256": "sha256:f17126d29be0b8745b4a46a288297fcc31a1309c994d5db34aff850b3c076007",
+      "bytes": 492
+    },
+    "exchange-contract/examples/paired-binary-common-input.v2/reasons/common-input.json": {
+      "sha256": "sha256:d8f0c9dc6ffe2def2210c8251fd082ff02f73ca0cf49caf2594a87b5bad11688",
+      "bytes": 545
+    },
     "exchange-contract/examples/paired-binary-common.v1/policy.json": {
       "sha256": "sha256:e6ee141445186d211f1400597c6be49d5b7a843ab6044d1defdb27f107eeeca0",
       "bytes": 2120
@@ -1096,6 +1481,14 @@
     "exchange-contract/examples/paired-binary-common.v1/report.json": {
       "sha256": "sha256:b98bccab5aebf8300c62c31887628296af7aa4027b82391b98d7f3d1205fe0f7",
       "bytes": 1999
+    },
+    "exchange-contract/examples/paired-binary-common.v3/policy.json": {
+      "sha256": "sha256:f73f04a0f32be927247187e46d285722c407470af9741fea650ee68128f38aa0",
+      "bytes": 2122
+    },
+    "exchange-contract/examples/paired-binary-common.v3/report.json": {
+      "sha256": "sha256:f299ff137df27a08dba1299172dd65719eb130dcd5f84a3624bfe48dc8a1d9d8",
+      "bytes": 1771
     },
     "exchange-contract/examples/paired-run-exchange.v1/incomplete.verify-result.json": {
       "sha256": "sha256:b1fb453bc0be459130474ab10333a9566af3e273181a817fa857b1bd46d29a28",
@@ -1289,6 +1682,258 @@
       "sha256": "sha256:cc8830780a4f696811878bd9a24e80852d1693c5fd58e333d9f8c6a68b195653",
       "bytes": 79096
     },
+    "exchange-contract/examples/paired-run-exchange.v4/better/manifest.json": {
+      "sha256": "sha256:2dfac10b92aa4e9195fce579dbdff4ae90f6a887484084eb1831b6124e884155",
+      "bytes": 1115
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/paired/execution.json": {
+      "sha256": "sha256:5169bebcc1bde042f7138547a8f7119bb70cc7f241cf5960a339ea3e361b3675",
+      "bytes": 6005
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/paired/manifest.json": {
+      "sha256": "sha256:3db2996ad23b7adfee26c6e35bc9725c2a132a8f9d6007fdadfa7cdd5b1df301",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/paired/result.json": {
+      "sha256": "sha256:344864020d54f1dc98f906ce7c6360481a1aa147bf01153bf62448e792763259",
+      "bytes": 1512
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/paired/rows.jsonl": {
+      "sha256": "sha256:737a1dacca12a613ac2427a7b0ad923fbda8cbc57fea610038ac75bccc66d6ee",
+      "bytes": 227682
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/trajectory/manifest.json": {
+      "sha256": "sha256:cb5b13005ba98c418e7473c5ea949047846b142ec170a4057a2e62735e4a8570",
+      "bytes": 622
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/better/trajectory/trajectory.json": {
+      "sha256": "sha256:395e155a4aedc4c1db9feac011e57c256400011ed146a2e5925b0dcc93edd717",
+      "bytes": 137944
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/manifest.json": {
+      "sha256": "sha256:ef93c2387d5953fea1bf952d6a3e5ed69b485204cb9a2c0b9181628ce51deca2",
+      "bytes": 1115
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/paired/execution.json": {
+      "sha256": "sha256:6e694e6d676d2b85317d6bbe9fe627017e2f49ee190a5400604d5eaa31e713cb",
+      "bytes": 6005
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/paired/manifest.json": {
+      "sha256": "sha256:161713823a0a7320ee57f2f61c68b69555736798d4de120e46124fa2b28c4ede",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/paired/result.json": {
+      "sha256": "sha256:2fd7cf2df9e69c3567add09e53b31332249366ee61a15bc53a9aaf76968b0460",
+      "bytes": 1544
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/paired/rows.jsonl": {
+      "sha256": "sha256:63ebc262ced16dd823f861ceebdd8049cbc3542b995e72ce04e2cb9a19f78bc1",
+      "bytes": 456503
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/trajectory/manifest.json": {
+      "sha256": "sha256:415d344e18c819bd9ab0d425393bb7b55f684e006be3171bf5918bfc874f06fb",
+      "bytes": 622
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/blank/trajectory/trajectory.json": {
+      "sha256": "sha256:fca3b8e96e64f3032875a4ed54abe438b9de988cc1eee26638beab3cfa9ad88e",
+      "bytes": 274851
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/manifest.json": {
+      "sha256": "sha256:536774e8364bb84c1bdbc8a7aeaed9c76a181934c2e3bfd7ca4bac2e928b5ad3",
+      "bytes": 1113
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/paired/execution.json": {
+      "sha256": "sha256:411fad3183f136e09711c2ac487f641d4d9bdd99f136546022e7c09c7f0518c9",
+      "bytes": 5879
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/paired/manifest.json": {
+      "sha256": "sha256:3137ebab0d670ab4de28098374b55b3cb7352ee26544cd3d5b110f7687e8cee2",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/paired/result.json": {
+      "sha256": "sha256:4beecb46b7b82fdbbd659dffaf386a2464411a3245da885a2a84e4466bc11c1c",
+      "bytes": 946
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/paired/rows.jsonl": {
+      "sha256": "sha256:6a1718667609193f858530903ff6d5106a774cd30d9102baae510678b7867e73",
+      "bytes": 151808
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/trajectory/manifest.json": {
+      "sha256": "sha256:8690cef335a5706899dc66e1cab5ef2c377ffb6d33a690733644deffa8375ed8",
+      "bytes": 621
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/closed/trajectory/trajectory.json": {
+      "sha256": "sha256:1a643590d69fc366f88cf382d9c0c482d90bffd971739e3d0ef98641c535bc13",
+      "bytes": 92339
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/manifest.json": {
+      "sha256": "sha256:e7c1fe33601e812ed9604dd7af4cda18d6bc4078a4a3ddac777c829cc2047b76",
+      "bytes": 1115
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/paired/execution.json": {
+      "sha256": "sha256:e02617612b561778a848f5a02bb5b28cf9b630ffddc9d1fb23fbddbc2747fca1",
+      "bytes": 5985
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/paired/manifest.json": {
+      "sha256": "sha256:e736eb3599f199c52a8e1e3a62b0c8b7579261b6fce652a0fa820a18502a167c",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/paired/result.json": {
+      "sha256": "sha256:f3d6f0eb50d4595a929b8628d38efe61c12e2fabef1220175058dcc6f90c2d7f",
+      "bytes": 1518
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/paired/rows.jsonl": {
+      "sha256": "sha256:439c917b26904010ad02d0704ff8691029a5112a25c0b91492555e647f2f2fff",
+      "bytes": 227610
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/trajectory/manifest.json": {
+      "sha256": "sha256:b7228fa2caa08faa6286cbfb6f8796b001b970acba07f8152ab9fdd465dc6065",
+      "bytes": 622
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/equal/trajectory/trajectory.json": {
+      "sha256": "sha256:68e4200fb06651c7683a42ca292db003a7fe3d9b3f3f80eab7c224d7ebd686b8",
+      "bytes": 137944
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/manifest.json": {
+      "sha256": "sha256:894b5b57b544270bbc69e6382e6c697f730657d76b96e55046aac1a256f4a11f",
+      "bytes": 1115
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/paired/execution.json": {
+      "sha256": "sha256:8c427ceb262e967bf843bf196d9d6fd33a1c6933936494b503c4943eb2242303",
+      "bytes": 5986
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/paired/manifest.json": {
+      "sha256": "sha256:109eb681d7c5ee4543f50b78adc3218ee341807242b290bcd930d2b4ac717b1a",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/paired/result.json": {
+      "sha256": "sha256:f3d6f0eb50d4595a929b8628d38efe61c12e2fabef1220175058dcc6f90c2d7f",
+      "bytes": 1518
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/paired/rows.jsonl": {
+      "sha256": "sha256:0161f2a209cfefeb61363ffadaff054dca6bd4de995f74a3b831e81bc28d034d",
+      "bytes": 227610
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/trajectory/manifest.json": {
+      "sha256": "sha256:69a780ddf55c8153b28d6bae851bcd02a80f342594c25b9d93fb19194b5805ed",
+      "bytes": 622
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/reverse/trajectory/trajectory.json": {
+      "sha256": "sha256:b08aa708917c5e81e6853035e45ac2ccea2b496c6a3e7a414ce3b54bce9c7469",
+      "bytes": 137944
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/manifest.json": {
+      "sha256": "sha256:07441a9dc6a86d8f384553219b10cce24769ce67eca59dee24b0e589d541fa52",
+      "bytes": 1115
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/paired/execution.json": {
+      "sha256": "sha256:3a6c5b1a74e6865774be315fcdb4d50d0ea63ee996e7a709b87bd5e79cc6214f",
+      "bytes": 5985
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/paired/manifest.json": {
+      "sha256": "sha256:19b12d5aee5ad1db763005888979183809bad9c324a40f0e8ff2cdc245239115",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/paired/result.json": {
+      "sha256": "sha256:7163364880d9a80fbb66eadcc6efba5896cf9f06e3b9ed91d00ea6be4c0a5a3d",
+      "bytes": 1502
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/paired/rows.jsonl": {
+      "sha256": "sha256:4c7c9151d66c83854beb2e523b85816f02a9d16a4b6abdf021d408d95a0d867b",
+      "bytes": 227610
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/trajectory/manifest.json": {
+      "sha256": "sha256:6c7232223e560fe952e78a34bdf5253821d70fb869c349c9c92b30069b775448",
+      "bytes": 622
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/tie/trajectory/trajectory.json": {
+      "sha256": "sha256:819f173053e283275514f5a1a5d8f0d84af44f4864255d4d5de093e94720d01e",
+      "bytes": 137944
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/manifest.json": {
+      "sha256": "sha256:bcebdafb204a3e490c1d1e747a154f448c7624a434e3e15733268e9705c1837d",
+      "bytes": 1113
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/paired/execution.json": {
+      "sha256": "sha256:7eac13f3fb7a563ee88c2c2e598884637d445701ac8778c345cf801b3e50caa6",
+      "bytes": 5273
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/paired/manifest.json": {
+      "sha256": "sha256:2a4485288145796531bbcc9d73c9cf84bf3c4d9a7d472087a190d9a5f741f79c",
+      "bytes": 798
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/paired/result.json": {
+      "sha256": "sha256:5bc6755714d1a4585f85bf56c8c4ec15a0e5b46c3284f015e16605575f5f0093",
+      "bytes": 939
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/paired/rows.jsonl": {
+      "sha256": "sha256:43121146bbf3717f79ad15552b36439ed2409cffa7dc07bd18f960de889bbcc6",
+      "bytes": 151880
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/paired/schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/trajectory/manifest.json": {
+      "sha256": "sha256:165386c56fa8efa464134dbe5fec443751727b5f6f38fe6ccec91a01f3956a60",
+      "bytes": 621
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/trajectory/schema.json": {
+      "sha256": "sha256:e322cf973985ce4ebc9b9d645f2ac3e73f0969d6b3f0be056a9294e0fb3e533d",
+      "bytes": 11601
+    },
+    "exchange-contract/examples/paired-run-exchange.v4/worse/trajectory/trajectory.json": {
+      "sha256": "sha256:dd59d947b3c93268e4260288124fc3fdf4df29217382de8a03d430b855fc5e4b",
+      "bytes": 92329
+    },
     "exchange-contract/schemas/goppi.baseline_case_exchange.v2.extended.schema.json": {
       "sha256": "sha256:f251aaaa2bd8ffa01699c2cd211c43dc994d45b6b53ff6f3583c911471363bba",
       "bytes": 14991
@@ -1300,6 +1945,18 @@
     "exchange-contract/schemas/goppi.evalset_authoring_exchange.v1.schema.json": {
       "sha256": "sha256:5989eb8fe0a09120d8e4c602feb15a86b6ebc95e50aebbec65eac0643221c4ae",
       "bytes": 14002
+    },
+    "exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json": {
+      "sha256": "sha256:5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609",
+      "bytes": 9308
+    },
+    "exchange-contract/schemas/goppi.external_trajectory_exchange.v1.schema.json": {
+      "sha256": "sha256:0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92",
+      "bytes": 3209
+    },
+    "exchange-contract/schemas/goppi.paired_run_exchange.manifest.v2.schema.json": {
+      "sha256": "sha256:f8bd90f5b56f8d0bf60c849597048f570c3409e14197dcacbc7b88ab49788400",
+      "bytes": 4946
     },
     "exchange-contract/schemas/goppi.paired_run_exchange.v1.schema.json": {
       "sha256": "sha256:72dd71c70e6677c774643952bdc52f8a26cb34bd36531c5bf1abfd6a76d27ab8",
@@ -1313,6 +1970,10 @@
       "sha256": "sha256:4deb9e768f2e31e198955597a78a10dada2da9acbbe712a5c498af198ebc553e",
       "bytes": 19832
     },
+    "exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json": {
+      "sha256": "sha256:ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561",
+      "bytes": 29968
+    },
     "exchange-contract/schemas/goppi.paired_trajectory_exchange.v1.schema.json": {
       "sha256": "sha256:deb84e4b465302e143e5f9b583fd429fac3fb18b69fbeac7414366fce5dcf6ea",
       "bytes": 11365
@@ -1325,6 +1986,10 @@
       "sha256": "sha256:cd657c44bebe2fcc4ebb407070fcf0fb68ddf5938f3d403d177308c7fadc3446",
       "bytes": 2318
     },
+    "exchange-contract/schemas/goppi_eosa.paired_binary_common_input.v2.schema.json": {
+      "sha256": "sha256:d534602ab97c084f229167e2658ca893496bc1c6be100381f37c4b2b5411625a",
+      "bytes": 5575
+    },
     "exchange-contract/schemas/goppi_eosa.paired_binary_common_policy.v1.schema.json": {
       "sha256": "sha256:5f0137ef9815c425215c2f89835ec4cc46dee6904c893fe9351a9dcdc79beba7",
       "bytes": 1602
@@ -1333,9 +1998,17 @@
       "sha256": "sha256:c60206995cd9e6cc27aab4aa08c6d2d057c853bbf662d5e335e71d48ca444cfa",
       "bytes": 12822
     },
+    "exchange-contract/schemas/goppi_eosa.paired_binary_common_report.v3.schema.json": {
+      "sha256": "sha256:8cbbf3bb9a7d00053cb9aa9e78e3c671c2396e747b339d21edd8fa96ac5dfb7b",
+      "bytes": 13365
+    },
     "exchange-contract/schemas/goppi_eosa.paired_binary_common_result.v1.schema.json": {
       "sha256": "sha256:a5dc696454b729a1cea46ccd2eb859227db5a9663c6ce34f67ad747656d8df86",
       "bytes": 5369
+    },
+    "exchange-contract/schemas/goppi_eosa.paired_binary_common_result.v3.schema.json": {
+      "sha256": "sha256:ff2a71c1dda0464cdb4dfb2d83a204d5bbc16084bbf881cb9f060219ec3aaf2e",
+      "bytes": 8738
     },
     "statistics-contract/common-12-v1.json": {
       "sha256": "sha256:b6339b80629d8aa98432aa1e8db3c7393a337d2a401624ddae237cc2f8daf88b",
@@ -1344,6 +2017,14 @@
     "statistics-contract/common-13-v1.json": {
       "sha256": "sha256:7418a8ddee829616007a14520bb17f05a58b869bacb7248591df3d2fa2be8c94",
       "bytes": 11625
+    },
+    "statistics-contract/common-blank-all-rules-v3.json": {
+      "sha256": "sha256:6e9eda23612fe3ce220786232a31d99cb0daa2f1aa0a989c86d8c847c9398d53",
+      "bytes": 3490
+    },
+    "statistics-contract/common-blank-one-rule-v3.json": {
+      "sha256": "sha256:de2969eb45b5ef83a071a50c99911c524957cc24ad7c8277d582eef4c614202a",
+      "bytes": 3202
     },
     "statistics-contract/common-endpoint-v1.json": {
       "sha256": "sha256:26fd206dcd45865508caa3cca51d3e1120b3fba2b1037aa527f7b81515bd5939",
@@ -1357,9 +2038,21 @@
       "sha256": "sha256:1824e4c8811fb6f43fae3a0dcb9b6d30a9f30ddf6a749811100602e5b10d43a1",
       "bytes": 3328
     },
+    "statistics-contract/common-one-case-blank-all-rules-v3.json": {
+      "sha256": "sha256:ef62a0025b53a5bff8e7ee0f6a4272c3ed59e37e1e3f3ea6fd0cb7b53becd565",
+      "bytes": 2877
+    },
+    "statistics-contract/common-one-case-one-rule-v3.json": {
+      "sha256": "sha256:fc28669eda15750016e8906300569854ddd1c505f74b53642ed6fc5182b536d8",
+      "bytes": 2598
+    },
     "statistics-contract/common-one-case-v1.json": {
       "sha256": "sha256:f758bcb5dd65cfb8363ba45e82a7430a9a090eb0220e403f7561029b3673de46",
       "bytes": 2523
+    },
+    "statistics-contract/common-one-rule-v1.json": {
+      "sha256": "sha256:809335921fa42beeb1080f2607837bbe2a4e66b495a8a79a9ae67ba0e4409f75",
+      "bytes": 3030
     },
     "statistics-contract/common-threshold-below-v1.json": {
       "sha256": "sha256:a439110bc2604dbb7f67580866decf5e348cdf6c03a76d46a34bcfbecd67d51d",
@@ -1368,6 +2061,10 @@
     "statistics-contract/common-threshold-equal-v1.json": {
       "sha256": "sha256:fe9b5b4c4281f6ad43307e97ca6c81175fdc99ec54b32994bf98ebe3313fa5c9",
       "bytes": 4978
+    },
+    "statistics-contract/common-two-rules-v3.json": {
+      "sha256": "sha256:c73103d6629c677b727c0a39b1b6e6f881212c50e4c8a2da37597971271d4dcf",
+      "bytes": 3128
     },
     "statistics-contract/common-zeros-v1.json": {
       "sha256": "sha256:5230fbd14969111627435364158a525dd043670b6b43df8bafd4291677cbbcff",

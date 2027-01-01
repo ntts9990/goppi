@@ -3,6 +3,7 @@ import {
   type ApplicationCommandResult,
   sealApplicationCommandResult,
 } from "../../src/application/command-contracts.js"
+import { unreadableLocalRunViewRefusal } from "../../src/application/command-presentation.js"
 import {
   createGoppiExtension,
   type GoppiExtensionCommand,
@@ -127,6 +128,54 @@ describe("Pi evaluation lifecycle", () => {
     await Promise.all([evaluation, cancel])
     expect(host.messages.at(-1)?.details).toEqual({ run_alias: "demo", status })
   })
+
+  it.each([
+    [true, "error", { failure_code: "LOCAL_RUN_VIEW_UNREADABLE" }],
+    [false, "info", {}],
+  ] as const)(
+    "says that a completed run has no decision when its view cannot be read: %s",
+    async (unreadable, level, details) => {
+      const started = deferred<void>()
+      const completion = deferred<ApplicationCommandResult>()
+      const notify = vi.fn()
+      const host = activate(async () => {
+        started.resolve()
+        return completion.promise
+      })
+      const evaluation = host
+        .command("goppi-evaluate")
+        .handler("--docker-plan plan --run demo", context)
+      await started.promise
+      const cancel = host.command("goppi-cancel").handler("--run demo", {
+        ...context,
+        hasUI: true,
+        ui: { notify, setStatus: () => undefined },
+      })
+      completion.resolve(
+        unreadable
+          ? unreadableLocalRunViewRefusal("cycle", ["schema: a later name"])
+          : sealApplicationCommandResult({
+              schema: "goppi.command_result.v1",
+              command: "cycle",
+              status: "success",
+              code: "COMMAND_COMPLETED",
+              exit_code: 0,
+              data: {},
+              human_review: "required",
+              merge_authorized: false,
+              revert_authorized: false,
+            }),
+      )
+      await Promise.all([evaluation, cancel])
+      const message = host.messages.at(-1)
+      const text = unreadable
+        ? "goppi demo: completed. The run finished before the cancellation took effect. Its result cannot be read, so there is no decision."
+        : "goppi demo: completed"
+      expect(message).toMatchObject({ customType: "goppi-cancel", content: text })
+      expect(message?.details).toEqual({ run_alias: "demo", status: "completed", ...details })
+      expect(notify).toHaveBeenLastCalledWith(text, level)
+    },
+  )
 
   it("composes the host signal and tolerates failing progress and notification hooks", async () => {
     const parent = new AbortController()

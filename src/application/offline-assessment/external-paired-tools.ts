@@ -61,17 +61,25 @@ function compareArms(baseline: ArmValues, candidate: ArmValues): FieldComparison
 
 /**
  * Undefined when no accepted submission declares a tool, as with version 1 of the format, so the
- * report of such an assessment keeps its bytes. A missing slot and a format error have no
- * declaration and are not compared.
+ * report of such an assessment keeps its bytes. Every submission that Goppi accepted is compared,
+ * also one that did not build or could not be judged: its tool is one that the arm used. A missing
+ * slot and a format error are not compared. The row of a refused repository keeps its declared
+ * tool, but Goppi did not accept that submission.
  */
 export function compareExternalTools(
   rows: readonly Readonly<{
     arm: "baseline" | "candidate"
-    status: "observed" | "missing" | "format_error" | "grader_failure"
+    status:
+      | "observed"
+      | "missing"
+      | "format_error"
+      | "grader_failure"
+      | "build_failure"
+      | "infrastructure_failure"
     tool: Tool | null
   }>[],
 ): ToolComparison | undefined {
-  const accepted = rows.filter(({ status }) => status === "observed" || status === "grader_failure")
+  const accepted = rows.filter(({ status }) => status !== "missing" && status !== "format_error")
   if (accepted.every(({ tool }) => tool === null)) return undefined
   const toolsOf = (arm: "baseline" | "candidate") =>
     accepted.filter((row) => row.arm === arm).map(({ tool }) => tool)

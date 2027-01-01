@@ -215,6 +215,47 @@ describe("one durable coding-task owner", () => {
     expect(firstLog.full_text).toContain("identity and content safety are unverified")
   })
 
+  it("keeps one record per result when check, evaluate and run repeat with --human", async () => {
+    const fixture = await repositoryFixture()
+    const created = await createTaskWorldTask(createRequest(fixture))
+    const task = ["--project", fixture.projectRoot, "--task", created.task_id]
+    const evaluate = ["evaluate", ...task, "--workspace-root", join(fixture.root, "evaluator")]
+    const run = ["run", ...task, "--workspace-root", join(fixture.root, "attempts")]
+    const recordOf = async (argv: readonly string[]): Promise<string> => {
+      let output = ""
+      const print = (text: string) => {
+        output += text
+      }
+      const context = { cwd: fixture.root, stdout: print, stderr: print }
+      expect(await runTaskCli([...argv, "--human"], context)).toBe(3)
+      return output.match(/^Record: (.+)$/mu)?.[1] ?? ""
+    }
+    const records = async () => {
+      const directories = (await readdir(tmpdir())).filter((name) =>
+        name.startsWith("goppi-task-output-"),
+      )
+      expect(directories).toHaveLength(1)
+      return readdir(join(tmpdir(), directories[0] ?? ""))
+    }
+
+    const paths = new Set<string>()
+    for (let round = 0; round < 10; round += 1)
+      for (const argv of [["check", ...task], evaluate, [...run, "--grant-file", "/absent.json"]])
+        paths.add(await recordOf(argv))
+    expect(paths.size).toBe(3)
+    expect(await records()).toHaveLength(3)
+
+    // A changed task is another result: its record is added and no earlier record changes or goes.
+    const earlier = await Promise.all([...paths].map((path) => readFile(path, "utf8")))
+    await writeFile(join(created.workspace_path ?? "", "src/assessment.ts"), "changed\n")
+    const changed = await recordOf(["check", ...task])
+    expect(JSON.parse(JSON.parse(await readFile(changed, "utf8")).stdout)).toMatchObject({
+      workspace_integrity: "changed",
+    })
+    expect(await records()).toHaveLength(4)
+    expect(await Promise.all([...paths].map((path) => readFile(path, "utf8")))).toEqual(earlier)
+  })
+
   it("refuses a wrong manifest and changed workspace, and keeps a hold immutable", async () => {
     const fixture = await repositoryFixture()
     const created = await createTaskWorldTask(createRequest(fixture))

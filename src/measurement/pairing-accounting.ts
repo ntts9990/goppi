@@ -9,6 +9,8 @@ export type MissingCounts = Readonly<{
     verifier_infra: number
     exhausted_retries: number
     not_started: number
+    unplanned_image?: number
+    abstained?: number
   }>
 }>
 
@@ -23,6 +25,7 @@ export type MissingCounts = Readonly<{
 export type EndpointFailureReasonCounts = Readonly<{
   agent_timeout: number
   agent_budget: number
+  agent_build?: number
   agent_answer?: number
 }>
 
@@ -43,13 +46,20 @@ export type MutableDispositionCounts = {
       verifier_infra: number
       exhausted_retries: number
       not_started: number
+      unplanned_image?: number
+      abstained?: number
     }
   }
   endpoint: {
     total: number
     baseline: number
     candidate: number
-    by_reason: { agent_timeout: number; agent_budget: number; agent_answer?: number }
+    by_reason: {
+      agent_timeout: number
+      agent_budget: number
+      agent_build?: number
+      agent_answer?: number
+    }
   }
 }
 
@@ -87,7 +97,8 @@ export function recordDisposition(
     case "missing":
       counts.missing.total += 1
       counts.missing[variant] += 1
-      counts.missing.by_reason[disposition.reason] += 1
+      counts.missing.by_reason[disposition.reason] =
+        (counts.missing.by_reason[disposition.reason] ?? 0) + 1
       return
     default:
       assertNever(disposition)

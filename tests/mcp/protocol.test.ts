@@ -1,9 +1,9 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process"
-import { mkdtemp, readdir, readFile, realpath, rm, symlink } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join, relative } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
-
+import { declareExternal } from "../../src/application/offline-assessment/external-run/service.js"
 import { MCP_INPUT_BUFFER_BYTES, MCP_PROTOCOL_VERSION } from "../../src/mcp/protocol.js"
 import { temporaryDirectory } from "../support/temporary-directory.js"
 
@@ -38,7 +38,98 @@ afterEach(async () => {
  * stalled scan surfaces as its own named error rather than racing this timeout.
  */
 describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
-  it("advertises eight strict read tools and gates evaluation at startup", async () => {
+  it("lists and reads external imports without exposing private case material", async () => {
+    const project = await temporaryDirectory("goppi-mcp-external-")
+    const spec = {
+      schema: "goppi.external_run_spec.v1",
+      import_alias: "pipe-check",
+      plan: { shape: "single_stage", stage: "same_batch", split: "explore" },
+      runner: {
+        profile: "external_declared_v1",
+        runner_name: "synthetic-runner",
+        model_route: "none",
+        human_in_loop: "none",
+        identity_assurance: "declared",
+      },
+      arms: {
+        baseline: { kind: "opaque_label", value: "base" },
+        candidate: { kind: "opaque_label", value: "candidate" },
+      },
+      cases: [
+        {
+          case_id: "case-a",
+          instruction: "Inspect the pipe.",
+          private_material: "private synthetic answer",
+          verifier_source: "process.stdout.write('synthetic')",
+          control_pass: "pass",
+          control_fail: "fail",
+        },
+      ],
+      repeats: 1,
+      policy: {
+        attempt_policy: "declared_selection",
+        max_infra_retries: 0,
+        invariant_mismatch: "record",
+        nonce_pointer: null,
+        answer_pointer: "/answer",
+        treatment_pointer: "/revision",
+        invariant_pointer: null,
+        invariant_expected: null,
+        forbidden_pointers: [],
+      },
+    }
+    await writeFile(join(project, "spec.json"), JSON.stringify(spec), { mode: 0o600 })
+    await declareExternal(project, "spec.json")
+    const server = startServer(project)
+    const tools = resultRecord(await request(server, rpc(1, "tools/list", {})))["tools"] as Record<
+      string,
+      unknown
+    >[]
+    for (const name of ["goppi_list_external", "goppi_get_external"]) {
+      const tool = tools.find((item) => item["name"] === name)
+      expect(tool).toMatchObject({ annotations: { readOnlyHint: true, destructiveHint: false } })
+    }
+    const listed = resultRecord(
+      await request(server, rpc(2, "tools/call", { name: "goppi_list_external", arguments: {} })),
+    )
+    expect(listed["structuredContent"]).toMatchObject({
+      operation: "external.list",
+      status: "complete",
+      subject: { items: [{ import_alias: "pipe-check" }] },
+    })
+    const shown = resultRecord(
+      await request(
+        server,
+        rpc(3, "tools/call", {
+          name: "goppi_get_external",
+          arguments: { import_alias: "pipe-check" },
+        }),
+      ),
+    )
+    expect(shown["structuredContent"]).toMatchObject({
+      operation: "external.get",
+      status: "complete",
+      subject: {
+        state: "pending_human_review",
+        identity_assurance: "declared",
+        execution_observed_by_goppi: false,
+      },
+    })
+    expect(JSON.stringify(shown)).not.toContain("private synthetic answer")
+    expect(JSON.stringify(shown)).not.toContain("verifier_source")
+    const absent = resultRecord(
+      await request(
+        server,
+        rpc(4, "tools/call", { name: "goppi_get_external", arguments: { import_alias: "absent" } }),
+      ),
+    )
+    expect(absent["structuredContent"]).toMatchObject({
+      operation: "external.get",
+      status: "not_found",
+      error: { code: "external_import_not_found" },
+    })
+  })
+  it("advertises ten strict read tools and gates evaluation at startup", async () => {
     const project = await temporaryDirectory("goppi-mcp-list-")
     const readOnly = startServer(project)
     const readList = await request(readOnly, rpc(1, "tools/list", {}))
@@ -49,6 +140,8 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
       "goppi_get_world_check",
       "goppi_list_tasks",
       "goppi_get_task",
+      "goppi_list_external",
+      "goppi_get_external",
       "goppi_validate_plan",
       "goppi_list_runs",
       "goppi_get_run",
@@ -223,6 +316,8 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
       "goppi_get_world_check",
       "goppi_list_tasks",
       "goppi_get_task",
+      "goppi_list_external",
+      "goppi_get_external",
       "goppi_validate_plan",
       "goppi_list_runs",
       "goppi_get_run",
@@ -272,6 +367,8 @@ describe("MCP 2026-07-28 stdio protocol", { timeout: 45_000 }, () => {
         "goppi_get_world_check",
         "goppi_list_tasks",
         "goppi_get_task",
+        "goppi_list_external",
+        "goppi_get_external",
         "goppi_validate_plan",
         "goppi_list_runs",
         "goppi_get_run",

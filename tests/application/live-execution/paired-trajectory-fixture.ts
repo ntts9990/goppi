@@ -18,6 +18,9 @@ import { LocalProposalImportSpecSchema } from "../../../src/application/live-exe
 import { resolveLocalReference } from "../../../src/application/live-execution/references.js"
 import type { PackageMeasurement } from "../../../src/application/package-measurement.js"
 import { assignSplit } from "../../../src/evalset/split.js"
+import { developmentStageCaseIds } from "../../../src/evalset/stage-partition.js"
+import { loadApprovedEvalset } from "../../../src/evalset/storage.js"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 import type { LocalNativeExecutor } from "../../../src/runtime/native-contracts.js"
 import {
   sealNativeProcessReceipt,
@@ -48,6 +51,7 @@ export async function preparePairedTrajectoryCycleFixture(
   root: string,
   options: Readonly<{
     prepareHarness?: () => Promise<void>
+    comparison?: boolean
     /** Runner calls after this count are unavailable, which closes that stage as a partial stop. */
     runnerUnavailableAfter?: number
     /** Baseline passes and candidate fails, so held_in's target improvement fails. */
@@ -65,14 +69,22 @@ export async function preparePairedTrajectoryCycleFixture(
     generatedSplitSalt?: boolean
     /** Seals this analysis plan with the native plan. */
     analysisPlan?: unknown
+    /** Seals the plan from the authoring version that carries a per-case arm schedule. */
+    armSchedule?: boolean
     /** Replaces fields of the Pi runner that the native plan seals; `undefined` removes a field. */
     runner?: Readonly<Record<string, unknown>>
     /** Replaces the approved rollout cost cap of the paired run. */
     rolloutCostUsd?: number
     /** Replaces the time limit of one attempt. The example has 10 seconds. */
     attemptTimeoutMs?: number
+    /** Replaces the step limit of each case. The fixture has 4. */
+    caseMaxSteps?: number
+    /** Replaces the output limit of each case. */
+    caseMaxTokens?: number
     /** Replaces `resources.stdout_bytes`. The example has 65,536. */
     stdoutBytes?: number
+    /** Appends extra text (such as non-ASCII characters) to each case instruction. */
+    instructionSuffix?: string
     /** Replaces the smallest number of pairs and the error rate of the improvement rule. */
     improvementRule?: Readonly<{ minimum_pairs: number; alpha: number }>
     /** Declares this thinking level in the plan, and the request field that carries it. */
@@ -125,15 +137,19 @@ export async function preparePairedTrajectoryCycleFixture(
     JSON.stringify({
       ...evalset,
       split_policy: options.generatedSplitSalt ? generatedSplitPolicy : evalset.split_policy,
-      cases: cases.map((item: { budget: Record<string, unknown> }) => ({
+      cases: cases.map((item: { instruction: string; budget: Record<string, unknown> }) => ({
         ...item,
+        ...(options.instructionSuffix === undefined
+          ? {}
+          : { instruction: `${item.instruction}\n${options.instructionSuffix}` }),
         budget: {
           ...item.budget,
-          max_steps: 4,
+          max_steps: options.caseMaxSteps ?? 4,
           max_cost_usd: 1,
           ...(options.attemptTimeoutMs === undefined
             ? {}
             : { timeout_ms: options.attemptTimeoutMs }),
+          ...(options.caseMaxTokens === undefined ? {} : { max_tokens: options.caseMaxTokens }),
         },
       })),
     }),
@@ -193,7 +209,16 @@ export async function preparePairedTrajectoryCycleFixture(
       ],
     ],
     ["propose", ["import", "--spec", `${base}/proposal-import.json`]],
-    ["config", ["plan", "seal", "--spec", `${base}/native-plan-authoring.json`]],
+    [
+      "config",
+      [
+        "plan",
+        "seal",
+        "--for-self-improvement-gate",
+        "--spec",
+        `${base}/native-plan-authoring.json`,
+      ],
+    ],
   ] as const) {
     const response = await command(request(root, name, args))
     if (response.status !== "success") throw new Error(`${name}: ${JSON.stringify(response)}`)
@@ -208,25 +233,45 @@ export async function preparePairedTrajectoryCycleFixture(
     content_digest: _digest,
     measurement_policy_digest: _measurement,
     gate_policy_digest: _gateDigest,
+    arm_schedule: _armSchedule,
     ...stored
   } = original
   const { content_digest: _gateContent, ...gate } = stored.gate_policy
   const plan = createLocalNativeCyclePlan(
     {
       ...stored,
-      schema: "goppi.local_native_cycle_plan_authoring.v1",
+      schema: "goppi.local_native_cycle_plan_authoring.v2",
       runner: Object.fromEntries(
         Object.entries({ ...piRunner, ...options.runner }).filter(
           ([, value]) => value !== undefined,
         ),
       ),
       repeats,
-      measurement_policy: {
-        ...stored.measurement_policy,
-        expected_repeats: repeats,
-        fixed_horizon: { ...stored.measurement_policy.fixed_horizon, ...options.improvementRule },
-      },
-      gate_policy: gate,
+      ...(options.comparison
+        ? {
+            measurement_policy: {
+              schema: "goppi.measurement_policy.v3",
+              one_means: "pass",
+              question: "improvement",
+              improvement_threshold: "0.05",
+            },
+            gate_policy: {
+              schema: "goppi.gate_claim_policy.v1",
+              required_claims: { same_batch: [], held_in: [], held_out: [] },
+            },
+            independence_declared: true,
+          }
+        : {
+            measurement_policy: {
+              ...stored.measurement_policy,
+              expected_repeats: repeats,
+              fixed_horizon: {
+                ...MeasurementPolicyV2Schema.parse(stored.measurement_policy).fixed_horizon,
+                ...options.improvementRule,
+              },
+            },
+            gate_policy: gate,
+          }),
       resources: {
         ...stored.resources,
         ...(options.attemptTimeoutMs === undefined
@@ -236,18 +281,32 @@ export async function preparePairedTrajectoryCycleFixture(
       },
       ...(options.analysisPlan === undefined ? {} : { analysis_plan: options.analysisPlan }),
     },
-    { approvedDraftDigest: stored.approved_draft, proposalDigest: stored.proposal },
+    {
+      forSelfImprovementGate: !options.comparison,
+      approvedDraftDigest: stored.approved_draft,
+      proposalDigest: stored.proposal,
+      stageCases: developmentStageCaseIds(
+        (await loadApprovedEvalset(join(root, "goppi.project.json"), stored.approved_draft))
+          .partition,
+      ),
+    },
   )
-  await storeLocalNativeCyclePlan(root, plan)
+  await storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: !options.comparison })
   let credentialCallCount = 0
   const resolveCredential = async () => {
     credentialCallCount += 1
     return { EXAMPLE_PROVIDER_API_KEY: "synthetic-only" }
   }
+  const defaultModel =
+    plan.runner.profile === "pi_1_8_0" && plan.runner.provider !== undefined
+      ? { provider: plan.runner.provider, model: plan.runner.model }
+      : undefined
   const controlled = controlledExecutor(
     options.runnerUnavailableAfter,
     options.candidateRegresses,
     options.answeredBy,
+    plan.arm_schedule.stages[0]?.repeats[0]?.first_arms[0] ?? "baseline",
+    defaultModel,
   )
   return {
     root,
@@ -279,6 +338,8 @@ function controlledExecutor(
   runnerUnavailableAfter?: number,
   candidateRegresses = false,
   answeredBy?: AnsweredBy,
+  firstScheduledArm: "baseline" | "candidate" = "baseline",
+  defaultModel?: Readonly<{ provider: string; model: string }>,
 ): {
   executor: LocalNativeExecutor
   calls: () => number
@@ -287,7 +348,7 @@ function controlledExecutor(
   let calls = 0
   let runnerCalls = 0
   let firstInstruction: string | undefined
-  let baselineSnapshot: string | undefined
+  let firstSnapshot: string | undefined
   const firstCaseIds: string[] = []
   const armCalls = { baseline: 0, candidate: 0 }
   const executor: LocalNativeExecutor = {
@@ -302,12 +363,16 @@ function controlledExecutor(
         if (runnerUnavailableAfter !== undefined && runnerCalls > runnerUnavailableAfter)
           return { kind: "unavailable", code: "NATIVE_PLATFORM_UNSUPPORTED", retryable: false }
         firstInstruction ??= request.stdin.content
-        baselineSnapshot ??= request.harness_snapshot.source_digest
-        const isBaseline = request.harness_snapshot.source_digest === baselineSnapshot
+        firstSnapshot ??= request.harness_snapshot.source_digest
+        const isFirstArm = request.harness_snapshot.source_digest === firstSnapshot
+        const isBaseline = firstScheduledArm === "baseline" ? isFirstArm : !isFirstArm
         const arm = isBaseline ? "baseline" : "candidate"
+        const override = answeredBy?.(arm, armCalls[arm]++)
         stdout = piStream(
           request.stdin.content === firstInstruction && isBaseline,
-          answeredBy?.(arm, armCalls[arm]++),
+          override === undefined && defaultModel === undefined
+            ? undefined
+            : { api: "openai-responses", ...defaultModel, ...override },
         )
         options?.onStdoutChunk?.(new TextEncoder().encode(stdout), String(1_000 + calls))
       } else {
@@ -390,6 +455,7 @@ export async function createPairedTrajectoryFixture(
   const fixture = await preparePairedTrajectoryCycleFixture(input.projectRoot)
   const alias = input.alias ?? "trajectory-f2"
   const result = await runLocalNativeCycle({
+    forSelfImprovementGate: true,
     projectRoot: fixture.root,
     plan: fixture.plan,
     runAlias: alias,
@@ -422,6 +488,7 @@ export async function createHeldInRejectedPairedTrajectoryFixture(
   })
   const alias = input.alias ?? "trajectory-held-in-rejected"
   const result = await runLocalNativeCycle({
+    forSelfImprovementGate: true,
     projectRoot: fixture.root,
     plan: fixture.plan,
     runAlias: alias,
@@ -451,6 +518,7 @@ export async function createHeldInClosedPairedTrajectoryFixture(
     generatedSplitSalt?: boolean
     packageMeasurement?: PackageMeasurement
     analysisPlan?: unknown
+    armSchedule?: boolean
     thinkingLevel?: PiThinkingLevel
     /**
      * Runs one case per split, twice in each arm: the smallest source with the same stages. The
@@ -459,6 +527,7 @@ export async function createHeldInClosedPairedTrajectoryFixture(
     smallest?: boolean
     /** Runs this many explore cases, once in each arm, so that each pair is another case. */
     exploreCasesOnce?: number
+    runner?: Readonly<Record<string, unknown>>
     answeredBy?: AnsweredBy
   }>,
 ) {
@@ -472,13 +541,16 @@ export async function createHeldInClosedPairedTrajectoryFixture(
   const fixture = await preparePairedTrajectoryCycleFixture(input.projectRoot, {
     ...size,
     runnerUnavailableAfter: sameBatchRunnerCalls,
+    ...(input.armSchedule ? { armSchedule: true } : {}),
     ...(input.generatedSplitSalt ? { generatedSplitSalt: true } : {}),
     ...(input.analysisPlan === undefined ? {} : { analysisPlan: input.analysisPlan }),
     ...(input.thinkingLevel === undefined ? {} : { thinkingLevel: input.thinkingLevel }),
+    ...(input.runner === undefined ? {} : { runner: input.runner }),
     ...(input.answeredBy === undefined ? {} : { answeredBy: input.answeredBy }),
   })
   const alias = input.alias ?? "trajectory-held-in-closed"
   const result = await runLocalNativeCycle({
+    forSelfImprovementGate: true,
     projectRoot: fixture.root,
     plan: fixture.plan,
     runAlias: alias,

@@ -11,8 +11,8 @@ leak check finds, and how the Docker route times, stops and concludes its contai
 Runner support is narrower than agent access. New native baseline and paired model calls use Pi
 `1.8.0` with an explicit OpenAI-compatible HTTPS endpoint, or the opt-in Claude Code profile with an
 API key and a [tested version](SUPPORT_MATRIX.md#claude-code-versions). Pi `0.84.4` and `1.3.0`
-records remain readable. These versions cannot start or
-resume work. Historical Claude preview records also remain readable. New calls through that
+baseline records remain readable. These versions cannot start or
+resume work. Historical Claude preview baseline records also remain readable. New calls through that
 preview are refused before credential resolution or grant consumption.
 
 An existing Claude Code session can run the installed Goppi CLI and read its result in that session.
@@ -22,6 +22,11 @@ does not make Claude Code an evaluated runner. A separate `evalset generate` cal
 selected OpenAI-compatible endpoint. That command is
 [not ready for use](FIRST_OWN_EVALUATION.md#explicit-extra-model-call). See the
 [support and trust matrix](SUPPORT_MATRIX.md).
+
+`goppi external` records results from a runner that Goppi does not start. Its profile,
+`external_declared_v1`, is not an evaluated runner, and no Goppi plan accepts it. The runner, model
+and reviewer stay operator declarations. Goppi checks the attached bytes and runs the declared
+verifier as trusted local code. See [External run import](EXTERNAL_RUN.md).
 
 ## Native and Docker trust
 
@@ -134,11 +139,27 @@ and its cleanup is recorded as pending.
 
 A run directory can stay in these cases:
 
-- **Goppi and its supervisor process were both killed.** The next `goppi` process that runs this
-  project with the same `TMPDIR` removes the directory. A process of the old run can still be alive
-  then.
-- **Only the supervisor process was killed.** Goppi cannot tell whether the evaluated process ended,
-  so the directory stays while that `goppi` process lives. The next one removes it.
+- **Goppi and its supervisor process were both killed.** The evaluated program can still run then. The
+  next `goppi` process that runs this project with the same `TMPDIR` looks at the process group of
+  the program. While a process of that group is alive, the directory stays and the cleanup is pending.
+  After that, the next `goppi` process removes the directory and records the cleanup as complete.
+  Goppi does not end the program. A child that made its own process group or a new session is not in
+  the group, so the directory can be removed while that child runs. A shell makes such groups with
+  `set -m; command &`.
+- **Only the supervisor process was killed.** The directory stays while that `goppi` process lives.
+  The next one does the same as above.
+- **Goppi cannot tell whether the program ended.** The directory stays, and a warning with `Goppi:`
+  on standard error gives its path, the reason, and when you can remove it. This happens when the
+  record `.goppi/native-attempts/<attempt>/workload.json` is missing or damaged, or when the run was
+  in another container. Goppi 0.0.6 did not write this record. A run that was killed as it started
+  also has none.
+- **The computer started again, and the system removed the directory.** Then no directory is left, but
+  the cleanup stays pending. Goppi records it as complete only when it can see that the run ended on
+  this computer.
+- **Two computers have the same host name and use the same project and the same `TMPDIR`.** Goppi
+  cannot tell the computers apart. When a run on one of them was killed, the next `goppi` process on
+  the other one can remove its directory while the program still runs. Give each computer its own
+  `TMPDIR`.
 - **The records of the attempt are gone, or the host name changed.** Goppi then cannot tell that the
   run is dead. The directory stays until the system or you remove it.
 - **Goppi was killed while it made the directory, or at the last step of its removal.** The directory
@@ -183,6 +204,12 @@ If a `node_modules` or `package.json` above each place is the cause, the message
 them, or set `TMPDIR` to a different directory. `goppi baseline execute` checks this before it uses
 the grant. If the place goes away during a baseline run, Goppi stores the result as partial.
 
+The message names each place that has no free space. Sometimes Goppi cannot write during a run
+because no space is left, or a process fails and writes an error such as `ENOSPC` on standard error.
+Then a warning with `Goppi:` on standard error names the place. For a process, this is the place of
+its run directory. The process can have filled a different one, and Goppi does not know that. The
+warning does not change the result. If the process does not write this error, Goppi cannot know it.
+
 ### When a harness needs files of the project
 
 A harness runs from its copy. An import that finds a file in the project, but not in the harness,
@@ -193,7 +220,8 @@ of the project or of a directory above it.
 
 - Put a package and its dependencies in the harness, below the directory of the file that imports
   it. For `harness/tools/task-runner.mjs`, this is `harness/tools/node_modules`. The snapshot
-  accepts only regular files, so copy the package. Do not link it.
+  accepts only regular files, so copy the package. Do not link it. Goppi refuses a harness that has a
+  symbolic link or a hard link, and names the first one that it finds.
 - Put other code in a harness file, and import it with a relative path.
 - If TypeScript uses an import only as a type, write `import type`.
 
@@ -218,13 +246,17 @@ Goppi does not find these cases. They fail in the run, and the failure counts ag
 - The code computes the name of the import, or writes it with an escape sequence.
 - The code gives `require`, or the function from `createRequire`, another name or passes it on. An
   example is `const load = require`.
+- The code gets `createRequire` from a call of `require`, and gives its function a name. An example is
+  `const load = require("module").createRequire(process.cwd() + "/x"); load("lib")`.
 - The code opens the project file itself, for example with `readFile` and a relative path.
 - A script in a different language, such as a shell script, uses the project file.
 
-Goppi can also miss an import after a regular expression that follows a closing parenthesis and
-contains a quotation mark, for example `if (x) /["']/.test(y)`.
-
 ### Records of earlier versions
+
+This section describes how the current version reads baseline records. A later `0.0.x` version can stop
+reading them; see [Versions and compatibility](../README.md#versions-and-compatibility). The current
+version already refuses each comparison run of `0.0.6` or earlier with `VERSION_NOT_READ`. Read such a run
+with the version that made it.
 
 Stored requests, receipts and sealed plans keep their formats. Goppi reads the records that an
 earlier version wrote below `.goppi/native-attempts/`. It does not use or remove the `work`, `home`
@@ -252,6 +284,9 @@ change or remove the result. To correct the verifier, do one of these:
 - Put all code in the one verifier file.
 - Use an absolute path in the code, for example
   `require("/absolute/path/of/your/project/node_modules/lodash")`.
+- Some packages have only `exports` in their package.json, for example `cac`. The path of the package
+  does not load them. Use
+  `require("node:module").createRequire("/absolute/path/of/your/project/package.json")("cac")`.
 - Make Node the executable, and give the script as an absolute path in the arguments.
 
 An absolute path tells the process where the project is. Then make a new plan with the changed
@@ -263,19 +298,46 @@ Goppi does not find these cases. They fail after the model calls:
 - The code computes the name of the import.
 - The code gives `require`, or the function from `createRequire`, another name or passes it on. An
   example is `const load = require`.
+- The code gets `createRequire` from a call of `require`, and gives its function a name. An example is
+  `const load = require("module").createRequire(process.cwd() + "/x"); load("lib")`.
 - The code opens a file itself with a relative path, for example with `readFile`.
 - A different program starts Node, for example `env node -e …` or a shell script.
 - The code of the verifier starts Node again, for example with `spawn` or `Worker`.
 - The verifier starts a script of the harness, and the script imports a package of the project.
 - The code is in a different language.
+- The code is in a text that the verifier runs, for example with `new Function`.
+- An argument has the path in a longer text, for example in JSON.
+- The code is a bundle that leaves a project package out, and a minifier changed the name `require`.
+- The code has the shape of a browserify bundle, but you wrote or changed it by hand. Then a module
+  can be empty, or can get the `require` of Node.
+- The code is a browserify bundle, and divides an object directly, as in `{…}/2`. Goppi can then miss a
+  `require` after it.
 
 When such a verifier stops with an error, its units are missing and the cycle is `incomplete`. A
 verifier that catches the error can give a wrong grade. To find these cases without a model call, run
 `goppi baseline check-verifier` for a new baseline.
 
-Goppi also refuses some verifiers that can run. It refuses the name of a project package when the code
-uses `require.resolve(…, { paths })`, or when the path in `createRequire(…)` is not written there as
-text, although the path is absolute. Use `require` with the absolute path of the package.
+Goppi also refuses some verifiers that can run:
+
+- The code computes the path in `createRequire(…)`, or uses `require.resolve(…, { paths })`. Goppi
+  cannot read that path, so it cannot check the verifier, and the message says this. Write the
+  absolute path as text in `createRequire(…)`.
+- The code loads a project package with `try`, and works without it. Goppi cannot know that the grade
+  stays the same. Remove that code, or use one of the ways above.
+- The code has a `require` or an `import` of a project package that never runs. Remove it.
+- An argument is only a text for the verifier, but it is also the relative path of a project file.
+  Change the text.
+- The code is in a function that has its own parameter `require`, as in an AMD module or a development
+  bundle from Parcel. Goppi cannot know whether the function gets the `require` of Node. Make a
+  bundle with esbuild, rollup, webpack or browserify.
+- The code is a browserify bundle with all its modules, but Goppi cannot be sure of that. A minifier
+  can cause this, for example when it uses the name `require` again or writes the modules as arrow
+  functions. Other causes are two files with the same text, a module that exports nothing, a module
+  that passes `require` on, and a regular expression that has the word `require`. Use the bundle without the minifier, or make it with esbuild.
+
+Other bundles from these four tools that have all their modules are not refused. Goppi refuses a
+bundle that leaves a project package out when the name `require` is still in its code. To find the
+other cases before a model call, run `goppi baseline check-verifier`.
 
 ### The Docker route
 
@@ -283,6 +345,82 @@ On the Docker route, the container of the evaluated model gets one directory of 
 harness snapshot, read-only. Goppi does not mount the project or `.goppi/`. The model cannot open
 the hidden answers or the signing keys. `/proc/self/mountinfo` in the container shows the host path
 of the snapshot, but not the contents of the project. `goppi baseline` has only the native route.
+
+### Private data access in a result
+
+A result shows whether the evaluated program could read the private data. The private data are the
+hidden answers and the signing key. The human output has one line, `Private data access`. The JSON
+output has one field, `private_data_access`:
+
+| Value | When Goppi shows it |
+| --- | --- |
+| `possible` | The run was native. This includes Pi, Claude Code, fixed programs and each baseline. |
+| `blocked` | The run was a Docker run of `goppi cycle` or `goppi aa`. |
+| `unknown` | The record does not tell. An example is a Docker run that has no runner receipt. |
+
+- These commands show it: `goppi cycle`, `report`, `measure`, `gate`, `run show`,
+  `baseline execute`, `baseline inspect` and `aa`. The MCP tools that return the same views have the
+  field too, and so does `goppi try --json`. Other commands do not show it, for example `goppi task`,
+  `goppi try --human`, `goppi assessment` and `run verify-paired`. `run show` shows it only for a run
+  with a stored result. Read a missing value as `unknown`.
+- `goppi report --cost-records` does not show it. That report reads only the records file that you give.
+- When one comparison has more than one value, Goppi shows the worst: `possible`, then `unknown`,
+  then `blocked`.
+- The value is a fact, not a verdict. It does not change the comparison result or the exit code. It
+  does not say that the program read the data.
+- Claude Code runs are `possible`, although Goppi turns off the tools of Claude Code. That is a
+  setting of the evaluated program, not a boundary of the system.
+- `blocked` is about the files that Goppi gives to the container of the model. Goppi does not look
+  for private data in the image, in the harness or on the network that the container can reach. If
+  the answers are there, the model can read them. A container of a Pi run has a network, so it can
+  also reach a file server on your computer or in your local network. The value is also not about the
+  verifier. A verifier that runs code from an answer has the expected result near
+  that code.
+- Goppi computes the value from the stored record each time. The stored formats do not change, and
+  the baseline records of earlier versions show it too.
+
+## The installed eosa
+
+`goppi try` and `goppi gate` find the installed `eosa` and run it to check a comparison (policy v3). Goppi
+looks in the absolute directories of `PATH` in their order, and then in `.local/bin` in your
+home directory. It runs the file itself, without a shell, in `/`. No other Goppi command starts `eosa`.
+
+For a Docker comparison with policy v3, `goppi gate` does not start `eosa`, because there is no
+export for it yet. The gate then exits with 3 (`export_unsupported_backend`), also if the result is
+`better`.
+
+It does not run an `eosa` from these places:
+
+- the working directory, the Git repositories around it, the project and the record that it checks
+- a `node_modules` directory, because `npx` puts one in front of `PATH`
+- a file or a directory that belongs to another user, or that every user can write. Goppi accepts a
+  directory such as `/tmp`, where users cannot replace the files of other users
+
+This applies to the file and to each link on the way to it. If one of these directories holds the
+home directory of your account, Goppi refuses only an `eosa` directly in that directory.
+
+`eosa` gets only `HOME`, a fixed `PATH`, and fixed language and Python settings. It does not get a
+provider key, a proxy setting or `PYTHONPATH`. Goppi limits its time and its output. If it stops
+`eosa`, it also stops the programs that `eosa` started in the same process group. Ctrl-C does not
+reach `eosa`, so `goppi try` and `goppi gate` stop it.
+
+Goppi cannot stop these cases:
+
+- A program that runs as your user can replace `eosa`, or put another `eosa` in a directory of `PATH`
+  outside the project. Goppi does not check who made the file.
+- A file can change between the check and the start.
+- A group can write a directory, for example on a shared computer. Goppi accepts this, because on
+  Ubuntu your own group can write the directory where uv puts `eosa`.
+- In a Linux user namespace, for example in a sandbox, Goppi cannot see which other user owns a file.
+  It accepts these files.
+- If the system ends Goppi with SIGKILL, `eosa` continues until it finishes.
+- `eosa` runs as your user and is not isolated. It can read your files and use the network.
+- The answer shows what `eosa` calculated from the record. It does not show that the run occurred.
+
+Goppi does not use a shim of a tool manager that is a link to a program with another name. A shim that
+reads its own environment variables possibly does not start. If you run Goppi as root, it refuses an
+`eosa` that belongs to your usual user. In these cases, install `eosa` with uv as the user who runs
+Goppi.
 
 ## Historical producer checkpoints
 

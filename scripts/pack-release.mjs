@@ -6,16 +6,19 @@
 //   node scripts/pack-release.mjs --pack-destination <empty-dir>
 //
 // It runs in the package directory (the current directory) and prints one JSON line on stdout:
-// { name, sha256, build, command, npm }. Everything the build and npm print goes to stderr. Exit 0
-// only with exactly one tarball whose package.json and executable bits equal the source and whose
-// every file is tracked by Git or build output, so a file a test left behind cannot be published.
+// { name, sha256, build, command, npm, public_check }. Everything the build and npm print goes to
+// stderr. Exit 0 only with exactly one tarball whose package.json and executable bits equal the
+// source and whose every file is tracked by Git or build output, so a file a test left behind cannot
+// be published. Where the public snapshot manifest is tracked, which is the development repository,
+// the name and content of every packed file must also pass the public snapshot's rules. The public
+// repository has no manifest, so public_check is null there; its release packs the same SHA-256.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { delimiter, dirname, join, posix, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { gunzipSync } from "node:zlib"
+import { isDirectRun } from "./direct-run.mjs"
+import { checkPackage, decodeText, formatFinding, parseManifest } from "./public-snapshot.mjs"
 
 export const BUILD_COMMAND = Object.freeze(["pnpm", "run", "build"])
 // `--ignore-scripts`: the build above already ran, and `prepack` would run it again.
@@ -159,6 +162,39 @@ export async function tarballProblems(entries, sourceDir, tracked) {
 
 export class PackError extends Error {}
 
+const SNAPSHOT_MANIFEST = /^release\/[^/]+\/manifest\.json$/
+
+/**
+ * Check every packed file with the rules of the public snapshot manifest tracked in `sourceDir`.
+ * Returns the manifest's path and the findings, or undefined when no manifest is tracked.
+ */
+async function checkPublicRules(entries, sourceDir, tracked) {
+  const [path, ...others] = [...tracked].filter((name) => SNAPSHOT_MANIFEST.test(name)).sort()
+  if (path === undefined) return undefined
+  // A second manifest could relax the rules; the script does not choose between them.
+  if (others.length > 0)
+    throw new PackError(
+      `more than one public snapshot manifest: ${[path, ...others].join(", ")}; keep exactly one`,
+    )
+  const files = entries
+    .filter((entry) => entry.type !== "5")
+    .map((entry) => {
+      const name = posix.normalize(entry.path.slice("package/".length))
+      return {
+        path: name,
+        bytes: entry.data,
+        text: decodeText(entry.data),
+        built: name.startsWith(BUILD_OUTPUT),
+      }
+    })
+  try {
+    const manifest = parseManifest(await readFile(join(sourceDir, path), "utf8"))
+    return { path, files: files.length, findings: checkPackage(files, [...tracked], manifest) }
+  } catch (error) {
+    throw new PackError(`cannot check the packed files with ${path}: ${error.message}`)
+  }
+}
+
 function run(argv, { cwd, env, capture = false }) {
   const result = spawnSync(argv[0], argv.slice(1), {
     cwd,
@@ -206,31 +242,36 @@ export async function packRelease({
       throw new PackError(`the pack wrote ${files.length} tarballs to ${destination}`)
     const bytes = await readFile(join(destination, files[0]))
     const sha256 = createHash("sha256").update(bytes).digest("hex")
-    const problems = await tarballProblems(tarEntries(bytes), cwd, tracked)
+    const entries = tarEntries(bytes)
+    const problems = await tarballProblems(entries, cwd, tracked)
     if (problems.length > 0)
       throw new PackError(`${files[0]} does not match the source: ${problems.join("; ")}`)
+    const checked = await checkPublicRules(entries, cwd, tracked)
+    if (checked === undefined)
+      process.stderr.write(
+        `no public snapshot manifest: the names and content in ${files[0]} are not checked here\n`,
+      )
+    else if (checked.findings.length > 0)
+      throw new PackError(
+        `${checked.findings.map(formatFinding).join("\n")}\n${files[0]} has ${checked.findings.length} findings by the rules in ${checked.path}`,
+      )
     return {
       name: files[0],
       sha256,
       build: BUILD_COMMAND.join(" "),
       command: packCommand.join(" "),
       npm,
+      public_check:
+        checked === undefined
+          ? null
+          : { manifest: checked.path, files: checked.files, findings: 0 },
     }
   } finally {
     process.umask(umask)
   }
 }
 
-/** Whether Node started this file, not another module that imports it. */
-function isEntryPoint() {
-  try {
-    return fileURLToPath(import.meta.url) === realpathSync(process.argv[1] ?? "")
-  } catch {
-    return false
-  }
-}
-
-if (isEntryPoint()) {
+if (isDirectRun(import.meta)) {
   const args = process.argv.slice(2)
   if (args.length !== 2 || args[0] !== "--pack-destination") {
     process.stderr.write("Usage: node scripts/pack-release.mjs --pack-destination <empty-dir>\n")

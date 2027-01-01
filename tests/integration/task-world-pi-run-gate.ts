@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { constants } from "node:fs"
 import { type FileHandle, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { exactUtf8 } from "../../src/content-addressing/exact-utf8.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
@@ -17,6 +17,7 @@ const MAX_LEASE_BYTES = 16 * 1024
 const MAX_LEASES = 4096
 const POLL_MS = 25
 const MAX_OBSERVER_SUMMARY_BYTES = 2048
+const OBSERVER_SUMMARY = "observer-summary.json"
 
 export type PiRunGate = Readonly<{
   root: string
@@ -183,12 +184,15 @@ export async function closePiRunGate(
 /**
  * Only call after every lease is terminal and final project-scope absence has been proved; an
  * attached start in `removedAttached` counts as settled, as in `waitPiRunLeases`.
+ *
+ * Returns the summary of the observers, or null when there was none. Its file is in the gate's
+ * folder, so a disposal that fails keeps it for a retry and a finished one leaves nothing behind.
  */
 export async function disposePiRunGate(
   gate: PiRunGate,
   settlement: PiCallerSettlement,
   removedAttached: ReadonlySet<string> = new Set(),
-): Promise<void> {
+): Promise<string | null> {
   assertIssuedGate(gate)
   if (!hasCallerSettlement(gate, settlement))
     throw new Error("PI_FIXTURE_CALLER_SETTLEMENT_UNPROVEN")
@@ -212,6 +216,7 @@ export async function disposePiRunGate(
   const observers = leases.flatMap((lease) =>
     lease.observer === undefined ? [] : [lease.observer],
   )
+  let content: string | null = null
   if (observers.length > 0) {
     const summary = {
       schema: "goppi.test_pi_observer_residue.v1",
@@ -235,8 +240,8 @@ export async function disposePiRunGate(
         ? "bounded_read_only_observer_residue_not_process_absence"
         : "all_observers_terminal",
     }
-    const summaryPath = `${gate.root}.observer-summary.json`
-    const content = `${JSON.stringify(summary)}\n`
+    const summaryPath = join(gate.root, OBSERVER_SUMMARY)
+    content = `${JSON.stringify(summary)}\n`
     if (Buffer.byteLength(content) > MAX_OBSERVER_SUMMARY_BYTES)
       throw new Error("PI_FIXTURE_OBSERVER_SUMMARY_INVALID")
     try {
@@ -300,7 +305,7 @@ export async function disposePiRunGate(
         await existing.close()
       }
     }
-    const parent = await open(dirname(summaryPath), constants.O_RDONLY | constants.O_NOFOLLOW)
+    const parent = await open(gate.root, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       await parent.sync()
     } finally {
@@ -308,6 +313,7 @@ export async function disposePiRunGate(
     }
   }
   await rm(gate.root, { recursive: true })
+  return content
 }
 
 async function boundedLeaseBytes(handle: FileHandle): Promise<Buffer> {

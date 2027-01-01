@@ -179,9 +179,10 @@ export function taskWorldLivePolicyProgramDigests(
 
 /**
  * Every reason live policy preparation refuses. Nothing is sealed or published on a refusal.
- * - `policy_input_invalid`: the file is not a policy file (`schema_invalid`), names an invalid
- *   provider, endpoint, model, or credential variable (`provider_unsupported`, `endpoint_invalid`,
- *   `model_invalid`, `credential_env_invalid`), or its paths contradict the task (`cause` names how).
+ * - `policy_input_invalid`: the file is not a policy file (`schema_invalid`), declares image input
+ *   (`input_types_unsupported`), names an invalid provider, endpoint, model, or credential variable
+ *   (`provider_unsupported`, `endpoint_invalid`, `model_invalid`, `credential_env_invalid`), or its
+ *   paths contradict the task (`cause` names how).
  * - `policy_conflict`: the task already reserved its one attempt under another policy or submission.
  * - `execution_evidence_invalid`: the stored live records do not verify against this task.
  * - `workspace_roster_refused`: the task's files cannot seed the live workspace (`cause`).
@@ -490,9 +491,21 @@ function preparedLiveAttempt(
 /** Specific field cause when a policy input fails provider, endpoint, credential, or model checks. */
 function liveInputCause(
   value: unknown,
-): "provider_unsupported" | "endpoint_invalid" | "model_invalid" | "credential_env_invalid" | null {
+):
+  | "input_types_unsupported"
+  | "provider_unsupported"
+  | "endpoint_invalid"
+  | "model_invalid"
+  | "credential_env_invalid"
+  | null {
   if (typeof value !== "object" || value === null) return null
   const record = value as Record<string, unknown>
+  const model = record["declared_model"]
+  if (
+    "input_types" in record ||
+    (typeof model === "object" && model !== null && "input_types" in model)
+  )
+    return "input_types_unsupported"
   if ("provider" in record && record["provider"] !== OPENAI_COMPATIBLE_PROVIDER)
     return "provider_unsupported"
   if ("endpoint" in record && !OpenAiCompatibleEndpointSchema.safeParse(record["endpoint"]).success)

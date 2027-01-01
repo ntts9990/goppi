@@ -11,7 +11,7 @@ import type { ExternalVerifierOutcome, VerifierEvidenceBundle } from "../../bind
 import type { HarnessManifest } from "../../contracts/common.js"
 import type { PiCostSource } from "../../contracts/pi-declared-model.js"
 import type { ProviderError } from "../../contracts/provider-error.js"
-import type { ResponseModelRecord } from "../../contracts/response-model.js"
+import type { ResponseModelRecord, SelectedModelRecord } from "../../contracts/response-model.js"
 import type { EvalTrace } from "../../contracts/trace.js"
 import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
 import type { ApprovedEvalsetBundle } from "../../evalset/storage.js"
@@ -30,11 +30,13 @@ import type {
 } from "../../runtime/native-contracts.js"
 import type { FinalVerifierExpectedV2 } from "../../verifier/local-protocol.js"
 import type { AnswerStop } from "./answer-stop.js"
-import type { RecordedUnknownAttemptCost } from "./attempt-accounting-contracts.js"
+import type { OpenRequestCost, RecordedUnknownAttemptCost } from "./attempt-accounting-contracts.js"
 import type { LocalExecutionProgressEvent } from "./cancellation.js"
 import type { LocalDockerCycleCaseImage } from "./case-images.js"
+import type { EarlyStopCause, GradingEnd } from "./early-stop.js"
 import type { LocalProcessReceipt } from "./execution-port.js"
 import type { HarnessSnapshot } from "./harness-snapshot.js"
+import type { ImageDelivery } from "./image-delivery.js"
 import type { IsolatedEvidencePort } from "./isolated-evidence-port.js"
 import type { ClaudePreviewProfileMaterial, ClaudePreviewRunner } from "./native-claude-preview.js"
 import type { AnyNativePiProfileMaterialization } from "./native-pi-profile.js"
@@ -143,7 +145,7 @@ export type TransportAttemptCost = Readonly<{
   }>
 }>
 
-export type UnknownAttemptCost = TransportAttemptCost | UnreportedAttemptCost
+export type UnknownAttemptCost = TransportAttemptCost | UnreportedAttemptCost | OpenRequestCost
 
 export type RunnerUnknownAttemptCost = Readonly<{
   kind: "transport_error"
@@ -180,10 +182,14 @@ export type ArmProcessFact<
   /** The cause of an interrupted billed attempt travels beside observed usage. */
   providerOutage?: AgentRunnerProviderOutage
   answerStop?: AnswerStop
+  /** The images in the messages of the attempt; absent when there was none. */
+  imageDelivery?: ImageDelivery
   /** What the runner process said about itself; only a runner that Goppi does not ship has one. */
   runnerReport?: RunnerReport
   /** Other model names that the provider reported in the completed messages. */
   responseModel?: ResponseModelRecord
+  /** Models that Pi named in the assistant messages of the attempt. */
+  selectedModel?: SelectedModelRecord
 }>
 
 export type FinalArmProcessFact<
@@ -350,9 +356,29 @@ export type ArmExecutionResult<
       kind: "stopped"
       arm: A
       reason: "budget" | "partial"
+      /** The first reason the loop ended early; grading the finished sessions never changes it. */
+      cause: EarlyStopCause
       limitation: string
+      /**
+       * The outcomes the arm has without `gradeFinished`: the sessions that failed on their own,
+       * and the verdicts given before the verifier process was lost.
+       */
       partialOutcomes: readonly Outcome[]
+      /**
+       * Present when the caller set `gradeFinishedOnStop`. Grades the sessions that had finished,
+       * so the caller can store the stop first. Call it once.
+       */
+      gradeFinished?: () => Promise<FinishedSessionGrades<Outcome>>
     }>
+
+/**
+ * The outcomes of a stopped arm after its finished sessions were graded, in case order, with the
+ * sessions that failed on their own. `endedBy` says why some finished session has no outcome.
+ */
+export type FinishedSessionGrades<Outcome = ExternalVerifierOutcome> = Readonly<{
+  outcomes: readonly Outcome[]
+  endedBy?: GradingEnd
+}>
 
 export type FinalArmExecutionResult<A extends string = string> = ArmExecutionResult<
   A,
@@ -367,6 +393,8 @@ export type LocalRolloutBudgetLedger = {
   attemptIds: Set<string>
   usageKnownAttemptIds: Set<string>
   costUnknown: boolean
+  /** Counted against the cost limit for attempts of unknown cost. Never part of a reported cost. */
+  assumedCostUsd?: number
   /** Last transport outage awaiting a probe before the next fresh attempt. */
   pendingTransportOutage: string | undefined
   /** Failures since the last provider-reachable attempt. */
@@ -375,6 +403,12 @@ export type LocalRolloutBudgetLedger = {
   transportFailures: number
   /** Whole-run wall time spent waiting for transport recovery. */
   transportWaitedSeconds: number
+  /**
+   * An attempt of this run, on either side, gave an answer or a failure that counts. A stop would
+   * leave out every later case, and an arm that is graded only as a whole would also lose its
+   * unscored answers but keep the failures (`AgentRunnerAdapter.report`).
+   */
+  hasOutcome?: boolean
   /** Only durable attempts may be replayed; an ID reserved without a receipt is a conflict. */
   recordedAttempts?: ReadonlyMap<string, RecordedRunnerAttempt>
 }
@@ -384,6 +418,7 @@ export type RecordedRunnerAttempt = Readonly<{
   usage?: RunnerReportedUsage
   unknownCost?: RecordedUnknownAttemptCost
   runnerReport?: RunnerReport
+  selectedModel?: SelectedModelRecord
 }>
 
 export type FinalArmBudgetLedger = Omit<LocalRolloutBudgetLedger, "recordedAttempts"> &
@@ -426,6 +461,14 @@ type DevelopmentArmExecutionCommon<A extends string, P extends number> = ArmExec
     ) => Promise<void> | void
     /** Await complete arm evidence before returning or starting the next paired arm. */
     recordArmCapture?: (fact: ArmCapture<A, P>) => Promise<void> | void
+    /**
+     * When the loop ends early, return `gradeFinished` with the stop. It runs the local verifier
+     * only: it reserves no rollout, starts no runner and receives no credential. A signal or a
+     * grader error ends that grading and never the stop. Off unless the caller asks, because a caller whose
+     * stored history forbids a verifier record in an unfinished arm (`goppi aa`) must not get
+     * one. Not available with isolated JSON scoring, where an arm is scored and audited whole.
+     */
+    gradeFinishedOnStop?: true
   }>
 
 type FinalArmExecutionCommon<A extends string, P extends number> = Omit<
@@ -443,6 +486,8 @@ type FinalArmExecutionCommon<A extends string, P extends number> = Omit<
     evaluation: "final"
     finalMaterial: Readonly<{ context: FinalVerifierBindingContext }>
     identity: FinalArmExecutionIdentity
+    /** A sealed test is graded only as a whole arm. */
+    gradeFinishedOnStop?: never
     verifierVariantIds?: never
     budgetLedger: FinalArmBudgetLedger
     runnerStartIndex?: 0

@@ -3,7 +3,7 @@ import { StageExecutionResultSchema } from "../../src/application/cycle/contract
 import { verifyExecutionAttestation } from "../../src/application/cycle/execution-attestation.js"
 import type { VerifierEvidenceBundle } from "../../src/binding/types.js"
 import { calculateVerifierEvidenceDigest } from "../../src/binding/verifier-evidence-digest.js"
-import { parseMeasurementPolicy } from "../../src/measurement/policy.js"
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 import {
   StageExecutionAttestationSchema,
   sealMeasurementReceipt,
@@ -103,7 +103,7 @@ describe("repeat evidence contracts", () => {
       },
     ]
     const policyFixture = createProviderFixture({ minimumPairs: 1 }).request.policy
-    const policy = parseMeasurementPolicy({ ...policyFixture, expected_repeats: 2 })
+    const policy = MeasurementPolicyV2Schema.parse({ ...policyFixture, expected_repeats: 2 })
     const request = {
       runId: RUN_ID,
       stage: "held_out" as const,
@@ -150,7 +150,7 @@ describe("repeat evidence contracts", () => {
     expect(() =>
       measureSealedStage({
         ...request,
-        policy: parseMeasurementPolicy({ ...policyFixture, expected_repeats: 3 }),
+        policy: MeasurementPolicyV2Schema.parse({ ...policyFixture, expected_repeats: 3 }),
         repeats: complete,
       }),
     ).toThrow(/match the sealed measurement policy/u)

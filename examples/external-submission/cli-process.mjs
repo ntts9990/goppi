@@ -1,7 +1,7 @@
 // Starts a coding CLI with only the environment that it needs, and ends all of its processes.
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdirSync, realpathSync } from "node:fs"
+import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:fs"
 import { delimiter, isAbsolute, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
@@ -58,6 +58,32 @@ export function realPath(path) {
     return realpathSync(path)
   } catch {
     return path
+  }
+}
+
+/**
+ * The real path of a program that the commands of the CLI may also read. It must be one file that you
+ * can execute, outside the `hidden` directories. A link to another place is no way around this.
+ */
+export function requireProgram(path, hidden) {
+  const program = realPath(path)
+  if (namesOne(hidden, path, program))
+    throw new ExampleError(
+      `The program is in the Goppi project or in the harness repository: ${path}\nThe commands of the CLI must read that file, but they must not see these directories. Install the CLI in another directory. Nothing was started.`,
+    )
+  if (!isProgram(program))
+    throw new ExampleError(
+      `The sandbox of the CLI needs this path, but it is not a program: ${path}\nThe example does not let the commands of the CLI read it. Install the CLI again, and then start the same command again. Nothing was started.`,
+    )
+  return program
+}
+
+function isProgram(path) {
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  } catch {
+    return false
   }
 }
 

@@ -15,7 +15,10 @@ import {
 } from "../../src/application/live-execution/isolated-evidence-port.js"
 import { createIsolatedScorerProgram } from "../../src/application/live-execution/isolated-scorer-program.js"
 import { recordLocalObservation } from "../../src/application/live-execution/observation-store.js"
-import { createLocalDockerCyclePlan } from "../../src/application/live-execution/plan.js"
+import {
+  createLocalDockerCyclePlan,
+  storeLocalDockerCyclePlan,
+} from "../../src/application/live-execution/plan.js"
 import {
   createLocalRunReservation,
   reserveLocalRun,
@@ -28,6 +31,7 @@ import {
   loadLocalPrivateCases,
 } from "../../src/evalset/local-authoring.js"
 import { assignSplit } from "../../src/evalset/split.js"
+import { developmentStageCaseIds } from "../../src/evalset/stage-partition.js"
 import type { DockerProcessRequest } from "../../src/runtime/docker-contracts.js"
 import { createLocalDockerExecutor } from "../../src/runtime/docker-executor.js"
 import { createCompareVerifierProgram } from "../../src/verifier/compare-verifier-scripts.js"
@@ -117,7 +121,7 @@ describeDocker("isolated JSON real Docker stage", () => {
     const { content_digest: _digest, ...gate } = cycle.ports.context.gatePolicy
     const plan = createLocalDockerCyclePlan(
       {
-        schema: "goppi.local_docker_cycle_plan_authoring.v1",
+        schema: "goppi.local_docker_cycle_plan_authoring.v5",
         plan_id: "isolated-json-docker-stage-v1",
         approved_draft: "approved",
         proposal: "proposal",
@@ -148,11 +152,21 @@ describeDocker("isolated JSON real Docker stage", () => {
         repeats: 1,
         measurement_policy: {
           ...cycle.ports.context.measurementPolicy,
-          fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 1 },
+          fixed_horizon: {
+            ...cycle.ports.context.measurementPolicy.fixed_horizon,
+            alpha: 0.05,
+            non_inferiority_margin: 0.1,
+            minimum_pairs: 1,
+          },
         },
         gate_policy: gate,
       },
-      { approvedDraftDigest: authored.draft.content_digest, proposalDigest: DIGEST },
+      {
+        forSelfImprovementGate: true,
+        approvedDraftDigest: authored.draft.content_digest,
+        proposalDigest: DIGEST,
+        stageCases: developmentStageCaseIds(approved.partition),
+      },
     )
     const request: StageExecutionRequest = {
       run_id: DIGEST,
@@ -182,7 +196,9 @@ describeDocker("isolated JSON real Docker stage", () => {
     const candidateRequests: DockerProcessRequest[] = []
     const candidateOutputChunks = new Map<string, Buffer[]>()
     const executor = createLocalDockerExecutor({ projectRoot: root, dockerExecutable: "docker" })
+    await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
     const result = await executeLocalDockerStage(request, {
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan,
       snapshots,

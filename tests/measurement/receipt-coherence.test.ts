@@ -192,10 +192,10 @@ const mutations = [
   {
     name: "worst-case interval estimate",
     message: "worst-case interval estimate must match candidate-worst counts",
-    mutate: (value: Sensitivity) => ({
-      ...value,
-      worst_case_interval: { ...value.worst_case_interval, estimate: 0.1 },
-    }),
+    mutate: (value: Sensitivity) => {
+      if (!value.worst_case_interval) throw new Error("Expected a gate interval")
+      return { ...value, worst_case_interval: { ...value.worst_case_interval, estimate: 0.1 } }
+    },
   },
   {
     name: "candidate-worst invented favorable discordance",
@@ -347,7 +347,7 @@ describe("measurement receipt missingness coherence", () => {
 })
 
 async function sameBatchReceipt(root: string, repeats: 1 | 2): Promise<MeasurementReceipt> {
-  const { cycle } = await runFixtureCycle(root, fixtureAuthoring("v3", repeats))
+  const { cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", repeats))
   const artifact = cycle.stage_artifacts.find(
     (value) => value.status === "evaluated" && value.stage === "same_batch",
   )

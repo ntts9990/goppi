@@ -9,7 +9,8 @@ import { removeTree } from "./same-path-snapshot.js"
  * A new directory under `os.tmpdir()` for the running test. When that test ends, passed or failed,
  * this removes the one directory it created and nothing else, after the test's assertions and
  * `afterEach` hooks. Vitest refuses it outside a test: a directory that `beforeAll` creates for
- * several tests is removed by the same suite's `afterAll`.
+ * several tests is removed by the same suite's `afterAll`. Do not use it in `describe.concurrent` or
+ * `it.concurrent`: there the directory of a slow test can go before that test ends.
  */
 export async function temporaryDirectory(prefix: string): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), prefix))

@@ -6,6 +6,7 @@ import { mkdir, open, rename, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { finished } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
+import { isDirectRun } from "./direct-run.mjs"
 import {
   gateNames,
   parseArguments as parseQualityArguments,
@@ -261,7 +262,7 @@ export async function main(args, options = {}) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error.message)
     process.exitCode = 1

@@ -49,7 +49,7 @@ export const PlannedUnitDispositionV1Schema = z.union([
     .object({
       ...AttemptedUnitShape,
       kind: z.literal("endpoint_failure"),
-      reason: z.enum(["agent_timeout", "agent_budget"]),
+      reason: z.enum(["agent_timeout", "agent_budget", "agent_build"]),
     })
     .strict()
     .readonly(),
@@ -66,7 +66,7 @@ export const PlannedUnitDispositionV1Schema = z.union([
     .object({
       ...AttemptedUnitShape,
       kind: z.literal("missing"),
-      reason: z.enum(["infra", "exhausted_retries"]),
+      reason: z.enum(["infra", "exhausted_retries", "unplanned_image", "abstained"]),
     })
     .strict()
     .readonly(),

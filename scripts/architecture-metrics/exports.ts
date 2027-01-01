@@ -66,7 +66,11 @@ export function listRepositoryFiles(root: string): RepositoryFiles {
 }
 
 export function createRepositoryProgram(root: string, files: RepositoryFiles): ts.Program {
+  const host = ts.createCompilerHost(compilerOptions)
+  // Keep TypeScript diagnostics and JavaScript annotations without parsing documentation-only tags.
+  host.jsDocParsingMode = ts.JSDocParsingMode.ParseForTypeErrors
   return ts.createProgram({
+    host,
     rootNames: [...files.keys()].map((path) => join(root, path)),
     options: compilerOptions,
   })

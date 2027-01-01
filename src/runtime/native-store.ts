@@ -1,10 +1,12 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
+import { lstat, readdir, rename, rm } from "node:fs/promises"
 import { hostname } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { DigestSchema } from "../contracts/common.js"
 import {
+  ensureIgnoreFile,
   ensurePrivateProjectDirectory,
   type ReadProjectByteBudget,
   readObservedProjectDirectory,
@@ -14,9 +16,11 @@ import {
 } from "../project/artifacts.js"
 import { writeImmutableProjectJson } from "../project/immutable-artifacts.js"
 import {
+  atomicReplaceCanonicalJson,
   canonicalProjectRoot,
   isMissing,
   publishPrivateFileNoReplace,
+  syncDirectory,
   verifyPrivateDirectory,
 } from "../project/private-filesystem.js"
 import {
@@ -25,6 +29,7 @@ import {
   type NativeProcessReceipt,
   NativeProcessReceiptSchema,
 } from "./native-contracts.js"
+import { type NativeWorkload, NativeWorkloadSchema } from "./native-workload.js"
 
 export const NATIVE_AUTHENTICATED_STATE_MAX_BYTES = 128 * 1024
 const NATIVE_ATTEMPTS_DIRECTORY = ".goppi/native-attempts"
@@ -96,7 +101,21 @@ export type NativeAttemptStore = Readonly<{
   >
   inspect(attemptId: string): Promise<NativeAttemptSnapshot | null>
   persistReceipt(attemptId: string, receipt: NativeProcessReceipt): Promise<NativeProcessReceipt>
+  /**
+   * Records that the run directory is gone. The record of the program becomes this record by one
+   * rename, so no moment has neither of them. A finished attempt has the files that Goppi 0.0.6
+   * knows, whose `goppi run archive-terminal` refuses any other.
+   */
   persistCleanup(attemptId: string): Promise<void>
+  /** Records which process group a run started. It stays until the cleanup is recorded. */
+  persistWorkload(attemptId: string, workload: NativeWorkload): Promise<void>
+  /**
+   * The record of the program of an attempt. `cleaned` is one that `persistCleanup` was killed on:
+   * the run directory was gone by then. A record that is damaged gives an error.
+   */
+  readWorkload(attemptId: string): Promise<NativeWorkload | "cleaned" | null>
+  /** Whether a temporary file stands beside the recorded cleanup. `persistCleanup` removes it. */
+  hasCleanupResidue(attemptId: string): Promise<boolean>
   /**
    * The name of the directory outside the project that one attempt runs in. Only a holder of this
    * project's authentication key can calculate it, so the name of a directory shows which project
@@ -255,12 +274,28 @@ async function openNativeAttemptStore(
     }
     return { reservation, receipt, cleanup: cleaned === null ? "pending" : "complete" }
   }
+  const cleanupPayload = (attemptId: string) => ({
+    schema: "goppi.native_cleanup.v1",
+    attempt_id: attemptId,
+  })
+  const readWorkload: NativeAttemptStore["readWorkload"] = async (attemptId) => {
+    const artifact = path(attemptId, "workload.json")
+    // Finished attempts have none, and a project can have thousands of them.
+    if ((await entryAt(join(root, artifact))) === undefined) return null
+    const stored = await optionalJson(root, artifact, budget)
+    if (stored === null) return null
+    const cleanup = envelope(path(attemptId, "cleanup.json"), cleanupPayload(attemptId))
+    if (canonicalJson(stored) === canonicalJson(cleanup)) return "cleaned"
+    return NativeWorkloadSchema.parse(await read(artifact))
+  }
   const publish = async (artifact: string, payload: unknown): Promise<"created" | "existing"> => {
     const content = `${canonicalJson(envelope(artifact, payload))}\n`
     if (Buffer.byteLength(content) > NATIVE_AUTHENTICATED_STATE_MAX_BYTES)
       throw new NativeStorageError("STATE_TOO_LARGE")
+    const target = await resolveProjectArtifactPath(root, artifact)
+    await ensureIgnoreFile(root, artifact)
     return publishPrivateFileNoReplace({
-      target: await resolveProjectArtifactPath(root, artifact),
+      target,
       artifact: artifact.split("/").at(-1) ?? "state.json",
       content,
     })
@@ -314,13 +349,47 @@ async function openNativeAttemptStore(
     },
     persistCleanup: async (attemptId) => {
       const artifact = path(attemptId, "cleanup.json")
-      await writeImmutableProjectJson(
-        root,
-        artifact,
-        envelope(artifact, { schema: "goppi.native_cleanup.v1", attempt_id: attemptId }),
-      )
+      const value = envelope(artifact, cleanupPayload(attemptId))
+      const target = await resolveProjectArtifactPath(root, artifact)
+      const workload = join(dirname(target), "workload.json")
+      const left = await entryAt(workload)
+      if (left !== undefined) {
+        // The program can have changed its record. What it says does not matter any more.
+        if ((await optionalJson(root, artifact, budget)) === null && left.isFile()) {
+          // Written beside it and renamed: a killed process leaves the old record or the new one.
+          await atomicReplaceCanonicalJson({ target: workload, value })
+          try {
+            // Another process can record the cleanup only here, and then with the same bytes.
+            await rename(workload, target)
+          } catch (cause) {
+            if (!isMissing(cause)) throw cause
+          }
+        } else {
+          await writeImmutableProjectJson(root, artifact, value)
+          await rm(workload, { recursive: true, force: true })
+        }
+        await syncDirectory(dirname(target))
+      }
+      // This also removes the temporary file of a writer that was killed in this directory.
+      await writeImmutableProjectJson(root, artifact, value)
+    },
+    persistWorkload: async (attemptId, workload) => {
+      await publish(path(attemptId, "workload.json"), NativeWorkloadSchema.parse(workload))
+    },
+    readWorkload,
+    hasCleanupResidue: async (attemptId) => {
+      const names = await readdir(join(root, dirname(path(attemptId, "cleanup.json"))))
+      return names.includes("cleanup.json") && names.some((name) => name.endsWith(".tmp"))
     },
   })
+}
+async function entryAt(path: string) {
+  try {
+    return await lstat(path)
+  } catch (cause) {
+    if (isMissing(cause)) return undefined
+    throw cause
+  }
 }
 async function optionalJson(
   root: string,

@@ -25,8 +25,18 @@ const FIXED_STARTS: readonly (readonly [RegExp, ProviderErrorKind])[] = [
   ],
   // The provider chooses the last word of these, so only the whole text is a fixed phrase.
   [
-    /^(?:Provider finish_reason: content_filter|Response incomplete: content_filter|Provider stopped with: (?:sensitive|SAFETY))$/u,
+    /^(?:Provider finish_reason: content_filter|(?:Response )?incomplete: content_filter|Provider stopped with: (?:sensitive|SAFETY))$/u,
     "content_filtered",
+  ],
+  // openai-responses: a response with the status `incomplete` or `failed`, and an `error` event.
+  [
+    /^(?:Response incomplete without a provider reason|Unknown error \(no error details in response\)|(?:Response )?incomplete: [a-z_]{1,64})$/u,
+    "incomplete_response",
+  ],
+  // A kind such as `rate_limited` always has a status code, and an open stream has none.
+  [
+    /^(?:Error Code [a-z_]{1,64}|server_error|rate_limit_exceeded|invalid_prompt): /u,
+    "incomplete_response",
   ],
 ]
 

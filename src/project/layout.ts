@@ -1,5 +1,11 @@
 import { dirname, resolve } from "node:path"
 
+/** The directory at the project root that holds everything Goppi stores for the project. */
+export const GOPPI_DIRECTORY = ".goppi"
+
+/** Keeps the whole directory, this file too, out of a plain `git add`. `git add -f` still works. */
+export const GOPPI_IGNORE_FILE = { path: ".goppi/.gitignore", content: "*\n" } as const
+
 export const GOPPI_LAYOUT = {
   config: ".goppi/config.json",
   policy: ".goppi/policy.json",

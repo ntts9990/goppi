@@ -4,6 +4,8 @@ import {
   REDACTED_RESPONSE_MODEL_NAME,
   RESPONSE_MODEL_NAME_LIMIT,
   type ResponseModelRecord,
+  type SelectedModel,
+  type SelectedModelRecord,
 } from "../contracts/response-model.js"
 
 /**
@@ -44,5 +46,45 @@ export function recordPiResponseModel(
     other_name_messages: otherNameMessages,
     other_name_count: names.size,
     other_names: [...names.values()].slice(0, RESPONSE_MODEL_NAME_LIMIT),
+  }
+}
+
+/**
+ * The models that Pi named in the assistant messages of one attempt, or `undefined` when there is
+ * no message with a provider and model name. Models are counted before redaction so two different
+ * hidden models count as two, and `other_than_plan` compares raw names against `plan` when given.
+ */
+export function recordPiSelectedModel(
+  messages: readonly Readonly<{ provider: string; model: string }>[],
+  plan?: SelectedModel,
+): SelectedModelRecord | undefined {
+  if (messages.length === 0) return undefined
+  const models = new Map<
+    string,
+    SelectedModel & { messages: number; plan_match?: "plan" | "other" }
+  >()
+  let otherThanPlan = false
+  for (const message of messages) {
+    const matchesPlan =
+      plan !== undefined && message.provider === plan.provider && message.model === plan.model
+    if (plan !== undefined && !matchesPlan) otherThanPlan = true
+    const key = canonicalJson([message.provider, message.model])
+    const existing = models.get(key)
+    if (existing !== undefined) {
+      existing.messages += 1
+      continue
+    }
+    models.set(key, {
+      provider: normalizeSafeIdentifier(message.provider),
+      model: normalizeSafeIdentifier(message.model),
+      messages: 1,
+      ...(plan === undefined ? {} : { plan_match: matchesPlan ? "plan" : "other" }),
+    })
+  }
+  return {
+    messages: messages.length,
+    model_count: models.size,
+    models: [...models.values()].slice(0, RESPONSE_MODEL_NAME_LIMIT),
+    ...(otherThanPlan ? { other_than_plan: true as const } : {}),
   }
 }

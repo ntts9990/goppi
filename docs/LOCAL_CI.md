@@ -109,6 +109,17 @@ isolation. The next 10-second default timed out tests on a GitHub-hosted runner 
 This avoids repeating a full suite for ordinary scheduling delay; it is not a
 substitute for investigating a reproducible slow or hung test.
 
+Each Vitest run has its own temporary directory, and `TMPDIR` names it for the tests
+(`tests/support/native-temporary-root.ts`). A run fails with `TEST_TEMPORARY_FILES_LEFT` and the
+names when its tests leave something there, also when every test passed. Then it removes that one
+directory. A run also fails when it cannot read or remove that directory. It does not count or remove
+what other programs write at the same time. It does not count these names, or what a test leaves in
+them: `tsx-*`, `node-compile-cache`, `jiti`, and `goppi-<user ID>-executables`. It does not see a
+test that writes to a fixed `/tmp` or changes `TMPDIR` to another place, a child process that writes
+after the check, the Node tests of `quality:test`, or the installed checks in `tests/e2e`. A run that
+stops early, for example after Ctrl-C, SIGTERM, or SIGKILL, has no check, and its `g-*` directory
+stays. `scripts/test-storage-linux.mjs` uses the directory of the caller and has no such check.
+
 Acceptance also installs the packed package in a fresh project and checks repository-scoped Codex
 skill setup, one-case assessment authoring, private review material, declaration review, execution,
 exact replay, and read-only show without model credentials. The same installed check reads and
@@ -135,7 +146,7 @@ repository).
 Append `--list` to inspect the actual ordered commands. Gates stop on the first
 failure and time out individual commands. They run sequentially, reusing existing
 test worker limits. The local full prefix runs static checks and the build first,
-then nine sequential product-file shards with a 27-minute limit each, merges their
+then twelve sequential product-file shards with a 27-minute limit each, merges their
 blob reports, and applies the once-only coverage check before the packed-package
 checks. A shard, merge, coverage, or later-stage failure leaves no full receipt.
 Full verification can take several minutes as the suite grows.
@@ -154,7 +165,7 @@ Vitest 4.1.11 constructs a reporter loaded by CLI path with an options object, w
 the existing timing reporter accepts an output-path string; loading it during blob
 merge therefore fails. The gate clears the old timing file before its shards, so a
 previous direct run cannot be mistaken for current full-gate evidence. The merged
-JSON and nine blobs remain private diagnostics under
+JSON and twelve blobs remain private diagnostics under
 `qa-evidence/local-vitest-shards/`. Preparation refuses symbolic-link ancestors and
 clears only these dedicated reports. Recheck reporter compatibility when upgrading
 Vitest instead of treating a missing or stale timing report as a gate result.
@@ -370,7 +381,7 @@ verified boundary and options to record a JSON report.
 
 The public repository runs the snapshot's own `ci.yml`: every pull request and push to main runs
 `Quality / Linux` (the quick gate on `.nvmrc`'s Node 26 and the check of the exchange contract in eosa), `Quality / Linux / Node 24`, the full
-gate as `Full / Linux / checks` plus nine `Full / Linux / product tests (i/9)` shards, which the
+gate as `Full / Linux / checks` plus twelve `Full / Linux / product tests (i/12)` shards, which the
 `Full / Linux` job merges and passes only when every full job passed, and `Packed runtime / macOS`,
 which builds the package on the pinned `macos-26` arm64 image and runs `test:e2e` and
 `test:native:runtime` on Node 26, then both again on Node 24.20.0. The required checks
@@ -436,7 +447,7 @@ must check their results in a step.
 This section uses the job names of the development workflow, where all these runs are manual. The
 public `ci.yml` also runs the full gate on every pull request and push to main, under other names:
 `Full / Linux / checks` runs the steps other than the product tests, `Full / Linux / product tests
-(i/9)` runs one shard, and `Full / Linux` merges the shards. There `Quality / Linux` runs the
+(i/12)` runs one shard, and `Full / Linux` merges the shards. There `Quality / Linux` runs the
 quick gate and the check of the exchange contract in eosa, never the full gate. No public job uploads
 file times, so the record of file times is refreshed in the development repository.
 
@@ -447,10 +458,10 @@ checked 2026-11-15). There the product Vitest suite needs about an hour in one t
 manual `full` profile runs the full gate in parts instead of one `quality:full` job:
 
 - `Quality / Linux` runs `quality:test`, then every `check` step except the product tests.
-- `Product tests / Linux (i/9)` builds the package, as `check` does before its product tests,
-  runs `pnpm run test:vitest --shard=i/9` and uploads a Vitest blob report and the shard's file
+- `Product tests / Linux (i/12)` builds the package, as `check` does before its product tests,
+  runs `pnpm run test:vitest --shard=i/12` and uploads a Vitest blob report and the shard's file
   times (a Vitest JSON report).
-- `Product tests / Linux` merges the nine reports with `vitest --merge-reports`, so every
+- `Product tests / Linux` merges the twelve reports with `vitest --merge-reports`, so every
   failure appears in one run, and `scripts/check-vitest-shards.mjs` fails unless the reports
   are shards 1 to N of one N and each file that `test:vitest` lists ran exactly once.
 
@@ -466,7 +477,7 @@ shards ran only because Vitest 4.1.11 merges blob reports without removing repea
 ([blob reporter at v4.1.11](https://github.com/vitest-dev/vitest/blob/v4.1.11/packages/vitest/src/node/reporters/blob.ts));
 recheck that behavior and the sequencer interface when upgrading Vitest.
 
-The local gate uses the same nine `test:vitest --shard=i/9` selections sequentially, then
+The local gate uses the same twelve `test:vitest --shard=i/12` selections sequentially, then
 merges and checks them once. CI uses the same selections in parallel;
 `tests/quality-runner.mjs` fails if either path drifts from `quality:test` plus the non-product
 steps of `check`, or if a shard is missing or repeats a product file. Local `quality:full`
@@ -641,8 +652,26 @@ worker runs whole:
 product shard at 15.3 minutes, and `tests/integration/task-world-calibration.test.ts`, at
 595.1 s, a Docker shard at 19.1.
 
-Since 2026-12-22 nine product shards are configured. For the test files planned for goppi 0.0.6 (668
-files, 105 of them at the mean), the forecast is 18.288 minutes for eight shards and 16.473 for nine.
+On 2026-12-22 the product suite moved to nine shards. For the test files planned for goppi 0.0.6 (668
+files, 105 of them at the mean), the forecast was 18.288 minutes for eight shards and 16.473 for nine.
+
+The development product suite moved to eleven shards after timing 751 files in run 52310513156
+at `088e001c`. The run recorded a known failure in `aa-campaign-cli.test.ts:802`.
+For 160 files already on the integration branch without a ledger time, we used the Vitest JSON
+file span (`endTime - startTime`), divided it by 0.3943368856, and rounded to 0.1 s as an
+`estimated` value. The divisor is the median runner-to-ledger duration ratio for the 78 files with
+measured times greater than 5 s on both sides. The model adds 0.17 s of worker start even
+when a file's estimate rounds to zero. Existing times stay in the ledger. With these
+estimates the development branch's 738 product files forecast 17.269 minutes at eleven shards
+under the 1.6× model. The product target is 18 minutes and each job has a 27-minute limit.
+
+On 2026-12-30 the product suite moved to twelve shards without changing the duration ledger. As
+additional product tests landed on the development branch (769 product files, 20 of them at the
+mean), the eleven-shard forecast rose to 17.756 minutes, leaving less than 15 seconds below the
+18-minute target. At twelve shards the forecast is 17.269 minutes (bound by the heaviest file's
+single-worker floor), the public tree's 710 product files also forecast 17.269 minutes, and
+`release.yml`'s `verify` forecasts 226.8 minutes under its 300-minute limit. The product target
+stays 18 minutes and each job keeps its 27-minute limit.
 
 Refresh the record now and then, not with each change, so that pull requests seldom touch it.
 Download the `product-durations-*` and `docker-durations-*` artifacts of a manual `full` run with
@@ -754,6 +783,18 @@ test files in goppi 0.0.5 to 41: that day it took 404 s on two Linux CPUs and 42
 limit of its job rose from 11 to 17 minutes, which leaves room for about 74 s of preparation. The
 table and the next paragraph describe the runs of November.
 
+`tests/quality/vitest-shard-plan.node.mjs` also forecasts the `test:native` stage, from the files
+its package script selects. The development repository forecasts the `verify` job of the public
+`release.yml` too, which runs every product shard and every acceptance stage one after another.
+Both use the recorded file times, 0.17 s of worker start per file, module import and the 1.6 times
+slower runner, as the shard forecast does. They must stay below the whole limit, not two thirds of
+it, because these limits are twice the longest measured time. The `verify` forecast adds 29 minutes
+for the setup and the stages without recorded file times, as measured in the goppi 0.0.6 release;
+measure that part again when such a stage is added or grows. A forecast is only as good as the
+record: a file without a recorded time counts as the mean, and `native-cycle.test.ts` is recorded at
+106 s but took 295 s in the 0.0.6 rehearsal. When a forecast fails, measure the stage or job and set
+its limit to twice the longest time.
+
 Every stage passed inside its local stage limit. All but `test:native` also took less than half
 of it, a 2x margin; `test:native` took 145.6 and 175.8 s of
 its 5 minutes, more than half in the second run, so it is the stage nearest its limit. The native
@@ -782,14 +823,15 @@ the existing 22-minute bound while the first exact-head sharded run measures `in
 | Job | Measured | Limit (min) |
 | --- | --- | --- |
 | `Quality / Linux`, full | 3.0 min in run 43687717291 | 12, set before measurement; 20 for the public `Full / Linux / checks` |
-| Each product test shard | Historical eight-shard runs and earlier inventories are recorded above. On the 575-file inventory of 2026-11-25 the deterministic 1.6x forecast is 20.701, 18.023 and 16.013 min for 6, 7 and 8 shards, respectively; 7 exceeds the 18-minute target by about 1.4 s, while the forecast for the eight shards configured then is 16.013 min. The forecast for the nine shards configured since 2026-12-22 is recorded above. This remains a planning estimate, not a measured run. Eight cut by path hash with IV1's files: 5.8 to 21.9 min in run 45219931392 (shard 5/8: 1,267.5 s of tests; 3/8 18.3 and 6/8 16.7 min), and 24.6 min for shard 5/8 in run 45226810968. Six shards before IV1: about 12.2 min at Azure speed (shard 4/6 of run 45161293865: 11.5 min of tests scaled by its runner factor, plus 0.7 min of setup); 13.4 min (shard 4/6, run 43687717291) and, before the pi-flow split, 16.9 min (shard 1/6, run 45153434535); on slower runners 19.3 min (shard 4/6, run 45161293865, 1.62 times slower) | 27, kept |
+| Each product test shard | Historical eight-shard runs and earlier inventories are recorded above. On the 575-file inventory of 2026-11-25 the deterministic 1.6x forecast is 20.701, 18.023 and 16.013 min for 6, 7 and 8 shards, respectively; 7 exceeds the 18-minute target by about 1.4 s, while the forecast for the eight shards configured then is 16.013 min. The forecasts for the nine, eleven and twelve shards configured since 2026-12-22 are recorded above. This remains a planning estimate, not a measured run. Eight cut by path hash with IV1's files: 5.8 to 21.9 min in run 45219931392 (shard 5/8: 1,267.5 s of tests; 3/8 18.3 and 6/8 16.7 min), and 24.6 min for shard 5/8 in run 45226810968. Six shards before IV1: about 12.2 min at Azure speed (shard 4/6 of run 45161293865: 11.5 min of tests scaled by its runner factor, plus 0.7 min of setup); 13.4 min (shard 4/6, run 43687717291) and, before the pi-flow split, 16.9 min (shard 1/6, run 45153434535); on slower runners 19.3 min (shard 4/6, run 45161293865, 1.62 times slower) | 27, kept |
+| Public release `verify` | 145 min in the goppi 0.0.6 rehearsal and 123 min in its release; on the 2026-12-30 twelve-shard inventory the forecast on a slow runner is 226.8 min | 300 |
 | Merged product report | 0.4 min in run 43687717291 | 12, set before measurement |
 | Acceptance stage list | 0.3 min at most, runs 43721611971 and 43728384719 | 5, set before measurement |
 | Each acceptance stage | 5.2 min at most in November (`test:e2e:preview`), run 43728384719. On 2026-12-22 the `test:native` stage took 7.0 min without the preparation of its job | 17 |
 | Each Docker integration shard | Historical five-shard runs with the split files are recorded above. On the 34-file integration inventory of 2026-11-25 the deterministic 1.6x forecast is 32.301, 25.026 and 20.672 min for 3, 4 and 5 shards, respectively; the configured five-shard forecast is 2.661 min under the 23.333-minute target. This remains a planning estimate, not a measured run. Four planned by recorded time in run 45225113469: 11.1 to 16.7 min. Full directory: 17.5 min in run 43687717291; exact `b0c783f` later timed out twice at 35 min before completing 25 files. Two shards cut by path hash: 31.7 and 30.5 min for the heavier (runs 45161293865 and 45172002941). Three cut by path hash: 17.3, 31.9 and 8.7 min in run 45219931392 (948.0, 1,830.3 and 437.1 s of tests), 29.5, 26.5 and 8.3 min in run 45204716475, and shard 2/3 reached the limit in run 45226810968 | 35 |
 | Each Docker packaged evaluation scenario | 12.9 min at most among the three scenarios completed in run 43859654882; the combined job timed out before the last two completed | 22, retained pending the first sharded measurement |
 | Docker installed task run | 2.2 min in run 45185308880 (Pi runtime build 0.7 min, the e2e 0.7 min) | 5 |
-| macOS packed runtime | 3.4 min on `macos-26-arm64` in run 48183774711 (Node 26 only: `test:e2e` 1.95 min, `test:native:runtime` 0.5 min). The public job repeats both on Node 24, which took as long as Node 26 on one local Apple silicon Mac (55 and 54 s), and the public job took 7.9 min in the goppi 0.0.5 release (run 50314890218) | 20 public (Node 26 and 24), because the native runtime tests have grown since that release; 7 development (Node 26 only) |
+| macOS packed runtime | 3.4 min on `macos-26-arm64` in run 48183774711 (Node 26 only: `test:e2e` 1.95 min, `test:native:runtime` 0.5 min). The public job repeats both on Node 24, which took as long as Node 26 on one local Apple silicon Mac (55 and 54 s), and the public job took 7.9 min in the goppi 0.0.5 release (run 50314890218) | 20 public (Node 26 and 24), because the native runtime tests have grown since that release; 10 development (Node 26 only), because the same growth would bring that job to about 5.5 min |
 
 Recompute N and the limits from a new run's blob reports and job times when the Vitest
 version, the runner image or the heaviest test files change, and the acceptance stage limits

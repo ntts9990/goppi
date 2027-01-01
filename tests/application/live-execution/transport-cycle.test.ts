@@ -1,14 +1,19 @@
 import { createHash } from "node:crypto"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { getEventListeners } from "node:events"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
+import { pathToFileURL } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { loadRunSummarySource } from "../../../scripts/run-summary-table/load.js"
 import { buildRunSummaryTable, renderMarkdown } from "../../../scripts/run-summary-table/table.js"
 import { sealApplicationCommandResult } from "../../../src/application/command-contracts.js"
-import { renderApplicationCommand } from "../../../src/application/command-presentation.js"
+import {
+  localRunViewCauses,
+  renderApplicationCommand,
+} from "../../../src/application/command-presentation.js"
 import { initializeProject } from "../../../src/application/init.js"
+import { pairedSessionOrder } from "../../../src/application/live-execution/arm-schedule.js"
 import type { LocalExecutionProgressEvent } from "../../../src/application/live-execution/cancellation.js"
 import { runLocalDockerCycle } from "../../../src/application/live-execution/cycle.js"
 import { loadLocalIntegrityKey } from "../../../src/application/live-execution/integrity-key.js"
@@ -25,6 +30,9 @@ import { storeLocalReference } from "../../../src/application/live-execution/ref
 import { readAuthenticatedPairedStageEvidence } from "../../../src/application/live-execution/repeat-replay.js"
 import { loadLocalRunInventories } from "../../../src/application/live-execution/run-inventories.js"
 import {
+  calculateLocalRunResultAuthenticationTag,
+  type LocalRunResult,
+  LocalRunResultSchema,
   loadLocalRunReservation,
   loadLocalRunResult,
   localRunResultExists,
@@ -34,9 +42,13 @@ import {
   localRunView,
   resumeReplayLimitation,
 } from "../../../src/application/live-execution/run-view.js"
+import { LocalDockerStageError } from "../../../src/application/live-execution/stage.js"
 import { readAuthenticatedLocalPreparedStage } from "../../../src/application/live-execution/stage-store.js"
 import type { TransportWaitPorts } from "../../../src/application/live-execution/transport-wait.js"
+import { createPackageMeasurement } from "../../../src/application/package-measurement.js"
+import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import { loadApprovedEvalset } from "../../../src/evalset/storage.js"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 import { ProjectConfigSchema } from "../../../src/project/contracts.js"
 import { loadStoredProposal } from "../../../src/proposals/load.js"
 import { DEFAULT_PI_ASSISTANT_OUTPUT_LIMIT_BYTES } from "../../../src/runner/pi-live.js"
@@ -52,6 +64,7 @@ import { createDockerAttemptStore, dockerContainerName } from "../../../src/runt
 import { capturedOutput } from "../../runtime/captured-output.js"
 import { exampleDeclaredModel } from "../../support/provider-selection.js"
 import { DOCKER_CYCLE_CREDENTIAL, prepareDockerPiCycle } from "./docker-cycle-fixture.js"
+import { expectReadableRun } from "./fake-provider-project.js"
 import { claimRecords } from "./run-claim-fixtures.js"
 
 /**
@@ -127,6 +140,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
 
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "credential-snapshot",
@@ -164,7 +178,13 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         project.plan.plan_id,
         project.plan.content_digest,
       )
-      const args = ["--docker-plan", project.plan.plan_id, "--run", "key-scan"]
+      const args = [
+        "--docker-plan",
+        project.plan.plan_id,
+        "--for-self-improvement-gate",
+        "--run",
+        "key-scan",
+      ]
       const stopped = await project.command("cycle", args)
       expect(stopped).toMatchObject({
         status: "refused",
@@ -203,6 +223,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const failed = await project.command("cycle", [
         "--docker-plan",
         project.plan.plan_id,
+        "--for-self-improvement-gate",
         "--run",
         "config-recovery",
       ])
@@ -225,6 +246,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       for (const [path, bytes] of before) expect(after.get(path)).toBe(bytes)
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "config-recovery",
@@ -246,6 +268,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const beforeReplay = await readTree(join(project.root, ".goppi"))
       const attemptsBeforeReplay = [...runner.runnerAttemptIds]
       const replay = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "config-recovery",
@@ -285,6 +308,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const failed = await project.command("cycle", [
         "--docker-plan",
         project.plan.plan_id,
+        "--for-self-improvement-gate",
         "--run",
         "config-recovery",
       ])
@@ -333,6 +357,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     const failed = await project.command("cycle", [
       "--docker-plan",
       project.plan.plan_id,
+      "--for-self-improvement-gate",
       "--run",
       "oversized-config",
     ])
@@ -358,6 +383,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const events: LocalExecutionProgressEvent[] = []
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "transport-wait-run",
@@ -574,6 +600,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         await project.command("cycle", [
           "--docker-plan",
           project.plan.content_digest,
+          "--for-self-improvement-gate",
           "--run",
           alias,
         ]),
@@ -603,6 +630,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const probe = vi.fn(async () => true)
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "provider-outage-run",
@@ -652,6 +680,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       scripted.executor = runner.executor
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "outage-budget-run",
@@ -683,6 +712,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const probe = vi.fn(async () => true)
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "no-wait-run",
@@ -754,6 +784,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         })
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: root,
           plan: project.plan,
           runAlias: "other-identity",
@@ -768,20 +799,30 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         content_digest: _digest,
         measurement_policy_digest: _measurement,
         gate_policy_digest: _gateDigest,
+        arm_schedule: armSchedule,
         gate_policy: { content_digest: _gate, ...gatePolicy },
         ...stored
       } = project.plan
+      const stageCases = Object.fromEntries(
+        armSchedule.stages.map((stage) => [stage.stage, stage.case_ids]),
+      ) as Parameters<typeof createLocalDockerCyclePlan>[1]["stageCases"]
       const otherPlan = await storeLocalDockerCyclePlan(
         root,
         createLocalDockerCyclePlan(
           {
             ...stored,
-            schema: "goppi.local_docker_cycle_plan_authoring.v1",
+            schema: "goppi.local_docker_cycle_plan_authoring.v5",
             plan_id: "other-plan",
             gate_policy: gatePolicy,
           },
-          { approvedDraftDigest: stored.approved_draft, proposalDigest: stored.proposal },
+          {
+            forSelfImprovementGate: true,
+            approvedDraftDigest: stored.approved_draft,
+            proposalDigest: stored.proposal,
+            ...(stageCases === undefined ? {} : { stageCases }),
+          },
         ),
+        { forSelfImprovementGate: true },
       )
       for (const [plan, reason] of [
         [project.plan, "was started with another Goppi version or with other inputs"],
@@ -791,6 +832,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
         const refused = await project.command("cycle", [
           "--docker-plan",
           plan.plan_id,
+          "--for-self-improvement-gate",
           "--run",
           "other-identity",
         ])
@@ -821,7 +863,13 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       vi.spyOn(preparation, "prepareLocalDockerCycle").mockRejectedValueOnce(
         new TypeError("DOCKER_SNAPSHOT_DIGEST_MISMATCH"),
       )
-      const neverStarted = ["--docker-plan", project.plan.plan_id, "--run", "never-started"]
+      const neverStarted = [
+        "--docker-plan",
+        project.plan.plan_id,
+        "--for-self-improvement-gate",
+        "--run",
+        "never-started",
+      ]
       expect(await project.command("cycle", neverStarted)).toMatchObject({
         status: "refused",
         data: { failure_code: "LOCAL_COMMAND_FAILED" },
@@ -846,6 +894,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
 
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "crashed-run",
@@ -870,6 +919,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       }))
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "crashed-run",
@@ -885,6 +935,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const second = scriptedRunner({ transportAttempts: [], receiptOffsetSeconds: 3_600 })
       scripted.executor = second.executor
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "crashed-run",
@@ -921,6 +972,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     scripted.executor = first.executor
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "lost-observation",
@@ -952,6 +1004,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     }))
 
     const outcome = await runLocalDockerCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "lost-observation",
@@ -977,6 +1030,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
     }
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "reused-stage-lost",
@@ -1006,6 +1060,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
 
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "reused-stage-lost",
@@ -1049,6 +1104,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
 
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "boundary-streak",
@@ -1062,6 +1118,7 @@ describe("connectivity waits through a whole local Docker cycle", () => {
       const second = scriptedRunner({ transportAttempts: [], receiptOffsetSeconds: 3_600 })
       scripted.executor = second.executor
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "boundary-streak",
@@ -1119,6 +1176,7 @@ describe("an unresolved Docker create through a whole local Docker cycle", () =>
       }
       const run = () =>
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "unresolved-create",
@@ -1148,6 +1206,7 @@ describe("an unresolved Docker create through a whole local Docker cycle", () =>
       const refused = await project.command("cycle", [
         "--docker-plan",
         project.plan.plan_id,
+        "--for-self-improvement-gate",
         "--run",
         "unresolved-create",
       ])
@@ -1179,6 +1238,7 @@ describe("the cost cap through a whole local Docker cycle", () => {
       const runner = scriptedRunner({ transportAttempts: [] })
       scripted.executor = runner.executor
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "docker-cost-cap",
@@ -1207,6 +1267,7 @@ describe("the cost cap through a whole local Docker cycle", () => {
       const runner = scriptedRunner({ transportAttempts: [], unreportedAttempts: [2] })
       scripted.executor = runner.executor
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "docker-unknown-cost",
@@ -1247,6 +1308,7 @@ describe("the cost cap through a whole local Docker cycle", () => {
     const refused = await project.command("cycle", [
       "--docker-plan",
       project.plan.content_digest,
+      "--for-self-improvement-gate",
       "--run",
       "docker-without-prices",
     ])
@@ -1269,6 +1331,7 @@ describe("the cost cap through a whole local Docker cycle", () => {
     const refused = await project.command("cycle", [
       "--docker-plan",
       project.plan.content_digest,
+      "--for-self-improvement-gate",
       "--run",
       "docker-case-limit",
     ])
@@ -1298,9 +1361,25 @@ describe("answer attribution through a whole local Docker cycle", () => {
         maximumCaseDropRate: 0.2,
         caseIds: ["synthetic-arithmetic-001", ...exploreCaseIds],
       })
-      const runner = scriptedRunner({ transportAttempts: [5], silentAttempts: [2] })
+      const sameBatchFirstArms =
+        project.plan.arm_schedule.stages.find((item) => item.stage === "same_batch")?.repeats[0]
+          ?.first_arms ?? []
+      const sameBatchSessions = pairedSessionOrder(exploreCaseIds, sameBatchFirstArms)
+      const silentAttempt =
+        sameBatchSessions.findIndex(
+          (session) => session.arm === "baseline" && session.caseId === "synthetic-arithmetic-003",
+        ) + 1
+      const transportAttempt =
+        sameBatchSessions.findIndex(
+          (session) => session.arm === "candidate" && session.caseId === "synthetic-arithmetic-002",
+        ) + 1
+      const runner = scriptedRunner({
+        transportAttempts: [transportAttempt],
+        silentAttempts: [silentAttempt],
+      })
       scripted.executor = runner.executor
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "stored-missingness-run",
@@ -1389,10 +1468,10 @@ describe("answer attribution through a whole local Docker cycle", () => {
       expect(runnerObservations).toHaveLength(8)
       // The measurement receipt has counts, not process IDs. Join this single-attempt fixture
       // through the authenticated observation tuple and the reopened arm bundles instead.
-      const expectedUnits = [
-        ...exploreCaseIds.map((caseId) => ({ variant: "baseline", case_id: caseId })),
-        ...exploreCaseIds.map((caseId) => ({ variant: "candidate", case_id: caseId })),
-      ]
+      const expectedUnits = sameBatchSessions.map(({ arm, caseId }) => ({
+        variant: arm,
+        case_id: caseId,
+      }))
       for (const [index, unit] of expectedUnits.entries()) {
         const observation = runnerObservations.find(
           (item) => item.receipt.attempt_id === runner.runnerAttemptIds[index],
@@ -1401,7 +1480,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
         expect(observation).not.toHaveProperty("repeat_index")
       }
       const transport = runnerObservations.find(
-        (item) => item.receipt.attempt_id === runner.runnerAttemptIds[4],
+        (item) => item.receipt.attempt_id === runner.runnerAttemptIds[transportAttempt - 1],
       )
       expect(transport?.unknown_cost).toMatchObject({ kind: "transport_error" })
 
@@ -1476,7 +1555,10 @@ describe("answer attribution through a whole local Docker cycle", () => {
         confirmation_eligible: false,
         reasons: expect.arrayContaining(["arm_missing_rate_difference_exceeds_limit"]),
       })
-      expect(storedPlan.measurement_policy.completeness.maximum_case_drop_rate).toBe(0.2)
+      expect(
+        MeasurementPolicyV2Schema.parse(storedPlan.measurement_policy).completeness
+          .maximum_case_drop_rate,
+      ).toBe(0.2)
       const view = await localRunView(project.root, stored, "report", { integrityKey: key })
       expect(view.accounting).toMatchObject({ paired: 3, missing: 1 })
       expect(view.markdown).toContain(
@@ -1503,6 +1585,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
       scripted.executor = runner.executor
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "private-reason-run",
@@ -1551,6 +1634,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
       scripted.executor = runner.executor
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "answer-attribution-run",
@@ -1611,6 +1695,7 @@ describe("answer attribution through a whole local Docker cycle", () => {
       scripted.executor = runner.executor
 
       const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "answer-size-run",
@@ -1642,6 +1727,986 @@ describe("answer attribution through a whole local Docker cycle", () => {
     },
     CYCLE_TIMEOUT_MS,
   )
+})
+
+/**
+ * A stage that stops early used to throw away the sessions that had finished: they
+ * were never graded. They are graded now, without starting a session, and kept in the sealed
+ * result. They are not a comparison, and nothing that decides the run reads them.
+ */
+describe("sessions that finished before a stage stopped, through a whole local Docker cycle", () => {
+  const STOPPED_CASES = [
+    "synthetic-arithmetic-002",
+    "synthetic-arithmetic-003",
+    "synthetic-arithmetic-006",
+    "synthetic-arithmetic-007",
+  ] as const
+
+  /**
+   * The first stage has four tasks. The baseline arm finishes all four and the verifier fails
+   * every one. The candidate arm finishes its first task, which the verifier passes, and its
+   * second session reaches the time limit before any message completes: the cost is unknown and
+   * no further session starts. Graded alone, that is 0 of 4 against 1 of 1.
+   */
+  async function stoppedByUnknownCost(alias: string) {
+    const project = await piProject({ caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES] })
+    const runner = scriptedRunner({
+      transportAttempts: [],
+      timeoutAttempts: [6],
+      verifierOutcome: (attempt) => (attempt <= 4 ? { kind: "binary", value: false } : undefined),
+    })
+    scripted.executor = runner.executor
+    await storeLocalReference(
+      project.root,
+      "plan",
+      project.plan.plan_id,
+      project.plan.content_digest,
+    )
+    const outcome = await project.command("cycle", [
+      "--docker-plan",
+      project.plan.plan_id,
+      "--for-self-improvement-gate",
+      "--run",
+      alias,
+    ])
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const result = await loadLocalRunResult(project.root, alias, key)
+    return { project, runner, outcome, key, result }
+  }
+
+  const EXPECTED_ROWS = [
+    ...STOPPED_CASES.slice(0, 3).map((caseId) => ({
+      repeat_index: 0,
+      arm: "baseline",
+      case_id: caseId,
+      status: "observed_false",
+      reason: "verifier_binary",
+    })),
+    {
+      repeat_index: 0,
+      arm: "candidate",
+      case_id: STOPPED_CASES[0],
+      status: "observed_false",
+      reason: "verifier_binary",
+    },
+    {
+      repeat_index: 0,
+      arm: "candidate",
+      case_id: STOPPED_CASES[1],
+      status: "observed_true",
+      reason: "verifier_binary",
+    },
+    {
+      repeat_index: 0,
+      arm: "candidate",
+      case_id: STOPPED_CASES[2],
+      status: "observed_false",
+      reason: "agent_timeout",
+    },
+  ]
+
+  type EditableRow = {
+    repeat_index: number
+    arm: string
+    case_id: string
+    status: string
+    reason: string
+  }
+  /** A stored result opened for a change that a test makes on purpose. */
+  type EditablePayload = { schema: LocalRunResult["schema"] } & {
+    stopped_stage_grades?: { stage: string; rows: EditableRow[] }
+    observations: { variant: string; case_id: string }[]
+  }
+
+  function resealed(
+    result: LocalRunResult,
+    key: Uint8Array,
+    change: (payload: EditablePayload) => void,
+  ) {
+    const { authentication_tag: _tag, ...rest } = structuredClone(result)
+    const payload = rest as unknown as EditablePayload
+    change(payload)
+    return LocalRunResultSchema.safeParse({
+      ...payload,
+      authentication_tag: calculateLocalRunResultAuthenticationTag(payload, key),
+    })
+  }
+
+  it(
+    "grades them without a new session, keeps them in the result, and gives no improvement",
+    async () => {
+      const { project, runner, outcome, key, result } = await stoppedByUnknownCost("stopped-early")
+
+      // Six sessions ran and none after the stop; the fifth verdict is the finished candidate task.
+      expect(runner.runnerAttemptIds).toHaveLength(6)
+      expect(runner.verifierAttemptIds).toHaveLength(5)
+      expect(result.observations.filter(({ operation }) => operation === "runner")).toHaveLength(6)
+
+      // The run is still a stopped, incomplete run. The command's exit code and the quality exit
+      // code are what they were before the grades existed: no finished stage compared a pair.
+      expect(outcome).toMatchObject({
+        status: "refused",
+        exit_code: 3,
+        data: {
+          failure_code: "RUN_MEASURED_NOTHING",
+          classification: "incomplete",
+          quality_exit_code: 2,
+          observed_change: "incomplete",
+          accounting: { paired: 0, effects: [] },
+        },
+      })
+      expect(result.cycle).toMatchObject({ status: "stopped", classification: "indeterminate" })
+      expect(result.cycle.stage_artifacts).toMatchObject([
+        {
+          stage: "same_batch",
+          status: "closed",
+          stop_receipt: {
+            reason: "partial",
+            limitations: ["Prior paid runner usage is unavailable; no fresh attempt started."],
+          },
+        },
+      ])
+
+      expect((result as { stopped_stage_grades?: unknown }).stopped_stage_grades).toEqual({
+        stage: "same_batch",
+        rows: EXPECTED_ROWS,
+      })
+
+      // Why it stopped and what to do next, for a person and for a program.
+      const stopped = (outcome.data as { stopped_stage?: unknown }).stopped_stage
+      expect(stopped).toMatchObject({
+        stage: "same_batch",
+        reason: "partial",
+        cause: "cost_unknown",
+        explanation: expect.stringContaining("cost is unknown"),
+        next_step: expect.stringContaining("new alias"),
+        grades: {
+          comparison: false,
+          baseline: { planned: 4, observed_true: 0, observed_false: 3, missing: 1 },
+          candidate: { planned: 4, observed_true: 1, observed_false: 2, missing: 1 },
+        },
+      })
+      const human = renderApplicationCommand(
+        sealApplicationCommandResult({
+          ...outcome,
+          schema: "goppi.command_result.v1",
+          command: "cycle",
+          human_review: "required",
+          merge_authorized: false,
+          revert_authorized: false,
+        }),
+      )
+      expect(human).toContain("goppi cycle: incomplete (command completed; quality exit 2)")
+      expect(human).toContain("Stopped stage: same_batch")
+      expect(human).toContain("Why it stopped: ")
+      expect(human).toContain("What you can do: ")
+      expect(human).toContain("not a comparison")
+      expect(human).toContain("baseline: 0 passed, 3 failed, 1 missing of 4 planned")
+      expect(human).toContain("candidate: 1 passed, 2 failed, 1 missing of 4 planned")
+
+      // The gate and the report decide from evaluated stages only. With the grades removed and
+      // the result sealed again, every deciding field is the same.
+      const gate = await localRunView(project.root, result, "gate", { integrityKey: key })
+      const report = await localRunView(project.root, result, "report", { integrityKey: key })
+      const bare = resealed(result, key, (payload) => {
+        delete payload.stopped_stage_grades
+      })
+      if (!bare.success) throw new Error("a result without the grades must stay valid")
+      const bareGate = await localRunView(project.root, bare.data, "gate", { integrityKey: key })
+      const bareReport = await localRunView(project.root, bare.data, "report", {
+        integrityKey: key,
+      })
+      for (const [withGrades, without] of [
+        [gate, bareGate],
+        [report, bareReport],
+      ] as const) {
+        expect(withGrades).toMatchObject({
+          classification: "incomplete",
+          quality_exit_code: 2,
+          observed_change: "incomplete",
+        })
+        expect(withGrades.classification).toBe(without.classification)
+        expect(withGrades.quality_exit_code).toBe(without.quality_exit_code)
+        expect(withGrades.observed_change).toBe(without.observed_change)
+        expect(withGrades.accounting).toEqual(without.accounting)
+        expect(withGrades.next_action).toBe(without.next_action)
+      }
+      expect(report.report_digest).toBe(bareReport.report_digest)
+      expect(report.markdown).toContain("not a comparison")
+      await expectReadableRun(project.root, "stopped-early", {
+        classification: "incomplete",
+        quality_exit_code: 2,
+        stopped_stage: stopped,
+      })
+
+      // A second call under the same alias returns the sealed result and starts nothing.
+      const replay = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "stopped-early",
+        resolveCredential: async () => {
+          throw new Error("sealed replay resolved a model credential")
+        },
+      })
+      expect(replay).toEqual(result)
+      expect(runner.runnerAttemptIds).toHaveLength(6)
+      expect(runner.verifierAttemptIds).toHaveLength(5)
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it(
+    "refuses a result whose stopped-stage row does not match the stage, its plan or its attempts",
+    async () => {
+      const { project, key, result } = await stoppedByUnknownCost("stopped-rows")
+      const grades = (payload: EditablePayload) => {
+        if (payload.stopped_stage_grades === undefined) throw new Error("expected stored grades")
+        return payload.stopped_stage_grades
+      }
+      // Row 4 is the candidate session that passed; row 5 is the one that timed out.
+      const row = (payload: EditablePayload, index: 4 | 5) => {
+        const found = grades(payload).rows[index]
+        if (found === undefined) throw new Error("expected six stored rows")
+        return found
+      }
+      const untouched = resealed(result, key, () => undefined)
+      expect(untouched.success).toBe(true)
+      const refusals: Record<string, (payload: EditablePayload) => void> = {
+        "a pass for the session that timed out": (payload) => {
+          row(payload, 5).status = "observed_true"
+          row(payload, 5).reason = "verifier_binary"
+        },
+        "a row for a session that never started": (payload) => {
+          grades(payload).rows.push({ ...row(payload, 4), case_id: STOPPED_CASES[3] })
+        },
+        "a second row for one session": (payload) => {
+          grades(payload).rows.push({ ...row(payload, 4) })
+        },
+        "a stage that did not stop": (payload) => {
+          grades(payload).stage = "held_in"
+        },
+        "a repeat the plan does not have": (payload) => {
+          row(payload, 4).repeat_index = 1
+        },
+        "an arm that is not in the comparison": (payload) => {
+          row(payload, 4).arm = "control"
+        },
+        "rows with no graded session": (payload) => {
+          grades(payload).rows = [{ ...row(payload, 5), status: "missing", reason: "infra" }]
+        },
+        "an empty list": (payload) => {
+          grades(payload).rows = []
+        },
+      }
+      for (const [name, change] of Object.entries(refusals))
+        expect(resealed(result, key, change).success, name).toBe(false)
+
+      // A task of another stage, even with a matching attempt record, is not a task of the plan's
+      // stopped stage: every reader of the run refuses it.
+      const foreign = resealed(result, key, (payload) => {
+        const target = row(payload, 4)
+        const originalCaseId = target.case_id
+        target.case_id = "synthetic-arithmetic-001"
+        for (const observation of payload.observations)
+          if (observation.variant === target.arm && observation.case_id === originalCaseId)
+            observation.case_id = "synthetic-arithmetic-001"
+      })
+      if (!foreign.success) throw new Error("expected a well-formed result with a foreign task")
+      await expect(
+        localRunView(project.root, foreign.data, "gate", { integrityKey: key }),
+      ).rejects.toThrow("LOCAL_STOPPED_STAGE_GRADES_INVALID")
+
+      // Without the key, a row changed in the stored file breaks the result's authentication.
+      // The change is one the row rules alone accept: a baseline failure turned into a pass.
+      const stored = structuredClone(result) as unknown as EditablePayload
+      const first = grades(stored).rows[0]
+      if (first === undefined) throw new Error("expected stored rows")
+      first.status = "observed_true"
+      expect(LocalRunResultSchema.safeParse(stored).success).toBe(true)
+      const resultFile = join(
+        project.root,
+        ".goppi/runs",
+        result.cycle.run_id.slice(7),
+        "local-result.json",
+      )
+      await rm(resultFile)
+      await writeFile(resultFile, `${canonicalJson(stored)}\n`, { mode: 0o600 })
+      await expect(loadLocalRunResult(project.root, "stopped-rows", key)).rejects.toThrow(
+        "LOCAL_RUN_AUTHENTICATION_FAILED",
+      )
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it(
+    "grades them when the session-count budget ends the stage",
+    async () => {
+      // Six sessions are approved: four baseline, two candidate. The seventh is refused.
+      const project = await piProject({
+        caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES],
+        maxRuns: 6,
+      })
+      const runner = scriptedRunner({ transportAttempts: [] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "stopped-by-budget",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(6)
+      expect(runner.verifierAttemptIds).toHaveLength(6)
+      expect(result.cycle.stage_artifacts).toMatchObject([
+        { stage: "same_batch", status: "closed", stop_receipt: { reason: "budget" } },
+      ])
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const view = await localRunView(project.root, result, "cycle", { integrityKey: key })
+      // An exhausted budget was a rejected run with quality exit 3 before, and still is. The six
+      // passes below change nothing about that.
+      expect(view).toMatchObject({
+        classification: "rejected",
+        quality_exit_code: 3,
+        observed_change: "not_measured",
+        accounting: { paired: 0, effects: [] },
+        stopped_stage: {
+          stage: "same_batch",
+          reason: "budget",
+          cause: "rollout_budget",
+          grades: {
+            comparison: false,
+            baseline: { planned: 4, observed_true: 3, observed_false: 0, missing: 1 },
+            candidate: { planned: 4, observed_true: 3, observed_false: 0, missing: 1 },
+          },
+        },
+      })
+      await expect(loadLocalRunResult(project.root, "stopped-by-budget", key)).resolves.toEqual(
+        result,
+      )
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  /**
+   * Four tasks with two repeats are eight planned sessions for each arm, not four: the sessions of
+   * the second repeat, which never started, are missing as well.
+   */
+  it(
+    "counts the sessions of every repeat as planned when a stage of two repeats stops",
+    async () => {
+      const project = await piProject({
+        caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES],
+        maxRuns: 200,
+        repeats: 2,
+      })
+      const runner = scriptedRunner({ transportAttempts: [], timeoutAttempts: [6] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "stopped-with-repeats",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(6)
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const view = await localRunView(project.root, result, "cycle", { integrityKey: key })
+      expect(view.stopped_stage?.grades).toMatchObject({
+        comparison: false,
+        baseline: { planned: 8, observed_true: 3, observed_false: 0, missing: 5 },
+        candidate: { planned: 8, observed_true: 2, observed_false: 1, missing: 5 },
+      })
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  /**
+   * Two sessions run on the first case in the sealed per-case order, and the second times out:
+   * one session of one arm passed and the other timed out. One pair of partial counts is not a
+   * comparison.
+   */
+  it(
+    "keeps the grades of the finished sessions when the stage stops after the first pair",
+    async () => {
+      const project = await piProject({ caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES] })
+      const runner = scriptedRunner({ transportAttempts: [], timeoutAttempts: [2] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "stopped-in-baseline",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(2)
+      expect(runner.verifierAttemptIds).toHaveLength(1)
+      const firstArm =
+        project.plan.arm_schedule.stages.find((item) => item.stage === "same_batch")?.repeats[0]
+          ?.first_arms[0] ?? "baseline"
+      const rowFor = (arm: "baseline" | "candidate") =>
+        arm === firstArm
+          ? {
+              repeat_index: 0,
+              arm,
+              case_id: STOPPED_CASES[0],
+              status: "observed_true",
+              reason: "verifier_binary",
+            }
+          : {
+              repeat_index: 0,
+              arm,
+              case_id: STOPPED_CASES[0],
+              status: "observed_false",
+              reason: "agent_timeout",
+            }
+      const countsFor = (arm: "baseline" | "candidate") =>
+        arm === firstArm
+          ? { planned: 4, observed_true: 1, observed_false: 0, missing: 3 }
+          : { planned: 4, observed_true: 0, observed_false: 1, missing: 3 }
+      expect((result as { stopped_stage_grades?: unknown }).stopped_stage_grades).toEqual({
+        stage: "same_batch",
+        rows: [rowFor("baseline"), rowFor("candidate")],
+      })
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const view = await localRunView(project.root, result, "cycle", { integrityKey: key })
+      expect(view).toMatchObject({
+        classification: "incomplete",
+        quality_exit_code: 2,
+        observed_change: "incomplete",
+        accounting: { paired: 0, effects: [] },
+        stopped_stage: {
+          stage: "same_batch",
+          reason: "partial",
+          cause: "cost_unknown",
+          grades: {
+            comparison: false,
+            baseline: countsFor("baseline"),
+            candidate: countsFor("candidate"),
+          },
+        },
+      })
+      // The lines a person reads name both arms with their exact partial counts.
+      const report = await localRunView(project.root, result, "report", { integrityKey: key })
+      const lineFor = (arm: "baseline" | "candidate") => {
+        const counts = countsFor(arm)
+        return `${arm}: ${counts.observed_true} passed, ${counts.observed_false} failed, ${counts.missing} missing of 4 planned`
+      }
+      expect(report.markdown).toContain(lineFor("baseline"))
+      expect(report.markdown).toContain(lineFor("candidate"))
+      expect(report.markdown).toContain("not a comparison")
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it(
+    "says why a stage stopped even when no session of it was graded, and adds no key",
+    async () => {
+      const project = await piProject({ caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES] })
+      // The runner cannot start at all: no session has an outcome, so there is nothing to grade.
+      const runner = scriptedRunner({ transportAttempts: [] })
+      scripted.executor = {
+        ...runner.executor,
+        execute: async (request, options) =>
+          request.operation === "runner"
+            ? { kind: "unavailable", code: "STORAGE_FAILED", retryable: false }
+            : runner.executor.execute(request, options),
+      }
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "stopped-at-once",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(0)
+      expect(runner.verifierAttemptIds).toHaveLength(0)
+      expect("stopped_stage_grades" in result).toBe(false)
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const view = await localRunView(project.root, result, "cycle", { integrityKey: key })
+      expect(view).toMatchObject({
+        classification: "incomplete",
+        stopped_stage: { stage: "same_batch", reason: "partial", cause: "runner_unavailable" },
+      })
+      expect(view.stopped_stage === undefined || "grades" in view.stopped_stage).toBe(false)
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  // These proposal budgets seal schedules with opposite first arms for the same four cases.
+  it.each([
+    { firstArm: "baseline", rolloutCostUsd: 4 },
+    { firstArm: "candidate", rolloutCostUsd: 6 },
+  ] as const)(
+    "reports the unstarted arm when the first $firstArm session times out",
+    async ({ firstArm, rolloutCostUsd }) => {
+      const project = await piProject({
+        caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES],
+        rolloutCostUsd,
+      })
+      const scheduledFirstArm = project.plan.arm_schedule.stages.find(
+        ({ stage }) => stage === "same_batch",
+      )?.repeats[0]?.first_arms[0]
+      expect(scheduledFirstArm).toBe(firstArm)
+      const unstartedArm = firstArm === "baseline" ? "candidate" : "baseline"
+      const runner = scriptedRunner({ transportAttempts: [], timeoutAttempts: [1] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "first-session-timeout",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect(runner.runnerAttemptIds).toHaveLength(1)
+      expect(runner.verifierAttemptIds).toHaveLength(0)
+      expect(result.stopped_stage_grades).toEqual({
+        stage: "same_batch",
+        rows: [
+          {
+            repeat_index: 0,
+            arm: firstArm,
+            case_id: STOPPED_CASES[0],
+            status: "observed_false",
+            reason: "agent_timeout",
+          },
+        ],
+      })
+
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const report = await localRunView(project.root, result, "report", { integrityKey: key })
+      expect(report.stopped_stage).toMatchObject({
+        stage: "same_batch",
+        cause: "cost_unknown",
+        grades: {
+          comparison: false,
+          [firstArm]: { planned: 4, observed_true: 0, observed_false: 1, missing: 3 },
+          [unstartedArm]: { planned: 4, observed_true: 0, observed_false: 0, missing: 4 },
+        },
+      })
+      expect(report.stopped_stage?.grades?.grading_ended_by).toBeUndefined()
+      const lines = report.markdown?.split("\n")
+      expect(lines).toContain(`- ${firstArm}: 0 passed, 1 failed, 3 missing of 4 planned`)
+      expect(lines).toContain(`- ${unstartedArm}: 0 passed, 0 failed, 4 missing of 4 planned`)
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  /**
+   * Each cause stops the baseline arm after at least two finished sessions, so the grading has a
+   * second verifier call in which a signal or an error can arrive.
+   */
+  const STOPS = [
+    { cause: "cost_unknown", runner: { transportAttempts: [], timeoutAttempts: [3] }, sessions: 3 },
+    { cause: "rollout_budget", runner: { transportAttempts: [] }, maxRuns: 3, sessions: 3 },
+    { cause: "transport_outage", runner: { transportAttempts: [3] }, sessions: 3 },
+    { cause: "runner_unavailable", runner: { transportAttempts: [] }, lostAt: 3, sessions: 2 },
+  ] as const
+
+  it.each(["before confirmation", "during confirmation"] as const)(
+    "records the build for a stopped stage when cancelled %s",
+    async (when) => {
+      const project = await piProject({ caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES] })
+      const source = await installedPackageFixture()
+      const expected = await createPackageMeasurement(source).start()
+      expect(expected.build_digest?.dirHash).toMatch(/^[a-f\d]{64}$/u)
+      const controller = new AbortController()
+      let stopped = false
+      let readConfirmation = false
+      const measurement = createPackageMeasurement(source, {
+        afterFileRead: (name) => {
+          if (!stopped || name !== "dist/cli.mjs") return
+          readConfirmation = true
+          if (when === "during confirmation") controller.abort("SIGINT")
+        },
+      })
+      scripted.executor = scriptedRunner({ transportAttempts: [3] }).executor
+
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "stopped-build",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+        transportWait: ports([]),
+        signal: controller.signal,
+        packageMeasurement: measurement,
+        onProgress: (event) => {
+          if (event.phase !== "stage_completed") return
+          stopped = true
+          if (when === "before confirmation") controller.abort("SIGINT")
+        },
+      })
+
+      expect(controller.signal.aborted).toBe(true)
+      const [stage] = result.cycle.stage_artifacts
+      if (stage?.status !== "closed" || stage.stage !== "same_batch")
+        throw new Error("expected a closed same-batch stage")
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const prepared = await readAuthenticatedLocalPreparedStage({
+        projectRoot: project.root,
+        key,
+        executionIdentityDigest: result.reservation.execution_identity_digest,
+        runId: result.cycle.run_id,
+        stage: stage.stage,
+        stageInputDigest: stage.stage_input_digest,
+      })
+      expect(prepared.attestation).toMatchObject({ producer_build: expected })
+      expect(readConfirmation).toBe(true)
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it.each(["initial", "confirmation"] as const)(
+    "cancels the %s scan when interrupted before a stopped stage exists",
+    async (scan) => {
+      const project = await piProject()
+      const source = await installedPackageFixture()
+      const controller = new AbortController()
+      const resumeRead = Promise.withResolvers<void>()
+      let confirming = false
+      const measurement = createPackageMeasurement(source, {
+        afterFileRead: (name) => {
+          if (scan === "initial") return resumeRead.promise
+          if (confirming && name === "dist/cli.mjs") controller.abort("SIGINT")
+          return undefined
+        },
+      })
+      const start = vi.fn(measurement.start)
+      const confirm = vi.fn(measurement.confirm)
+      scripted.executor = scriptedRunner({ transportAttempts: [] }).executor
+
+      try {
+        await expect(
+          runLocalDockerCycle({
+            forSelfImprovementGate: true,
+            projectRoot: project.root,
+            plan: project.plan,
+            runAlias: "cancel-build-scan",
+            resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+            signal: controller.signal,
+            packageMeasurement: { start, confirm },
+            onProgress: (event) => {
+              if (scan === "initial" && event.phase === "stage_started") {
+                controller.abort("SIGINT")
+                resumeRead.resolve()
+              }
+              if (event.phase === "stage_completed") confirming = true
+            },
+          }),
+        ).rejects.toMatchObject({ code: "LOCAL_EXECUTION_CANCELLED" })
+        const measured = (scan === "initial" ? start : confirm).mock.results[0]?.value
+        if (measured === undefined) throw new Error("expected a package measurement")
+        await expect(measured).resolves.toMatchObject({
+          build_digest: null,
+          build_digest_unavailable_reason: "package_unverifiable",
+        })
+        const reservation = await loadLocalRunReservation(project.root, "cancel-build-scan")
+        expect(await localRunResultExists(project.root, reservation.run_id)).toBe(false)
+      } finally {
+        resumeRead.resolve()
+      }
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it.each(["completes", "stops a stage", "fails", "is cancelled"] as const)(
+    "leaves no listener on the cancellation signal when the run %s",
+    async (end) => {
+      const project = await piProject({ caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES] })
+      const controller = new AbortController()
+      const listeners = () => getEventListeners(controller.signal, "abort").length
+      let whileRunning = 0
+      scripted.executor = scriptedRunner({
+        transportAttempts: end === "stops a stage" ? [3] : [],
+      }).executor
+      if (end === "fails")
+        stageStoreCrash.afterPut = () => {
+          throw new Error("the stage store failed")
+        }
+
+      const run = runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "signal-listeners",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+        transportWait: ports([]),
+        signal: controller.signal,
+        onProgress: (event) => {
+          if (event.phase !== "stage_started") return
+          whileRunning = Math.max(whileRunning, listeners())
+          if (end === "is cancelled") controller.abort("SIGINT")
+        },
+      })
+      if (end === "fails") await expect(run).rejects.toThrow("the stage store failed")
+      else if (end === "is cancelled")
+        await expect(run).rejects.toMatchObject({ code: "LOCAL_EXECUTION_CANCELLED" })
+      else {
+        const status = (await run).cycle.stage_artifacts[0]?.status
+        expect(status).toBe(end === "stops a stage" ? "closed" : "evaluated")
+      }
+
+      expect(whileRunning).toBeGreaterThan(0)
+      expect(listeners()).toBe(0)
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  /** Runs one of the stops above. `duringSecondVerifier` plays what arrives while it is graded. */
+  async function stoppedWithEvent(
+    stop: (typeof STOPS)[number],
+    alias: string,
+    duringSecondVerifier: (controller: AbortController) => void,
+  ) {
+    const project = await piProject({
+      caseIds: ["synthetic-arithmetic-001", ...STOPPED_CASES],
+      ...("maxRuns" in stop ? { maxRuns: stop.maxRuns } : {}),
+    })
+    const runner = scriptedRunner(stop.runner)
+    const controller = new AbortController()
+    let runners = 0
+    const closedAtFirstVerifier: boolean[] = []
+    const stageFiles = async () =>
+      [...(await readTree(join(project.root, ".goppi"))).keys()].filter((path) =>
+        path.includes("/local-stages/same_batch/"),
+      )
+    scripted.executor = {
+      ...runner.executor,
+      execute: async (request, options) => {
+        if (request.operation !== "verifier") {
+          runners += 1
+          return "lostAt" in stop && runners === stop.lostAt
+            ? { kind: "unavailable", code: "STORAGE_FAILED", retryable: false }
+            : runner.executor.execute(request, options)
+        }
+        if (runner.verifierAttemptIds.length === 0)
+          closedAtFirstVerifier.push((await stageFiles()).length > 0)
+        if (runner.verifierAttemptIds.length === 1) duringSecondVerifier(controller)
+        return runner.executor.execute(request, options)
+      },
+    }
+    const cycle = (signal?: AbortSignal) =>
+      runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: alias,
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+        transportWait: ports([]),
+        ...(signal === undefined ? {} : { signal }),
+      })
+    const first = await cycle(controller.signal).then(
+      (result) => ({ result, failure: undefined }),
+      (failure: unknown) => ({ result: undefined, failure }),
+    )
+    // The stop is on disk before a verifier runs, whatever happens in the grading.
+    expect(closedAtFirstVerifier).toEqual([true])
+    return { project, runner, cycle, runnerCalls: () => runners, ...first }
+  }
+
+  /**
+   * After a stop, a signal or a grader error ends only the grading. The stop is
+   * stored, and the same alias starts no session again, although the runner would answer now.
+   */
+  describe.each(STOPS)("$cause, then an event while grading", (stop) => {
+    it.each([
+      {
+        event: "signal",
+        endedBy: "cancelled",
+        verifiers: 2,
+        arrive: (controller: AbortController) => controller.abort("SIGINT"),
+      },
+      {
+        event: "thrown error",
+        endedBy: "grader_error",
+        verifiers: 1,
+        arrive: () => {
+          throw new Error("synthetic grader error")
+        },
+      },
+    ])(
+      "stores the stop after a $event, and the same alias starts nothing",
+      async ({ event, endedBy, verifiers, arrive }) => {
+        const alias = `stopped-${stop.cause}-${event}`.replaceAll(/[_ ]/gu, "-")
+        const { project, runner, cycle, runnerCalls, result, failure } = await stoppedWithEvent(
+          stop,
+          alias,
+          arrive,
+        )
+        expect(failure).toBeUndefined()
+        if (result === undefined) throw new Error("expected a sealed result")
+        expect(result.cycle.stage_artifacts).toMatchObject([
+          { stage: "same_batch", status: "closed" },
+        ])
+        const { stopped_stage_grades: grades } = result
+        expect(grades).toMatchObject({ stage: "same_batch", grading_ended_by: endedBy })
+        const secondCaseFirstArm = project.plan.arm_schedule.stages.find(
+          (item) => item.stage === "same_batch",
+        )?.repeats[0]?.first_arms[1]
+        if (secondCaseFirstArm === undefined) throw new Error("expected a second scheduled case")
+        // Session 3 is on STOPPED_CASES[1] in secondCaseFirstArm; runner_unavailable stops on
+        // session 3 (secondCaseFirstArm), while cost_unknown, rollout_budget, and transport_outage
+        // stop before session 4 (the other arm).
+        const stoppedArm =
+          stop.cause === "runner_unavailable"
+            ? secondCaseFirstArm
+            : secondCaseFirstArm === "baseline"
+              ? "candidate"
+              : "baseline"
+        // The first verifier verdict is kept. The cut-off verifier gives no verdict, but a
+        // runner timeout on the second case still counts as an observed failure.
+        expect(grades?.rows.filter((row) => row.status !== "missing")).toEqual([
+          {
+            repeat_index: 0,
+            arm: stoppedArm,
+            case_id: STOPPED_CASES[0],
+            status: "observed_true",
+            reason: "verifier_binary",
+          },
+          ...(stop.cause === "cost_unknown"
+            ? [
+                {
+                  repeat_index: 0,
+                  arm: secondCaseFirstArm,
+                  case_id: STOPPED_CASES[1],
+                  status: "observed_false",
+                  reason: "agent_timeout",
+                },
+              ]
+            : []),
+        ])
+        expect(runner.runnerAttemptIds).toHaveLength(stop.sessions)
+        expect(runner.verifierAttemptIds).toHaveLength(verifiers)
+
+        const key = await loadLocalIntegrityKey(project.root, { create: false })
+        const view = await localRunView(project.root, result, "cycle", { integrityKey: key })
+        const gradedCounts = (arm: "baseline" | "candidate") => {
+          const passed = arm === stoppedArm ? 1 : 0
+          const failed = stop.cause === "cost_unknown" && arm === secondCaseFirstArm ? 1 : 0
+          return {
+            planned: 4,
+            observed_true: passed,
+            observed_false: failed,
+            missing: 4 - passed - failed,
+          }
+        }
+        expect(view).toMatchObject({
+          classification: stop.cause === "rollout_budget" ? "rejected" : "incomplete",
+          quality_exit_code: stop.cause === "rollout_budget" ? 3 : 2,
+          accounting: { paired: 0, effects: [] },
+          stopped_stage: {
+            cause: stop.cause,
+            grades: {
+              comparison: false,
+              grading_ended_by: endedBy,
+              baseline: gradedCounts("baseline"),
+              candidate: gradedCounts("candidate"),
+            },
+          },
+        })
+        expect(localRunViewCauses(view)).toBeUndefined()
+        const report = await localRunView(project.root, result, "report", { integrityKey: key })
+        expect(report.markdown).toContain("Grades from the stopped stage are not a comparison:")
+        expect(report.markdown).toContain(
+          `Grading ended early: ${endedBy === "cancelled" ? "A signal" : "An error"} ended the grading before every finished session had a verdict.`,
+        )
+        for (const arm of ["baseline", "candidate"] as const) {
+          const counts = gradedCounts(arm)
+          expect(report.markdown).toContain(
+            `${arm}: ${counts.observed_true} passed, ${counts.observed_false} failed, ${counts.missing} missing of ${counts.planned} planned`,
+          )
+        }
+
+        const calls = runnerCalls()
+        await expect(cycle()).resolves.toEqual(result)
+        expect(runnerCalls()).toBe(calls)
+        expect(runner.verifierAttemptIds).toHaveLength(verifiers)
+      },
+      CYCLE_TIMEOUT_MS,
+    )
+  })
+
+  /**
+   * A detected credential leak still ends the command without a result. The stage is closed by
+   * then, so this is also what a process that dies while grading leaves behind: the same alias
+   * seals the stop without grades and starts no session.
+   */
+  it.each(STOPS.filter(({ cause }) => cause.startsWith("transport") || cause.startsWith("runner")))(
+    "ends without a result on a credential leak while grading after $cause, and starts nothing later",
+    async (stop) => {
+      const alias = `leak-${stop.cause}`.replaceAll("_", "-")
+      const { project, runner, cycle, runnerCalls, result, failure } = await stoppedWithEvent(
+        stop,
+        alias,
+        () => {
+          throw new LocalDockerStageError("CREDENTIAL_LEAK_DETECTED")
+        },
+      )
+      expect(result).toBeUndefined()
+      expect(failure).toMatchObject({ code: "CREDENTIAL_LEAK_DETECTED" })
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const reservation = await loadLocalRunReservation(project.root, alias)
+      await expect(localRunResultExists(project.root, reservation.run_id)).resolves.toBe(false)
+
+      const calls = runnerCalls()
+      const resumed = await cycle()
+      expect(runnerCalls()).toBe(calls)
+      expect(runner.verifierAttemptIds).toHaveLength(1)
+      expect("stopped_stage_grades" in resumed).toBe(false)
+      const view = await localRunView(project.root, resumed, "cycle", { integrityKey: key })
+      expect(view).toMatchObject({
+        classification: "incomplete",
+        stopped_stage: { cause: stop.cause },
+      })
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  it(
+    "omits the key from a run that completed",
+    async () => {
+      const project = await piProject()
+      const runner = scriptedRunner({ transportAttempts: [] })
+      scripted.executor = runner.executor
+      const result = await runLocalDockerCycle({
+        forSelfImprovementGate: true,
+        projectRoot: project.root,
+        plan: project.plan,
+        runAlias: "never-stopped",
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: DOCKER_CYCLE_CREDENTIAL }),
+      })
+      expect("stopped_stage_grades" in result).toBe(false)
+      const key = await loadLocalIntegrityKey(project.root, { create: false })
+      const view = await localRunView(project.root, result, "cycle", { integrityKey: key })
+      expect("stopped_stage" in view).toBe(false)
+    },
+    CYCLE_TIMEOUT_MS,
+  )
+
+  /**
+   * `tests/fixtures/stopped-cycle-0.0.5/local-result.json.raw` is the result that goppi 0.0.5 sealed
+   * for the first scenario above, before this key existed. It must keep its bytes and its tag.
+   */
+  it("reads a stopped result sealed by 0.0.5, which has no such key, byte for byte", async () => {
+    const fixture = join(import.meta.dirname, "../../fixtures/stopped-cycle-0.0.5")
+    const bytes = await readFile(join(fixture, "local-result.json.raw"), "utf8")
+    const key = Buffer.from(
+      (await readFile(join(fixture, "integrity-key.hex"), "utf8")).trim(),
+      "hex",
+    )
+    const result = LocalRunResultSchema.parse(JSON.parse(bytes))
+    expect("stopped_stage_grades" in result).toBe(false)
+    expect(`${JSON.stringify(result)}\n`).not.toContain("stopped_stage_grades")
+    const { authentication_tag: tag, ...payload } = result
+    expect(calculateLocalRunResultAuthenticationTag(payload, key)).toBe(tag)
+    // The stored file is the canonical form of what was read: nothing was added or defaulted.
+    expect(`${canonicalJson(result)}\n`).toBe(bytes)
+    expect(result.cycle.stage_artifacts).toMatchObject([
+      { stage: "same_batch", status: "closed", stop_receipt: { reason: "partial" } },
+    ])
+    expect(result.observations.filter(({ operation }) => operation === "verifier")).toHaveLength(4)
+  })
 })
 
 async function persistDockerAttemptJournal(
@@ -1721,6 +2786,16 @@ async function piProject(
   })
 }
 
+async function installedPackageFixture() {
+  const root = await mkdtemp(join(tmpdir(), "goppi-stopped-build-"))
+  roots.add(root)
+  await mkdir(join(root, "dist"))
+  await writeFile(join(root, "package.json"), '{"name":"goppi","version":"0.1.0"}')
+  const module = join(root, "dist", "cli.mjs")
+  await writeFile(module, "export {}\n")
+  return { moduleUrl: pathToFileURL(module).href, packageName: "goppi", packageVersion: "0.1.0" }
+}
+
 /**
  * A Docker executor that plays Pi. Runner attempts are numbered from 1 in the order they run;
  * the listed ones die at transport level before any assistant message completes, and
@@ -1744,6 +2819,8 @@ function scriptedRunner(
     stderrText?: string
     /** Replaces the verifier's `true` for the numbered verifier attempt; `undefined` keeps it. */
     verifierOutcome?: (attempt: number) => unknown
+    /** Runner attempts that reach the session time limit before any assistant message completes. */
+    timeoutAttempts?: readonly number[]
     /**
      * Runner attempts whose final message carries the block of zeros that Pi writes without usage,
      * and another model name than the requested one.
@@ -1752,14 +2829,14 @@ function scriptedRunner(
   }>,
 ) {
   const runnerAttemptIds: string[] = []
-  let verifierAttempts = 0
+  const verifierAttemptIds: string[] = []
   const executor: LocalDockerExecutor = {
     execute: async (request, options) => {
       const validated = validateDockerProcessRequest(request)
       if (!validated.ok) throw new Error(validated.code)
       if (request.operation === "verifier") {
-        verifierAttempts += 1
-        const outcome = plan.verifierOutcome?.(verifierAttempts)
+        verifierAttemptIds.push(request.attempt_id)
+        const outcome = plan.verifierOutcome?.(verifierAttemptIds.length)
         const stdout =
           outcome === undefined
             ? verifierResponse(request)
@@ -1769,6 +2846,20 @@ function scriptedRunner(
       const attempt = runnerAttemptIds.length + 1
       if (attempt === plan.crashAtAttempt) throw new Error("host crashed")
       runnerAttemptIds.push(request.attempt_id)
+      if (plan.timeoutAttempts?.includes(attempt) === true) {
+        const settled = completed(request, validated.requestDigest, "", plan)
+        if (settled.kind !== "observed") throw new Error("expected an observed attempt")
+        const { content_digest: _digest, ...receipt } = settled.receipt
+        return {
+          ...settled,
+          process: { kind: "timeout" },
+          receipt: sealDockerProcessReceipt({
+            ...receipt,
+            termination_reason: "timeout",
+            exit_code: null,
+          }),
+        }
+      }
       const text = plan.answerText?.(attempt)
       const stdout =
         plan.unreadable === true
@@ -1792,7 +2883,7 @@ function scriptedRunner(
     },
     recover: async () => ({ kind: "unavailable", code: "STORAGE_FAILED", retryable: true }),
   }
-  return { executor, runnerAttemptIds }
+  return { executor, runnerAttemptIds, verifierAttemptIds }
 }
 
 function completed(
@@ -1853,7 +2944,7 @@ function assistant(stopReason: "stop" | "error" | "toolUse", costTotal: number, 
     role: "assistant",
     content: text.length === 0 ? [] : [{ type: "text", text }],
     api: "openai-completions",
-    provider: "example-provider",
+    provider: "openai_compatible",
     model: "example-model-1",
     usage: {
       input: stopReason === "error" ? 0 : 11,

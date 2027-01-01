@@ -62,7 +62,10 @@ describe("authenticated native attempt store", () => {
           library_closure_digest: `sha256:${"b".repeat(64)}`,
         }),
       ).toThrow()
+      // A project of an earlier version has no ignore file, and this write makes no directory.
+      await rm(join(root, ".goppi/.gitignore"))
       await store.persistReceipt("library", receipt)
+      expect(await readFile(join(root, ".goppi/.gitignore"), "utf8")).toBe("*\n")
       const reader = await openNativeAttemptReader(root)
       expect((await reader.inspect("historical"))?.receipt).toEqual(historicalReceipt)
       expect(() => verifyNativeProcessReceipt(historicalReceipt)).not.toThrow()
@@ -152,7 +155,10 @@ describe("authenticated native attempt store", () => {
       await expect(openNativeAttemptReader(root)).rejects.toMatchObject({
         code: "AUTHENTICATION_KEY_MISSING",
       })
-      expect(await readdir(join(root, ".goppi"))).toEqual(["native-attempts"])
+      expect((await readdir(join(root, ".goppi"))).sort()).toEqual([
+        ".gitignore",
+        "native-attempts",
+      ])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -1,7 +1,7 @@
 import type { HardFailure } from "../../contracts/common.js"
 import { pairedDelta, totalPairedBinary } from "../../measurement/fixed-horizon.js"
 import type { PairedBinaryCounts } from "../../measurement/paired.js"
-import type { MeasurementPolicy } from "../../measurement/policy.js"
+import type { MeasurementPolicyV2 } from "../../measurement/policy.js"
 import { readImprovementRule } from "../../measurement/provider-claims.js"
 import { aggregateCounts } from "../../report/aggregation.js"
 import {
@@ -56,7 +56,7 @@ export function projectLocalRunClassification(
 export function projectLocalRunComparison(
   result: LocalRunResult,
   projection: LocalRunClassificationProjection,
-  policy: MeasurementPolicy,
+  policy: MeasurementPolicyV2,
 ): Readonly<{
   comparison_result: LocalRunComparisonResult
   comparison_result_reason: LocalRunComparisonResultReason
@@ -77,12 +77,13 @@ export function projectLocalRunComparison(
  * positive difference in the other stage does not cancel it. The rule is read from the paired
  * counts of a stage, before the sealed classification, so a gate policy that seals no improvement
  * claim cannot hide a decline, also not in a paused run. A sealed `rejected` is not `worse`: it
- * also covers an improvement claim that failed without a decline.
+ * also covers an improvement claim that failed without a decline. When the rule was not met because
+ * no stage that it reads has the minimum number of pairs, the reason says so.
  */
 function compare(
   result: LocalRunResult,
   projection: LocalRunClassificationProjection,
-  policy: MeasurementPolicy,
+  policy: MeasurementPolicyV2,
 ): LocalRunComparisonResultReason {
   if (projection.observed_change === "incomplete") return "evidence_incomplete"
   if (result.cycle.stage_artifacts.some((artifact) => artifact.status === "closed"))
@@ -102,12 +103,18 @@ function compare(
   const estimate = pairedDelta(counts)
   if (estimate > 0) {
     if (heldInMet) return "improvement_rule_met"
-    return heldIn === undefined
-      ? "observed_better_held_in_not_evaluated"
+    if (heldInCounts === undefined) return "observed_better_held_in_not_evaluated"
+    return hasTooFewPairs(heldInCounts, policy)
+      ? "observed_better_too_few_pairs"
       : "observed_better_rule_not_met"
   }
-  if (estimate < 0)
-    return heldInMet ? "held_in_met_held_out_opposite" : "observed_worse_rule_not_met"
+  if (estimate < 0) {
+    if (heldInMet) return "held_in_met_held_out_opposite"
+    // One stage with enough pairs could have met the rule, so each stage must have too few.
+    return [counts, heldInCounts ?? counts].every((stage) => hasTooFewPairs(stage, policy))
+      ? "observed_worse_too_few_pairs"
+      : "observed_worse_rule_not_met"
+  }
   return heldInMet ? "held_in_met_held_out_no_difference" : "no_observed_difference"
 }
 
@@ -127,10 +134,19 @@ function sealedHeldInClaimMet(heldIn: EvaluatedStage | undefined): boolean {
   )
 }
 
-function meetsImprovementRule(counts: PairedBinaryCounts, policy: MeasurementPolicy): boolean {
+function meetsImprovementRule(counts: PairedBinaryCounts, policy: MeasurementPolicyV2): boolean {
   return (
     readImprovementRule({ counts, observed_pairs: totalPairedBinary(counts) }, policy) === "pass"
   )
+}
+
+/**
+ * Whether the minimum number of pairs alone keeps a stage from the improvement rule. A stage without
+ * a pair of pass or fail scores has another cause, such as scores of another type.
+ */
+function hasTooFewPairs(counts: PairedBinaryCounts, policy: MeasurementPolicyV2): boolean {
+  const pairs = totalPairedBinary(counts)
+  return pairs > 0 && pairs < policy.fixed_horizon.minimum_pairs
 }
 
 function exchangeArms(counts: PairedBinaryCounts): PairedBinaryCounts {

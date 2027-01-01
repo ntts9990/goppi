@@ -2,12 +2,13 @@ import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
+import { DocumentVersionError } from "../../src/measurement/document-version.js"
 import {
   calculateMeasurementPolicyDigest,
   canonicalMeasurementPolicy,
   MeasurementPolicySchema,
-  MeasurementPolicyV1Schema,
   MeasurementPolicyV2Schema,
+  parseMeasurementPolicy,
 } from "../../src/measurement/policy.js"
 import { measureStableBinary } from "../../src/measurement/provider.js"
 import { createProviderFixture } from "./fixed-horizon-fixtures.js"
@@ -20,16 +21,33 @@ const PRIMARY_METRIC = {
 } as const
 
 describe("declared measurement policy contracts", () => {
-  it("preserves the pinned v1 canonical bytes and digest", () => {
-    const policy = createProviderFixture().request.policy
+  it("refuses removed measurement policy v1 with VERSION_NOT_READ and guidance", () => {
+    const v1 = {
+      schema: "goppi.measurement_policy.v1",
+      profile: "stable",
+      expected_repeats: 1,
+      stable_claims: createProviderFixture().request.policy.stable_claims,
+      primary_inference_repeat_index: 0,
+      confirmation: { mode: "disabled" },
+      fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 40 },
+      completeness: { maximum_case_drop_rate: 0 },
+      aa: { alpha: 0.05, minimum_splits: 20, minimum_agreement: 0.8 },
+    }
 
-    expect(MeasurementPolicyV1Schema.safeParse(policy).success).toBe(true)
-    expect(canonicalMeasurementPolicy(policy)).toBe(
-      '{"aa":{"alpha":0.05,"minimum_agreement":0.8,"minimum_splits":20},"completeness":{"maximum_case_drop_rate":0},"confirmation":{"mode":"disabled"},"expected_repeats":1,"fixed_horizon":{"alpha":0.05,"minimum_pairs":40,"non_inferiority_margin":0.1},"primary_inference_repeat_index":0,"profile":"stable","schema":"goppi.measurement_policy.v1","stable_claims":["catastrophe_absence","confirmation_readiness","data_completeness","evaluation_reliability","non_regression","selection_validity","target_improvement"]}',
-    )
-    expect(calculateMeasurementPolicyDigest(policy)).toBe(
-      "sha256:e9d66df2085090327501bc1511ded93c02cc53cc3fdda2bc4207fc262bae08bc",
-    )
+    expect(MeasurementPolicySchema.safeParse(v1).success).toBe(false)
+    expect(() => parseMeasurementPolicy(v1)).toThrow(DocumentVersionError)
+    expect(() => parseMeasurementPolicy(v1)).toThrow(/goppi\.measurement_policy\.v1/)
+    expect(() => canonicalMeasurementPolicy(v1)).toThrow(DocumentVersionError)
+    expect(() => calculateMeasurementPolicyDigest(v1)).toThrow(DocumentVersionError)
+    try {
+      parseMeasurementPolicy(v1)
+    } catch (error) {
+      expect(error).toMatchObject({
+        code: "VERSION_NOT_READ",
+        version: "goppi.measurement_policy.v1",
+        remediation: "Read the run with goppi 0.0.6. For a new test, write the new policy.",
+      })
+    }
   })
 
   it("accepts only the exact stable v2 shape with disabled confirmation", () => {
@@ -78,18 +96,14 @@ describe("declared measurement policy contracts", () => {
     ).toBe(false)
   })
 
-  it("uses the v2 digest domain and binds both declared effects", () => {
+  it("preserves the pinned v2 canonical bytes, digest domain, and declared effect bindings", () => {
     const policy = declaredPolicy()
-    const v1 = createProviderFixture().request.policy
 
+    expect(canonicalMeasurementPolicy(policy)).toBe(
+      '{"aa":{"alpha":0.05,"minimum_agreement":0.8,"minimum_splits":20},"completeness":{"maximum_case_drop_rate":0},"confirmation":{"mode":"disabled"},"expected_repeats":1,"fixed_horizon":{"alpha":0.025,"minimum_meaningful_improvement":0.05,"minimum_pairs":40,"non_inferiority_margin":0.1},"primary_inference_repeat_index":0,"primary_metric":{"analysis_unit":"case","contrast":"candidate_minus_baseline","kind":"paired_binary_task_success_rate","success_source":"independent_verifier"},"profile":"stable","schema":"goppi.measurement_policy.v2","stable_claims":["catastrophe_absence","confirmation_readiness","data_completeness","evaluation_reliability","non_regression","selection_validity","target_improvement"]}',
+    )
     expect(calculateMeasurementPolicyDigest(policy)).toBe(
       "sha256:f72ac67d6dab48949a0e02af25fc1a1e114ed626b187fd324b86605c843769fa",
-    )
-    expect(calculateMeasurementPolicyDigest(policy)).not.toBe(
-      calculateMeasurementPolicyDigest({
-        ...v1,
-        fixed_horizon: { ...v1.fixed_horizon, alpha: policy.fixed_horizon.alpha },
-      }),
     )
     expect(
       calculateMeasurementPolicyDigest(declaredPolicy({ minimumMeaningfulImprovement: 0.06 })),
@@ -100,12 +114,17 @@ describe("declared measurement policy contracts", () => {
   })
 })
 
-describe("v1 provider compatibility", () => {
+describe("v2 provider canonical byte invariance", () => {
   it.each([
-    ["held_in", "f43d28f4c471b5f066b7c6472ffbfb19450882f9de3747747b44c0eb7a24a828"],
-    ["held_out", "f6bb974f55f5ce4e59fa835753ecceadfc0094141926599ac0079cb1232eaa14"],
-  ] as const)("preserves the canonical %s result bytes", (stage, expectedDigest) => {
-    const result = measureStableBinary(createProviderFixture({ stage }))
+    ["held_in", "4271cd4a709f175aad18f464af27febe4645faadab3ba2f36fc39d527b74fb9e"],
+    ["held_out", "c233eebba7e045f14ebc72de7b71ea23b78be7fa9d2d7544b9746a16622d3333"],
+  ] as const)("preserves the canonical %s result bytes for policy v2", (stage, expectedDigest) => {
+    const result = measureStableBinary(
+      declaredFixture(
+        Array.from({ length: 80 }, () => [true, true] as const),
+        { stage },
+      ),
+    )
 
     expect(createHash("sha256").update(canonicalJson(result)).digest("hex")).toBe(expectedDigest)
   })

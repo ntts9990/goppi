@@ -27,6 +27,7 @@ import {
   deriveLocalRunInventoryPresencePaths,
   readLocalRunInventoryPresenceMarker,
 } from "../../../src/application/live-execution/inventory-presence.js"
+import { localPlanArmSchedule } from "../../../src/application/live-execution/local-plan.js"
 import {
   type ClaudeAccountRunner,
   createClaudeAccountRunner,
@@ -58,6 +59,7 @@ import {
   loadLocalRunResult,
   verifyLocalExecutionScopeResult,
 } from "../../../src/application/live-execution/run-store.js"
+import { localRunView } from "../../../src/application/live-execution/run-view.js"
 import { executeApplicationCommand } from "../../../src/application/orchestration/command-service.js"
 import { executeReadQuery } from "../../../src/application/run-query.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
@@ -67,6 +69,7 @@ import {
 } from "../../../src/evalset/local-authoring.js"
 import { assignSplit } from "../../../src/evalset/split.js"
 import { SplitPolicySchema } from "../../../src/evalset/types.js"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 import * as projectArtifacts from "../../../src/project/artifacts.js"
 import { enrollProjectDataIdentity } from "../../../src/project/project-identity-store.js"
 import * as authorityStore from "../../../src/project/workspace-authority-store.js"
@@ -91,6 +94,7 @@ import {
   FAKE_CLAUDE_PROMPTS_FILE,
   FAKE_CLAUDE_STARTED_FILE,
   type FakeClaudeBehavior,
+  NO_BUBBLEWRAP_MESSAGE,
   OTHER_MODEL_ANSWERS,
   PASSING_PROVIDER_ERRORS,
   setFakeClaudeBehavior,
@@ -167,7 +171,8 @@ function request(
   return {
     schema: "goppi.command_request.v1",
     command,
-    args,
+    args:
+      command === "cycle" || args[1] === "seal" ? [...args, "--for-self-improvement-gate"] : args,
     format: "json",
     host: { kind: "pi_extension", trusted: true, has_ui: true },
     system: { cwd: root, env: {}, node_version: process.versions.node, platform: process.platform },
@@ -182,6 +187,8 @@ async function fixture(
   claudeCaseCost = 0.5,
   claudeRolloutCost = 10,
   claudeTimeoutMs = REAL_CLAUDE_CASE_TIMEOUT_MS,
+  perCaseOrder = false,
+  baselineFirstStages: readonly ("same_batch" | "held_in" | "held_out")[] = [],
 ) {
   const root = await mkdtemp(join(tmpdir(), "native-cycle-"))
   roots.add(root)
@@ -297,6 +304,7 @@ async function fixture(
     planPath,
     JSON.stringify({
       ...authoring,
+      ...(perCaseOrder ? { schema: "goppi.local_native_cycle_plan_authoring.v2" } : {}),
       ...(accountRunner === undefined ? {} : { runner: accountRunner }),
       ...(claudeAccount
         ? {
@@ -309,7 +317,7 @@ async function fixture(
       measurement_policy: {
         ...authoring.measurement_policy,
         fixed_horizon: {
-          ...authoring.measurement_policy.fixed_horizon,
+          ...MeasurementPolicyV2Schema.parse(authoring.measurement_policy).fixed_horizon,
           minimum_pairs: 1,
           alpha: 0.49,
         },
@@ -339,22 +347,45 @@ async function fixture(
     "plan",
     "synthetic-local-better-proposal-v1-native-plan",
   )
-  const original = await loadLocalNativeCyclePlan(root, digest)
+  let original = await loadLocalNativeCyclePlan(root, digest)
+  if (baselineFirstStages.length > 0) {
+    const matchesOrder = (plan: typeof original) =>
+      baselineFirstStages.every(
+        (stageName) =>
+          plan.arm_schedule.stages.find((stage) => stage.stage === stageName)?.repeats[0]
+            ?.first_arms[0] === "baseline",
+      )
+    for (let attempt = 1; !matchesOrder(original); attempt += 1) {
+      const nextPlanId = `${authoring.plan_id}-${attempt}`
+      const nextSpec = JSON.parse(await readFile(planPath, "utf8"))
+      await writeFile(planPath, JSON.stringify({ ...nextSpec, plan_id: nextPlanId }))
+      const sealed = await execute(
+        request(root, "config", ["plan", "seal", "--spec", `${base}/native-plan-authoring.json`]),
+      )
+      if (sealed.status !== "success") throw new Error(JSON.stringify(sealed))
+      const nextDigest = await resolveLocalReference(root, "plan", nextPlanId)
+      original = await loadLocalNativeCyclePlan(root, nextDigest)
+    }
+  }
   if (repeats !== 1 || holdout) {
     const { content_digest: _digest, ...spec } = original
     const { content_digest: _gate, ...gate } = spec.gate_policy
     const {
       measurement_policy_digest: _measurement,
       gate_policy_digest: _policy,
+      arm_schedule: armSchedule,
       ...authoring
     } = spec
     const { createLocalNativeCyclePlan, storeLocalNativeCyclePlan } = await import(
       "../../../src/application/live-execution/native-plan.js"
     )
+    const stageCases = Object.fromEntries(
+      armSchedule.stages.map((stage) => [stage.stage, stage.case_ids]),
+    ) as Parameters<typeof createLocalNativeCyclePlan>[1]["stageCases"]
     const plan = createLocalNativeCyclePlan(
       {
         ...authoring,
-        schema: "goppi.local_native_cycle_plan_authoring.v1",
+        schema: "goppi.local_native_cycle_plan_authoring.v2",
         repeats,
         measurement_policy: holdout
           ? {
@@ -368,7 +399,7 @@ async function fixture(
                 contrast: "candidate_minus_baseline",
               },
               fixed_horizon: {
-                ...spec.measurement_policy.fixed_horizon,
+                ...MeasurementPolicyV2Schema.parse(spec.measurement_policy).fixed_horizon,
                 minimum_meaningful_improvement: 0.05,
               },
             }
@@ -376,9 +407,14 @@ async function fixture(
         gate_policy: gate,
         ...(holdout ? { holdout_exposure: { mode: "local_receipt_v1" } } : {}),
       },
-      { approvedDraftDigest: spec.approved_draft, proposalDigest: spec.proposal },
+      {
+        forSelfImprovementGate: true,
+        approvedDraftDigest: spec.approved_draft,
+        proposalDigest: spec.proposal,
+        ...(stageCases === undefined ? {} : { stageCases }),
+      },
     )
-    await storeLocalNativeCyclePlan(root, plan)
+    await storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
     return { root, plan, resolveCredential, execute, loopbackProvider }
   }
   return { root, plan: original, resolveCredential, execute, loopbackProvider }
@@ -400,6 +436,7 @@ describe("native cycle", () => {
     await setFakeClaudeBehavior(project.root, { run: { hang: true } })
     const controller = new AbortController()
     const pending = runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "claude-cancel",
@@ -499,7 +536,9 @@ describe("native cycle", () => {
         failure_code: "RUN_MEASURED_NOTHING",
         message:
           "No finished stage of this comparison has a case with an outcome on both sides (the run stopped at its budget).",
-        remediation: expect.stringContaining("larger budget"),
+        remediation: expect.stringContaining(
+          "A person must decide whether to start a new run and which limit it has.",
+        ),
         accounting: { paired: 0 },
       },
     })
@@ -613,21 +652,31 @@ describe("native cycle", () => {
     // A plan that 0.0.5 sealed for a claude.ai login stays readable, but starts no run.
     const { content_digest: _digest, ...spec } = project.plan
     const { content_digest: _gate, ...gate } = spec.gate_policy
-    const { measurement_policy_digest: _measurement, gate_policy_digest: _policy, ...rest } = spec
+    const {
+      measurement_policy_digest: _measurement,
+      gate_policy_digest: _policy,
+      arm_schedule: armSchedule,
+      ...rest
+    } = spec
     const { createLocalNativeCyclePlan, storeLocalNativeCyclePlan } = await import(
       "../../../src/application/live-execution/native-plan.js"
     )
+    const stageCases = Object.fromEntries(
+      armSchedule.stages.map((stage) => [stage.stage, stage.case_ids]),
+    ) as Parameters<typeof createLocalNativeCyclePlan>[1]["stageCases"]
     const authoring = {
       ...rest,
-      schema: "goppi.local_native_cycle_plan_authoring.v1",
+      schema: "goppi.local_native_cycle_plan_authoring.v2",
       runner: claudeLoginRunner(project.plan.runner.executable, await realpath(project.root)),
       gate_policy: gate,
     }
     const login = createLocalNativeCyclePlan(authoring, {
+      forSelfImprovementGate: true,
       approvedDraftDigest: spec.approved_draft,
       proposalDigest: spec.proposal,
+      ...(stageCases === undefined ? {} : { stageCases }),
     })
-    await storeLocalNativeCyclePlan(project.root, login)
+    await storeLocalNativeCyclePlan(project.root, login, { forSelfImprovementGate: true })
     expect((await loadLocalNativeCyclePlan(project.root, login.content_digest)).runner).toEqual(
       authoring.runner,
     )
@@ -685,14 +734,30 @@ describe("native cycle", () => {
       expect(text).not.toContain("Pi-reported")
     }
   })
+  function stageRuns(plan: Awaited<ReturnType<typeof fixture>>["plan"]) {
+    const runs = plan.arm_schedule.stages.flatMap((stage) => {
+      const first = stage.repeats[0]?.first_arms[0] ?? "baseline"
+      const second = first === "baseline" ? "candidate" : "baseline"
+      return [
+        { stage: stage.stage, arm: first },
+        { stage: stage.stage, arm: second },
+      ]
+    })
+    return (stage: "same_batch" | "held_in" | "held_out", arm: "baseline" | "candidate") =>
+      runs.findIndex((item) => item.stage === stage && item.arm === arm) + 1
+  }
+
   it.each(PASSING_PROVIDER_ERRORS)(
     "does not call a Claude comparison worse for HTTP $status in one late case",
     async ({ kind, status }) => {
       const project = await fixture(1, false, undefined, true)
+      const runAt = stageRuns(project.plan)
       // The candidate is better until the last stage. There the baseline is correct, and the
       // candidate gets no answer.
       await setFakeClaudeBehavior(project.root, {
-        addsNumbers: { exceptRuns: [1, 3] },
+        addsNumbers: {
+          exceptRuns: [runAt("same_batch", "baseline"), runAt("held_in", "baseline")],
+        },
         whenPrompt: "Use addition.",
         whenRuns: [3],
         run: { providerError: { kind, status } },
@@ -741,9 +806,12 @@ describe("native cycle", () => {
   ] as const)(
     "counts a Claude case that ends with $subtype as a failure on either side",
     async ({ subtype, reason }) => {
-      const run = async (behavior: FakeClaudeBehavior, alias: string) => {
+      const run = async (
+        behaviorFor: (plan: Awaited<ReturnType<typeof fixture>>["plan"]) => FakeClaudeBehavior,
+        alias: string,
+      ) => {
         const project = await fixture(1, false, undefined, true)
-        await setFakeClaudeBehavior(project.root, behavior)
+        await setFakeClaudeBehavior(project.root, behaviorFor(project.plan))
         const result = await project.execute(
           request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
         )
@@ -753,27 +821,31 @@ describe("native cycle", () => {
         return { result, stored, markdown: (report.data as { markdown: string }).markdown }
       }
       // Both sides are correct in the last stage, but the candidate gives no answer there.
-      const candidate = await run(
-        {
-          addsNumbers: { exceptRuns: [1, 3] },
+      const candidate = await run((plan) => {
+        const runAt = stageRuns(plan)
+        return {
+          addsNumbers: {
+            exceptRuns: [runAt("same_batch", "baseline"), runAt("held_in", "baseline")],
+          },
           whenPrompt: "Use addition.",
           whenRuns: [3],
           run: { unanswered: { subtype } },
-        },
-        "claude-candidate-limit",
-      )
+        }
+      }, "claude-candidate-limit")
       expect(candidate.markdown).toContain("pass to fail 1;")
       expect(candidate.result.data).toMatchObject({ observed_change: "worse" })
       // The baseline gives no answer in its first case, and a wrong one in the others.
-      const baseline = await run(
-        {
-          addsNumbers: { exceptRuns: [3, 5] },
+      const baseline = await run((plan) => {
+        const runAt = stageRuns(plan)
+        return {
+          addsNumbers: {
+            exceptRuns: [runAt("held_in", "baseline"), runAt("held_out", "baseline")],
+          },
           whenPrompt: "Use subtraction.",
           whenRuns: [1],
           run: { unanswered: { subtype } },
-        },
-        "claude-baseline-limit",
-      )
+        }
+      }, "claude-baseline-limit")
       expect(baseline.result.data).toMatchObject({ observed_change: "better" })
       expect(candidate.markdown).toContain("endpoint failures: 1 (baseline 0, candidate 1)")
       expect(baseline.markdown).toContain("endpoint failures: 1 (baseline 1, candidate 0)")
@@ -802,10 +874,15 @@ describe("native cycle", () => {
   ] as const)(
     "says below a wrong worse that the %s limit stopped Claude Code",
     async (name, run, limit) => {
-      const project = await fixture(1, false, undefined, true, false, 0.5, 10, 5_000)
+      const project = await fixture(1, false, undefined, true, false, 0.5, 10, 5_000, false, [
+        "held_out",
+      ])
+      const runAt = stageRuns(project.plan)
       // Both sides are correct in the last stage, but Goppi stops the candidate there.
       await setFakeClaudeBehavior(project.root, {
-        addsNumbers: { exceptRuns: [1, 3] },
+        addsNumbers: {
+          exceptRuns: [runAt("same_batch", "baseline"), runAt("held_in", "baseline")],
+        },
         whenPrompt: "Use addition.",
         whenRuns: [3],
         run,
@@ -981,7 +1058,18 @@ describe("native cycle", () => {
     },
   )
   it("refuses a comparison whose candidate side ran with another Claude Code version", async () => {
-    const project = await fixture(1, false, undefined, true)
+    const project = await fixture(
+      1,
+      false,
+      undefined,
+      true,
+      false,
+      0.5,
+      10,
+      REAL_CLAUDE_CASE_TIMEOUT_MS,
+      false,
+      ["same_batch"],
+    )
     await setFakeClaudeBehavior(project.root, {
       whenPrompt: "Use addition.",
       run: { init: { claude_code_version: "2.1.354" } },
@@ -1054,6 +1142,135 @@ describe("native cycle", () => {
     const sides = stored.observations.filter((item) => item.operation === "verifier")
     expect(new Set(sides.map((item) => item.variant))).toEqual(new Set(["baseline"]))
   }, 60_000)
+  it.each([
+    [
+      "an error of the payment",
+      { providerError: { kind: "billing_error", status: 402 } },
+      { cli_version: "2.1.341", authentication: "api_key", error: "billing_error" },
+      { http_status: 402, stop: "billing_refused" },
+      "CLAUDE_BILLING_REFUSED",
+      "check the credit balance",
+    ],
+    [
+      "a model or an address that the provider does not find",
+      { providerError: { kind: "model_not_found", status: 404 } },
+      { cli_version: "2.1.341", authentication: "api_key", error: "model_not_found" },
+      { http_status: 404, stop: "model_not_found" },
+      "CLAUDE_MODEL_NOT_FOUND",
+      "The error does not tell which of the two it is.",
+    ],
+    [
+      "a start without bubblewrap",
+      { startFailure: { variable: "HOME", text: `${NO_BUBBLEWRAP_MESSAGE} STDERR_CANARY` } },
+      { exit_code: 1 },
+      { stop: "bubblewrap_required" },
+      "CLAUDE_BUBBLEWRAP_REQUIRED",
+      "sudo apt-get install -y bubblewrap",
+    ],
+    [
+      "a start that fails for another reason",
+      { startFailure: { variable: "HOME", text: "STDERR_CANARY" } },
+      { exit_code: 1 },
+      { stop: "cli_failed" },
+      "CLAUDE_CLI_FAILED",
+      / To run again, use a new run alias\. Command: \(D=.*exit \$\?; \}\)$/u,
+    ],
+  ])("stops a comparison at the first case for %s", async (_label, run, known, end, code, fix) => {
+    const project = await fixture(1, false, undefined, true)
+    await setFakeClaudeBehavior(project.root, { run })
+    const alias = "claude-stopped-start"
+    const args = ["--plan", project.plan.plan_id, "--run", alias]
+    const failed = await project.execute(request(project.root, "cycle", args))
+    expect(failed).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: code,
+        remediation:
+          typeof fix === "string" ? expect.stringContaining(fix) : expect.stringMatching(fix),
+        accounting: { paired: 0 },
+      },
+    })
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, alias, key)
+    expect(stored.observations.map((item) => item.runner_report)).toEqual([{ ...known, ...end }])
+    await rm(join(project.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+    expect(JSON.stringify(failed)).not.toContain("STDERR_CANARY")
+    expect(await projectFilesContaining(project.root, "STDERR_CANARY")).toEqual([])
+  })
+  it.each([
+    // Each stage has one pair. The candidate side starts after the baseline side.
+    ["the first case of the candidate", "Use addition.", 1, { classification: "incomplete" }, 2, 1],
+    ["the second pair", "Use subtraction.", 2, { classification: "incomplete" }, 4, 1],
+  ] as const)(
+    "counts an HTTP 404 in %s as missing, like an overload, and does not stop",
+    async (_label, whenPrompt, nth, data, attempts, missing) => {
+      const views = []
+      for (const [kind, status] of [
+        ["overloaded", 529],
+        ["model_not_found", 404],
+        ["billing_error", 402],
+      ] as const) {
+        const project = await fixture(
+          1,
+          false,
+          undefined,
+          true,
+          false,
+          0.5,
+          10,
+          REAL_CLAUDE_CASE_TIMEOUT_MS,
+          false,
+          ["same_batch"],
+        )
+        await setFakeClaudeBehavior(project.root, {
+          addsNumbers: { exceptRuns: [] },
+          whenPrompt,
+          whenRuns: [nth],
+          run: { providerError: { kind, status } },
+        })
+        const alias = "claude-late-refusal"
+        const result = await project.execute(
+          request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", alias]),
+        )
+        const key = await loadLocalIntegrityKey(project.root, { create: false })
+        const stored = await loadLocalRunResult(project.root, alias, key)
+        const runs = stored.observations.filter((item) => item.operation === "runner")
+        expect(runs.filter((item) => item.runner_report?.stop !== undefined)).toEqual([])
+        expect(runs).toHaveLength(attempts)
+        const { failure_code, classification, accounting } = result.data as Record<string, unknown>
+        views.push({
+          status: result.status,
+          exit_code: result.exit_code,
+          failure_code,
+          classification,
+          accounting: { ...(accounting as object), cost: undefined, duration: undefined },
+        })
+      }
+      const [overload, ...late] = views
+      expect(overload).toMatchObject({ ...data, accounting: { missing } })
+      expect(late).toEqual([overload, overload])
+    },
+    90_000,
+  )
+  it("remembers a finished answer when it resumes a run and the provider then sends HTTP 402", async () => {
+    const project = await fixture(1, false, undefined, true)
+    const input = { ...project, projectRoot: project.root, runAlias: "claude-resumed-refusal" }
+    const onSettledAnswer = async () => {
+      throw new Error("the controller died")
+    }
+    await expect(
+      runLocalNativeCycle({ forSelfImprovementGate: true, ...input, onSettledAnswer }),
+    ).rejects.toThrow("the controller died")
+    await setFakeClaudeBehavior(project.root, {
+      run: { providerError: { kind: "billing_error", status: 402 } },
+    })
+    const resumed = await runLocalNativeCycle({ ...input, forSelfImprovementGate: true })
+    const reports = resumed.observations.flatMap((item) => item.runner_report ?? [])
+    expect(reports).toHaveLength(2)
+    expect(reports.map((item) => item.http_status)).toContain(402)
+    expect(reports.filter((item) => item.stop !== undefined)).toEqual([])
+  }, 60_000)
   it("fails a comparison at the first case when the provider refuses the key", async () => {
     const project = await fixture(1, false, undefined, true)
     await setFakeClaudeBehavior(project.root, {
@@ -1107,12 +1324,69 @@ describe("native cycle", () => {
     const again = ["--plan", project.plan.plan_id, "--run", "claude-working-key"]
     expect((await project.execute(request(project.root, "cycle", again))).status).toBe("success")
   }, 60_000)
+  /**
+   * Each stage has one case. The candidate wins the first stage, and the provider refuses the key
+   * at its second session. The finished baseline session of that stage is graded; the part that
+   * was observed looks like an improvement (1 of 1 against 0 of 2), and it must decide nothing.
+   */
+  it("grades the finished session of a stage that a refused key stopped, and concludes nothing", async () => {
+    const project = await fixture(
+      1,
+      false,
+      undefined,
+      true,
+      false,
+      0.5,
+      10,
+      REAL_CLAUDE_CASE_TIMEOUT_MS,
+      false,
+      ["held_in"],
+    )
+    const runAt = stageRuns(project.plan)
+    await setFakeClaudeBehavior(project.root, {
+      addsNumbers: { exceptRuns: [runAt("same_batch", "baseline"), runAt("held_in", "baseline")] },
+      whenPrompt: "Use addition.",
+      whenRuns: [2],
+      run: { providerError: { kind: "authentication_failed", status: 401 } },
+    })
+    const alias = "claude-late-refusal"
+    const args = ["--plan", project.plan.plan_id, "--run", alias]
+    const failed = await project.execute(request(project.root, "cycle", args))
+    expect(failed).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: "CLAUDE_API_KEY_REFUSED",
+        classification: "incomplete",
+        observed_change: "incomplete",
+        comparison_result: "not_available",
+        accounting: { paired: 1, effects: [], pair_outcomes: [{ fail_to_pass: 1 }] },
+        stopped_stage: {
+          stage: "held_in",
+          reason: "partial",
+          cause: "runner_stop",
+          grades: {
+            comparison: false,
+            baseline: { planned: 1, observed_true: 0, observed_false: 1, missing: 0 },
+            candidate: { planned: 1, observed_true: 0, observed_false: 0, missing: 1 },
+          },
+        },
+      },
+    })
+    const prompts = () => readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+    expect((await prompts()).match(/Arithmetic task/gu)).toHaveLength(4)
+    // The key works again, but the stopped alias starts no session and gives the same result.
+    await setFakeClaudeBehavior(project.root, { addsNumbers: { exceptRuns: [] } })
+    const again = await project.execute(request(project.root, "cycle", args))
+    expect(again).toMatchObject({ exit_code: 3, data: { failure_code: "CLAUDE_API_KEY_REFUSED" } })
+    expect((await prompts()).match(/Arithmetic task/gu)).toHaveLength(4)
+  }, 60_000)
   it("does not start a case again when it resumes a Claude run that a changed CLI stopped", async () => {
     const project = await fixture(1, false, undefined, true)
     await setFakeClaudeBehavior(project.root, { run: { init: { tools: ["Bash"] } } })
     const alias = "claude-resumed-stop"
     const input = { ...project, projectRoot: project.root, runAlias: alias }
-    const stopped = await runLocalNativeCycle(input)
+    const stopped = await runLocalNativeCycle({ ...input, forSelfImprovementGate: true })
     const reports = stopped.observations.map((item) => item.runner_report)
     expect(reports).toEqual([
       { cli_version: "2.1.341", authentication: "api_key", stop: "tools_changed" },
@@ -1124,7 +1398,7 @@ describe("native cycle", () => {
     await setFakeClaudeBehavior(project.root, {})
     // No model call remains, so the key is not needed any more.
     project.resolveCredential.mockClear().mockRejectedValue(new Error("no key is needed"))
-    const resumed = await runLocalNativeCycle(input)
+    const resumed = await runLocalNativeCycle({ ...input, forSelfImprovementGate: true })
     expect(project.resolveCredential).not.toHaveBeenCalled()
     expect(resumed.cycle.status).toBe("stopped")
     expect(resumed.observations.map((item) => item.runner_report)).toEqual(reports)
@@ -1146,7 +1420,7 @@ describe("native cycle", () => {
       const report = await project.execute(request(project.root, "report", ["--run", alias]))
       return [JSON.stringify(shown.data), (report.data as { markdown: string }).markdown]
     }
-    const first = await runLocalNativeCycle(input)
+    const first = await runLocalNativeCycle({ ...input, forSelfImprovementGate: true })
     expect(first.observations.map((item) => item.stage)).toEqual(
       expect.arrayContaining(["same_batch", "held_in"]),
     )
@@ -1160,7 +1434,7 @@ describe("native cycle", () => {
     const directory = join(project.root, ".goppi/runs", first.reservation.run_id.slice(7))
     for (const name of ["local-result.json", "local-stages/held_in", "stages/held_in"])
       await rm(join(directory, name), { recursive: true })
-    const resumed = await runLocalNativeCycle(input)
+    const resumed = await runLocalNativeCycle({ ...input, forSelfImprovementGate: true })
     expect(resumed.resume_replays).toHaveLength(2)
     for (const text of await screens()) {
       expect(text).toContain(
@@ -1178,15 +1452,17 @@ describe("native cycle", () => {
     const onSettledAnswer = async () => {
       throw new Error("the controller died")
     }
-    await expect(runLocalNativeCycle({ ...input, onSettledAnswer })).rejects.toThrow(
-      "the controller died",
-    )
+    await expect(
+      runLocalNativeCycle({ forSelfImprovementGate: true, ...input, onSettledAnswer }),
+    ).rejects.toThrow("the controller died")
     project.resolveCredential.mockClear().mockResolvedValueOnce({})
-    await expect(runLocalNativeCycle(input)).rejects.toMatchObject({
+    await expect(
+      runLocalNativeCycle({ ...input, forSelfImprovementGate: true }),
+    ).rejects.toMatchObject({
       code: "CLAUDE_API_KEY_MISSING",
     })
     expect(project.resolveCredential).toHaveBeenCalledTimes(1)
-    const resumed = await runLocalNativeCycle(input)
+    const resumed = await runLocalNativeCycle({ ...input, forSelfImprovementGate: true })
     const runs = resumed.observations.filter((item) => item.operation === "runner")
     expect(runs.map((item) => item.variant).toSorted()).toEqual(["baseline", "candidate"])
     const prompts = await readFile(join(project.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
@@ -1278,6 +1554,78 @@ describe("native cycle", () => {
     )
     // Two arms, four exchange commands and a replay take longer than the default on a busy machine.
   }, 60_000)
+  it("runs both Claude account arms in the sealed per-case order", async () => {
+    // Given a plan of the authoring version that seals the arm order, with the Claude runner
+    const project = await fixture(1, false, undefined, true, false, 0.5, 10, undefined, true)
+    const schedule = localPlanArmSchedule(project.plan)
+    if (schedule === undefined) throw new Error("expected a sealed arm schedule")
+    // When
+    const result = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", "claude-order"]),
+    )
+    expect(result.status).toBe("success")
+    // Then each case ran its sealed first arm and then the other, read from the stored times
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, "claude-order", key)
+    expect(stored.profile).toBe("claude_code_2_1_341_native")
+    const sessions = stored.observations.filter((item) => item.operation === "runner")
+    expect(sessions.length).toBeGreaterThanOrEqual(2)
+    const startOf = (stage: string, arm: string) =>
+      sessions.find((item) => item.stage === stage && item.variant === arm)?.receipt
+        .observed_started_at ?? ""
+    for (const stage of new Set(sessions.map((item) => item.stage))) {
+      const first = schedule.stages.find((item) => item.stage === stage)?.repeats[0]?.first_arms[0]
+      expect(
+        ["baseline", "candidate"].sort((left, right) =>
+          startOf(stage, left).localeCompare(startOf(stage, right)),
+        )[0],
+      ).toBe(first)
+    }
+    const view = await localRunView(project.root, stored, "cycle", { integrityKey: key })
+    // Goppi counts no images for Claude Code, so the self-improvement gate reads that it does not apply.
+    expect(view.unplanned_image_failures).toEqual({ status: "not_applicable" })
+    expect(view.arm_order).toMatchObject({
+      planned: "sealed_first_arm_per_case",
+      observed: {
+        pairs_in_planned_order: sessions.length / 2,
+        pairs_in_other_order: 0,
+        pairs_without_two_start_times: 0,
+      },
+    })
+  }, 60_000)
+  it("stops a Claude account cycle inside a case and grades its finished first session", async () => {
+    // Given the sealed per-case order and a rollout budget of exactly the cost of one session
+    const project = await fixture(1, false, undefined, true, false, 0.5, 0.0125, undefined, true)
+    const first = localPlanArmSchedule(project.plan)?.stages[0]?.repeats[0]?.first_arms[0]
+    // When
+    const result = await project.execute(
+      request(project.root, "cycle", ["--plan", project.plan.plan_id, "--run", "claude-stop"]),
+    )
+    expect(result).toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: { failure_code: "RUN_MEASURED_NOTHING", accounting: { paired: 0 } },
+    })
+    // Then the second session of the case never started, and the first one, of the sealed first
+    // arm, was graded without another session.
+    const key = await loadLocalIntegrityKey(project.root, { create: false })
+    const stored = await loadLocalRunResult(project.root, "claude-stop", key)
+    expect(stored.cycle.status).toBe("stopped")
+    expect(
+      stored.observations.map((item) => [item.operation, item.stage, item.variant]).sort(),
+    ).toEqual([
+      ["runner", "same_batch", first],
+      ["verifier", "same_batch", first],
+    ])
+    expect(stored).toMatchObject({
+      stopped_stage_grades: {
+        stage: "same_batch",
+        rows: [{ repeat_index: 0, arm: first, reason: "verifier_binary" }],
+      },
+    })
+    const view = await localRunView(project.root, stored, "cycle", { integrityKey: key })
+    expect(view).toMatchObject({ classification: "rejected", accounting: { effects: [] } })
+  }, 60_000)
   it("rejects an oversized reachable inventory before reservation or process dispatch", async () => {
     const project = await fixture()
     inventoryCapacity.mockImplementationOnce(() => {
@@ -1288,6 +1636,7 @@ describe("native cycle", () => {
 
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "oversized-inventory-plan",
@@ -1363,6 +1712,7 @@ describe("native cycle", () => {
     try {
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "final-inventory-loss",
@@ -1419,6 +1769,7 @@ describe("native cycle", () => {
     try {
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "finalization-authority",
@@ -1461,6 +1812,7 @@ describe("native cycle", () => {
     try {
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "mid-stage-authority",
@@ -1497,6 +1849,7 @@ describe("native cycle", () => {
     try {
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: project.root,
           plan: project.plan,
           runAlias: "activation-race",
@@ -1518,26 +1871,35 @@ describe("native cycle", () => {
   it("keeps legacy identity on data enrollment and binds explicit workspace authority", async () => {
     const project = await fixture()
     const input = { projectRoot: project.root, plan: project.plan, runAlias: "identity-probe" }
-    const legacy = await prepareLocalNativeCycle(input)
+    const legacy = await prepareLocalNativeCycle({ ...input, forSelfImprovementGate: true })
     await enrollProjectDataIdentity(project.root)
-    expect((await prepareLocalNativeCycle(input)).executionIdentityDigest).toBe(
-      legacy.executionIdentityDigest,
-    )
+    expect(
+      (await prepareLocalNativeCycle({ ...input, forSelfImprovementGate: true }))
+        .executionIdentityDigest,
+    ).toBe(legacy.executionIdentityDigest)
     expect(legacy.workspaceAuthorityBindingDigest).toBeUndefined()
     const clean = await fixture()
     await enrollProjectDataIdentity(clean.root)
     const activation = await activateWorkspaceAuthority(clean.root)
     const activatedInput = { projectRoot: clean.root, plan: clean.plan, runAlias: "identity-probe" }
-    const active = await prepareLocalNativeCycle(activatedInput)
+    const active = await prepareLocalNativeCycle({
+      ...activatedInput,
+      forSelfImprovementGate: true,
+    })
     expect(active.workspaceAuthorityBindingDigest).toBe(activation.authority.binding_digest)
-    expect((await prepareLocalNativeCycle(activatedInput)).executionIdentityDigest).toBe(
-      active.executionIdentityDigest,
-    )
+    expect(
+      (await prepareLocalNativeCycle({ ...activatedInput, forSelfImprovementGate: true }))
+        .executionIdentityDigest,
+    ).toBe(active.executionIdentityDigest)
     const copiedRoot = await mkdtemp(join(tmpdir(), "native-authority-copy-"))
     roots.add(copiedRoot)
     await cp(clean.root, copiedRoot, { recursive: true })
     await expect(
-      prepareLocalNativeCycle({ ...activatedInput, projectRoot: copiedRoot }),
+      prepareLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...activatedInput,
+        projectRoot: copiedRoot,
+      }),
     ).rejects.toMatchObject({
       code: "WORKSPACE_AUTHORITY_ROOT_MISMATCH",
     })
@@ -1557,7 +1919,12 @@ describe("native cycle", () => {
     )
     // When / Then
     await expect(
-      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: "policy-blocked" }),
+      runLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...project,
+        projectRoot: project.root,
+        runAlias: "policy-blocked",
+      }),
     ).rejects.toMatchObject({ code: "NATIVE_POLICY_REQUIRES_CONTAINER" })
     expect(project.resolveCredential).not.toHaveBeenCalled()
     await expect(readdir(join(project.root, ".goppi/native-attempts"))).rejects.toMatchObject({
@@ -1569,6 +1936,7 @@ describe("native cycle", () => {
     const project = await fixture()
     // When
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: "native-real",
@@ -1580,6 +1948,7 @@ describe("native cycle", () => {
       .spyOn(nativePreparation, "prepareLocalNativeCycle")
       .mockRejectedValue(new Error("completed replay prepared a new execution"))
     const replay = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "native-real",
@@ -1618,6 +1987,7 @@ describe("native cycle", () => {
     expect(await treeBytes(runDirectory)).toEqual(beforeReplay)
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-real",
@@ -1666,7 +2036,7 @@ describe("native cycle", () => {
       alias: "native-real",
       generatedAt: "2026-10-08T00:00:00.000Z",
     })
-    expect(summary.plan.schema).toBe("goppi.local_native_cycle_plan.v1")
+    expect(summary.plan.schema).toBe("goppi.local_native_cycle_plan.v2")
     expect(summary.readPaths).toContain(
       `.goppi/native-plans/${project.plan.content_digest.slice(7)}.json`,
     )
@@ -1685,6 +2055,7 @@ describe("native cycle", () => {
     const beforeOfflineReplay = await treeBytes(runDirectory)
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-real",
@@ -1717,6 +2088,7 @@ describe("native cycle", () => {
     const alias = "native-candidate-throws"
     // When
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: alias,
@@ -1771,6 +2143,7 @@ describe("native cycle", () => {
       const alias = "native-incomplete-kill"
       // When
       const result = await runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: alias,
@@ -1804,6 +2177,7 @@ describe("native cycle", () => {
     const alias = "native-lost-observation"
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: alias,
@@ -1834,6 +2208,7 @@ describe("native cycle", () => {
     )
     const credentialsBefore = project.resolveCredential.mock.calls.length
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: alias,
@@ -1866,7 +2241,12 @@ describe("native cycle", () => {
     const credentialsBefore = project.resolveCredential.mock.calls.length
 
     await expect(
-      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: alias }),
+      runLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...project,
+        projectRoot: project.root,
+        runAlias: alias,
+      }),
     ).rejects.toMatchObject({ code: "LOCAL_RUN_FIXED_PROGRAM_CHANGED" })
     // The command answers the alias as input to change, with the same two ways forward.
     const refused = await project.execute(
@@ -1918,7 +2298,12 @@ describe("native cycle", () => {
 
     // Such a marker is version 1 for every run but a native Pi one, and this run began under it.
     await expect(
-      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: alias }),
+      runLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...project,
+        projectRoot: project.root,
+        runAlias: alias,
+      }),
     ).rejects.toMatchObject({ code: "LOCAL_RUN_FIXED_PROGRAM_CHANGED" })
   })
 
@@ -1927,6 +2312,7 @@ describe("native cycle", () => {
     const alias = "native-repeat-identity"
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: alias,
@@ -1969,6 +2355,7 @@ describe("native cycle", () => {
 
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: alias,
@@ -1988,6 +2375,7 @@ describe("native cycle", () => {
     const settledAnswers: import("../../../src/application/live-execution/stage.js").LocalSettledAnswer[] =
       []
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: "native-paused",
@@ -2085,6 +2473,7 @@ describe("native cycle", () => {
     const replayedAnswers: typeof settledAnswers = []
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-paused",
@@ -2096,6 +2485,7 @@ describe("native cycle", () => {
     expect(replayedAnswers).toEqual([])
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-paused",
@@ -2113,6 +2503,7 @@ describe("native cycle", () => {
     })
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-paused",
@@ -2121,6 +2512,7 @@ describe("native cycle", () => {
     expect((await readdir(join(project.root, ".goppi/native-attempts"))).length).toBe(attemptCount)
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-paused",
@@ -2136,6 +2528,7 @@ describe("native cycle", () => {
     let failedCallbacks = 0
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-paused-callback-failure",
@@ -2156,6 +2549,7 @@ describe("native cycle", () => {
     const project = await fixture(2, true)
     // When
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: "native-repeat",
@@ -2169,6 +2563,7 @@ describe("native cycle", () => {
     expect(result.observations.every((item) => "repeat_index" in item)).toBe(true)
     expect(
       await runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-repeat",
@@ -2179,8 +2574,12 @@ describe("native cycle", () => {
     const project = await fixture()
     const common = { ...project, projectRoot: project.root, runAlias: "native-race" }
     const settled = await Promise.allSettled([
-      runLocalNativeCycle(common),
-      runLocalNativeCycle({ ...common, pauseAfterStage: "same_batch" }),
+      runLocalNativeCycle({ ...common, forSelfImprovementGate: true }),
+      runLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...common,
+        pauseAfterStage: "same_batch",
+      }),
     ])
     expect(settled.filter((entry) => entry.status === "fulfilled")).toHaveLength(1)
     expect(settled.filter((entry) => entry.status === "rejected")).toHaveLength(1)
@@ -2224,7 +2623,12 @@ describe("native cycle", () => {
         await firstResumes
         return outcome
       })
-    const first = runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: alias })
+    const first = runLocalNativeCycle({
+      forSelfImprovementGate: true,
+      ...project,
+      projectRoot: project.root,
+      runAlias: alias,
+    })
     await firstReserved
     const prepare = vi.spyOn(nativePreparation, "prepareLocalNativeCycle")
     const secondExecutor = {
@@ -2237,6 +2641,7 @@ describe("native cycle", () => {
     }
     // When: the same command starts again on the same alias.
     const second = runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: alias,
@@ -2276,6 +2681,7 @@ describe("native cycle", () => {
     const alias = "native-killed-controller"
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: alias,
@@ -2288,6 +2694,7 @@ describe("native cycle", () => {
     const begun = await loadLocalRunReservation(project.root, alias)
     // When
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: alias,
@@ -2306,13 +2713,19 @@ describe("native cycle", () => {
   it("replays a sealed run without its claim, and refuses another host's claim before reserving", async () => {
     const project = await fixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: "native-sealed",
     })
     const held = await claimLocalRun(project.root, "native-sealed")
     await expect(
-      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: "native-sealed" }),
+      runLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...project,
+        projectRoot: project.root,
+        runAlias: "native-sealed",
+      }),
     ).resolves.toEqual(result)
     await held.release()
 
@@ -2322,7 +2735,12 @@ describe("native cycle", () => {
     })
     const prepare = vi.spyOn(nativePreparation, "prepareLocalNativeCycle")
     await expect(
-      runLocalNativeCycle({ ...project, projectRoot: project.root, runAlias: "native-elsewhere" }),
+      runLocalNativeCycle({
+        forSelfImprovementGate: true,
+        ...project,
+        projectRoot: project.root,
+        runAlias: "native-elsewhere",
+      }),
     ).rejects.toMatchObject({ code: "LOCAL_RUN_CLAIM_UNCONFIRMED" })
     expect(prepare).not.toHaveBeenCalled()
     prepare.mockRestore()
@@ -2336,6 +2754,7 @@ describe("native cycle", () => {
     const cancelled = new AbortController()
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-cancelled",
@@ -2355,6 +2774,7 @@ describe("native cycle", () => {
     const abandoned = new AbortController()
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: "native-cleanup-pending",
@@ -2385,6 +2805,7 @@ describe("native cycle", () => {
     const claim = vi.spyOn(runClaim, "claimLocalRun").mockImplementationOnce(async (...args) => {
       // The controller before this one reserves the alias, fails and releases it in between.
       await runLocalNativeCycle({
+        forSelfImprovementGate: true,
         ...project,
         projectRoot: project.root,
         runAlias: alias,
@@ -2404,6 +2825,7 @@ describe("native cycle", () => {
     })
     // When
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: alias,
@@ -2447,6 +2869,7 @@ async function stopAfterFirstNativeObservation(
 ): Promise<void> {
   await expect(
     runLocalNativeCycle({
+      forSelfImprovementGate: true,
       ...project,
       projectRoot: project.root,
       runAlias: alias,

@@ -9,6 +9,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { inspectTaskWorldExposure } from "../../src/application/task-world/materialize.js"
 import { runWorldCli } from "../../src/cli/world.js"
 
+// Making and committing 2,000 files is the slow part, not the product. An idle Mac needs about 3 s of a
+// test's 5 s for it. On a busy one (load 18 to 22), `git add` took 16.0 s of a test's 23.9 s, and
+// another test took about 52 s.
+vi.setConfig({ testTimeout: 180_000 })
+
 const spawned = vi.hoisted(() => ({ count: 0 }))
 
 vi.mock("node:child_process", async (importOriginal) => {

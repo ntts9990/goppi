@@ -7,7 +7,7 @@ import { judgeScenario, runScenarios } from "../../examples/rsi-gate/scenario-ru
  * The number of synthetic scenarios of the RSI gate example. Change it when you add or remove a
  * scenario. So a scenario cannot leave the example without a change here.
  */
-const EXPECTED_SCENARIOS = 194
+const EXPECTED_SCENARIOS = 223
 
 test("the RSI gate example gives the expected answer for each synthetic scenario", () => {
   const report = runScenarios(judgeScenario)

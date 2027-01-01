@@ -281,18 +281,40 @@ volume is kept (`retained_for_operator`) only when the gateway ledger or exchang
 not be captured; a ledger absent from the owned volume means the gateway never listened, which is
 recorded as not contacted and the volume is removed.
 
+If Docker times out while creating the gateway and it cannot be found by name, cleanup stays
+`pending`. On the host that started the attempt, run
+`goppi task recover --project <project> --task <task-id> --human`. Recovery checks the reserved
+name, ownership labels and image before it removes a late container. A container with the same
+name that fails those checks is left in place.
+
+If Docker answers that the gateway is still not visible, recovery exits with status 3 and
+`task show --human` reports that Goppi could not confirm whether a gateway holding the API key
+remains. It shows the command to check again on the same host. You can create a new task in the
+meantime. Before the first not-found answer, an unreachable Docker daemon or a failed lookup
+keeps recovery as the next action.
+
 ## What is stored, and what each part is for
 
 The records of a project are under `.goppi/` in the project root. Only the host key and the
-one-use records of `goppi task` grants, described above, are in your home directory. Files are
-created at mode `0600` and directories at `0700`. Native runs also use temporary directories outside
-the project. The copies of executables stay there after a run: see [Reclaim disk](#reclaim-disk).
+one-use records of `goppi task` grants, described above, are in your home directory. Private records
+use mode `0600` for files and `0700` for directories. Published workspace snapshots are an exception:
+their files are read-only (`0444`) and their directories use `0755`, inside the private `.goppi/`
+tree. Native runs also use temporary directories outside the project. The copies of executables stay
+there after a run: see [Reclaim disk](#reclaim-disk).
 
-**Keep `.goppi/` out of Git yourself.** Goppi does not write a `.gitignore`, and its commands do not
-warn you. Without a rule, `git add .` adds the signing keys and the private evaluation cases. Before
-the first commit, add the line `.goppi/` to the `.gitignore` of the project. Then run
-`git check-ignore .goppi/config.json` in the project root. It prints that path if the rule works. If
-it prints nothing, the rule is missing or Git already tracks the file.
+**Goppi keeps `.goppi/` out of a plain `git add`.** The folder holds the signing keys and the private
+evaluation cases. When Goppi creates the folder, it writes the file `.goppi/.gitignore` with the line
+`*`. In a project of 0.0.6 or earlier, the next command that writes a record adds the file. A command
+that only reads does not add it. Until then, `goppi doctor` reports `GOPPI_DIRECTORY_NOT_IGNORED`, and
+you must not run `git add .`. If `.goppi/.gitignore` already
+exists, Goppi does not change it. Goppi never changes the `.gitignore` of the project. The rule does
+not cover other files with private data, for example a `.env` file or an exported result.
+
+To check the rule, run `git check-ignore .goppi/config.json` in the project root. It prints that path
+if the rule works. If it prints nothing, the rule is missing or Git already tracks the file.
+`goppi doctor --human` reports `GOPPI_DIRECTORY_TRACKED` if Git tracks files in `.goppi/`. It does not
+look at earlier commits. `git add -f` still adds a file on purpose. If another person commits
+`.goppi/` and you pull that commit, Git can replace your ignored files without a message.
 
 If Git already tracks `.goppi/`, the rule has no effect on those files. Remove them from Git
 carefully, because Git can delete or replace the files on your disk:
@@ -315,6 +337,7 @@ private cases. Goppi makes the new keys when the project first needs them.
 | Path | Holds | If you lose it |
 | --- | --- | --- |
 | `.goppi/config.json` | Project configuration, digest-sealed | The project reads as missing |
+| `.goppi/.gitignore` | The rule that keeps `.goppi/` out of a plain `git add` | The next command that writes a record makes it again |
 | `.goppi/local-integrity/` | The result authentication key and its pinned digest | Every stored run becomes unreadable |
 | `.goppi/runs/by-alias/` | One immutable reservation per run alias | The run cannot be found by alias |
 | `.goppi/runs/<run id>/` | Live inventories for a current run and the sealed result of a finished run | The sealed result is lost; losing only live inventory leaves makes an unfinished current run non-resumable |
@@ -346,6 +369,9 @@ covers a missing key and a changed key:
   `integrity_material_unavailable`. `goppi gate` and `goppi report` refuse with
   `LOCAL_INTEGRITY_KEY_MISSING`. goppi will not mint a replacement key once runs exist, because a
   new key would silently turn unverifiable results into apparently valid ones.
+  If the code is `PROJECT_NOT_FOUND`, no key is lost: the command ran in a folder that is not a goppi
+  project. Go to the folder that contains `.goppi`. A folder with only a part of a project keeps
+  `LOCAL_INTEGRITY_KEY_MISSING`.
 - **Do not restore into a project that already has its own key.** `tar` replaces that key and its
   digest with those of the backup and gives no error. The restored runs then read correctly, but the
   records that the project made with its own key can no longer be verified. If you copy only the
@@ -361,30 +387,73 @@ The store is content-addressed and its artifacts are immutable, so a plain file 
 consistent backup as long as no evaluation is running. Stop evaluation first; there is no quiesce
 command.
 
-The archive contains the keys and the private cases, and the rule `.goppi/` in `.gitignore` does not
+The archive contains the keys and the private cases, and the rule in `.goppi/.gitignore` does not
 cover it. Keep it in a private folder outside every Git repository. Replace
-`/absolute/path/goppi-backups` with that folder, and run the commands in the project root. Only your
-account can read the folder and the archive:
+`/absolute/path/goppi-backups` with that folder, and run the commands in the project root. Each backup
+gets a new directory with mode `0700`. The command prints the full path of the finished archive,
+which has mode `0600`. If tar fails or is interrupted, a `backup.tar.gz.partial` file may be left in
+the new directory. Use only the finished `backup.tar.gz` for a restore.
 
 ```sh
-mkdir -p /absolute/path/goppi-backups && chmod 700 /absolute/path/goppi-backups &&
-  (umask 077 && tar --create --gzip \
-    --file /absolute/path/goppi-backups/"$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)".tar.gz .goppi)
+backup_dir='/absolute/path/goppi-backups'
+mkdir -p "$backup_dir" && chmod 700 "$backup_dir" &&
+  (umask 077 &&
+    archive_dir=$(mktemp -d "$backup_dir/$(basename "$PWD")-$(date +%Y%m%d-%H%M%S)-XXXXXXXX") &&
+    COPYFILE_DISABLE=1 tar --create --gzip --numeric-owner --no-xattrs \
+      --file "$archive_dir/backup.tar.gz.partial" .goppi &&
+    mv "$archive_dir/backup.tar.gz.partial" "$archive_dir/backup.tar.gz" &&
+    printf '%s\n' "$archive_dir/backup.tar.gz")
 ```
 
-Verify the backup by restoring it somewhere else and reading a run, rather than by trusting the
-archive listing. Use a new folder each time: files from an earlier restore can make an incomplete
-backup look `complete`. The `&&` stops the commands after a failure, so that you do not read another
-copy. The restored folder also contains the keys, so keep it private too:
+`COPYFILE_DISABLE=1` prevents macOS tar from creating AppleDouble (`._`) entries for macOS
+metadata. GNU tar can otherwise unpack those entries as files, which can make Goppi refuse
+stored records. The backup omits extended attributes and stores numeric user and group IDs
+without account names.
+
+To verify the backup, set `archive` to the printed archive path, `restored` to a new directory, and
+`run_alias` to a run that was complete before backup. Extract only your own trusted backups, using
+the non-root account that will read the records. Keep the destination private. If the
+destination already exists or extraction fails, use a new destination on your next attempt.
+The `&&` chain stops before reading records in an existing or partly extracted directory.
 
 ```sh
-restored=/absolute/path/goppi-backups/restored-$(date +%Y%m%d-%H%M%S)
+archive='/absolute/path/goppi-backups/PROJECT-YYYYMMDD-HHMMSS-XXXXXXXX/backup.tar.gz'
+restored='/absolute/path/goppi-backups/restored-project'
+run_alias='RUN_ALIAS'
 mkdir -m 700 "$restored" &&
-  tar --extract --file /absolute/path/goppi-backups/PROJECT-YYYYMMDD-HHMMSS.tar.gz \
+  tar --extract --preserve-permissions --no-same-owner --file "$archive" \
     --directory "$restored" &&
   cd "$restored" && goppi run list --human &&
-  goppi run show --run <alias> --human
+  goppi run show --run "$run_alias" --human
 ```
+
+`--preserve-permissions` keeps archived modes, including special permission bits, even with an
+umask of `027` or `077`. Check that the list reports a `complete` inventory and that the run view
+starts with `Stored run: RUN_ALIAS; complete;` for each alias that was complete before backup.
+Both commands can exit zero even when the list is `indeterminate` or a run is `invalid`. If the
+key is missing, for example, the list heading can say `Stored runs: 1 (complete)` while the
+detailed view says `Stored run: RUN_ALIAS; invalid;` and `Evidence: integrity_material_unavailable`.
+Treat that restore as unverified.
+
+If the project has a completed A/A record, go to the directory set in `restored` after the verification
+above succeeds and set `aa_alias` to its alias. Check that the completion record exists before
+calling `aa`, because `--finalize-existing-result` can publish a missing completion record. With
+an already completed record it verifies the stored evidence and returns the saved result.
+
+```sh
+aa_alias='AA_ALIAS'
+test -f ".goppi/aa-pairs/$aa_alias/completed.json" &&
+  goppi aa --run "$aa_alias" --finalize-existing-result --human
+```
+
+For example, a saved result with two complete pairs out of two starts with
+`A/A conformance: complete (2/2 pairs).`
+
+You can reuse an archive made with the 0.0.6 instructions. If the previous restore used a restrictive
+umask, extract the original archive again with the command above. For a legacy macOS archive that
+contains AppleDouble entries, use the system tar (`/usr/bin/tar`) on a Mac for that extraction.
+It handles those entries as metadata. Verify the restored records there, then use the backup
+command above in that restored directory to make an archive you can take to Linux.
 
 For a native completed run, add `--include-attempts` to show bounded process facts from
 authenticated retained attempt receipts:
@@ -410,7 +479,8 @@ run. A successful `tar` says only that bytes were copied.
 
 When a request to the provider fails in `goppi cycle` or `goppi baseline`, Goppi stores no more than
 one fixed kind and the HTTP status code. It does not store the text that the provider sent, because
-that text can quote a part of the API key. `goppi task run` still stores it (see the end of this part).
+that text can quote a part of the API key. `goppi task run` does not store the text either (see the
+end of this part).
 The view of a run and the result of a baseline run give the count for each kind and status code in
 `provider_errors`. `--include-attempts` gives the same count for a native run:
 
@@ -422,6 +492,8 @@ The view of a run and the result of a baseline run give the count for each kind 
 - `kind` is `authentication`, `payment_required`, `not_found`, `rate_limited`, `request_rejected`,
   `provider_failure`, `timeout`, `connection_failed`, `incomplete_response`, `content_filtered` or
   `unknown`. `status_code` is `null` if the error did not start with a status code in a known form.
+  In the Responses API, the provider can end an answer that it started, for example because of a rate
+  limit. Then `kind` is `incomplete_response` or `unknown`, and `status_code` is `null`.
   If a provider sends an error in the body of a successful response, the text of the provider decides
   the kind and the status code. They can be wrong: a text that starts with `terminated by policy`
   gives `connection_failed`, and the error message `{"error":{"code":503}}` gives the status
@@ -438,8 +510,11 @@ The view of a run and the result of a baseline run give the count for each kind 
 - Goppi 0.0.5 and earlier refuse a record that has `provider_error`, and their strict readers refuse
   a diagnostic that has `provider_errors`. They also refuse a record that has `answer_stop` and a plan
   that has `output_limit_request_field`. For a run with such a record, 0.0.5 shows
-  `run_result_invalid`. For a baseline run, it shows `BASELINE_DISCOVERY_ARTIFACT_INVALID`. Read such
-  a run with the version that made it or later.
+  `run_result_invalid`. For a baseline run, it shows `BASELINE_DISCOVERY_ARTIFACT_INVALID`. Read a
+  comparison run with the version that made it. This version also reads such a baseline run.
+- Goppi 0.0.6 and earlier refuse a plan that has `request_api`, `input_types` or the `thinking_level`
+  `none`, `minimal`, `medium` or `xhigh`, and each record of such a plan. For a comparison, 0.0.6 shows `invalid` with
+  `integrity_material_unavailable`. For a baseline run, it shows `BASELINE_DISCOVERY_ARTIFACT_INVALID`.
 
 **Do not share the folder `.goppi`, or an archive of a run.** The folder can have the text of a provider
 error, and it also has your signing keys and the hidden answers. Share an export in its place:
@@ -447,8 +522,8 @@ error, and it also has your signing keys and the hidden answers. Share an export
 folder that you give to `--assignment-salt-output`.
 
 Goppi 0.0.5 and earlier stored one line of the provider's text, 200 characters or less, for a paired
-run. Goppi reads these records and shows only the kind and the status code, but it does not change the
-files. This version does not continue a Docker run that 0.0.5 or earlier started. To look for the text,
+run. Goppi 0.0.6 reads these records and shows only the kind and the status code. This version refuses
+these runs with `VERSION_NOT_READ`. Neither version changes the files. To look for the text,
 search for `error_message` and `goppi.observation.transport_error` in these files:
 
 - `.goppi/runs/<run id>/local-result.json`
@@ -463,15 +538,77 @@ This search is only a help. It does not find the text in these places, because i
 In our tests, the records of a baseline run and their archive (`goppi run archive`) did not have the
 text. Do not edit the files of a run: Goppi authenticates them.
 
-`goppi task run` stores the complete answer of the provider, also if the answer is an error. 0.0.5 did
-the same. The answer is base64 in `.goppi/docker-attempts/<id>/47-gateway-exchange.json` of the evidence
-project. The output of Pi, with the text of the error, is base64 in `25-candidate-output.json` in the same
-folder. Goppi leaves an answer out only if it contains the complete key, so a part of the key can stay.
+#### Provider errors of `goppi task run`
+
+`goppi task run` stores a complete model answer without a change. If an answer is an error, Goppi stores
+the HTTP status code and its own reason, and not the answer. This is also so for an error inside an
+answer with status 200, for example an error event in a stream, and for an answer that stops too early.
+In `.goppi/docker-attempts/<id>/` of the evidence project:
+
+- `46-gateway-ledger.json` has the status code, `"slot":"none"`, and a `completion_reason` that Goppi
+  chose, for example `http_status` or `malformed_stream`. `body_sha256` and `finish_reason` are `null`.
+  Goppi makes this change before it seals the file, so this line is not the line that the gateway wrote.
+  The length of the answer in bytes also stays, in `body_bytes`. It does not show the text.
+- `47-gateway-exchange.json` has `"state":"missing"` for the answer. The request of Pi stays.
+- `25-candidate-output.json` has the output of Pi. For an error, the gateway gives Pi only a fixed
+  message, so the output does not have the text of the provider.
+
+`goppi task recover --human` and `goppi task result --human` show the kind and the status code:
+
+```text
+Provider error: the provider refused the API key or its access (authentication, status code 401).
+```
+
+`goppi task run --human` shows them in its short line as
+`provider_error authentication (status code 401)`. An error inside an answer with status 200, or an answer
+that stops too early, is `incomplete_response` with no status code. No answer in time is `timeout`, and a
+failed connection is `connection_failed`. Another status, such as 302, is `unknown`; the provider contact
+shows that status. The JSON output has the status code in `provider_contact` and the reason in
+`model_completion`. It does not have the kind.
+
+If an answer has the complete key, Goppi withholds it as before (`credential_detected`). An answer that
+is a complete model answer stays, also if the model or the provider wrote about an error in it: Goppi
+cannot tell these apart.
+
+If the gateway stops before it writes the result of an answer to its ledger, Goppi does not know if the
+answer is complete. It does not store such an answer, also if the status is 200.
+
+Until the end of the attempt, the socket volume in Docker has the answer. Goppi removes the volume at the
+end. If Goppi cannot read the ledger or the exchange, it keeps the volume (`retained_for_operator`), and
+an error answer can be in it. This is also so when 0.0.6 or earlier stopped after it wrote
+`46-gateway-ledger.json` and before `47-gateway-exchange.json`, that attempt has an error answer, and this
+version recovers it. File 47 then says `unavailable` and has no answers of that attempt, also not the
+complete ones.
+
+To find a volume that stayed, get the attempt id first. `goppi task result --human` shows it after
+`Attempt`, with `cleanup retained_for_operator` in the same line. It is also the name of the folder in
+`.goppi/docker-attempts/`. Then use the Docker context in which the attempt ran:
+
+```sh
+docker volume ls --filter "label=dev.goppi.attempt=<attempt id>"
+```
+
+The volume can contain the error text of the provider, and a part of the API key in it. Do not share it.
+You cannot undo the removal, and the volume can have the only copy of the answers that are not in file 47.
+Look first if you still need the attempt. If you do not need it, remove the volume with the name that the
+first command shows:
+
+```sh
+docker volume rm "<volume name>"
+```
+
+Goppi 0.0.6 and earlier stored the complete error answer as base64 in `47-gateway-exchange.json`, and up
+to 64 characters of a `finish_reason` from the provider in `46-gateway-ledger.json`. They left an answer
+out only if it contained the complete key, so a part of the key can be in these files. Goppi reads them as
+before and does not change them, and `goppi task result --private` shows the answer. Goppi 0.0.5 and
+0.0.6 can read the new records. As before this change, 0.0.5 cannot read a record that 0.0.6 or later
+wrote without a finish time of the container.
 Do not share the evidence project.
 
 ## Restore
 
-Restore into an empty directory. The backup does not contain your harness directory, so copy it from
+[Extract and verify the backup](#back-up-a-project) in a new, private directory. The backup does
+not contain your harness directory, so copy it from
 your repository to the same relative path. Without it, `goppi doctor` reports
 `TARGET_HARNESS_INACCESSIBLE` and exits with 2. Then confirm the project reads before pointing
 anything at it:
@@ -504,16 +641,29 @@ something a check performs for you.
 
 ## Schema versions
 
-Reservations exist as `goppi.local_run_reservation.v1` through `v3`, and sealed results exist as
-`goppi.local_run_result.v1` through `v4`. New native and Docker cycles always create a v3
-reservation and seal a v4 result. The CLI, Pi, and MCP do not expose a schema-generation selector;
-the product chooses this pairing.
+Reservations exist as `goppi.local_run_reservation.v1` through `v3`, and new native and Docker
+cycles always create a v3 reservation and seal a `goppi.local_run_result.v4` result. The CLI, Pi,
+and MCP do not expose a schema-generation selector; the product chooses this pairing.
 
-Historical v1/v2 reservations and sealed v1/v2/v3 results remain read compatible. A sealed
-historical result, and a sealed v4 result, can be read after its live observation, transport-wait,
-resume-replay, and inventory-presence entries have been removed. Reading still authenticates the
-reservation and result and verifies evidence the result binds. In particular, a paused result that
-binds a fixed execution scope fails closed if that scope is missing or invalid.
+This version seals and reads `goppi.local_run_result.v4` results, which pair with a
+`goppi.local_run_reservation.v3` reservation. It does not show or resume an unfinished comparison run
+of goppi 0.0.6 or earlier, whatever the version of its reservation. Only per-case scheduled cycle plans
+(`goppi.local_native_cycle_plan.v2` and `goppi.local_docker_cycle_plan.v5`, with authoring schemas
+`.v2` and `.v5`) are read and sealed. Removed `goppi.local_run_result.v1` through `v3` results are
+no longer read and fail closed with `VERSION_NOT_READ` (`Read the run with goppi 0.0.6.`). Removed
+`goppi.measurement_policy.v1` and `goppi.local_docker_cycle_plan.v1`/`.v2` (and authoring `.v1`/`.v2`)
+records fail closed with `VERSION_NOT_READ`
+(`Read the run with goppi 0.0.6. For a new test, write the new policy.`). Removed fixed-order plan
+records (`goppi.local_native_cycle_plan.v1`, `goppi.local_native_cycle_plan_authoring.v1`,
+`goppi.local_docker_cycle_plan.v3`/`.v4`, and `goppi.local_docker_cycle_plan_authoring.v3`/`.v4`)
+fail closed with `VERSION_NOT_READ`
+(`Read the run with goppi 0.0.6. For a new test, write a new plan.`). Removed
+`goppi.local_run_view.v1` through `v5` views are refused with `VERSION_NOT_READ`
+(`Make the view again from the run.`). See [Versions and compatibility](../README.md#versions-and-compatibility).
+A sealed v4 result can be read after its live observation, transport-wait, resume-replay, and
+inventory-presence entries have been removed. Reading still authenticates the reservation and
+result and verifies evidence the result binds. In particular, a paused result that binds a fixed
+execution scope fails closed if that scope is missing or invalid.
 
 Each result version authenticates under its own domain string, so one version cannot be presented
 as another. An upgrade never rewrites stored evidence, and a downgrade to a build that predates a
@@ -559,9 +709,10 @@ For a completed stored result, human list/show/diagnose output says the result r
 while current process activity remains unobserved. This does not change the structured
 `activity: "unknown"` field or imply cleanup or billing settlement.
 
-- An unfinished historical v1/v2 reservation is not resumable by the current cycle path. It is
-  reported without an evaluate action; start a new alias only after inspecting the old run's state
-  and possible prior charges.
+- An unfinished comparison run of goppi 0.0.6 or earlier is `invalid` in `goppi run list`.
+  `goppi run show`, `goppi run state` and `goppi cycle` refuse it with `VERSION_NOT_READ`. Before you
+  start a new alias, inspect the state of the old run and its possible prior charges with the version
+  that started it.
 - An unfinished v3 reservation is resumable only when its authenticated inventory-presence marker
   and all three private directories are present: `<backend>-observations`, `transport-waits`, and
   `resume-replays`. It reports assessment `unfinished` and activity `unknown`. This query-level
@@ -583,11 +734,15 @@ while current process activity remains unobserved. This does not change the stru
   then inspect `goppi run state --run <alias> --human` for possible prior charges before choosing a
   new run.
 
-For the valid v3 case, `goppi run show` prints the only command that can resume the alias, with the
-plan digest the reservation already sealed:
+For a v3 reservation, run the command shown by `goppi run show`. A policy v3 comparison seals,
+runs, and resumes without `--for-self-improvement-gate`, and `goppi run show` or `goppi report`
+reads its `goppi.local_run_view.v7` comparison view. A policy v2 run requires a plan and
+reservation locked for the self-improvement gate with `--for-self-improvement-gate` (omitted
+for policy v3); if the gate record is missing, finish with the version that started the test
+or start a new test.
 
 ```
-Next: goppi cycle --plan sha256:... --run <alias> --human
+Next: goppi cycle --plan sha256:... --run <alias> --for-self-improvement-gate --human
 ```
 
 Native reservations use `--plan`; existing Docker reservations use `--docker-plan`. Follow the
@@ -598,15 +753,10 @@ different plan, or after the harness has moved on, is refused as an identity con
 correct outcome; the fix is to start a new alias, not to force the old one. Goppi refuses before it
 calls a model, and its message tells you which plan or alias to use.
 
-A different Goppi version can cause the same refusal. For example, goppi 0.0.5 and earlier gave Pi
-another context length and, when the plan named no reasoning level, the level `max`. Thus you cannot
-resume an unfinished Docker run that goppi 0.0.5 or earlier started with OpenRouter.
-`goppi run show` still shows the command that resumes such a run, but Goppi refuses the command before
-it calls a model. `goppi run state --run <alias> --human` shows whether the run can have earlier
-charges (`Prior charges: possible`), not their amount. Start again with a new run alias.
-
-Goppi also refuses an unfinished Docker run that 0.0.5 or earlier started with another endpoint,
-because its plan has no token prices (`TOKEN_PRICES_REQUIRED`).
+This version does not show or resume an unfinished comparison run of goppi 0.0.6 or earlier. It refuses
+with `VERSION_NOT_READ` before it calls a model. With the version that started the run,
+`goppi run state --run <alias> --human` shows whether the run can have earlier charges
+(`Prior charges: possible`), not their amount. For a new test, write a new plan and use a new run alias.
 
 The marker proves that the three bound private directories were present when checked. It does not
 prove a complete record roster, producer provenance, observation truth, process liveness, cleanup,
@@ -786,12 +936,13 @@ guarantee for results, observations, waits or replay aggregates.
    Recover it from the backup; nothing else recovers it.
 3. **Triage run by run.** `complete` runs are readable evidence. Resume only a resultless v3
    reservation whose marker and three private inventory directories authenticate, using its sealed
-   plan digest and a human spending decision. Historical resultless v1/v2 reservations and v3
-   reservations with unavailable inventory coverage are not resumable; preserve `.goppi/` and its
-   integrity key and inspect possible prior charges before choosing a new alias. `invalid` can
-   also mean a required approved case or process-source artifact no longer verifies. The query
-   reason is a category, not a repair instruction; preserve the original evidence and inspect the
-   local command failure code before restoring a verified backup.
+   plan digest and a human spending decision. v3 reservations with unavailable inventory coverage
+   are not resumable; preserve `.goppi/` and its integrity key and inspect possible prior charges
+   before choosing a new alias. Each comparison run of goppi 0.0.6 or earlier is `invalid` in this
+   version. Inspect it with the version that started it. `invalid` can also mean a required
+   approved case or process-source artifact no longer verifies. The query reason is a category,
+   not a repair instruction; preserve the original evidence and inspect the local command
+   failure code before restoring a verified backup.
 4. **Do not repair by hand.** Artifacts are digest-sealed. An edited file does not become valid
    again; it becomes a file that fails its digest, and the failure will be reported at the least
    convenient moment. Restore the artifact from the backup or accept its loss.

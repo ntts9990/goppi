@@ -1,7 +1,10 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
+import { saveTaskOutputRecord } from "../application/assembly/task-output-record.js"
+import {
+  type TaskFailure,
+  taskEvaluationReason,
+  taskRemedy,
+  taskRemedyLine,
+} from "../application/assembly/task-world.js"
 import { CliErrorV2Schema } from "../application/cli-error.js"
 import type { TaskCliContext } from "./task.js"
 import { printable } from "./try-output.js"
@@ -78,6 +81,7 @@ async function compactTaskOutputCore(
   let stderr = ""
   let fullText: string | null = null
   let failureHint: string | null = null
+  let providerError: string | null = null
   const executionExitCode = await execute({
     ...context,
     stdout: (text) => {
@@ -95,6 +99,9 @@ async function compactTaskOutputCore(
     },
     failureReason: (reason) => {
       failureHint = reason
+    },
+    providerError: (error) => {
+      providerError = error
     },
   })
   if (signalState !== undefined) signalState.executing = false
@@ -118,14 +125,24 @@ async function compactTaskOutputCore(
     (signalState?.signal === null || signalState?.signal === undefined
       ? null
       : `interrupted_${signalState.signal.toLowerCase()}`)
+  const remedy = (code: string, recordUnavailable = false): string =>
+    taskRemedy({ ...taskFailure(action, code, value), recordUnavailable })
+  const recordedRemedy = (): string | null => {
+    const code = reason()
+    return code === null ? null : remedy(code)
+  }
   const countsLine = `Cases: ${counts.cases}; passed: ${counts.passed}; failed: ${counts.failed}; unknown: ${counts.unknown}`
   const statusLine = (recordAvailable: boolean): string =>
-    `${countsLine}${failureDetails(action, value, recordAvailable)}${signalState?.signal === null || signalState?.signal === undefined ? "" : `; interrupted ${signalState.signal}; execution_exit ${executionExitCode}`}`
+    `${countsLine}${failureDetails(action, value, recordAvailable, providerError)}${signalState?.signal === null || signalState?.signal === undefined ? "" : `; interrupted ${signalState.signal}; execution_exit ${executionExitCode}`}`
   try {
-    const path = await save(
-      () =>
-        `${JSON.stringify({ action, exit_code: exitCode(), execution_exit_code: executionExitCode, counts, reason: reason(), stdout, stderr: stderr + (signalState?.notices.join("") ?? ""), full_text: fullText })}\n`,
-    )
+    const shown = shownWithoutRecord(value, fullText)
+    const saved =
+      shown !== null
+        ? shown
+        : await save(
+            () =>
+              `${JSON.stringify({ action, exit_code: exitCode(), execution_exit_code: executionExitCode, counts, reason: reason(), remedy: recordedRemedy(), stdout, stderr: stderr + (signalState?.notices.join("") ?? ""), full_text: fullText })}\n`,
+          )
     // After storage, fix the exit state before the final write. A signal inside that write changes nothing.
     if (signalState !== undefined) signalState.finalized = true
     const lines =
@@ -133,40 +150,29 @@ async function compactTaskOutputCore(
         ? [`${action.toUpperCase()}: ${stateLabel(action, value)}`]
         : [`ERROR: ${printable(reason() ?? "output_invalid")}`]
     lines.push(statusLine(true))
-    lines.push(`Record: ${printable(path)}`)
+    lines.push(`Record: ${printable(saved)}`)
+    const fix = recordedRemedy()
+    if (fix !== null) lines.push(taskRemedyLine(fix))
     const write = reason() === null ? context.stdout : context.stderr
     write(`${lines.join("\n")}\n`)
   } catch {
     if (signalState !== undefined) signalState.finalized = true
     const unavailable = statusLine(false)
     context.stderr(
-      `${reason() === null ? "ERROR: output_record_failed" : `ERROR: ${printable(reason() ?? "output_invalid")}`}\n${unavailable}; command_exit ${exitCode()}${reason() === null ? `; result ${stateLabel(action, value, false)}` : ""}\nRecord: unavailable (output_record_failed)\n`,
+      `${reason() === null ? "ERROR: output_record_failed" : `ERROR: ${printable(reason() ?? "output_invalid")}`}\n${unavailable}; command_exit ${exitCode()}${reason() === null ? `; result ${stateLabel(action, value, false)}` : ""}\nRecord: unavailable (output_record_failed)\n${taskRemedyLine(remedy(reason() ?? "output_record_failed", true))}\n`,
     )
   }
   return exitCode()
 }
 
-export async function saveTaskOutputRecord(
-  content: string | (() => string),
-  existingDirectory?: string,
-): Promise<string> {
-  const directory = existingDirectory ?? (await mkdtemp(join(tmpdir(), "goppi-task-output-")))
-  try {
-    const path = join(directory, "record.json")
-    const current = typeof content === "string" ? () => content : content
-    let saved = current()
-    await writeFile(path, saved, { encoding: "utf8", mode: 0o600, flag: "wx" })
-    // Only one signal changes the final state. Rewrite before publishing the path if it arrived during I/O.
-    for (let latest = current(); latest !== saved; latest = current()) {
-      saved = latest
-      await writeFile(path, saved, { encoding: "utf8", mode: 0o600, flag: "w" })
-    }
-    return path
-  } catch (cause) {
-    if (existingDirectory === undefined)
-      await rm(directory, { recursive: true, force: true }).catch(() => undefined)
-    throw cause
-  }
+/**
+ * What the `Record:` line says when a record would add nothing: an unknown task has no stored
+ * result. The remedy line gives the hint; for run, the text's middle line about the grant stays.
+ */
+function shownWithoutRecord(value: unknown, fullText: string | null): string | null {
+  const cliError = CliErrorV2Schema.safeParse(value)
+  if (!cliError.success || cliError.data.error.code !== "task_not_found") return null
+  return ["none.", ...(fullText?.split("\n").slice(1, -1) ?? [])].join(" ")
 }
 
 function record(value: unknown): OutputRecord | null {
@@ -195,33 +201,65 @@ function failureReason(
   if (action === "check") return null // A readable task can still have blocked readiness.
   if (exitCode === 0) return null
   if (action === "evaluate") {
-    const refusals = data.refusals
-    return (
-      string(data.reason_code) ??
-      (Array.isArray(refusals) ? string(refusals[0]) : null) ??
-      string(data.executor_code) ??
-      "evaluation_incomplete"
-    )
+    return taskEvaluationReason({
+      refusal: Array.isArray(data.refusals) ? string(data.refusals[0]) : null,
+      storedReason: string(data.reason_code),
+      executorCode: string(data.executor_code),
+    })
   }
   return "run_incomplete"
 }
 
-function failureDetails(action: Action, value: unknown, recordAvailable: boolean): string {
+/** The facts of a result that choose its remedy; none of them is printed by that choice. */
+function taskFailure(action: Action, code: string, value: unknown): TaskFailure {
+  const error = CliErrorV2Schema.safeParse(value)
+  if (error.success) {
+    const { cause, next_action, grant_consumption, location, reported_repo_digests } =
+      error.data.error
+    return {
+      action,
+      code,
+      refused: true,
+      cause,
+      nextAction: next_action,
+      grantConsumption: grant_consumption,
+      location,
+      reportedImage: reported_repo_digests !== undefined,
+    }
+  }
+  const data = record(value)
+  const contact = record(data?.provider_contact)
+  return {
+    action,
+    code,
+    refused: false,
+    nextAction: string(data?.next_action),
+    outcome: string(record(data?.attempt)?.outcome),
+    completionReason: string(record(data?.model_completion)?.["reason"]),
+    contactReason:
+      contact?.state === "contact_unknown_after_forward" ? string(contact["reason"]) : null,
+    providerStatus: typeof contact?.["status"] === "number" ? contact["status"] : null,
+    acceptanceRun: string(data?.acceptance_run),
+  }
+}
+
+function failureDetails(
+  action: Action,
+  value: unknown,
+  recordAvailable: boolean,
+  providerError: string | null,
+): string {
   const error = record(record(value)?.error)
   const data = error ?? record(value)
-  const remediation = string(error?.remediation)
-  const nextAction = string(data?.next_action)
-  const next = recordAvailable
-    ? (nextAction ?? "inspect_record")
-    : (nextAction ?? (remediation === null ? "preserve_evidence" : null))
-  const guidance =
-    next === null
-      ? `; fix ${printable(remediation ?? "preserve evidence")}`
-      : `; next ${printable(next)}`
+  // Without a record to inspect, an error that names no step leaves it to the remedy line.
+  const next =
+    string(data?.next_action) ??
+    (recordAvailable ? "inspect_record" : error === null ? "preserve_evidence" : null)
+  const guidance = next === null ? "" : `; next ${printable(next)}`
   if (action !== "run") return recordAvailable ? "" : guidance
   const grant = string(data?.grant_consumption) ?? "unknown"
   const provider = string(record(data?.provider_contact)?.state) ?? "unknown"
-  return `; grant ${printable(grant)}; provider ${printable(provider)}${guidance}`
+  return `; grant ${printable(grant)}; provider ${printable(provider)}${providerError === null ? "" : `; provider_error ${printable(providerError)}`}${guidance}`
 }
 
 function countResult(action: Action, value: unknown, exitCode: ExitCode): Counts {

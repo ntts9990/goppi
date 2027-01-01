@@ -46,6 +46,9 @@
         "estimate": 1
       }
     },
+    "unplanned_image_failures": {
+      "status": "not_applicable"
+    },
     "criteria": {
       "primary_metric": "paired_binary_task_success_rate",
       "minimum_meaningful_improvement": 0.05,

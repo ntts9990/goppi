@@ -33,6 +33,7 @@ describe("paired trajectory occupied-slot recovery", () => {
     let crashed = false
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: root,
         plan: fixture.plan,
         runAlias: "trajectory-recovery",
@@ -69,6 +70,7 @@ describe("paired trajectory occupied-slot recovery", () => {
     )
     const runnerBillingBeforeResume = billingVector(observationsBeforeResume)
     const recovered = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan: fixture.plan,
       runAlias: "trajectory-recovery",
@@ -160,6 +162,7 @@ describe("paired trajectory occupied-slot recovery", () => {
     let crashed = false
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: root,
         plan: fixture.plan,
         runAlias: "trajectory-malformed",
@@ -188,6 +191,7 @@ describe("paired trajectory occupied-slot recovery", () => {
     const callsBeforeReplay = fixture.calls()
     await expect(
       runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: root,
         plan: fixture.plan,
         runAlias: "trajectory-malformed",

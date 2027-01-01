@@ -35,6 +35,17 @@ describe("the kind and the status code of Pi's error text", () => {
     ["Provider finish_reason: content_filter", "content_filtered"],
     ["Response incomplete: content_filter", "content_filtered"],
     ["Provider stopped with: SAFETY", "content_filtered"],
+    ["incomplete: content_filter", "content_filtered"],
+    ["OpenAI Responses stream ended before a terminal response event", "incomplete_response"],
+    ["Response incomplete: reasoning_deadline_exceeded", "incomplete_response"],
+    ["Response incomplete without a provider reason", "incomplete_response"],
+    ["Unknown error (no error details in response)", "incomplete_response"],
+    ["server_error: The model failed", "incomplete_response"],
+    ["Error Code server_error: The model failed", "incomplete_response"],
+    ["rate_limit_exceeded: Slow down", "incomplete_response"],
+    ["Error Code rate_limit_exceeded: Slow down", "incomplete_response"],
+    ["invalid_prompt: Not allowed", "incomplete_response"],
+    ["Error Code another_code: a text", "incomplete_response"],
   ])("reads the fixed start of %s", (text, kind) => {
     expect(classifyPiErrorText(text)).toEqual({ kind, status_code: null })
   })
@@ -54,6 +65,9 @@ describe("the kind and the status code of Pi's error text", () => {
     "The connection said: Connection error.",
     "Provider finish_reason: content_filter_off",
     "Provider finish_reason: 401",
+    "Response incomplete: see https://example.com",
+    "The server_error: was named",
+    "another_code: a text",
     '{"error":{"message":"code 401"}}',
     '{"error":{"code":"401"}}',
     '{"error":{"code":401,"message":"cut by an older gop…',

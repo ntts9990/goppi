@@ -18,14 +18,26 @@ import {
 } from "../../evalset/local-authoring.js"
 import { LocalEvalsetAuthoringError } from "../../evalset/local-authoring-error.js"
 import { splitSaltView, unreadableSplitSaltRecord } from "../../evalset/split-salt.js"
-import { orderedDevelopmentStageCaseIds } from "../../evalset/stage-partition.js"
+import {
+  developmentStageCaseIds,
+  orderedDevelopmentStageCaseIds,
+} from "../../evalset/stage-partition.js"
 import {
   type ApprovedEvalsetBundle,
   enforceSplitAssignmentBoundary,
   loadApprovedEvalset,
 } from "../../evalset/storage.js"
-import { GateClaimPolicyPayloadSchema } from "../../evidence/gate-claim-policy.js"
-import { type MeasurementPolicy, MeasurementPolicyV2Schema } from "../../measurement/policy.js"
+import {
+  ComparisonGatePayloadSchema,
+  GateClaimPolicyPayloadSchema,
+} from "../../evidence/gate-claim-policy.js"
+import {
+  assertNotRemovedGoppiDocumentWithPolicy,
+  COMPARISON_POLICY_SCHEMA_V3,
+  DocumentVersionError,
+} from "../../measurement/document-version.js"
+import { MeasurementPolicyV2Schema } from "../../measurement/policy.js"
+import { PACKAGE_VERSION } from "../../package-info.js"
 import { readProjectFile } from "../../project/artifacts.js"
 import {
   assertNativeAutomationAllowed,
@@ -52,10 +64,14 @@ import {
   createBaselineInspectOutput,
   createBaselinePrepareOutput,
 } from "../baseline-discovery/command-output.js"
-import { BaselineDiscoveryPlanAuthoringSchema } from "../baseline-discovery/contracts.js"
+import {
+  BaselineDiscoveryPlanAuthoringSchema,
+  type BaselineProgressEvent,
+} from "../baseline-discovery/contracts.js"
 import {
   executeBaselineDiscovery,
   inspectBaselineDiscovery,
+  loadAuthenticatedBaselineDiscoveryControlSource,
   prepareBaselineDiscovery,
   readStoredBaselineResult,
 } from "../baseline-discovery/service.js"
@@ -65,12 +81,20 @@ import {
 } from "../baseline-discovery/verifier-control-service.js"
 import { CodexSkillSetupError, executeCodexSkillSetup } from "../codex-skill-setup.js"
 import type { ApplicationCommandRequest } from "../command-contracts.js"
+import { localRunViewCauses, unreadableLocalRunViewFailure } from "../command-presentation.js"
+import {
+  ComparisonViewSchema,
+  type EosaGateCheckView,
+  withEosaGateCheck,
+} from "../comparison-view.js"
+import { type EosaCheckRequest, runV4EosaCheck } from "../eosa-check.js"
 import { ApplicationError } from "../errors.js"
 import {
   exportEvalsetAuthoring,
   verifyEvalsetAuthoringExchange,
 } from "../evalset-authoring-exchange.js"
 import { generateEvalsetProposal, loadMatchingGeneration } from "../evalset-generation.js"
+import { type FieldIssue, fieldPaths } from "../field-paths.js"
 import type { LocalCommandOutcome, LocalCommandPort } from "../local-command.js"
 import { executeAssessmentCommand } from "../offline-assessment/command.js"
 import { OfflineAssessmentError } from "../offline-assessment/errors.js"
@@ -85,6 +109,8 @@ import {
 } from "../offline-assessment/external-paired-refusals.js"
 import { ReviewedAnswerExchangeVerifyError } from "../offline-assessment/reviewed-exchange-verify.js"
 import { compareAuthenticatedStoredOperatorAnswerAssessments } from "../offline-assessment/service.js"
+import { ProjectNotFoundError, projectNotFound } from "../project-absence.js"
+import { localPlanArmOrderView } from "./arm-order-view.js"
 import { baselineFailureSource } from "./baseline-failure-source-binding.js"
 import {
   type LocalExecutionProgressEvent,
@@ -95,10 +121,11 @@ import {
   type LocalProviderCredentialRequest,
   normalizeLocalProviderCredential,
 } from "./credentials.js"
-import { worstCasePassLimitations } from "./criteria.js"
+import { sealedPlanLimitations } from "./criteria.js"
 import { runLocalDockerCycle, runLocalNativeCycle } from "./cycle.js"
 import { initLocalExample, LocalExampleScenarioSchema } from "./example.js"
 import { LocalRunFixedProgramChangedError } from "./fixed-program-version.js"
+import { LocalIntegrityError } from "./integrity-key.js"
 import { resolveIsolatedScorerPlanProgram } from "./isolated-scorer-program.js"
 import { ClaudeAccountError, requireClaudeApiKeyRunner } from "./native-claude-account.js"
 import { resolveProjectClaudeCredential } from "./native-claude-preview.js"
@@ -108,7 +135,10 @@ import {
   parseLocalNativeCyclePlanAuthoring,
   storeLocalNativeCyclePlan,
 } from "./native-plan.js"
-import { validateLocalNativePlanResources } from "./native-preparation.js"
+import {
+  validateLocalNativePlanExecutables,
+  validateLocalNativePlanResources,
+} from "./native-preparation.js"
 import {
   readNativeBaselineProfileInfo,
   readNativeClaudeAccountProfileInfo,
@@ -120,7 +150,11 @@ import {
   isPairedPlanCliCaseId,
   PairedPlanDraftError,
 } from "./paired-plan-authoring.js"
-import { PiModelDeclarationError } from "./pi-declared-model.js"
+import {
+  assertInputTypesUsable,
+  assertPiModelDeclaration,
+  PiModelDeclarationError,
+} from "./pi-declared-model.js"
 import {
   PI_MODEL_OPTION_NAMES,
   PI_MODEL_OPTION_USAGE,
@@ -128,11 +162,18 @@ import {
   parsePiModelOptions,
 } from "./pi-model-options.js"
 import {
+  assertDockerPlanDocumentVersions,
   createLocalDockerCyclePlan,
   LocalDockerCyclePlanAuthoringSchema,
   loadLocalDockerCyclePlan,
   storeLocalDockerCyclePlan,
 } from "./plan.js"
+import {
+  checkPolicyAuthoring,
+  comparisonCaseLimitations,
+  PlanPolicyError,
+  sealedComparisonLock,
+} from "./plan-policy.js"
 import { validateLocalDockerPlanResources } from "./preparation.js"
 import { authorProposalDraft } from "./proposal-authoring.js"
 import {
@@ -150,6 +191,7 @@ import {
 } from "./run-failure.js"
 import { loadAuthenticatedLocalRunView } from "./run-view.js"
 
+export type { BaselineProgressEvent } from "../baseline-discovery/contracts.js"
 export type { LocalExecutionProgressEvent } from "./cancellation.js"
 
 const PROFILE_INPUT_REMEDIATION =
@@ -182,6 +224,10 @@ export type LocalDockerCommandPortOptions = Readonly<{
   dockerExecutable?: string
   signal?: AbortSignal
   onProgress?: (event: LocalExecutionProgressEvent) => void
+  onBaselineProgress?: (event: BaselineProgressEvent) => void
+  onEosaWait?: EosaCheckRequest["onWait"]
+  /** @internal Test seam to isolate eosa trust checks from host `/tmp/.git`. */
+  eosaAccountHome?: string
 }>
 
 export const createLocalDockerCommandPort = createLocalCommandPort
@@ -191,7 +237,11 @@ export function createLocalCommandPort(options: LocalDockerCommandPortOptions): 
     try {
       return await executeLocalCommand(request, options)
     } catch (cause) {
-      return failureOutcome(cause, request)
+      const outside =
+        cause instanceof LocalIntegrityError && cause.code === "LOCAL_INTEGRITY_KEY_MISSING"
+          ? await projectNotFound(request.system.cwd, cause)
+          : undefined
+      return failureOutcome(outside ?? cause, request)
     }
   }
 }
@@ -279,6 +329,8 @@ async function executeLocalCommand(
             throw invalidProfileInput()
           }
         }
+        if (request.args.includes("--agent") && request.args.includes("--input-types"))
+          assertInputTypesUsable({ runner: { profile: "claude_code", input_types: true } })
         if (option(request.args, "--agent", PROFILE_INPUT_REMEDIATION) === "claude-account") {
           // The 0.0.5 form named a configuration directory with a claude.ai login.
           if (request.args.includes("--config-dir"))
@@ -332,12 +384,16 @@ async function executeLocalCommand(
     case "assessment":
       return executeAssessmentCommand(request, {
         ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.dockerExecutable === undefined
+          ? {}
+          : { dockerExecutable: options.dockerExecutable }),
       })
     case "report":
     case "measure":
     case "gate":
-      return storedViewCommand(request)
+      return storedViewCommand(request, options)
     case "doctor":
+    case "external":
     case "run":
       throw new LocalCommandInputError("LOCAL_COMMAND_NOT_SUPPORTED")
   }
@@ -523,6 +579,7 @@ async function baselineCommand(
         PAIRED_PLAN_IN_BASELINE_REMEDIATION,
       )
     }
+    assertInputTypesUsable(spec)
     const plan = BaselineDiscoveryPlanAuthoringSchema.parse(spec)
     const preparation = await prepareBaselineDiscovery({
       projectRoot: request.system.cwd,
@@ -562,6 +619,9 @@ async function baselineCommand(
           }),
       resolveClaudeCredential: (runner) =>
         resolveProjectClaudeCredential({ projectRoot: request.system.cwd, runner }),
+      ...(options.onBaselineProgress === undefined || request.format !== "human"
+        ? {}
+        : { onProgress: options.onBaselineProgress }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     })
     return finishedRun(
@@ -569,7 +629,7 @@ async function baselineCommand(
         result,
         await readStoredBaselineResult(request.system.cwd, result),
       ),
-      baselineRunFailure(result),
+      baselineRunFailure(result, await baselinePlanRunner(request.system.cwd, result.alias)),
     )
   }
   if (action === "inspect") {
@@ -581,6 +641,16 @@ async function baselineCommand(
     return success(createBaselineInspectOutput(view))
   }
   throw new LocalCommandInputError("LOCAL_BASELINE_ACTION_INVALID")
+}
+
+/** A plan that cannot be read again must not hide the result of its run. */
+async function baselinePlanRunner(projectRoot: string, alias: string): Promise<unknown> {
+  try {
+    return (await loadAuthenticatedBaselineDiscoveryControlSource({ projectRoot, alias })).plan
+      .runner
+  } catch {
+    return undefined
+  }
 }
 
 async function initExampleCommand(
@@ -872,7 +942,11 @@ function planInvalidFieldPaths(error: z.ZodError, value: unknown): readonly stri
     policy === null || policySchema === "goppi.measurement_policy.v2"
       ? MeasurementPolicyV2Schema.safeParse(policy)
       : undefined
-  const gateDetails = GateClaimPolicyPayloadSchema.safeParse(gate)
+  const gateDetails = (
+    policySchema === COMPARISON_POLICY_SCHEMA_V3
+      ? ComparisonGatePayloadSchema
+      : GateClaimPolicyPayloadSchema
+  ).safeParse(gate)
   const detailedIssues: FieldIssue[] = [
     ...(policyDetails?.success === false
       ? policyDetails.error.issues.map((issue) => ({
@@ -892,34 +966,6 @@ function planInvalidFieldPaths(error: z.ZodError, value: unknown): readonly stri
   ]
   return fieldPaths(detailedIssues)
 }
-
-function fieldPaths(issues: readonly FieldIssue[]): readonly string[] {
-  const paths = new Set<string>()
-  for (const issue of issues) {
-    let path = ""
-    for (const part of issue.path) {
-      if (typeof part === "number" && Number.isSafeInteger(part) && part >= 0) {
-        path += `[${part}]`
-      } else if (typeof part === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(part)) {
-        path += `${path ? "." : ""}${part}`
-      } else {
-        path = "spec"
-        break
-      }
-      if (path.length > 128) {
-        path = "spec"
-        break
-      }
-    }
-    paths.add(path || "spec")
-    if (paths.size === 8) break
-  }
-  return [...paths]
-}
-
-type FieldIssue = Readonly<{
-  path: readonly PropertyKey[]
-}>
 
 async function draftProposalCommand(
   request: ApplicationCommandRequest,
@@ -954,10 +1000,12 @@ async function sealPlanCommand(
   request: ApplicationCommandRequest,
   configuredDockerExecutable: string | undefined,
 ): Promise<LocalCommandOutcome> {
-  requireExactArgs(request.args, ["docker-plan", "seal", "--spec"])
-  const spec = LocalDockerCyclePlanAuthoringSchema.parse(
-    await readJsonSpec(request.system.cwd, option(request.args, "--spec")),
-  )
+  const statement = gateStatement(request.args, ["docker-plan", "seal", "--spec"])
+  const input = await readJsonSpec(request.system.cwd, option(request.args, "--spec"))
+  assertDockerPlanDocumentVersions(input)
+  checkPolicyAuthoring(input, statement)
+  assertInputTypesUsable(input)
+  const spec = LocalDockerCyclePlanAuthoringSchema.parse(input)
   const approvedDraftDigest = await resolveLocalReference(
     request.system.cwd,
     "draft",
@@ -989,10 +1037,15 @@ async function sealPlanCommand(
     )
     sealedSpec = { ...spec, verifier: { ...spec.verifier, ...verifierProgram } }
   }
-  const plan = createLocalDockerCyclePlan(sealedSpec, { approvedDraftDigest, proposalDigest })
+  const plan = createLocalDockerCyclePlan(sealedSpec, {
+    ...statement,
+    approvedDraftDigest,
+    proposalDigest,
+    stageCases: developmentStageCaseIds(approved.partition),
+  })
   await validateLocalDockerPlanResources(request.system.cwd, plan)
   await inspectPlanImages(plan, configuredDockerExecutable)
-  await storeLocalDockerCyclePlan(request.system.cwd, plan)
+  await storeLocalDockerCyclePlan(request.system.cwd, plan, statement)
   await storeLocalReference(request.system.cwd, "plan", plan.plan_id, plan.content_digest)
   return success({
     schema: "goppi.local_command_output.v1",
@@ -1005,9 +1058,9 @@ async function sealPlanCommand(
           verifier_image: plan.verifier.image_repo_digest,
         }
       : { case_images: plan.case_images }),
+    arm_order: localPlanArmOrderView(plan),
     model_contacted: false,
-    ...worstCaseDisclosure(plan.measurement_policy, approved),
-    next_command: sealedPlanNextCommand("--docker-plan", plan.content_digest),
+    ...sealGuidance(plan, approved, "--docker-plan"),
   })
 }
 
@@ -1027,7 +1080,7 @@ async function cycleCommand(
   if (pauseAfter !== undefined && !native)
     throw new LocalCommandInputError("LOCAL_EXECUTION_SCOPE_NATIVE_ONLY")
   const selector = native ? "--plan" : "--docker-plan"
-  requireExactArgs(request.args, [
+  const statement = gateStatement(request.args, [
     selector,
     "--run",
     ...(pauseAfter === undefined ? [] : ["--pause-after"]),
@@ -1040,6 +1093,7 @@ async function cycleCommand(
   throwIfLocalExecutionCancelled(options.signal)
   const runAlias = LocalAliasSchema.parse(option(request.args, "--run"))
   const common = {
+    ...statement,
     projectRoot: request.system.cwd,
     runAlias,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -1059,8 +1113,10 @@ async function cycleCommand(
       })
     }
   }
+  let runner: unknown
   if (native) {
     const plan = await loadLocalNativeCyclePlan(request.system.cwd, planDigest)
+    runner = plan.runner
     await runLocalNativeCycle({
       ...common,
       resolveCredential: makeCredentialResolver(plan.runner),
@@ -1082,18 +1138,154 @@ async function cycleCommand(
     runAlias,
     "cycle",
   )
-  return finishedRun(view, cycleRunFailure(result))
+  const failure = cycleRunFailure(result, runner)
+  const causes = localRunViewCauses(view)
+  if (causes === undefined) return finishedRun(view, failure)
+  return refused(
+    failure === undefined
+      ? unreadableLocalRunViewFailure(causes)
+      : {
+          ...failure,
+          message: `${failure.message} The run view is left out because it cannot be read: ${causes.join("; ")}. \`goppi run show\` refuses it too. For the stored state of the run, use \`goppi run diagnose --run ${runAlias}\`.`,
+        },
+  )
 }
 
-async function storedViewCommand(request: ApplicationCommandRequest): Promise<LocalCommandOutcome> {
+async function storedViewCommand(
+  request: ApplicationCommandRequest,
+  options: LocalDockerCommandPortOptions,
+): Promise<LocalCommandOutcome> {
   if (request.command !== "report" && request.command !== "measure" && request.command !== "gate") {
     throw new LocalCommandInputError("LOCAL_VIEW_COMMAND_INVALID")
   }
   requireExactArgs(request.args, ["--run"])
   const alias = LocalAliasSchema.parse(option(request.args, "--run"))
-  return success(
-    (await loadAuthenticatedLocalRunView(request.system.cwd, alias, request.command)).view,
+  const { result, view } = await loadAuthenticatedLocalRunView(
+    request.system.cwd,
+    alias,
+    request.command,
   )
+  if (request.command === "gate" && view.schema === "goppi.local_run_view.v7") {
+    const parsed = ComparisonViewSchema.safeParse(view)
+    if (!parsed.success) {
+      const causes = localRunViewCauses(view)
+      return refused(unreadableLocalRunViewFailure(causes ?? ["schema: unreadable"]))
+    }
+    const checkedView = await applyEosaGateCheckToComparisonView(
+      request,
+      alias,
+      result.backend,
+      parsed.data,
+      options,
+    )
+    const causes = localRunViewCauses(checkedView)
+    return causes === undefined
+      ? success(checkedView)
+      : refused(unreadableLocalRunViewFailure(causes))
+  }
+  const causes = localRunViewCauses(view)
+  return causes === undefined ? success(view) : refused(unreadableLocalRunViewFailure(causes))
+}
+
+async function applyEosaGateCheckToComparisonView(
+  request: ApplicationCommandRequest,
+  alias: string,
+  backend: "native" | "docker",
+  view: z.infer<typeof ComparisonViewSchema>,
+  options: LocalDockerCommandPortOptions,
+) {
+  if (backend !== "native") {
+    const check: EosaGateCheckView = {
+      status: "not_checked",
+      cause: "export_unsupported_backend",
+      executable: null,
+      detail: `backend ${backend}`,
+      fix: {
+        ko: "eosa 자동 검사는 native 실행의 v4 내보내기에서만 지원돼요. native 실행으로 비교한 뒤 다시 검사해 주세요.",
+        en: "Automatic eosa checking requires a native paired run for v4 export. Run the comparison with the native backend and check again.",
+      },
+      goppi_result: view.result,
+      reconciled_result: view.result,
+      json_path: null,
+    }
+    return withEosaGateCheck(view, {
+      gate: { conclusion: "rejected", reason: "export_unsupported_backend" },
+      quality_exit_code: 3,
+      eosa_check: check,
+    })
+  }
+  const report = await runV4EosaCheck({
+    projectRoot: request.system.cwd,
+    alias,
+    own: {
+      version: PACKAGE_VERSION,
+      result: view.result,
+      reason: view.reason,
+      stage: view.stage,
+      notices: view.notices,
+    },
+    host: {
+      path: request.system.env["PATH"],
+      home: request.system.env["HOME"],
+      workingDirectory: request.system.cwd,
+      ...(options.eosaAccountHome === undefined ? {} : { accountHome: options.eosaAccountHome }),
+    },
+    signal: options.signal ?? new AbortController().signal,
+    ...(options.onEosaWait === undefined ? {} : { onWait: options.onEosaWait }),
+  })
+  const { outcome, reconciled, jsonPath } = report
+  let eosaCheck: EosaGateCheckView
+  if (outcome.kind === "export_failed") {
+    eosaCheck = {
+      status: "not_checked",
+      cause: "eosa_export_failed",
+      executable: null,
+      detail: outcome.code,
+      fix: {
+        ko: `v4 내보내기에 실패해서 eosa 검사를 실행하지 못했어요(${outcome.code}). 기록 상태를 확인한 뒤 다시 해 주세요.`,
+        en: `goppi could not export paired exchange v4 (${outcome.code}), so eosa did not run. Inspect the stored run and try again.`,
+      },
+      goppi_result: view.result,
+      reconciled_result: reconciled.reconciledResult,
+      json_path: null,
+    }
+  } else if (outcome.kind === "not_checked") {
+    eosaCheck = {
+      status: "not_checked",
+      cause: outcome.cause,
+      executable: outcome.executable,
+      detail: outcome.detail,
+      fix: outcome.fix,
+      goppi_result: view.result,
+      reconciled_result: reconciled.reconciledResult,
+      json_path: null,
+    }
+  } else {
+    eosaCheck = {
+      status: "checked",
+      executable: outcome.executable,
+      eosa_status: outcome.answer.status,
+      eosa_conclusion: outcome.answer.conclusion,
+      eosa_conclusion_reason: outcome.answer.conclusion_reason,
+      eosa_reasons: [...outcome.answer.reasons],
+      goppi_matched: reconciled.goppiMatched,
+      mismatch_fields: [...reconciled.mismatchFields],
+      goppi_result: view.result,
+      eosa_goppi_result: reconciled.eosaGoppiResult,
+      eosa_recomputed_result: reconciled.eosaRecomputedResult,
+      reconciled_result: reconciled.reconciledResult,
+      json_path: jsonPath as string,
+    }
+  }
+  const gate =
+    reconciled.gateConclusion === "human_review_required"
+      ? ({ conclusion: "human_review_required", reason: null } as const)
+      : ({ conclusion: "rejected", reason: reconciled.gateReason ?? "check_failed" } as const)
+  return withEosaGateCheck(view, {
+    gate,
+    quality_exit_code: reconciled.qualityExitCode,
+    eosa_check: eosaCheck,
+  })
 }
 
 async function inspectPlanImages(
@@ -1160,6 +1352,13 @@ async function readJsonSpec(projectRoot: string, path: string): Promise<unknown>
   }
 }
 
+const GATE_FLAG = "--for-self-improvement-gate"
+function gateStatement(args: readonly string[], expected: readonly string[]) {
+  const index = args.indexOf(GATE_FLAG)
+  requireExactArgs(index === -1 ? args : args.toSpliced(index, 1), expected)
+  return { forSelfImprovementGate: index !== -1 }
+}
+
 function requireExactArgs(
   args: readonly string[],
   expected: readonly string[],
@@ -1218,14 +1417,16 @@ function finishedRun(
   data: Readonly<Record<string, unknown>>,
   failure: RunFailure | undefined,
 ): LocalCommandOutcome {
-  return failure === undefined
-    ? success(data)
-    : {
-        status: "refused",
-        code: "COMMAND_FAILED",
-        exit_code: 3,
-        data: z.json().parse({ ...data, ...failure }),
-      }
+  return failure === undefined ? success(data) : refused({ ...data, ...failure })
+}
+
+function refused(data: Readonly<Record<string, unknown>>): LocalCommandOutcome {
+  return {
+    status: "refused",
+    code: "COMMAND_FAILED",
+    exit_code: 3,
+    data: z.json().parse(data),
+  }
 }
 
 const RECEIPT_PATH_REMEDIATION =
@@ -1235,6 +1436,14 @@ const RECEIPT_SIZE_REMEDIATION =
 
 const CLEANUP_PENDING_REMEDIATION =
   "The stage stopped with owned workload cleanup still pending; reconcile the attempt before retrying the same run alias."
+
+/** A baseline alias runs once, so the shared advice to retry the same alias is wrong for it. */
+const BASELINE_CANCELLED_REMEDIATION =
+  "No result was stored. Run goppi baseline inspect --run <alias>: if the state is prepared, the approval was not used and execute can run again; otherwise the approval was used and this alias does not run again. Then check the provider's usage record and prepare a new alias with its own approval."
+const BASELINE_CANCELLED_REMEDIATIONS: Readonly<Record<string, string | undefined>> = {
+  LOCAL_EXECUTION_CANCELLED: `The baseline was cancelled after owned cleanup completed. ${BASELINE_CANCELLED_REMEDIATION}`,
+  LOCAL_CANCELLATION_CLEANUP_PENDING: `The baseline was cancelled and owned workload cleanup is still pending: check for a runner or verifier process that still runs. ${BASELINE_CANCELLED_REMEDIATION}`,
+}
 
 const APPROVAL_SPEC_REMEDIATION =
   "Review the approval --spec file: preserve its schema and case_ids; provide a real reviewer_id and ISO UTC decided_at; verify every leakage_checklist entry; then change pending to approved. Do not mark unverified checks true merely to proceed."
@@ -1256,6 +1465,10 @@ const CLAUDE_SUBSCRIPTION_ROUTE =
   "If you have only a claude.ai subscription, make the answers of both sides in your own Claude Code session and score them with goppi assessment paired-grade; see docs/EXTERNAL_PAIRED_ASSESSMENT.md."
 
 const FAILURE_REMEDIATIONS: Readonly<Record<string, string>> = {
+  ARM_SCHEDULE_CASES_MISMATCH:
+    "The sealed plan holds an arm order for other cases, or another case order, than the approved evalset gives. No session started. Seal the plan again from its authoring file for this approved evalset.",
+  ARM_SCHEDULE_TOO_LARGE:
+    "The arm order of this plan would have more than 400,000 entries (cases of the three stages times repeats). No plan was sealed. Use fewer repeats or a smaller approved evalset.",
   ...EXTERNAL_PAIRED_REMEDIATIONS,
   CLAUDE_LOGIN_UNSUPPORTED: `Run Claude Code with an API key: ${CLAUDE_API_KEY_PLACES}. Then run goppi config plan profile --agent claude-account --executable <absolute-path> --credential-env <ENV_NAME> --model <model-id>, and use its runner in a new plan with a new run alias. ${CLAUDE_SUBSCRIPTION_ROUTE} No model call started.`,
   CLAUDE_API_KEY_MISSING: `Set the API key: ${CLAUDE_API_KEY_PLACES}. Then run the same command again. ${CLAUDE_SUBSCRIPTION_ROUTE} This command started no model call and used no new execution grant or run alias. Goppi does not use a saved login instead.`,
@@ -1484,12 +1697,17 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
     cause instanceof LocalEvalsetAuthoringError && cause.code === "SPLIT_SALT_SUPPLIED"
       ? cause.code
       : undefined
+  const versionRefusalCode =
+    cause instanceof DocumentVersionError || cause instanceof PlanPolicyError
+      ? cause.code
+      : undefined
   const domainInputCode =
     offlineInputCode ??
     exchangeInputCode ??
     reviewedInputCode ??
     resumeInputCode ??
-    authoringInputCode
+    authoringInputCode ??
+    versionRefusalCode
   const inputInvalid =
     cause instanceof LocalCommandInputError ||
     cause instanceof z.ZodError ||
@@ -1503,7 +1721,9 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
       ? "Use goppi run list --human to inspect saved aliases, then goppi run show --run <alias> --human to inspect stored evidence. If integrity verification fails, restore the original project artifacts and integrity key; do not reinitialize the project or create a replacement key."
       : "Inspect the referenced local artifact or execution prerequisite, then retry."
   let remediation: string
-  if (cause instanceof NativeAutomationPolicyError) {
+  if (cause instanceof DocumentVersionError || cause instanceof PlanPolicyError) {
+    remediation = cause.remediation
+  } else if (cause instanceof NativeAutomationPolicyError) {
     remediation = nativePolicyRemediation(cause.code, request)
   } else if (domainInputCode !== undefined) {
     remediation = FAILURE_REMEDIATIONS[domainInputCode] ?? fallback
@@ -1522,6 +1742,9 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
     remediation =
       safeRemediationOverride(cause) ??
       splitSaltRecordRemediation(cause) ??
+      (request.command === "baseline" && request.args[0] === "execute"
+        ? BASELINE_CANCELLED_REMEDIATIONS[failureCode]
+        : undefined) ??
       keySearch?.remediation ??
       FAILURE_REMEDIATIONS[failureCode] ??
       fallback
@@ -1542,7 +1765,10 @@ function failureOutcome(cause: unknown, request: ApplicationCommandRequest): Loc
     exit_code: 3,
     data: {
       failure_code: failureCode,
-      ...(cause instanceof ClaudeAccountError ||
+      ...(cause instanceof DocumentVersionError ||
+      cause instanceof PlanPolicyError ||
+      cause instanceof ProjectNotFoundError ||
+      cause instanceof ClaudeAccountError ||
       cause instanceof PiModelDeclarationError ||
       (cause instanceof NativeMaterialError && cause.code === "EXECUTABLE_TOO_LARGE")
         ? { message: cause.message }
@@ -1670,8 +1896,11 @@ class LocalPlanSelectorConflictError extends Error {
 async function sealNativePlanCommand(
   request: ApplicationCommandRequest,
 ): Promise<LocalCommandOutcome> {
-  requireExactArgs(request.args, ["plan", "seal", "--spec"])
+  const statement = gateStatement(request.args, ["plan", "seal", "--spec"])
   const input = await readJsonSpec(request.system.cwd, option(request.args, "--spec"))
+  assertNotRemovedGoppiDocumentWithPolicy(input)
+  checkPolicyAuthoring(input, statement)
+  assertInputTypesUsable(input)
   let spec: ReturnType<typeof parseLocalNativeCyclePlanAuthoring>
   try {
     spec = parseLocalNativeCyclePlanAuthoring(input)
@@ -1692,10 +1921,25 @@ async function sealNativePlanCommand(
   )
   const proposalDigest = await resolveLocalReference(request.system.cwd, "proposal", spec.proposal)
   await assertNativeAutomationAllowed(request.system.cwd)
-  const plan = createLocalNativeCyclePlan(spec, { approvedDraftDigest, proposalDigest })
-  await validateLocalNativePlanResources(request.system.cwd, plan)
-  const approved = await loadApprovedEvalset(projectFile(request.system.cwd), approvedDraftDigest)
-  await storeLocalNativeCyclePlan(request.system.cwd, plan)
+  // Every native plan seals a per-case arm schedule for the approved partition. A wrong model
+  // declaration or program is still refused before the approved cases are read.
+  assertPiModelDeclaration(spec.runner)
+  await validateLocalNativePlanExecutables(spec)
+  const scheduledCases = await loadApprovedEvalset(
+    projectFile(request.system.cwd),
+    approvedDraftDigest,
+  )
+  const plan = createLocalNativeCyclePlan(spec, {
+    ...statement,
+    approvedDraftDigest,
+    proposalDigest,
+    stageCases: developmentStageCaseIds(scheduledCases.partition),
+  })
+  const { approved } = await validateLocalNativePlanResources(request.system.cwd, plan, {
+    approved: scheduledCases,
+    executablesChecked: true,
+  })
+  await storeLocalNativeCyclePlan(request.system.cwd, plan, statement)
   await storeLocalReference(request.system.cwd, "plan", plan.plan_id, plan.content_digest, {
     backend: "native",
   })
@@ -1705,33 +1949,58 @@ async function sealNativePlanCommand(
     backend: "native",
     alias: plan.plan_id,
     plan_digest: plan.content_digest,
+    arm_order: localPlanArmOrderView(plan),
     model_contacted: false,
-    ...worstCaseDisclosure(plan.measurement_policy, approved),
-    next_command: sealedPlanNextCommand("--plan", plan.content_digest),
+    ...sealGuidance(plan, approved, "--plan"),
   })
 }
 
-/**
- * Tells the author of a plan how often its criteria can pass by chance. A stage can finish with
- * any count from the minimum pairs to its approved cases, so both ends are checked.
- */
-function worstCaseDisclosure(
-  policy: MeasurementPolicy,
+/** Tells the author of a plan what its number of approved cases cannot show. */
+function sealGuidance(
+  plan: Parameters<typeof sealedComparisonLock>[0],
   approved: Pick<ApprovedEvalsetBundle, "partition">,
-): Readonly<{ limitations?: readonly string[] }> {
-  const pairs = (stage: DevelopmentStage) => {
-    const planned = orderedDevelopmentStageCaseIds(approved.partition, stage).length
-    const minimum = policy.fixed_horizon.minimum_pairs
-    return planned < minimum ? [] : [minimum, planned]
+  selector: "--plan" | "--docker-plan",
+) {
+  const locked = sealedComparisonLock(plan)
+  if (locked)
+    return {
+      screen_requires: locked.screen_requires,
+      notices: locked.notices,
+      planned_exchange_rows: locked.planned_exchange_rows,
+      next_command: sealedPlanNextCommand(selector, plan.content_digest, false),
+      limitations:
+        plan.independence_declared === true
+          ? comparisonCaseLimitations(plan)
+          : [
+              "Independence is not declared. This comparison cannot establish an improvement or non-regression.",
+              ...locked.notices.map(
+                (notice) =>
+                  `With equal results, these held-out cases cannot establish not_worse (${notice}).`,
+              ),
+            ],
+    }
+  if (plan.measurement_policy.schema !== "goppi.measurement_policy.v2")
+    throw new TypeError("PLAN_POLICY_INVALID")
+  const cases = (stage: DevelopmentStage) =>
+    orderedDevelopmentStageCaseIds(approved.partition, stage).length
+  const limitations = sealedPlanLimitations(
+    { ...plan, measurement_policy: plan.measurement_policy },
+    {
+      held_in: cases("held_in"),
+      held_out: cases("held_out"),
+    },
+  )
+  return {
+    next_command: sealedPlanNextCommand(selector, plan.content_digest),
+    ...(limitations.length === 0 ? {} : { limitations }),
   }
-  const limitations = worstCasePassLimitations(policy, {
-    held_in: pairs("held_in"),
-    held_out: pairs("held_out"),
-  })
-  return limitations.length === 0 ? {} : { limitations }
 }
 
-function sealedPlanNextCommand(selector: "--plan" | "--docker-plan", planDigest: string): string {
+function sealedPlanNextCommand(
+  selector: "--plan" | "--docker-plan",
+  planDigest: string,
+  gate = true,
+): string {
   const alias = defaultLocalRunAlias(planDigest)
-  return `goppi cycle ${selector} ${planDigest} --run ${alias}`
+  return `goppi cycle ${selector} ${planDigest} --run ${alias}${gate ? " " + GATE_FLAG : ""}`
 }

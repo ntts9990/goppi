@@ -17,7 +17,6 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { afterEach, describe, expect, it } from "vitest"
-
 import { loadRunSummarySource } from "../../scripts/run-summary-table/load.js"
 import type { RunSummarySource } from "../../scripts/run-summary-table/table.js"
 import { buildRunSummaryTable } from "../../scripts/run-summary-table/table.js"
@@ -37,6 +36,7 @@ import {
   type SameConditionRunInput,
 } from "../../scripts/same-condition-example/page.js"
 import { driveScenario, type ScenarioRun } from "../../scripts/same-condition-example/scenario.js"
+import { isLocalNativeCyclePlan } from "../../src/application/live-execution/local-plan.js"
 import { createRunProject, type FixtureOptions, type RunProject } from "./run-summary-fixtures.js"
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
@@ -186,7 +186,9 @@ describe("same-condition example: what the page renders", () => {
       expect(seal).toBeGreaterThanOrEqual(0)
       expect(cycle).toBeGreaterThan(seal)
     }
-    expect(rendered).toContain("`goppi cycle --docker-plan plan-alias --run")
+    expect(rendered).toContain(
+      "`goppi cycle --docker-plan plan-alias --for-self-improvement-gate --run",
+    )
   })
 
   it("says the two runs swap one pair of harness states only when they do", async () => {
@@ -425,8 +427,7 @@ describe("same-condition example: what it refuses", () => {
     const networked = [
       expectRun(runs[0]),
       withSource(expectRun(runs[1]), (source) => {
-        if (source.plan.schema === "goppi.local_native_cycle_plan.v1")
-          throw new Error("Docker fixture required")
+        if (isLocalNativeCyclePlan(source.plan)) throw new Error("Docker fixture required")
         return {
           ...source,
           plan: {
@@ -448,8 +449,7 @@ describe("same-condition example: what it refuses", () => {
     const credentialled = [
       expectRun(runs[0]),
       withSource(expectRun(runs[1]), (source) => {
-        if (source.plan.schema === "goppi.local_native_cycle_plan.v1")
-          throw new Error("Docker fixture required")
+        if (isLocalNativeCyclePlan(source.plan)) throw new Error("Docker fixture required")
         return {
           ...source,
           plan: {
@@ -640,9 +640,28 @@ function record(scenario: string, created: RunProject): ScenarioRun {
     commands: [
       { argv: ["init", "--target", "harness", "--json"], exitCode: 0 },
       { argv: ["init", "example", "--scenario", scenario, "--json"], exitCode: 0 },
-      { argv: ["config", "docker-plan", "seal", "--spec", "plan.json", "--json"], exitCode: 0 },
       {
-        argv: ["cycle", "--docker-plan", "plan-alias", "--run", created.alias, "--json"],
+        argv: [
+          "config",
+          "docker-plan",
+          "seal",
+          "--for-self-improvement-gate",
+          "--spec",
+          "plan.json",
+          "--json",
+        ],
+        exitCode: 0,
+      },
+      {
+        argv: [
+          "cycle",
+          "--docker-plan",
+          "plan-alias",
+          "--for-self-improvement-gate",
+          "--run",
+          created.alias,
+          "--json",
+        ],
         exitCode: 0,
       },
     ],
@@ -661,21 +680,17 @@ function withHarnessRoles(
   return runs.map((run, index) => {
     const role = roles[index]
     if (role === undefined) throw new Error("expected a role pair per run")
-    return withSource(run, (source) => {
-      if (source.result.schema === "goppi.local_run_result.v4")
-        throw new Error("this fixture exercises a historical local result")
-      return {
-        ...source,
-        result: {
-          ...source.result,
-          reservation: {
-            ...source.result.reservation,
-            baseline_snapshot_digest: role[0],
-            candidate_snapshot_digest: role[1],
-          },
+    return withSource(run, (source) => ({
+      ...source,
+      result: {
+        ...source.result,
+        reservation: {
+          ...source.result.reservation,
+          baseline_snapshot_digest: role[0],
+          candidate_snapshot_digest: role[1],
         },
-      }
-    })
+      },
+    }))
   })
 }
 

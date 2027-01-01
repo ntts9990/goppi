@@ -49,9 +49,14 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
     const second = await observeReads(await materialize())
 
     expect(second).toEqual(first)
+    // plan.worksheet_sha256 is not the captured value. A new worksheet names
+    // goppi.local_native_cycle_plan_authoring.v2, which seals the per-case arm order. That name is
+    // the only difference: with v1 in its place, the digest is the captured
+    // sha256:c1ff1f40bf1674a93d90b696b8f80d09875187371755a78e6121bc8946f2a443.
     expect(first).toMatchInlineSnapshot(`
       {
         "changed_files": [
+          ".goppi/.gitignore",
           ".goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json",
           ".goppi/authoring/proposal-draft-8afb5caa88368b9d4489d8269bdad0cf0f0be89a86a1efb30389b9bce746bf77.json",
         ],
@@ -206,8 +211,8 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
               "execution_started": false,
               "interval_method": "tango_score_interval",
               "model_contacted": false,
-              "next_action": "After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --human",
-              "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --human",
+              "next_action": "Use this v2 worksheet only for a self-improvement gate. After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --for-self-improvement-gate --human",
+              "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --for-self-improvement-gate --human",
               "output_path": ".goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json",
               "plan_id": "paired-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d",
               "plan_sealed": false,
@@ -223,7 +228,7 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             "exit_code": 0,
             "status": "success",
           },
-          "worksheet_sha256": "sha256:c1ff1f40bf1674a93d90b696b8f80d09875187371755a78e6121bc8946f2a443",
+          "worksheet_sha256": "sha256:34996f281f64ca1da21d1d11eae848c96c3bb7231b2b84b89af11f01d7fdd07c",
         },
         "plan_again": {
           "code": "COMMAND_COMPLETED",
@@ -236,8 +241,8 @@ describe("paired-cycle baseline reads over the captured Pi 1.8.0 fixture", () =>
             "execution_started": false,
             "interval_method": "tango_score_interval",
             "model_contacted": false,
-            "next_action": "After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --human",
-            "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --human",
+            "next_action": "Use this v2 worksheet only for a self-improvement gate. After completing and reviewing measurement_policy and gate_policy, seal: goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --for-self-improvement-gate --human",
+            "next_command": "goppi config plan seal --spec '.goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json' --for-self-improvement-gate --human",
             "output_path": ".goppi/authoring/native-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d.json",
             "plan_id": "paired-plan-b7fae354f9283fa9f3ead815215b88286844f8134df9b1ae2cf5ebc8f300b72d",
             "plan_sealed": false,

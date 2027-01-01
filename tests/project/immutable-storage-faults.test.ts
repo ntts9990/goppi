@@ -63,19 +63,22 @@ describe("durable immutable storage failures", () => {
     })
     const actualPublish = filesystem.publishPrivateFileNoReplace
     vi.spyOn(filesystem, "publishPrivateFileNoReplace").mockImplementation(async (options) => {
-      events.push("publish")
+      events.push(`publish:${options.target}`)
       return actualPublish(options)
     })
     await expect(
       writeImmutableProjectText(root, ".goppi/objects/value.txt", "value"),
     ).rejects.toMatchObject({ code: "ATOMIC_WRITE_FAILED" })
-    expect(events).not.toContain("publish")
+    expect(events.filter((event) => event.startsWith("publish:"))).toEqual([])
     expect((await lstat(join(root, ".goppi"))).isDirectory()).toBe(true)
     fail = false
     events.length = 0
     await writeImmutableProjectText(root, ".goppi/objects/value.txt", "value")
-    expect(events.indexOf(`sync:${root}`)).toBeLessThan(events.indexOf("publish"))
-    expect(events.indexOf(`sync:${join(root, ".goppi")}`)).toBeLessThan(events.indexOf("publish"))
+    const ignoreFile = events.indexOf(`publish:${join(root, ".goppi/.gitignore")}`)
+    const value = events.indexOf(`publish:${join(root, ".goppi/objects/value.txt")}`)
+    expect(ignoreFile).toBeGreaterThan(events.indexOf(`sync:${root}`))
+    expect(value).toBeGreaterThan(ignoreFile)
+    expect(events.slice(0, value)).toContain(`sync:${join(root, ".goppi")}`)
     expect(events).toContain(`sync:${join(root, ".goppi/objects")}`)
   })
 
@@ -102,11 +105,11 @@ describe("durable immutable storage failures", () => {
     const actualPublish = filesystem.publishPrivateFileNoReplace
     const publication = vi
       .spyOn(filesystem, "publishPrivateFileNoReplace")
-      .mockImplementationOnce(async (options) =>
+      .mockImplementation(async (options) =>
         actualPublish({
           ...options,
           afterTargetLink: () => {
-            throw new Error("post-link-canary")
+            if (options.target.endsWith("/value.txt")) throw new Error("post-link-canary")
           },
         }),
       )

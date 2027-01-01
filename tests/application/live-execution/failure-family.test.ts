@@ -41,6 +41,8 @@ describe("local failure families", () => {
     for (const code of [
       "PROVIDER_CREDENTIAL_MISSING",
       "PROJECT_CONFIG_MISSING",
+      // Another folder is the project, so this is not a lost key and nothing needs a restore.
+      "PROJECT_NOT_FOUND",
       "LOCAL_COMMAND_FAILED",
       // A person decides these: whether another host's goppi has ended, or the claim is reset.
       "LOCAL_RUN_CLAIM_UNCONFIRMED",

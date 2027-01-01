@@ -25,12 +25,13 @@ const active = new Set()
 const summary = []
 /**
  * The classification of each policy scenario, the process exit code of `goppi gate`, and the
- * comparison result.
+ * comparison result. The plans of all scenarios have measurement policy v2, so held-in without the
+ * minimum improvement fails the disqualifying claim `target_improvement`, also without a decline.
  */
 const GATE_RESULTS = {
   better: ["improvement_observed", 4, "better"],
   "holdout-receipt": ["improvement_observed", 4, "better"],
-  unchanged: ["indeterminate", 2, "unchanged"],
+  unchanged: ["rejected", 3, "unchanged"],
   worse: ["rejected", 3, "worse"],
   incomplete: ["incomplete", 2, "not_available"],
 }
@@ -62,7 +63,15 @@ try {
       repeats: scenario === "holdout-receipt" ? selection.repeats : 1,
     })
     // When the actual CLI executes and replays through host Node children.
-    const result = cli(project, ["cycle", "--plan", fixture.plan, "--run", "native-run", "--json"])
+    const result = cli(project, [
+      "cycle",
+      "--for-self-improvement-gate",
+      "--plan",
+      fixture.plan,
+      "--run",
+      "native-run",
+      "--json",
+    ])
     assert.equal(result.status, "success")
     assert.equal(result.data.backend, "native")
     assert.equal(result.data.observed_change, scenario === "holdout-receipt" ? "better" : scenario)
@@ -71,11 +80,16 @@ try {
     assert.equal(result.data.classification, classification)
     assert.equal(result.data.quality_exit_code, qualityExitCode)
     assert.equal(result.data.comparison_result, comparisonResult)
+    if (scenario === "unchanged") {
+      assert.equal(result.data.comparison_result_reason, "no_observed_difference")
+      assert.deepEqual(result.data.hard_failures, [], "no hard failure caused the rejection")
+    }
     const gate = cli(project, ["gate", "--run", "native-run", "--json"], qualityExitCode)
     assert.equal(gate.data.classification, classification)
     const attemptsBefore = await readdir(join(project, ".goppi/native-attempts"))
     const replay = cli(project, [
       "cycle",
+      "--for-self-improvement-gate",
       "--plan",
       fixture.planDigest,
       "--run",
@@ -154,6 +168,7 @@ try {
     })
     const args = [
       "cycle",
+      "--for-self-improvement-gate",
       "--plan",
       fixture.plan,
       "--run",
@@ -203,7 +218,15 @@ try {
     const invocationsBefore = (await readFile(`${witness}.invocations`, "utf8")).trim().split("\n")
     const recovery = spawnSync(
       consumer.goppiBin,
-      ["cycle", "--plan", fixture.planDigest, "--run", "interrupted", "--json"],
+      [
+        "cycle",
+        "--for-self-improvement-gate",
+        "--plan",
+        fixture.planDigest,
+        "--run",
+        "interrupted",
+        "--json",
+      ],
       { cwd: project, env: environment, encoding: "utf8", timeout: 300000 },
     )
     assert.equal(recovery.error, undefined)

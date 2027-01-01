@@ -12,6 +12,8 @@ const CONTAINER_WORK_DIRECTORY = '"/tmp/goppi-candidate-"'
  * The producer program for a test that runs it on the host. It makes its work directory in a
  * directory of the running test instead of the host's `/tmp`. A candidate that ends the process also
  * skips the program's own cleanup; the test removes its directory whichever way the process ended.
+ * The program uses the path as the text of a `file://` URL, so a `TMPDIR` with `%`, `#` or `?` in it
+ * fails these tests.
  */
 export function hostProducerProgram(program = candidateOutputProgram()): string {
   if (!program.includes(CONTAINER_WORK_DIRECTORY))

@@ -19,6 +19,7 @@ import {
   TASK_WORLD_PI_ATTEMPT_ID_PATTERN,
   TASK_WORLD_TASK_ID_PATTERN,
 } from "../contracts/task-world-id.js"
+import { credentialLeakScannable } from "../security/credential-leak-scan.js"
 import {
   DOCKER_LIMIT_CEILINGS,
   type DockerExecutionOptions,
@@ -577,6 +578,16 @@ export function taskWorldPiLiveRequestRelaySource(request: TaskWorldPiDockerRequ
 /** The generator input of a v6 request's relay, shared by the production and test programs. */
 export function taskWorldPiLiveRelayInput(request: TaskWorldPiDockerRequestV6) {
   return liveRelayInput(taskWorldPiLiveProgramFields(request))
+}
+
+/** Whether the live gateway program accepts this key: a visible-ASCII token the leak scan can find. */
+export function isTaskWorldPiLiveCredential(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 4_096 &&
+    /^[\x21-\x7e]+$/u.test(value) &&
+    credentialLeakScannable(value)
+  )
 }
 
 export type TaskWorldPiLiveExecutionOptions = Pick<DockerExecutionOptions, "signal"> &

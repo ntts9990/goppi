@@ -1,0 +1,289 @@
+[
+  {
+    "scenario": "improvement-observed",
+    "result": {
+      "schema": "goppi.rsi_gate_result.v1",
+      "loop_id": "synthetic-loop-1",
+      "verdict": "human_review_required",
+      "exit_code": 4,
+      "reason_codes": ["improvement_observed_unconfirmed", "significance_budget_provisional"],
+      "human_review": "required",
+      "merge_authorized": false,
+      "registration_digest": "sha256:21b8f8ef14c54c7f2fbd49d6d57e3c2f5efee953fc981e5af16ec4755cef7822",
+      "call_digest": "sha256:c1b32632fb9898403b5d4fe8d148448c96a2ba9122197b886316e5e4f2c1ab32",
+      "candidate_change_digest": "sha256:363dcb233bae909e500563edc638d9ff17ac41e0ef618d4e9eb59b641af1597a",
+      "conditions": {
+        "held_out_seal": "pass",
+        "evaluation_side_fixed": "pass",
+        "call_budget": "pass",
+        "significance_budget": "pass",
+        "candidate_evidence_binding": "pass",
+        "hard_failures": "pass",
+        "improvement": "pass",
+        "independent_check": "pass",
+        "regression_check": "pass",
+        "cost_and_time_limit": "pass",
+        "evidence_grade": "pass",
+        "sealed_gate_evidence": "pass"
+      },
+      "comparison_run": {
+        "run_id": "sha256:3abe9c044ffec02298284fd3c168bfcec15238c43a4a59f7568d233f3e60a737",
+        "plan_digest": "sha256:c75bccf4839e3bcb90317713e0b7f3062a0e099013ca5f784457bd2b9d8c3354"
+      },
+      "comparison_result": "better",
+      "comparison_result_reason": "improvement_rule_met",
+      "independent_check": {
+        "status": "passed",
+        "reasons": [],
+        "checked": ["paired_statistics", "worsening"],
+        "not_checked": ["record_integrity", "cost_time_limit", "improvement_rule"],
+        "registered_design": {
+          "harm_margin": 0.1,
+          "stage": "held_in",
+          "policy_digest": "sha256:4c17d2ab75a149786937334c1be1c0e3b8e1f50649dc2f5931364b07dae41961"
+        },
+        "design": {
+          "harm_margin": 0.1,
+          "stage": "held_in",
+          "policy_digest": "sha256:4c17d2ab75a149786937334c1be1c0e3b8e1f50649dc2f5931364b07dae41961"
+        },
+        "record": {
+          "cycle_run_id": "sha256:3abe9c044ffec02298284fd3c168bfcec15238c43a4a59f7568d233f3e60a737",
+          "plan_digest": "sha256:c75bccf4839e3bcb90317713e0b7f3062a0e099013ca5f784457bd2b9d8c3354",
+          "content_digest": "sha256:cf193033ea2f3e567e8b95efc6c08455c2a59e9536e31715948ad52591754fb7"
+        },
+        "checker_version": "0.0.0"
+      },
+      "evidence": {
+        "evidence_grade": "controlled_execution",
+        "control_strength": "controlled",
+        "grader_isolation": "unreadable",
+        "private_data_access": "blocked"
+      },
+      "call_budget": {
+        "call_index": 1,
+        "max_calls": 10
+      },
+      "significance_budget": {
+        "loop_budget": 0.1,
+        "basis": "provisional",
+        "aa_evidence_digest": null,
+        "assumption": "independent_cases_with_equal_probabilities",
+        "method": "paired_binary_score_v1",
+        "minimum_meaningful_improvement": 0.05,
+        "nominal_alpha": 0.05,
+        "pairs": 12,
+        "independent_units": 12,
+        "arms_run_separately": true,
+        "max_false_pass_probability": 0.0587,
+        "call_index": 1,
+        "spent_before": 0,
+        "spent_after": 0.0587
+      },
+      "confirmation": {
+        "status": "not_available",
+        "held_out_use": "confirmation_eligible"
+      }
+    },
+    "loop_view": {
+      "schema": "goppi.rsi_gate_loop_view.v1",
+      "verdict": "human_review_required",
+      "reason_codes": ["improvement_observed_unconfirmed"]
+    }
+  },
+  {
+    "scenario": "several-rules-fail",
+    "result": {
+      "schema": "goppi.rsi_gate_result.v1",
+      "loop_id": "synthetic-loop-1",
+      "verdict": "rejected",
+      "exit_code": 3,
+      "reason_codes": ["task_changed", "regression_observed", "cost_limit_exceeded"],
+      "human_review": "required",
+      "merge_authorized": false,
+      "registration_digest": "sha256:21b8f8ef14c54c7f2fbd49d6d57e3c2f5efee953fc981e5af16ec4755cef7822",
+      "call_digest": "sha256:79f53095137b9cf0a21191c4f492e9b45bb1261b2e08cc3c9e49c630060ac7de",
+      "candidate_change_digest": "sha256:363dcb233bae909e500563edc638d9ff17ac41e0ef618d4e9eb59b641af1597a",
+      "conditions": {
+        "held_out_seal": "pass",
+        "evaluation_side_fixed": "fail",
+        "call_budget": "pass",
+        "significance_budget": "pass",
+        "candidate_evidence_binding": "pass",
+        "hard_failures": "pass",
+        "improvement": "pass",
+        "independent_check": "pass",
+        "regression_check": "fail",
+        "cost_and_time_limit": "fail",
+        "evidence_grade": "pass",
+        "sealed_gate_evidence": "pass"
+      },
+      "comparison_run": {
+        "run_id": "sha256:3abe9c044ffec02298284fd3c168bfcec15238c43a4a59f7568d233f3e60a737",
+        "plan_digest": "sha256:c75bccf4839e3bcb90317713e0b7f3062a0e099013ca5f784457bd2b9d8c3354"
+      },
+      "comparison_result": "better",
+      "comparison_result_reason": "improvement_rule_met",
+      "independent_check": {
+        "status": "passed",
+        "reasons": [],
+        "checked": ["paired_statistics", "worsening"],
+        "not_checked": ["record_integrity", "cost_time_limit", "improvement_rule"],
+        "registered_design": {
+          "harm_margin": 0.1,
+          "stage": "held_in",
+          "policy_digest": "sha256:4c17d2ab75a149786937334c1be1c0e3b8e1f50649dc2f5931364b07dae41961"
+        },
+        "design": {
+          "harm_margin": 0.1,
+          "stage": "held_in",
+          "policy_digest": "sha256:4c17d2ab75a149786937334c1be1c0e3b8e1f50649dc2f5931364b07dae41961"
+        },
+        "record": {
+          "cycle_run_id": "sha256:3abe9c044ffec02298284fd3c168bfcec15238c43a4a59f7568d233f3e60a737",
+          "plan_digest": "sha256:c75bccf4839e3bcb90317713e0b7f3062a0e099013ca5f784457bd2b9d8c3354",
+          "content_digest": "sha256:cf193033ea2f3e567e8b95efc6c08455c2a59e9536e31715948ad52591754fb7"
+        },
+        "checker_version": "0.0.0"
+      },
+      "evidence": {
+        "evidence_grade": "controlled_execution",
+        "control_strength": "controlled",
+        "grader_isolation": "unreadable",
+        "private_data_access": "blocked"
+      },
+      "call_budget": {
+        "call_index": 1,
+        "max_calls": 10
+      },
+      "significance_budget": {
+        "loop_budget": 0.1,
+        "basis": "provisional",
+        "aa_evidence_digest": null,
+        "assumption": "independent_cases_with_equal_probabilities",
+        "method": "paired_binary_score_v1",
+        "minimum_meaningful_improvement": 0.05,
+        "nominal_alpha": 0.05,
+        "pairs": 12,
+        "independent_units": 12,
+        "arms_run_separately": true,
+        "max_false_pass_probability": 0.0587,
+        "call_index": 1,
+        "spent_before": 0,
+        "spent_after": 0.0587
+      },
+      "confirmation": {
+        "status": "not_available",
+        "held_out_use": "confirmation_eligible"
+      }
+    },
+    "loop_view": {
+      "schema": "goppi.rsi_gate_loop_view.v1",
+      "verdict": "rejected",
+      "reason_codes": ["task_changed"]
+    }
+  },
+  {
+    "scenario": "evidence-grade-missing",
+    "result": {
+      "schema": "goppi.rsi_gate_result.v1",
+      "loop_id": "synthetic-loop-1",
+      "verdict": "rejected",
+      "exit_code": 3,
+      "reason_codes": ["sealed_evidence_invalid"],
+      "human_review": "required",
+      "merge_authorized": false,
+      "registration_digest": "sha256:21b8f8ef14c54c7f2fbd49d6d57e3c2f5efee953fc981e5af16ec4755cef7822",
+      "call_digest": "sha256:c5b62a59ef8bc8c56867c5913c9f9522708a5f1af078ccb227a063fac49fcf47",
+      "candidate_change_digest": "sha256:363dcb233bae909e500563edc638d9ff17ac41e0ef618d4e9eb59b641af1597a",
+      "conditions": {
+        "held_out_seal": "pass",
+        "evaluation_side_fixed": "pass",
+        "call_budget": "pass",
+        "significance_budget": "not_assessed",
+        "candidate_evidence_binding": "pass",
+        "hard_failures": "not_assessed",
+        "improvement": "not_assessed",
+        "independent_check": "not_assessed",
+        "regression_check": "not_assessed",
+        "cost_and_time_limit": "not_assessed",
+        "evidence_grade": "not_assessed",
+        "sealed_gate_evidence": "pass"
+      },
+      "comparison_run": null,
+      "comparison_result": null,
+      "comparison_result_reason": null,
+      "independent_check": null,
+      "evidence": {
+        "evidence_grade": null,
+        "control_strength": "unknown",
+        "grader_isolation": null,
+        "private_data_access": "unknown"
+      },
+      "call_budget": {
+        "call_index": 1,
+        "max_calls": 10
+      },
+      "significance_budget": null,
+      "confirmation": {
+        "status": "not_available",
+        "held_out_use": "confirmation_eligible"
+      }
+    },
+    "loop_view": {
+      "schema": "goppi.rsi_gate_loop_view.v1",
+      "verdict": "rejected",
+      "reason_codes": ["sealed_evidence_rejected"]
+    }
+  },
+  {
+    "scenario": "call-file-absent",
+    "result": {
+      "schema": "goppi.rsi_gate_result.v1",
+      "loop_id": "synthetic-loop-1",
+      "verdict": "rejected",
+      "exit_code": 3,
+      "reason_codes": ["gate_input_invalid"],
+      "human_review": "required",
+      "merge_authorized": false,
+      "registration_digest": "sha256:21b8f8ef14c54c7f2fbd49d6d57e3c2f5efee953fc981e5af16ec4755cef7822",
+      "call_digest": null,
+      "candidate_change_digest": null,
+      "conditions": {
+        "held_out_seal": "not_assessed",
+        "evaluation_side_fixed": "not_assessed",
+        "call_budget": "not_assessed",
+        "significance_budget": "not_assessed",
+        "candidate_evidence_binding": "not_assessed",
+        "hard_failures": "not_assessed",
+        "improvement": "not_assessed",
+        "independent_check": "not_assessed",
+        "regression_check": "not_assessed",
+        "cost_and_time_limit": "not_assessed",
+        "evidence_grade": "not_assessed",
+        "sealed_gate_evidence": "not_assessed"
+      },
+      "comparison_run": null,
+      "comparison_result": null,
+      "comparison_result_reason": null,
+      "independent_check": null,
+      "evidence": {
+        "evidence_grade": null,
+        "control_strength": "unknown",
+        "grader_isolation": null,
+        "private_data_access": "unknown"
+      },
+      "call_budget": null,
+      "significance_budget": null,
+      "confirmation": {
+        "status": "not_available",
+        "held_out_use": "confirmation_eligible"
+      }
+    },
+    "loop_view": {
+      "schema": "goppi.rsi_gate_loop_view.v1",
+      "verdict": "rejected",
+      "reason_codes": ["gate_input_invalid"]
+    }
+  }
+]

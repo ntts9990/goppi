@@ -1,6 +1,9 @@
+import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { compileFunction } from "node:vm"
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -9,11 +12,17 @@ import {
   readTaskWorldExecutionAttempt,
   readTaskWorldExecutionAttemptWithAcceptance,
 } from "../../src/application/task-world/execution-attempt.js"
+import { claimTaskWorldExecutionGrantV2 } from "../../src/application/task-world/execution-policy.js"
+import { taskWorldCredentialReadiness } from "../../src/application/task-world/execution-preflight.js"
+import { taskWorldPiLiveRequestForPolicy } from "../../src/application/task-world/execution-request-live.js"
 import { runTaskCli } from "../../src/cli/task.js"
 import {
   sealTaskWorldExecutionGrantV2,
   verifyTaskWorldExecutionGrantV2,
 } from "../../src/contracts/task-world-execution-v2.js"
+import { validateTaskWorldPiDockerRequestV6 } from "../../src/runtime/docker-pi-live-contracts.js"
+import type { TaskWorldPiLiveRecordKey } from "../../src/runtime/docker-pi-live-journal.js"
+import { createDockerAttemptStore } from "../../src/runtime/docker-store.js"
 import type { VerifiedAcceptanceRead } from "../../src/runtime/task-world-calibration-store.js"
 import { openTaskWorldExecutionStore } from "../../src/runtime/task-world-execution-store.js"
 import {
@@ -25,20 +34,29 @@ import type {
   TaskWorldLiveHostProbe,
   TaskWorldLiveHostProbeResult,
 } from "../../src/runtime/task-world-live-host-probe.js"
+import {
+  TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_EXIT,
+  TASK_WORLD_PI_LIVE_PROFILE,
+  taskWorldPiLiveGatewaySource,
+} from "../../src/runtime/task-world-pi-live-gateway.js"
+import { openTaskWorldTaskStore } from "../../src/runtime/task-world-task-store.js"
 import { HOST_TEMPORARY_ROOT } from "../support/host-temporary-root.mjs"
 import {
   EXAMPLE_CREDENTIAL_ENV,
   EXAMPLE_ENDPOINT,
   EXAMPLE_MODEL,
 } from "../support/provider-selection.js"
+import { readTaskHumanError } from "../support/task-human-error.mjs"
 import { ownTemporaryRoot } from "../support/temporary-directory.js"
 import {
   cleanupExecutionFixtures,
   disposeExecutionSnapshot,
+  GATEWAY_ENTRY,
   GATEWAY_IMAGE,
   PI_IMAGE,
   PI_IMAGE_ID,
   probeCreates,
+  readyTask,
   registerExecutionRoot,
   snapshotTask,
 } from "./execution-run-fixture.js"
@@ -146,14 +164,25 @@ async function cli(argv: readonly string[], live: Parameters<typeof runTaskCli>[
 
 async function fullHuman(output: Awaited<ReturnType<typeof cli>>): Promise<string> {
   const path = output.stderr.match(/^Record: (.+)$/mu)?.[1] ?? ""
-  expect(output.stderr.trimEnd().split("\n")).toHaveLength(3)
+  const lines = output.stderr.trimEnd().split("\n")
+  expect(lines).toHaveLength(4)
   const record = JSON.parse(await readFile(path, "utf8"))
+  expect([`Fix: ${record.remedy}`, `고칠 방법: ${record.remedy}`]).toContain(lines[3])
   const error = CliErrorV2Schema.parse(JSON.parse(record.stderr))
   expect(output.stderr.split("\n")[0]).toBe(`ERROR: ${error.error.code}`)
   expect(output.stderr).toContain(`grant ${error.error.grant_consumption ?? "unknown"}`)
   expect(output.stderr).toContain(`next ${error.error.next_action ?? "inspect_record"}`)
   expect(record.full_text).toEqual(expect.any(String))
   return record.full_text
+}
+
+/** The error, its remedy and the location in the record of a refused `--human` command. */
+async function refusal(output: Awaited<ReturnType<typeof cli>>) {
+  await fullHuman(output)
+  const path = output.stderr.match(/^Record: (.+)$/mu)?.[1] ?? ""
+  const record = JSON.parse(await readFile(path, "utf8"))
+  const { code, cause, location } = CliErrorV2Schema.parse(JSON.parse(record.stderr)).error
+  return { code, cause, location, remedy: record.remedy as string }
 }
 
 /** A calibrated task with a sealed live policy and grant, through the CLI as an operator would. */
@@ -226,6 +255,134 @@ async function storedLive(projectRoot: string, taskId: string) {
 }
 
 describePosix("goppi task run", { timeout: 180_000 }, () => {
+  it("shows the unresolved gateway after recovery and permits a new task", async () => {
+    const ready = await grantedTask()
+    const { projectRoot, taskId } = ready.fixture
+    const live = { hostStore: ready.store }
+    const claimed = await claimTaskWorldExecutionGrantV2(
+      {
+        project_root: projectRoot,
+        task_id: taskId,
+        grant: JSON.parse(await readFile(ready.grantFile, "utf8")),
+        daemon: DAEMON,
+      },
+      ready.store,
+    )
+    const { policy } = await storedLive(projectRoot, taskId)
+    const task = await (await openTaskWorldTaskStore(projectRoot, taskId)).inspect()
+    if (policy === null || task === null || claimed.state !== "claimed")
+      throw new Error("live fixture was not claimed")
+    const identity = { dev: "1", ino: "2", uid: 501, gid: 20, mode: 16832 }
+    const request = taskWorldPiLiveRequestForPolicy({
+      policy,
+      intent: task.intent,
+      claimDigest: claimed.claim.content_digest,
+      workspaceRoot: ready.attempts,
+      workspaceIdentity: identity,
+      controlsIdentity: { ...identity, ino: "3", mode: 16877 },
+    })
+    const validated = validateTaskWorldPiDockerRequestV6(request)
+    if (!validated.ok) throw new Error("live fixture request was invalid")
+    const store = await createDockerAttemptStore(projectRoot)
+    const reserved = await store.reserveTaskWorldPiLive(
+      {
+        attempt_id: request.attempt_id,
+        request_digest: validated.requestDigest,
+        project_scope_id: store.projectScopeId,
+        request,
+        candidate_image: {
+          repo_digest: PI_IMAGE,
+          image_id: PI_IMAGE_ID,
+          platform: "linux",
+          architecture: "arm64",
+        },
+        gateway_image: { repo_digest: GATEWAY_IMAGE, image_id: GATEWAY_ENTRY.id },
+      },
+      DAEMON,
+      async () => true,
+    )
+    if (reserved.kind !== "reserved") throw new Error("live fixture was not reserved")
+    const prefix = "goppi.task_world_pi_live"
+    const put = (key: TaskWorldPiLiveRecordKey, value: unknown) =>
+      store.persistTaskWorldPiLiveRecord(request.attempt_id, key, value)
+    await put("networks", {
+      schema: `${prefix}_networks_created.v1`,
+      internal_network_id: "1".repeat(64),
+      egress_network_id: "2".repeat(64),
+    })
+    const relay = "3".repeat(64)
+    await put("relayCreated", {
+      schema: `${prefix}_relay_created.v1`,
+      container_id: relay,
+      program_source: "request_bound",
+      source_digest: request.relay.source_digest,
+    })
+    await put("relayStarted", { schema: `${prefix}_relay_started.v1`, container_id: relay })
+    await put("socketVolume", { schema: `${prefix}_socket_volume_created.v1` })
+    await put("workspaceCreated", {
+      schema: `${prefix}_workspace_created.v1`,
+      holder_id: "4".repeat(64),
+    })
+    await put("workspaceSeeded", {
+      schema: `${prefix}_workspace_seeded.v1`,
+      status: "seeded",
+      usage: { pages: 1, entries: 2 },
+    })
+    await store.persistTaskWorldPiLiveGatewayReconciliation(
+      request.attempt_id,
+      "create_unconfirmed",
+    )
+    await put("gatewayCreated", {
+      schema: `${prefix}_gateway_created.v1`,
+      create_outcome: "outcome_unconfirmed",
+      container_id: null,
+    })
+    const originalKill = process.kill
+    const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (pid === store.owner.pid && signal === 0)
+        throw Object.assign(new Error("test owner exited"), { code: "ESRCH" })
+      return originalKill(pid, signal)
+    })
+    try {
+      const before = await cli(["show", ...ready.base], live)
+      expect(JSON.parse(before.stdout)).toMatchObject({
+        execution_gate: "attempt_recovery_needed",
+        next_action: "recover_attempt",
+      })
+      const recovery = ["recover", ...ready.base, "--docker", ready.task.fake.executable]
+      const recovered = await cli(recovery, live)
+      expect(recovered.code).toBe(3)
+      expect(JSON.parse(recovered.stdout)).toMatchObject({
+        state: "refused",
+        next_action: "create_new_task",
+        attempt: { cleanup: "pending", executor_detail: "GATEWAY_CREATE_CLEANUP_UNCONFIRMED" },
+      })
+      const humanRecovery = await cli([...recovery, "--human"], live)
+      expect(humanRecovery.code).toBe(3)
+      expect(humanRecovery.stdout).toContain(
+        "Goppi could not confirm whether a gateway container holding the API key remains.",
+      )
+      const json = await cli(["show", ...ready.base], live)
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        execution_gate: "attempt_recovery_needed",
+        gateway_cleanup_unconfirmed: true,
+        acceptance_run: JSON.parse(before.stdout).acceptance_run,
+        patch_receipt: JSON.parse(before.stdout).patch_receipt,
+        next_action: "create_new_task",
+      })
+      const shown = await cli(["show", ...ready.base, "--human"], live)
+      expect(shown.code).toBe(0)
+      expect(shown.stdout).toContain(
+        "Goppi could not confirm whether a gateway container holding the API key remains.",
+      )
+      expect(shown.stdout).toContain(
+        `To check again, run goppi task recover --project '${projectRoot}' --task ${taskId} on the host that started this attempt. You can create a new task.`,
+      )
+      expect(shown.stdout).toContain("Next: create_new_task.")
+    } finally {
+      kill.mockRestore()
+    }
+  })
   it("refuses before the claim without consuming the grant or contacting anything", async () => {
     const ready = await grantedTask()
     const { fixture } = ready
@@ -255,6 +412,14 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
     expect(await fullHuman(missingHuman)).toContain(
       "The grant was not consumed and no provider was contacted",
     )
+    // The Docker smoke of the installed package reads its screen with the same check.
+    const refusal = { code: "credential_missing", records: tmpdir(), next: "configure_credential" }
+    const human = { status: missingHuman.code, stdout: missingHuman.stdout }
+    const screen = await readTaskHumanError({ ...human, stderr: missingHuman.stderr }, refusal)
+    expect(screen.remedy).toMatch(/provider key|공급자 키/u)
+    const withoutRemedy = missingHuman.stderr.trimEnd().split("\n").slice(0, 3).join("\n")
+    for (const stderr of [withoutRemedy, `${withoutRemedy}\nFix: Another sentence.\n`])
+      await expect(readTaskHumanError({ ...human, stderr }, refusal)).rejects.toThrow()
 
     // A grant file another user could read is never used.
     await chmod(ready.grantFile, 0o644)
@@ -389,6 +554,55 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       expect(`${output.stdout}${output.stderr}`).not.toContain(SYNTHETIC_KEY)
   })
 
+  it("refuses a key the gateway would refuse before the claim, and runs once it is corrected", async () => {
+    const ready = await grantedTask()
+    const run = async (key: string, extra: readonly string[] = []) => {
+      const probe = fakeProbe()
+      const output = await cli(ready.run(extra), {
+        hostStore: ready.store,
+        probe,
+        resolveCredential: async () => ({ [EXAMPLE_CREDENTIAL_ENV]: key }),
+      })
+      return { output, probe }
+    }
+    for (const [shape, key] of [
+      ["a space in the middle", `${SYNTHETIC_KEY} ${SYNTHETIC_KEY}`],
+      ["a non-ASCII character", `${SYNTHETIC_KEY}\uac00`],
+      ["4097 characters", "x".repeat(4097)],
+    ] as const) {
+      const { output, probe } = await run(key)
+      const error = JSON.parse(output.stderr || output.stdout).error
+      expect(error, shape).toMatchObject({
+        code: "credential_invalid",
+        grant_consumption: "not_consumed",
+        provider_contact: { state: "not_contacted" },
+        next_action: "configure_credential",
+      })
+      expect(output.code, shape).toBe(3)
+      expect(probe, shape).not.toHaveBeenCalled()
+      const human = await run(key, ["--human"])
+      const shown = await refusal(human.output)
+      expect(shown.code, shape).toBe("credential_invalid")
+      // The remedy names what was wrong with each of these keys.
+      expect(shown.remedy).toMatch(/4096/u)
+      expect(shown.remedy).toMatch(/ASCII/u)
+      for (const text of [output.stdout, output.stderr, human.output.stdout, human.output.stderr])
+        expect(text.includes(key), shape).toBe(false)
+    }
+    expect(await storedLive(ready.fixture.projectRoot, ready.fixture.taskId)).toMatchObject({
+      grant: null,
+      claim: null,
+    })
+
+    // The same command with the same grant and a corrected key passes the check and claims.
+    const corrected = await run(SYNTHETIC_KEY)
+    expect(corrected.probe).toHaveBeenCalledOnce()
+    expect(JSON.parse(corrected.output.stdout)).toMatchObject({
+      state: "handed_to_owner",
+      grant_consumption: "consumed",
+    })
+  })
+
   it("settles a signal before the claim as interrupted, with the grant unconsumed", async () => {
     const ready = await grantedTask()
     const stdout: string[] = []
@@ -421,6 +635,115 @@ describePosix("goppi task run", { timeout: 180_000 }, () => {
       grant: null,
       claim: null,
     })
+  })
+
+  // Each step makes the next error, does what its remedy says, and runs the same command again.
+  it("follows the remedies for a linked project and unsafe host directories", async () => {
+    vi.stubEnv("LC_ALL", "C")
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const ready = await grantedTask()
+    const authorizations = ".local/state/goppi/authorizations"
+    for (const [directory, mode] of [
+      [".local", 0o775],
+      [authorizations, 0o755],
+      [`${authorizations}/key`, 0o755],
+    ] as const)
+      await chmod(join(ready.home, directory), mode)
+    const live = {
+      hostStore: ready.store,
+      probe: fakeProbe(),
+      resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
+    }
+
+    // `--project` through a link never means that the grant was used.
+    const link = join(await newDirectory("goppi-live-run-link-"), "project")
+    await symlink(ready.fixture.projectRoot, link)
+    const argv = (project: string) =>
+      ready
+        .run(["--human"])
+        .map((argument, index, all) => (all[index - 1] === "--project" ? project : argument))
+    const linked = await refusal(await cli(argv(link), live))
+    expect(linked.code).toBe("task_run_failed")
+    expect(linked.remedy).toMatch(/^Go to the evidence directory .* pwd -P .* --project\./u)
+    const project = execFileSync("sh", ["-c", 'cd "$1" && pwd -P', "sh", link], {
+      encoding: "utf8",
+    }).trimEnd()
+
+    // One directory at a time, with the command and the location that the person reads.
+    for (const [location, mode] of [
+      [".local", "go-w"],
+      [authorizations, "700"],
+      [`${authorizations}/key`, "700"],
+    ] as const) {
+      const unsafe = await refusal(await cli(argv(project), live))
+      expect(unsafe).toMatchObject({
+        code: "authorization_state_unknown",
+        cause: "host_state_unsafe",
+        location,
+      })
+      const command = unsafe.remedy.match(/^Run chmod (\S+) on the directory under your home/u)?.[1]
+      expect(command).toBe(mode)
+      execFileSync("chmod", [command ?? "", join(ready.home, unsafe.location ?? "")])
+    }
+    // Nothing is left to correct: the run claims its grant. The fake Docker cannot serve its pod.
+    const dispatched = await cli(ready.run(), live)
+    expect(JSON.parse(dispatched.stdout)).toMatchObject({
+      state: "handed_to_owner",
+      grant_consumption: "consumed",
+    })
+  })
+
+  it("tells the truth about a damaged key: this account refuses new tasks, another does not", async () => {
+    vi.stubEnv("LC_ALL", "C")
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const ready = await grantedTask()
+    await writeFile(
+      join(ready.home, ".local/state/goppi/authorizations/key/host-binding.key"),
+      "damaged\n",
+    )
+    const damaged = await refusal(
+      await cli(ready.run(["--human"]), {
+        hostStore: ready.store,
+        probe: fakeProbe(),
+        resolveCredential: async () => ({ EXAMPLE_PROVIDER_API_KEY: SYNTHETIC_KEY }),
+      }),
+    )
+    expect(damaged).toMatchObject({
+      code: "authorization_state_unknown",
+      cause: "key_unavailable",
+      remedy:
+        "The goppi key of this user account cannot be used, so a new task is refused too. Do not delete it, and work from another user account or computer.",
+    })
+
+    const { fixture } = await readyTask()
+    const policyFile = await privateJson(ready.inputs, {
+      ...JSON.parse(await readFile(ready.policyFile, "utf8")),
+      test_id: fixture.testId,
+    })
+    const policy = (hostStoreOfAccount: TaskWorldHostAuthorizationStore) =>
+      cli(
+        [
+          "policy",
+          "--project",
+          fixture.projectRoot,
+          "--task",
+          fixture.taskId,
+          "--policy-file",
+          policyFile,
+        ],
+        { hostStore: hostStoreOfAccount, probe: fakeProbe() },
+      )
+    const sameAccount = await policy(ready.store)
+    expect(JSON.parse(sameAccount.stderr).error).toMatchObject({
+      code: "authorization_state_unknown",
+      cause: "key_unavailable",
+    })
+    const otherAccount = await policy(hostStore(await newDirectory("goppi-live-run-home-")))
+    expect(otherAccount.code, otherAccount.stderr).toBe(0)
   })
 
   it("rejects options that would carry a key or grant bytes", async () => {
@@ -1300,6 +1623,87 @@ function verifiedAcceptanceFor(
     snapshot_digest: `sha256:${"b".repeat(64)}`,
   } as unknown as VerifiedAcceptanceRead
 }
+
+/**
+ * Whether the gateway takes a key, decided by the gateway program itself: the sealed source runs
+ * with stand-in modules until it either exits or opens its ledger, its first act after the check.
+ */
+function gatewayKeyCheck(): (key: string) => boolean {
+  const program = compileFunction(
+    taskWorldPiLiveGatewaySource({
+      profile: TASK_WORLD_PI_LIVE_PROFILE,
+      taskId: `task-${"a".repeat(32)}`,
+      attemptId: `pi-${"b".repeat(32)}`,
+      endpoint: EXAMPLE_ENDPOINT,
+      credentialEnvName: EXAMPLE_CREDENTIAL_ENV,
+      model: EXAMPLE_MODEL,
+      candidateUid: 61_000,
+      relay: { host: "127.0.0.1", port: 18_080 },
+      maxRequests: 4,
+      maxRequestBytes: 64 * 1024,
+      maxOutputTokens: 256,
+      requestTimeoutMs: 5_000,
+      deadlineMs: 60_000,
+    }),
+    ["process", "require"],
+  )
+  const exited = (status: number) => {
+    throw { status }
+  }
+  const openSync = () => {
+    throw { status: "accepted" }
+  }
+  const load = (name: string) => (name === "node:fs" ? { openSync } : {})
+  return (key) => {
+    const env = { [EXAMPLE_CREDENTIAL_ENV]: key }
+    try {
+      program({ env, on: () => undefined, exit: exited }, load)
+    } catch (stopped) {
+      const { status } = stopped as { status?: unknown }
+      if (status === "accepted") return true
+      if (status === TASK_WORLD_PI_LIVE_GATEWAY_CREDENTIAL_EXIT) return false
+      throw stopped
+    }
+    throw new Error("GATEWAY_KEY_CHECK_NOT_REACHED")
+  }
+}
+
+describe("the key check before the claim", () => {
+  it("accepts exactly the keys the gateway program accepts", async () => {
+    const gatewayAccepts = gatewayKeyCheck()
+    const keys = [["the word configured", "configured"]]
+    for (const length of [0, 1, 14, 15, 16, 17, 4095, 4096, 4097, 8191, 8192, 8193])
+      keys.push([`${length} characters`, "x".repeat(length)])
+    for (let unit = 0; unit <= 0xffff; unit++) {
+      const name = `U+${unit.toString(16).padStart(4, "0")}`
+      const character = String.fromCharCode(unit)
+      const half = "x".repeat(16)
+      keys.push([`${name} in the middle`, `${half}${character}${half}`])
+      // At an end, trimming decides too; 15 more characters put it at the minimum length.
+      if (unit > 0xff && character.trim() !== "") continue
+      keys.push([`${name} first`, `${character}${"x".repeat(15)}`])
+      keys.push([`${name} last`, `${"x".repeat(15)}${character}`])
+    }
+    // Only the shapes are compared and shown, never a key.
+    const differing: string[] = []
+    let accepted = 0
+    for (const [shape = "", key = ""] of keys) {
+      const readiness = await taskWorldCredentialReadiness(
+        "/",
+        EXAMPLE_CREDENTIAL_ENV,
+        async () => ({
+          [EXAMPLE_CREDENTIAL_ENV]: key,
+        }),
+      )
+      const gateway = gatewayAccepts(key)
+      if (gateway) accepted++
+      if ((readiness === "ready") !== gateway) differing.push(shape)
+    }
+    expect(differing.slice(0, 20)).toEqual([])
+    // 16, 17, 4095 and 4096 characters, and each of the 94 visible ASCII characters in 3 places.
+    expect(accepted).toBe(4 + 94 * 3)
+  })
+})
 
 describePosix("an evaluation's verified acceptance on a live task", { timeout: 180_000 }, () => {
   it("hands a bound acceptance to the live evaluation, which refuses it before the attempt is recorded", async () => {

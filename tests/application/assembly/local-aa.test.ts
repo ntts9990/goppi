@@ -12,6 +12,7 @@ import {
   LocalAaCommandInputError,
 } from "../../../src/application/local-aa/command.js"
 import { LocalAaError } from "../../../src/application/local-aa/errors.js"
+import { DocumentVersionError } from "../../../src/measurement/document-version.js"
 
 vi.mock("../../../src/application/local-aa/command.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../src/application/local-aa/command.js")>()),
@@ -49,7 +50,12 @@ describe("Local A/A host assembly", () => {
         signal,
         hostInput: "valid",
       }),
-    ).resolves.toEqual({ status: "complete", summary: SUMMARY, serialized: "SERIALIZED_SUMMARY\n" })
+    ).resolves.toEqual({
+      status: "complete",
+      summary: SUMMARY,
+      serialized: "SERIALIZED_SUMMARY\n",
+      privateDataAccess: expect.stringMatching(/^Private data access: unknown\. /u),
+    })
     expect(execute).toHaveBeenCalledWith({
       projectRoot: "/project",
       args: ["--run", "golden", "--finalize-existing-result"],
@@ -78,6 +84,24 @@ describe("Local A/A host assembly", () => {
     await expect(
       executeLocalAaForHost({ projectRoot: "/project", args: [], hostInput: "valid" }),
     ).resolves.toEqual({ status: "refused", code })
+  })
+
+  it("preserves VERSION_NOT_READ with message and remediation", async () => {
+    const failure = new DocumentVersionError(
+      "VERSION_NOT_READ",
+      "goppi.measurement_policy.v1",
+      "This document version is not read: goppi.measurement_policy.v1. Read the run with goppi 0.0.6. For a new test, write the new policy.",
+      "Read the run with goppi 0.0.6. For a new test, write the new policy.",
+    )
+    execute.mockRejectedValue(failure)
+    await expect(
+      executeLocalAaForHost({ projectRoot: "/project", args: [], hostInput: "valid" }),
+    ).resolves.toEqual({
+      status: "refused",
+      code: "VERSION_NOT_READ",
+      message: failure.message,
+      remediation: failure.remediation,
+    })
   })
 
   it("withholds unknown error details", async () => {

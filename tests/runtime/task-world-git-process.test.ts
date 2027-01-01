@@ -101,3 +101,31 @@ describe.skipIf(process.platform === "win32")("workspace Git directory", () => {
     ])
   })
 })
+
+// A call that reads objects Goppi did not write names a limit for one allocation.
+describe.skipIf(process.platform === "win32")("workspace Git allocation limit", () => {
+  /** A stand-in Git that prints the limit it was given and exits 0. */
+  async function gitPrintingLimit(): Promise<Readonly<{ git: string; cwd: string }>> {
+    const root = await mkdtemp(join(tmpdir(), "goppi-workspace-git-limit-"))
+    roots.push(root)
+    const git = join(root, "git")
+    await writeFile(git, `#!/bin/sh\nprintf '%s' "$GIT_ALLOC_LIMIT"\n`)
+    await chmod(git, 0o700)
+    return { git, cwd: root }
+  }
+
+  it("gives Git the limit in bytes, and Git's own value for no limit without one", async () => {
+    const { git, cwd } = await gitPrintingLimit()
+    expect(runWorkspaceGit(git, workspace(cwd), ["x"], { allocationLimitBytes: 1_048_576 })).toBe(
+      "1048576",
+    )
+    expect(runWorkspaceGit(git, workspace(cwd), ["x"])).toBe("0")
+  })
+
+  it.each([0, -1, 1.5, Number.NaN])("refuses the limit %s before it starts Git", async (limit) => {
+    const { git, cwd } = await gitPrintingLimit()
+    expect(() =>
+      runWorkspaceGit(git, workspace(cwd), ["x"], { allocationLimitBytes: limit }),
+    ).toThrow("Git allocation limit is invalid")
+  })
+})

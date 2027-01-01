@@ -1,10 +1,10 @@
 import { posix } from "node:path"
-
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
 import { loadApprovedEvalset } from "../../evalset/storage.js"
+import { assertNotRemovedGoppiDocumentWithPolicy } from "../../measurement/document-version.js"
 import {
   ensurePrivateProjectDirectory,
   type ReadProjectByteBudget,
@@ -23,6 +23,7 @@ import {
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 import { type LocalDockerCyclePlan, LocalDockerCyclePlanSchema } from "./plan.js"
+import { checkExecutionPolicy } from "./plan-policy.js"
 
 export async function validateLocalDockerPlanResources(
   projectRoot: string,
@@ -32,6 +33,7 @@ export async function validateLocalDockerPlanResources(
     readonly readBudget?: ReadProjectByteBudget
   }> = {},
 ): Promise<HarnessInventory> {
+  assertNotRemovedGoppiDocumentWithPolicy(planInput)
   const plan = LocalDockerCyclePlanSchema.parse(planInput)
   assertDockerRunnerExecutable(plan)
   const approved = await loadApprovedEvalset(
@@ -54,12 +56,15 @@ export async function validateLocalDockerPlanResources(
 }
 
 export async function prepareLocalDockerCycle(input: {
+  readonly forSelfImprovementGate?: boolean
   readonly projectRoot: string
   readonly plan: LocalDockerCyclePlan
   readonly runAlias: string
 }) {
+  assertNotRemovedGoppiDocumentWithPolicy(input.plan)
   const plan = LocalDockerCyclePlanSchema.parse(input.plan)
   assertDockerRunnerExecutable(plan)
+  await checkExecutionPolicy(input.projectRoot, plan, input, "start")
   const alias = LocalAliasSchema.parse(input.runAlias)
   const approved = await loadApprovedEvalset(
     `${input.projectRoot}/goppi.project.json`,

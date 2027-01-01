@@ -143,14 +143,38 @@ describe("declared tool comparison", () => {
     })
   })
 
-  it("compares a submission that the verifier could not grade", () => {
-    const failed = rowsOf("candidate", [{ model: "b" }]).map((row) => ({
+  it.each(["grader_failure", "build_failure", "infrastructure_failure"] as const)(
+    "compares the declared tool of a submission that ended as %s",
+    (status) => {
+      const other = rowsOf("candidate", [{ ...a, version: "2" }]).map((row) => ({ ...row, status }))
+      const only = compareExternalTools([...rowsOf("baseline", [a]), ...other])
+      expect(only?.version.status).toBe("different")
+      // The other submissions of the arm are equal to the baseline. That does not hide this one.
+      const comparison = compareExternalTools([
+        ...rowsOf("baseline", [a, a]),
+        ...rowsOf("candidate", [a]),
+        ...other,
+      ])
+      expect(comparison?.version).toMatchObject({
+        status: "mixed",
+        candidate: { submissions: 2, not_declared: 0 },
+      })
+      expect(externalToolComparisonLines(comparison).join("\n")).toContain(
+        'Tool version: MIXED in one arm or both. Baseline: "1" (2). Candidate: "1" (1), "2" (1).',
+      )
+    },
+  )
+
+  it("does not compare the tool that a refused repository declared", () => {
+    const refused = rowsOf("candidate", [{ ...a, version: "2" }]).map((row) => ({
       ...row,
-      status: "grader_failure" as const,
+      status: "format_error" as const,
     }))
-    expect(compareExternalTools([...rowsOf("baseline", [a]), ...failed])?.model.status).toBe(
-      "different",
-    )
+    expect(
+      compareExternalTools([...rowsOf("baseline", [a]), ...rowsOf("candidate", [a]), ...refused])
+        ?.version,
+    ).toMatchObject({ status: "same", candidate: { submissions: 1 } })
+    expect(compareExternalTools(refused)).toBe(undefined)
   })
 
   it("compares nothing when no accepted submission declares a tool", () => {

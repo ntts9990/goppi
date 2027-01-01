@@ -5,8 +5,10 @@ import {
   sealApplicationCommandResult,
 } from "./application/command-contracts.js"
 import {
-  HumanLocalRunViewSchema,
+  CurrentLocalRunViewSchema,
+  refuseUnreadableLocalRunView,
   renderApplicationCommand,
+  unreadableLocalRunView,
 } from "./application/command-presentation.js"
 import { refuseLiveCommand } from "./application/live-command.js"
 import { createLocalCommandPort } from "./application/live-execution/command.js"
@@ -72,7 +74,14 @@ type RunningEvaluation = Readonly<{
   controller: AbortController
   settled: Promise<ApplicationCommandResult>
 }>
-type CancelState = "cancelled" | "not_running" | "cleanup_pending" | "completed" | "failed"
+type CancelState =
+  | "cancelled"
+  | "not_running"
+  | "cleanup_pending"
+  | "completed"
+  /** Completed, but this version cannot read the view of the run. */
+  | "unreadable"
+  | "failed"
 
 const COMMANDS = [
   ["goppi-init", "init", "Initialize a goppi project or example"],
@@ -80,6 +89,7 @@ const COMMANDS = [
   ["goppi-evaluate", "cycle", "Evaluate a sealed local plan"],
   ["goppi-report", "report", "Show stored evaluation evidence"],
   ["goppi-runs", "run", "List stored runs or show one run by alias"],
+  ["goppi-external", "external", "List or show external import evidence"],
 ] as const
 
 /** Runtime state belongs to one host activation, never to a process-wide singleton. */
@@ -108,7 +118,7 @@ export function createGoppiExtension(
             request = extensionRequest(
               command,
               trusted
-                ? command === "run" && text.trim() === ""
+                ? (command === "run" || command === "external") && text.trim() === ""
                   ? ["list"]
                   : tokenizeExtensionArguments(text)
                 : [],
@@ -231,6 +241,7 @@ export function createGoppiExtension(
         let state: CancelState
         if (code === "LOCAL_EXECUTION_CANCELLED") state = "cancelled"
         else if (code === "LOCAL_CANCELLATION_CLEANUP_PENDING") state = "cleanup_pending"
+        else if (refuseUnreadableLocalRunView(result) !== undefined) state = "unreadable"
         else if (result.status === "success") state = "completed"
         else state = "failed"
         cancelMessage(api, context, alias, state)
@@ -316,6 +327,21 @@ function publish(
   context: GoppiExtensionCommandContext,
   result: ApplicationCommandResult,
 ): void {
+  const refusal = refuseUnreadableLocalRunView(result)
+  if (refusal !== undefined) {
+    sendHostMessage(api, context, {
+      customType: "goppi-result",
+      content: `${unreadableLocalRunView(result)}\n`,
+      display: true,
+      details: refusal,
+    })
+    const toast =
+      failureCode(refusal) === "VERSION_NOT_READ"
+        ? `goppi ${result.command}: refused (VERSION_NOT_READ)`
+        : `goppi ${result.command}: the local run view cannot be read`
+    notify(context, toast, "error")
+    return
+  }
   const content = renderApplicationCommand(result)
   sendHostMessage(api, context, {
     customType: "goppi-result",
@@ -323,7 +349,7 @@ function publish(
     display: true,
     details: result,
   })
-  const view = HumanLocalRunViewSchema.safeParse(result.data)
+  const view = CurrentLocalRunViewSchema.safeParse(result.data)
   const quality = view.success ? view.data.quality_exit_code : result.exit_code
   const summary = view.success
     ? `goppi ${result.command}: ${view.data.classification}`
@@ -347,14 +373,21 @@ function cancelMessage(
   alias: string,
   state: CancelState,
 ): void {
-  const content = `goppi ${alias}: ${state}`
+  const unreadable = state === "unreadable"
+  const status = unreadable ? "completed" : state
+  const content = `goppi ${alias}: ${status}${unreadable ? ". The run finished before the cancellation took effect. Its result cannot be read, so there is no decision." : ""}`
   sendHostMessage(api, context, {
     customType: "goppi-cancel",
     content,
     display: true,
-    details: { run_alias: alias, status: state },
+    details: {
+      run_alias: alias,
+      status,
+      ...(unreadable ? { failure_code: "LOCAL_RUN_VIEW_UNREADABLE" } : {}),
+    },
   })
-  notify(context, content, state === "cleanup_pending" || state === "failed" ? "error" : "info")
+  const isError = unreadable || state === "cleanup_pending" || state === "failed"
+  notify(context, content, isError ? "error" : "info")
 }
 
 function sendHostMessage(

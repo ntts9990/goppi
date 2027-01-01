@@ -14,7 +14,12 @@ import type {
   materializeNativePiProfileForDescriptor,
 } from "./native-pi-profile.js"
 import type { NativeHarnessSnapshot } from "./native-snapshot.js"
-import { PI_NO_THINKING_LEVEL, PI_THINKING_LEVELS } from "./pi-declared-model.js"
+import {
+  PI_LAUNCH_THINKING_LEVELS,
+  PI_THINKING_LEVELS,
+  type PiLaunchThinkingLevel,
+  type PiThinkingLevel,
+} from "./pi-declared-model.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
@@ -34,7 +39,7 @@ const LaunchMaterialSchema = z
     ]),
     provider: PiProviderIdSchema.optional(),
     model: PiModelIdSchema,
-    thinkingLevel: z.enum([PI_NO_THINKING_LEVEL, ...PI_THINKING_LEVELS]),
+    thinkingLevel: z.enum(PI_LAUNCH_THINKING_LEVELS),
     modelsContent: z.string(),
     settingsContent: z.string(),
     modelsDigest: DigestSchema,
@@ -57,7 +62,7 @@ const BuiltinProviderControlSchema = z
 
 const CustomProviderControlSchema = z
   .object({
-    api: z.literal("openai-completions"),
+    api: z.enum(["openai-completions", "openai-responses"]),
     apiKey: z.string().min(1),
     baseUrl: z.string().min(1),
     models: z
@@ -67,7 +72,19 @@ const CustomProviderControlSchema = z
             id: z.string().min(1),
             name: z.string().min(1),
             reasoning: z.boolean(),
-            thinkingLevelMap: z.record(z.string(), z.string().nullable()).optional(),
+            thinkingLevelMap: z
+              .record(z.string(), z.enum(PI_THINKING_LEVELS).nullable())
+              .optional(),
+            samplingParams: z
+              .union([
+                z
+                  .object({
+                    reasoning: z.object({ effort: z.enum(PI_THINKING_LEVELS) }).strict(),
+                  })
+                  .strict(),
+                z.object({ include: z.tuple([z.literal("reasoning.encrypted_content")]) }).strict(),
+              ])
+              .optional(),
             input: z.array(z.string()),
             cost: z
               .object({
@@ -176,7 +193,7 @@ export function projectNativePiLogicalProfiles(input: {
           harnessRoot: input.harnessRoot,
           provider: providerKey,
           model: material.model,
-          thinkingLevel: material.thinkingLevel,
+          thinkingLevel: requestedLevel(material.thinkingLevel, providerControl),
           maxTokens: item.budget.max_tokens,
           systemPrompts: resources(material.systemPromptPaths),
           extensions: resources(material.extensionPaths),
@@ -189,6 +206,15 @@ export function projectNativePiLogicalProfiles(input: {
         }),
       }
     })
+}
+
+/** The level that Pi sends: the control maps the level that Pi starts with to it. */
+function requestedLevel(
+  launch: PiLaunchThinkingLevel,
+  control: z.infer<typeof ModelsControlSchema>["providers"][string],
+): PiThinkingLevel | PiLaunchThinkingLevel {
+  const map = "models" in control ? control.models[0]?.thinkingLevelMap : undefined
+  return map?.[launch] ?? launch
 }
 
 /** Additive content metadata only; never replaces a launch identity or execution grant. */

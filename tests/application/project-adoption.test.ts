@@ -206,6 +206,25 @@ describe("identity observation archive adoption", () => {
     ).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it.each(["*\n", "!evidence\n"])(
+    "accepts a destination whose .goppi has only the ignore file %j",
+    async (content) => {
+      const value = await archiveFixture("ignore-file")
+      const destination = await temporaryRoot("ignore-file-destination")
+      await mkdir(join(destination, ".goppi"), { mode: 0o700 })
+      await writeFile(join(destination, ".goppi/.gitignore"), content)
+
+      await adoptIdentityBearingObservationArchive({
+        archiveProjectRoot: value.archiveRoot,
+        destinationProjectRoot: destination,
+        identityArchiveId: value.archive.identity_archive_id,
+      })
+
+      expect(await readProjectDataIdentity(destination)).toEqual(value.sourceIdentity)
+      expect(await readFile(join(destination, ".goppi/.gitignore"), "utf8")).toBe(content)
+    },
+  )
+
   it("refuses unknown destination state before publishing an adoption intent", async () => {
     const value = await archiveFixture("unknown")
     const destination = await temporaryRoot("unknown-destination")

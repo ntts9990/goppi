@@ -2,12 +2,20 @@ import type { RenderedReviewReport, ReportPayload } from "./model.js"
 import { explainStageReason } from "./reason-explanations.js"
 import { redactedText } from "./redaction.js"
 
-export function renderMarkdown(report: RenderedReviewReport["report"]): string {
+/**
+ * `runCostLine` is the cost that a run's own records state. The sealed report counts only the units
+ * of a sequential measurement, so without them it would call the cost of that run not measured.
+ */
+export function renderMarkdown(
+  report: RenderedReviewReport["report"],
+  runCostLine?: string,
+): string {
   const lines = [
     "# goppi review report",
     "",
     `- Run: \`${report.run.run_id}\``,
     `- Report digest: \`${report.content_digest}\``,
+    "- " + GATE_MEASUREMENT_LIMIT,
     `- Sealed cycle classification: **${report.run.classification}**`,
     `- Lifecycle: \`${report.run.lifecycle_state}\``,
     "",
@@ -62,7 +70,9 @@ export function renderMarkdown(report: RenderedReviewReport["report"]): string {
       ({ stage, result }) =>
         `  - ${stage}: ${result.read}; power guaranteed ${result.power_guaranteed}; reasons ${formatList(result.reasons)}`,
     ),
-    `- Cost: **${report.cost.status}** (${report.cost.provider_units} provider units)`,
+    runCostLine === undefined || report.cost.status === "measured"
+      ? `- Cost: **${report.cost.status}** (${report.cost.provider_units} provider units)`
+      : runCostLine,
     `- Time: **${report.time.status}**${report.time.status === "measured" ? ` (${report.time.elapsed_us} microseconds across recorded executeStage calls; call entry to settlement)` : ""}`,
     ...(report.time.status === "measured"
       ? report.time.entries.map((entry) => `  - ${entry.stage}: ${entry.elapsed_us} microseconds`)
@@ -79,7 +89,7 @@ export function renderMarkdown(report: RenderedReviewReport["report"]): string {
     "| --- | --- | --- | --- |",
     ...report.claim_reads.map(
       (claim) =>
-        `| ${claim.stage} | \`${claim.claim_digest}\` | ${claim.read} | \`${claim.method_digest}\` |`,
+        `| ${claim.stage} | \`${claim.claim_digest}\` | ${unmeasuredClaims.has(claim.claim_digest) ? "not measured (gate read " + claim.read + ")" : claim.read} | \`${claim.method_digest}\` |`,
     ),
     "",
     "### Effects and intervals",
@@ -290,3 +300,9 @@ function formatProposal(proposal: ReportPayload["proposal"]): string {
       return "not requested"
   }
 }
+
+const unmeasuredClaims = new Set(
+  ["catastrophe_absence", "selection_validity"].map((claim) => redactedText(claim).source_digest),
+)
+export const GATE_MEASUREMENT_LIMIT =
+  "catastrophe_absence: not measured. selection_validity: not measured. The gate reads recorded failures and the candidate declaration only."

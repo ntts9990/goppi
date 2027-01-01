@@ -17,7 +17,7 @@ export const TASK_RESULT_PAGE_PATHS = 100
  * the agent result's text writes them, escaped; a page ends at whichever bound it reaches first,
  * but always holds the paths at its offset. The candidate chooses the names, up to 512 characters
  * that each escape to as many as six, so a count alone lets one page fill a reader's context
- * (AX-1 security review M2). With the rest of a result, about 5,000 characters, a page's text
+ * (AX-1 security review). With the rest of a result, about 5,000 characters, a page's text
  * stays within the agent surface's 40,000-character result bound and, even at 1.5 characters a
  * token for escaped text, below its 25,000-token bound; the worst page the
  * workspace scan admits measured 20,730 characters.

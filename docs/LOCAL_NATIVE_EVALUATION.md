@@ -1,7 +1,8 @@
 # Local native evaluation
 
 Native execution is the default for Node 24.x, or 26.15.1 and later 26.x, on macOS and Linux. Goppi
-pins Pi 1.8.0 for new runs; `0.0.3` is the first forward-compatibility baseline, and compatibility with earlier specifications and records is outside the guarantee.
+pins Pi 1.8.0 for new runs. Versions `0.0.x` do not keep backward compatibility; see
+[Versions and compatibility](../README.md#versions-and-compatibility).
 This runtime eligibility does not mean every architecture or filesystem has been tested. WSL2 is
 an unverified compatibility path, and native Windows is unsupported.
 Install the npm package `@ntts9990/goppi` or build this checkout as described in
@@ -10,9 +11,12 @@ model/API call. A native Pi evaluation uses the Pi that you install; see
 [Install Pi](QUICKSTART.en.md#install-pi).
 
 ```sh
-npm install -g @ntts9990/goppi@0.0.6
+npm install -g @ntts9990/goppi@0.0.7
 goppi try --human
 ```
+
+The default synthetic example uses [comparison policy v3](MEASUREMENT_PROFILES.md#comparison-policy-v3)
+and view v7. `goppi try --scenario policy-better` uses the policy v2 self-improvement gate and view v6.
 
 From a source checkout, run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run build`
 and `node dist/cli.mjs try --human` instead. See
@@ -22,11 +26,15 @@ The native commands below assume the installed `goppi` binary; from a source che
 `node dist/cli.mjs` in place of `goppi`:
 
 ```sh
-goppi config plan seal --spec .goppi/examples/local/better/native-plan-authoring.json --human
-goppi cycle --plan synthetic-local-better-proposal-v1-native-plan --run preview-1 --human
+goppi config plan seal --spec .goppi/examples/local/better/native-plan-authoring.json --for-self-improvement-gate --human
+goppi cycle --plan synthetic-local-better-proposal-v1-native-plan --run preview-1 --for-self-improvement-gate --human
 goppi run show --run preview-1 --human
 goppi report --run preview-1 --human
 ```
+
+The seal shows one `Limitation:` line, because the example has only 12 held-out cases. The line is
+information and not an error. [Too few approved cases](MEASUREMENT_PROFILES.md#too-few-approved-cases)
+describes it.
 
 The generated example authoring includes the Node executable's absolute path and content digest.
 A sealed plan binds executable/profile bytes, verifier argv, bounded execution limits, approved
@@ -44,10 +52,10 @@ Third-party dependency bytes outside those eight Pi packages are outside this pr
 The runtime scan runs once per preparation; mutation by the same user during a live preparation
 is outside the trust boundary.
 
-Goppi accepts the bytes of a Pi file only from a read during which nothing about the file changed.
-A new or removed hard link changes only the file's change time, as when pnpm installs the same package
-in another project. Goppi then reads the file again, at most ten times in about one second. It
-continues only if one read ends without a change and all reads gave the same bytes. A different
+Goppi accepts the bytes of a Pi file only from a read during which the file's change time stayed the
+same. A new or removed hard link changes only this time, as when pnpm installs the same package in
+another project. Goppi then reads the file again, at most ten times in about one second. It continues
+only if the change time stays the same during one read and all reads gave the same bytes. A different
 content, type, mode, owner, path or modification time, or a file that keeps changing, is refused with
 `NATIVE_PI_RUNTIME_CHANGED`. Goppi compares only the mode, the user and the group that `stat` shows.
 
@@ -64,6 +72,10 @@ A file whose content was changed and then restored is treated as follows:
   those bytes. This case also looks the same as a hard link.
 - Between two checks, such as plan sealing and the cycle: Goppi compares content digests only, so it
   does not see the change. It never did.
+
+Linux before 6.13 counts file times in steps of up to 10 ms. If a file gets other content of the same
+size in the same step as its last change, and its modification time is set back, its times show
+nothing. Goppi can then miss the new content. This limit is not new.
 
 Pi uses the public SDK runtime and JSON print mode with an in-memory session and explicit resources
 from the frozen harness. Goppi loads the SDK of the Pi that you installed and uses no shell bootstrap.
@@ -108,7 +120,7 @@ If you author a baseline plan with explicit Pi extensions, read the installed ru
 before executing that baseline, without a key or project-state change:
 
 ```sh
-npx goppi config plan profile --json
+goppi config plan profile --json
 ```
 
 `--human` shows the same identity in readable form. Bind the returned executable and Pi profile
@@ -121,11 +133,15 @@ requires a new baseline and paired plan. A new Goppi version can change the Pi p
 plan from it.
 
 For an OpenAI-compatible endpoint, declare the token prices in `runner.declared_model`. Goppi uses
-them to keep the cost cap, and it refuses a plan without them. To send a reasoning level, declare
-`reasoning_request_field` and set `thinking_level`. See
-[Declare the token prices](FIRST_OWN_EVALUATION.md#declare-the-token-prices) and
-[Send a reasoning level](FIRST_OWN_EVALUATION.md#send-a-reasoning-level). The paired-plan draft
-copies both fields from the baseline.
+them to keep the cost cap, and it refuses a plan without them. To send a reasoning level, set
+`thinking_level`, and with Chat Completions also declare `reasoning_request_field`. To use the
+Responses API, declare `request_api`. If the provider documents that the model accepts images, declare
+`input_types`. See
+[Declare the token prices](FIRST_OWN_EVALUATION.md#declare-the-token-prices),
+[Send a reasoning level](FIRST_OWN_EVALUATION.md#send-a-reasoning-level),
+[Send images to the model](FIRST_OWN_EVALUATION.md#send-images-to-the-model) and
+[Select the API for a new OpenAI model](FIRST_OWN_EVALUATION.md#select-the-api-for-a-new-openai-model).
+The paired-plan draft copies these fields from the baseline.
 
 For a proposal imported from an authenticated baseline failure, create the worksheet without
 copying the synthetic plan or transcribing runtime identities:
@@ -144,13 +160,21 @@ deterministic/legacy Pi and Claude baselines do not qualify for this derived wor
 IDs with control/format characters or beginning with `--`, import issues no plan-draft next command
 because the CLI cannot represent them reliably as a quoted argument.
 
-The copied worksheet keeps `schema: "goppi.local_native_cycle_plan_authoring.v1"` and
-`backend: "native"`. It retains the baseline's Pi resource entrypoints, model, exact executable
+The copied worksheet has `schema: "goppi.local_native_cycle_plan_authoring.v2"` and
+`backend: "native"`. This version seals [the order of the two arms](#seal-the-order-of-the-two-arms).
+Earlier `v1` worksheets and plans are no longer read and fail closed with `VERSION_NOT_READ`. It retains the baseline's Pi resource entrypoints, model, exact executable
 identity, separate verifier program and resource limits. A real verifier must already accept the
 model's answer contract and emit the v2 response identities from the request's `expected` object;
 the synthetic arithmetic verifier is not suitable. System-prompt/memory Markdown, skills and
 declared extension entrypoints must be part of the frozen baseline harness. If one of these fixed
 inputs needs to change, create a new reviewed baseline instead of editing its copied identity.
+
+Use this v2 worksheet only for a self-improvement gate. For a general comparison, see
+[policy v3](MEASUREMENT_PROFILES.md#comparison-policy-v3). Seal and run it without
+`--for-self-improvement-gate`. After reviewing the budget, run
+`goppi cycle --plan <alias> --run <run> --human`. Read the authenticated comparison with
+`goppi run show --run <run> --human` and [export v4](PAIRED_EXPORT.md#v4-exchange-format)
+for an independent check. The gate does not accept this policy.
 
 Review the copied execution limits and explicit repeats. Complete the `null` thresholds and each
 stage's claim/effect list with policies reviewed for this evaluation; do not copy the synthetic
@@ -159,15 +183,15 @@ remain author claims. The existing sealed plan records the reviewed plan fields;
 separate cryptographic baseline-run provenance field.
 
 ```sh
-npx goppi config plan seal --spec RETURNED_OUTPUT_PATH --human
-npx goppi cycle --plan RETURNED_PLAN_ID --run pi-evaluation-1 --human
-npx goppi report --run pi-evaluation-1 --human
+goppi config plan seal --spec RETURNED_OUTPUT_PATH --for-self-improvement-gate --human
+goppi cycle --plan RETURNED_PLAN_ID --run pi-evaluation-1 --for-self-improvement-gate --human
+goppi report --run pi-evaluation-1 --human
 ```
 
 To stop after an authenticated development boundary, native execution also accepts:
 
 ```sh
-npx goppi cycle --plan RETURNED_PLAN_ID --run pi-screen-1 --pause-after same_batch --human
+goppi cycle --plan RETURNED_PLAN_ID --run pi-screen-1 --pause-after same_batch --for-self-improvement-gate --human
 ```
 
 `--pause-after` accepts `same_batch` or `held_in` and is refused for Docker plans. It writes a
@@ -190,6 +214,249 @@ cycle uses the installed CLI and an API key in the variable that the plan names;
 remain refused. Profile discovery and sealing do not call a
 model. The runtime base digest stays separate from each
 case's model controls and harness paths; copy the base digest, not a materialized case digest.
+
+## Seal the order of the two arms
+
+A plan sealed from authoring schema `goppi.local_native_cycle_plan_authoring.v2` has the field
+`arm_schedule`. For every paired `goppi cycle` plan, `goppi cycle` runs the two sessions of a case
+one after the other, and the sealed schedule names the arm that starts. In each stage (`same_batch`,
+`held_in`, `held_out`) and each repeat, half of the cases start with the baseline and half with the
+candidate. With an odd number of cases one arm starts one case more, and the next repeat of that
+stage gives the extra case to the other arm. The order of the cases does not change. The
+verifiers run after all sessions of the stage and repeat: first those of the baseline, then those
+of the candidate. Docker plans do the same from authoring schema
+`goppi.local_docker_cycle_plan_authoring.v5`, which takes the plan fields and, optionally,
+`holdout_exposure`.
+
+The author writes no order and no seed. Goppi calculates the schedule from the other content of
+the plan and from the cases of the approved evaluation set. It draws no random number. Thus the
+same authoring file, with the same approved draft and the same proposal, always gives the same
+plan and the same plan digest. An authoring file with `arm_schedule`, or with a seed, is refused.
+
+Write the v2 schema name in the authoring file and seal it. Both `goppi config plan draft` and
+`goppi init example` write `v2` (and `v5` for Docker).
+
+```json
+{
+  "schema": "goppi.local_native_cycle_plan_authoring.v2"
+}
+```
+
+This block shows only the schema field.
+
+### Earlier fixed-order plans are no longer read
+
+Fixed-order plans (`goppi.local_native_cycle_plan.v1`, `goppi.local_native_cycle_plan_authoring.v1`,
+`goppi.local_docker_cycle_plan.v1` through `.v4`, and `goppi.local_docker_cycle_plan_authoring.v1`
+through `.v4`) are removed and refused with `VERSION_NOT_READ` (exit code 3). Read an older run
+with Goppi 0.0.6, or write a new plan using `goppi.local_native_cycle_plan_authoring.v2` (or
+`goppi.local_docker_cycle_plan_authoring.v5` for Docker) and run it under a new run alias.
+
+`goppi aa` and `goppi baseline` do not use this schedule.
+
+### Where the order is shown
+
+- **The sealed plan.** `.goppi/native-plans/<64 characters>.json` (Docker:
+  `.goppi/docker-plans/`) holds `arm_schedule`: the method name, the seed, and for each stage the
+  case IDs in run order and, for each repeat, the first arm of each case.
+- **The seal output.** `goppi config plan seal` gives `arm_order` in JSON and, with `--human`,
+  the lines below.
+- **`goppi run show` and `goppi report`.** They give `arm_order` in JSON and these lines for a
+  person. The report has them in the section `Planned arm order`.
+
+```text
+Planned arm order: the two sessions of a case run one after the other, and the sealed schedule names the arm that starts (balanced_first_arm_per_case_v1, seed sha256:<64 characters>). Half of the cases of each stage and repeat start with each arm; with an odd number one arm starts one case more.
+Planned order, held_in, repeat 0: baseline first in 2 cases ("case-b", "case-c"); candidate first in 2 cases ("case-a", "case-d").
+Stored start times: 4 of 4 session pairs with a stored session started in the planned order; 0 started in the other order; 0 have no two start times to compare. A session pair is one case in one stage and repeat.
+```
+
+The lines say "planned" because they come from the plan. The line `Stored start times` compares
+the plan with the start times of the stored runner sessions
+(`observation.receipt.observed_started_at`). It counts session pairs: a case counts once for each
+stage and repeat. A pair is in "no two start times" when one of its two sessions is not stored,
+has no observed start, or has the same start time as the other. A count above 0 in "the other
+order" means that the stored times do not agree with the plan; read the attempt records before
+you use the result.
+
+These outputs have a fixed upper number of entries. `arm_order` gives, for each stage, the number of cases
+(`cases`) and of repeats (`repeats_total`), and the first 3 repeats with the number of cases that
+start with each arm. It names the case IDs only for `same_batch` and `held_in`, and only for at most
+100 cases. The case IDs of `held_out` are never shown, because the work on a candidate must not use
+them. The text for a person names at most 8 case IDs of a list. The whole table is always in the
+sealed plan, and the text says so when it leaves something out. So the plan file names the held-out
+cases. Keep it private, as the approved evaluation set, and do not give it to an agent that works on
+a candidate.
+
+The run result (`goppi.local_run_result.v4`), the paired exchange (v1, v2 and v3) and the common
+statistics input do not store the order, and their formats did not change. They name the plan by
+its digest. A reader of an exchange who needs the order must read the sealed plan, which also names the held-out cases.
+
+`endpoint failures` in the report is the sum of all stages and repeats, so one slow case can
+count more than once.
+
+### What the order balances and what it does not
+
+- A condition that changes between two cases affects the two arms alike, because the two
+  sessions of a case are neighbours.
+- A condition that changes inside a case, or an advantage of the second session of a case (a
+  cache that the first session filled), affects one arm for that case. Because half of the cases
+  start with each arm, each arm gets this for the same number of cases. It is balanced over the
+  cases; it is not removed from one case.
+- With an odd number of cases, one arm starts one case more in each repeat. With one case and one
+  repeat, one arm starts and nothing is balanced.
+- The verifiers always run for the baseline first. They are local programs and call no provider.
+- The balance is that of the planned cases. When a pair has no complete result (a session failed
+  at transport level, or a resume could not use a stored answer), the pairs that are left may
+  start more often with one arm. For a plan with `arm_schedule` and a missing result, the
+  limitations of the run view and the report say this.
+- A slow provider can stop both sessions of a case at the time limit. Then the case is a failure in
+  both arms. It favors no arm, but it also shows no difference. If many cases are lost in this way,
+  a real improvement can stay undetected. The order does not correct this.
+- The order does not make the cases independent. If neighbouring cases rise and fall together (for
+  example, variants of one task), the rule can read `better` or `worse` too often, in any order.
+- The balance is that of the number of cases, not of their difficulty. As an average over all orders
+  that a seed can give, no arm has an advantage. One order can still favor an arm if the second
+  session has a very large advantage and the cases have very different difficulty.
+- The size of an order effect was not measured. The verdict and the interval do not include it.
+- An author who changes a free field of the authoring file (for example `plan_id`) and seals
+  again gets another seed and another order. So an author can choose among orders. Each order is
+  half and half: no order puts all cases of one arm first. This does not make the choice harmless.
+  An author who knows which cases are difficult, and where the second session has a very large
+  advantage, can find an order in which two equal versions read `better`. Goppi cannot see this and
+  no output shows it. If this choice matters to you, record the plan digest before any result
+  exists, and ask why a plan was sealed more than once.
+  Calculated example, not a measurement: 12 cases, 6 that pass 95% and 6 that pass 5% of the time,
+  two equal versions, and the improvement rule of `goppi.measurement_policy.v2` with alpha 0.05 and
+  a minimum improvement of 0.05. The most favorable order gives a false `better` in 2% of runs if
+  the second session has an advantage of 0.2, in 27% with 0.5, and in 90% if the second session
+  always passes. A pass rate above 100% is cut to 100%. Cases that differ less in difficulty give
+  less for the two larger advantages. If the rule changes, calculate these numbers again.
+- A plan can seal at most 400,000 first-arm entries (the cases of the three stages, times the
+  repeats). A larger design is refused with `ARM_SCHEDULE_TOO_LARGE` before a plan is written.
+
+### A stop and a resume
+
+When a session stops the stage (the rollout budget, an unknown cost, or a transport limit), no
+later session starts, and the stage is closed. In this order both arms are then unfinished: the
+arm that did not stop has one session more or as many as the other.
+
+Goppi then grades the sessions that had finished, in both arms. Grading runs the local verifier
+only. It starts no session, and no session is graded twice. The run view and the report show the
+counts of both arms under `Stopped stage` and say that these counts are not a comparison. This
+is also true when some cases have both sessions graded: they are only a part of the planned
+cases. The gate and the measurement do not read these counts, so a stopped stage
+gives no improvement. A session that never started has no row in `stopped_stage_grades`; the view
+counts it as missing. With isolated JSON evidence in Docker, the finished sessions of an
+unfinished arm are not graded: only a session that failed on its own has a row.
+
+Goppi stores the stop before it grades. A signal or a grader error during the grading of one arm
+also ends the grading of the other arm: no verifier starts after it, the verdicts that exist are
+kept, and `grading_ended_by` names the cause.
+
+The verifier process itself can also stop the stage, after every session has run. When it cannot
+start for the baseline, no verifier starts for the candidate, whose finished sessions then have
+no grade. When it cannot start for the candidate, the baseline is already graded in full.
+
+A resumed run uses the same sealed order. It does not start a stored session again, so the
+stored sessions keep their start times and the line `Stored start times` still agrees with the
+plan. The other rules of a resume are those of an earlier plan. A completed stage is used again
+as it is. A stored session of the unfinished stage that had completed has no stored answer, so
+Goppi counts it as missing and names the number of such sessions as a limitation of the run. The
+pairs of these sessions are lost, so the limitation about missing pairs is there too. A stored
+session that had stopped at its time or output limit stays a failure. If the run ended between the
+two sessions of such a case, the second session runs after the resume and the pair counts. This
+pair can only favor the arm that ran second. It is at most one pair for each interruption. A
+Docker plan with isolated JSON evidence restores the answer that it stored.
+
+Before a run starts, Goppi compares the case IDs of the schedule with the approved evaluation
+set. If they differ, the run is refused with `ARM_SCHEDULE_CASES_MISMATCH` and no session starts.
+
+### Definition of `balanced_first_arm_per_case_v1`
+
+A later change of the method gets a new name. A plan with this name keeps this order.
+
+`H(parts)` is SHA-256 over the parts in order. Each part is written as the number of its UTF-8
+bytes in decimal, a colon, and its bytes. The result is `sha256:` and 64 lowercase hexadecimal
+characters.
+
+1. **Seed.** `seed = H(["goppi:arm-schedule-seed:v1", J])`. `J` is the canonical JSON of the
+   sealed plan without `arm_schedule` and without `content_digest`: all other fields of the
+   stored plan, with the resolved digests of `approved_draft` and `proposal` and with the
+   defaults that sealing adds. Canonical JSON has the keys of each object sorted in code-unit
+   order, no white space, and numbers and strings as `JSON.stringify` writes them. It is the form
+   that the plan digest uses.
+2. **Keys.** For a stage `s`, a repeat index `r` (decimal, from 0) and each case ID `c` of the
+   stage: `key = H(["goppi:arm-schedule-case:v1", seed, s, r, c])`. The cases are put in the
+   order of their keys, compared as text. Two equal keys keep their run order.
+3. **How many.** With `n` cases, `k` cases start with the baseline. For an even `n`, `k = n / 2`.
+   For an odd `n`, let `b` be the last hexadecimal digit of
+   `H(["goppi:arm-schedule-odd:v1", seed, s])`. If `b + r` is even, `k = (n + 1) / 2`. If it is
+   odd, `k = (n - 1) / 2`.
+4. **Result.** The `k` cases with the smallest keys start with the baseline. The others start
+   with the candidate.
+
+The case IDs of a stage and their run order come from the approved evaluation set. `same_batch`
+and `held_in` have the explore cases. `held_out` has the confirm cases.
+
+In the plan:
+
+```json
+{
+  "arm_schedule": {
+    "schema": "goppi.arm_schedule.v1",
+    "method": "balanced_first_arm_per_case_v1",
+    "seed": "sha256:<64 characters>",
+    "stages": [
+      {
+        "stage": "held_in",
+        "case_ids": ["case-a", "case-b", "case-c", "case-d"],
+        "repeats": [
+          { "repeat_index": 0, "first_arms": ["candidate", "baseline", "baseline", "candidate"] }
+        ]
+      }
+    ]
+  }
+}
+```
+
+A real plan has the three stages in the order `same_batch`, `held_in`, `held_out`. When Goppi
+reads a plan, it calculates the seed and the whole table again. It refuses a plan whose seed or
+table is different, also when the plan digest was calculated again.
+
+### Worked example
+
+This example uses a short text in place of the plan content, so that you can calculate it
+yourself. Let `J` be `{"example":"arm order"}` (23 bytes).
+
+```sh
+printf '%s' '26:goppi:arm-schedule-seed:v123:{"example":"arm order"}' | shasum -a 256
+```
+
+The seed is `sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc6` (71
+characters). The key of `case-a` in `held_in`, repeat 0:
+
+```sh
+printf '%s' '26:goppi:arm-schedule-case:v171:sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc67:held_in1:06:case-a' | shasum -a 256
+```
+
+`held_in` with the cases `case-a`, `case-b`, `case-c`, `case-d` (even: `k = 2`):
+
+| Repeat | Key of `case-a` | `case-b` | `case-c` | `case-d` | Baseline first | First arms in run order |
+| ---: | --- | --- | --- | --- | --- | --- |
+| 0 | `cf9d6afb…` | `76aa8b59…` | `87dc9ed7…` | `aa4e35d9…` | `case-b`, `case-c` | candidate, baseline, baseline, candidate |
+| 1 | `f131bf30…` | `f66df0b6…` | `6d2305b1…` | `cf35acb4…` | `case-c`, `case-d` | candidate, candidate, baseline, baseline |
+
+`held_out` with the cases `case-e`, `case-f`, `case-g` (odd). The hash
+`H(["goppi:arm-schedule-odd:v1", seed, "held_out"])` ends with `2`, so `b = 2`:
+
+```sh
+printf '%s' '25:goppi:arm-schedule-odd:v171:sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc68:held_out' | shasum -a 256
+```
+
+| Repeat | `b + r` | `k` | Key of `case-e` | `case-f` | `case-g` | Baseline first | First arms in run order |
+| ---: | ---: | ---: | --- | --- | --- | --- | --- |
+| 0 | 2 | 2 | `6abbecf7…` | `6313a39b…` | `3a33ac63…` | `case-g`, `case-f` | candidate, baseline, baseline |
+| 1 | 3 | 1 | `7674f948…` | `8b0a1361…` | `c4af8620…` | `case-e` | baseline, candidate, candidate |
 
 ## Seal an analysis plan
 
@@ -239,40 +506,22 @@ stay the same. The analysis plan is a declaration for a later statistics consume
 
 ## Run order and its limit
 
-`goppi cycle` uses the same order in each stage (`same_batch`, `held_in`, `held_out`) and each
-repeat. It runs all cases of the baseline arm first. Then it runs all cases of the candidate arm.
-In one arm, all runners finish before the verifiers start. The order is fixed. A plan cannot
-change it. Docker plans use the same order.
+Every supported paired plan seals a per-case arm schedule (`arm_schedule`); see
+[What the order balances and what it does not](#what-the-order-balances-and-what-it-does-not).
+Fixed-order plans from earlier Goppi versions are no longer read (`VERSION_NOT_READ`). Even with a
+sealed per-case order, a short provider issue or a failed baseline session can still affect the
+comparison.
 
-### A change over time can look like an effect of the candidate
-
-The two arms run at different times. A condition that changes during the run can thus affect one
-arm only. Examples are the state of the provider's model, server load, a cache, a usage limit and
-the load of this computer. Goppi cannot separate this from an effect of the candidate. The
-direction is as follows:
-
-- If the success rate decreases during the run, the candidate looks worse than it is, because it
-  runs later.
-- If the success rate recovers during the run, the candidate looks better than it is.
-- If a later run of a case has an advantage, the candidate looks better than it is. An example
-  is a cache that an earlier run filled. In each stage and repeat, the candidate runs each case
-  after the baseline.
-
-The size of this effect was not measured. It depends on the provider and on the time of the run.
-The verdict, the interval and the `Limitation` lines do not include it.
-
-You can make these checks:
+### Checking session start times
 
 - **Read the start times.** Each attempt record in `.goppi/runs/<run id>/native-observations/`
   has the arm (`observation.variant`), the case (`observation.case_id`) and the start time
-  (`observation.receipt.observed_started_at`). Find out if the runs of one arm were at the same time
-  as a provider problem, a usage limit or a long connection wait. Only read these files. An attempt
-  without an observed start has `null`. `goppi run show` and `goppi report` print the run id as
-  `sha256:` and 64 characters. The folder name is the 64 characters without `sha256:`.
+  (`observation.receipt.observed_started_at`). Find out if a cluster of failures occurred at the
+  same time as a provider problem, a usage limit or a long connection wait. Only read these files.
+  An attempt without an observed start has `null`. `goppi run show` and `goppi report` print the
+  run id as `sha256:` and 64 characters. The folder name is the 64 characters without `sha256:`.
 - **Do the comparison again at a different time.** Use a new run alias. A second run has its own
   cost. If the two conclusions are different, do not use either as evidence of an improvement.
-  The same conclusion does not exclude an effect of the order, because each run uses the same
-  order.
 - **Compare two A/A runs that differ only in the order.** [`goppi aa`](LOCAL_AA_PAIR.md) runs one
   harness as the two arms, and its plan accepts the two values of `arm_order`. One run with each
   order can show a large effect of the order in this environment. One pair of runs does not
@@ -300,8 +549,8 @@ gives `rejected`.
 
 The candidate is the same in the two rows. A policy with other values gives other numbers.
 
-The baseline arm runs first. Thus, if the provider is slow at the start of a run, time-limit
-failures can collect in the baseline arm.
+A sealed per-case arm order spreads prolonged slowdowns over the two arms, but a single timeout
+or failure in the baseline arm can still change the conclusion.
 
 `goppi report` shows the number of agent failures for each arm:
 

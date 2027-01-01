@@ -34,13 +34,21 @@ export async function runAa(
     if (result.status === "refused") {
       context.stdout(
         formats[0] === "--human"
-          ? `A/A conformance refused: ${result.code}.\n${guidance(result.code)}`
-          : `${canonicalJson({ schema: "goppi.local_aa_command_result.v1", status: "refused", code: result.code })}\n`,
+          ? result.message !== undefined && result.remediation !== undefined
+            ? `ERROR: ${result.message}\nA/A conformance refused: ${result.code}.\nRemediation: ${result.remediation}\n`
+            : `A/A conformance refused: ${result.code}.\n${guidance(result.code)}`
+          : `${canonicalJson({
+              schema: "goppi.local_aa_command_result.v1",
+              status: "refused",
+              code: result.code,
+              ...(result.message === undefined ? {} : { message: result.message }),
+              ...(result.remediation === undefined ? {} : { remediation: result.remediation }),
+            })}\n`,
       )
       exit = 3
     } else if (formats[0] === "--human") {
       context.stdout(
-        `A/A conformance: ${result.summary.status} (${result.summary.complete_pairs}/${result.summary.planned_pairs} pairs).\nSame harness on both arms; this does not measure model improvement.\n`,
+        `A/A conformance: ${result.summary.status} (${result.summary.complete_pairs}/${result.summary.planned_pairs} pairs).\nSame harness on both arms; this does not measure model improvement.\n${result.privateDataAccess}\n`,
       )
       exit = 0
     } else if (formats[0] === "--json-envelope") {

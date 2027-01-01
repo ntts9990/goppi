@@ -18,6 +18,7 @@ describe("fixture pilot safety defaults", () => {
   it("uses primary-repeat inference and keeps confirmation disabled", () => {
     // When
     const policy = parseMeasurementPolicy(FIXTURE_MEASUREMENT_POLICY)
+    if (policy.schema !== "goppi.measurement_policy.v2") throw new Error("expected policy v2")
 
     // Then
     expect(policy.primary_inference_repeat_index).toBe(0)

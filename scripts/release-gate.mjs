@@ -19,13 +19,27 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } fro
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { ACCEPTANCE_PATH, acceptedEosaCommit } from "./exchange-contract.mjs"
+import { isDirectRun } from "./direct-run.mjs"
+import {
+  ACCEPTANCE_PATH,
+  acceptedEosaCommit,
+  CONTRACT_PATH,
+  contractDigest,
+  decodeContractText,
+  isContractDigest,
+  isSafeRelativePath,
+  MAX_CONTRACT_BYTES,
+  parseContractJson,
+  parseContractJsonText,
+  readSafeRegularFile,
+} from "./exchange-contract.mjs"
 import { PACK_COMMAND } from "./pack-release.mjs"
 import {
   SUPPORTED_NODE_MAJORS,
   SUPPORTED_NODE_MINIMUMS,
   supportedNodeText,
 } from "./supported-node.mjs"
+import { versionLineCode } from "./version-line.mjs"
 
 export const RESULT_SCHEMA = "goppi.release_gate_result.v1"
 const SNAPSHOT_MANIFEST_SCHEMA = "goppi.public_snapshot_manifest.v1"
@@ -36,12 +50,12 @@ const MINUTE = 60_000
 
 /**
  * eosa is published on PyPI. The gate installs the source commit from ntts9990/eosa so it can
- * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.6`),
+ * use the commit that pins the exact goppi tarball. `version` tracks the release line (`0.0.7`),
  * while `commit` remains the last released `0.0.2` baseline so neither source has to pin the other
- * first; pass the confirmed eosa `0.0.6` commit explicitly with `--eosa-ref` on every run.
+ * first; pass the confirmed eosa `0.0.7` commit explicitly with `--eosa-ref` on every run.
  */
 export const EOSA_PIN = Object.freeze({
-  version: "0.0.6",
+  version: "0.0.7",
   repository: "https://github.com/ntts9990/eosa",
   commit: "b4557d79b9ab92331a17b34253f763ba0e0ffad7",
 })
@@ -56,14 +70,22 @@ export const EOSA_TARBALL_PINS = "fixtures/conformance/goppi-execution-v2/pins.j
 /**
  * What the `agent-run` check runs, pinned. `images` holds one linux/amd64 manifest per Node.js
  * version that `.nvmrc` can name; a version without one fails the check. Each test must run and
- * pass: a later end-to-end test of the same kind is one more entry.
+ * pass: a later end-to-end test of the same kind is one more entry. `claude` holds the oldest and the
+ * newest version of `CLAUDE_CODE_NATIVE_VERSIONS`, in that order; the check fails when it does not.
  */
 export const AGENT_RUN = Object.freeze({
-  claude: Object.freeze({
-    version: "2.1.341",
-    url: "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude",
-    sha256: "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa",
-  }),
+  claude: Object.freeze([
+    Object.freeze({
+      version: "2.1.341",
+      url: "https://downloads.claude.ai/claude-code-releases/2.1.341/linux-x64/claude",
+      sha256: "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa",
+    }),
+    Object.freeze({
+      version: "2.1.356",
+      url: "https://downloads.claude.ai/claude-code-releases/2.1.356/linux-x64/claude",
+      sha256: "556830751c7013615cc6a1effdffc6fa8b6f7e851ac618426c58cc319fff68bc",
+    }),
+  ]),
   images: Object.freeze({
     "26.14.0":
       "docker.io/library/node:26.14.0-bookworm@sha256:e3099fbcc726405fd7fcbfe6035f2c12b432dcb92e738bc89e9519fa8845244a",
@@ -100,7 +122,10 @@ export const CHECKS = Object.freeze([
   ["eosa-acceptance", "eosa main and the pinned eosa commit contain the contract acceptance"],
   ["homebrew-node", "Homebrew Node.js behavior matches the CHANGELOG"],
   ["docker", "Real Docker gate"],
-  ["agent-run", "Installed Claude Code runs on this commit, offline with a fake provider"],
+  [
+    "agent-run",
+    "Oldest and newest accepted Claude Code run on this commit, offline with a fake provider",
+  ],
   // Last, so that a CI run dispatched with the gate can finish while the local checks run.
   ["quality", "Full quality gate (types, lint, tests, build, package)"],
 ])
@@ -534,9 +559,26 @@ export function changelogListsHomebrewLimitation(changelog, version) {
  * The variables that bind Git to one repository, such as GIT_DIR. A hook or a caller can set them,
  * and Git then ignores the checkout that `-C` names.
  */
-const GIT_REPOSITORY_VARIABLES = (
-  spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).stdout ?? ""
-).split("\n")
+const GIT_VARIABLE_LIST = spawnSync("git", ["rev-parse", "--local-env-vars"], {
+  encoding: "utf8",
+  env: { PATH: process.env.PATH },
+})
+const GIT_REPOSITORY_VARIABLES = (GIT_VARIABLE_LIST.stdout ?? "").split("\n")
+
+/** Without that list the gate would follow a caller's GIT_DIR, so it does not start. */
+function requireGitVariables() {
+  const { status, signal, error } = GIT_VARIABLE_LIST
+  // Neither output stream is safe to include in the diagnostic.
+  let reason
+  if (error)
+    reason = error.code === "ENOENT" ? "git was not found (ENOENT)" : `git failed (${error.code})`
+  else if (signal) reason = `it was ended by ${signal}`
+  else if (status !== 0) reason = `it exited ${status}`
+  else if (!GIT_REPOSITORY_VARIABLES.includes("GIT_DIR"))
+    reason = "it exited 0 without GIT_DIR in its output"
+  else return
+  throw new Error(`the release gate did not start: \`git rev-parse --local-env-vars\`: ${reason}`)
+}
 
 /**
  * The environment for every command but the GitHub API reads: no GitHub token, and no variable that
@@ -552,7 +594,7 @@ const COMMAND_ENVIRONMENT = Object.freeze(
   ),
 )
 
-class Gate {
+export class Gate {
   constructor(root, out) {
     this.root = root
     this.out = out
@@ -563,7 +605,7 @@ class Gate {
   async run(
     checkId,
     argv,
-    { cwd = this.root, env = COMMAND_ENVIRONMENT, timeoutMs = 10 * MINUTE } = {},
+    { cwd = this.root, env = COMMAND_ENVIRONMENT, timeoutMs = 10 * MINUTE, rawStdoutLimit } = {},
   ) {
     this.logCount += 1
     const log = join("logs", `${String(this.logCount).padStart(3, "0")}-${checkId}.log`)
@@ -577,8 +619,14 @@ class Gate {
       stdio: ["ignore", "pipe", "pipe"],
     })
     let stdout = ""
+    const rawStdout = rawStdoutLimit === undefined ? undefined : []
+    let rawStdoutSize = 0
     child.stdout.on("data", (chunk) => {
-      stdout += chunk
+      if (rawStdout !== undefined) {
+        rawStdoutSize += chunk.length
+        if (rawStdoutSize > rawStdoutLimit) return
+        rawStdout.push(chunk)
+      } else stdout += chunk
       stream.write(chunk)
     })
     child.stderr.on("data", (chunk) => stream.write(chunk))
@@ -602,7 +650,14 @@ class Gate {
       `\n# exit ${code}${signal ? ` signal ${signal}` : ""}${timedOut ? " (timed out)" : ""} after ${seconds}s\n`,
     )
     await new Promise((resolve) => stream.on("finish", resolve))
-    return { code: timedOut ? 124 : code, stdout, log, seconds, timedOut }
+    return {
+      code: timedOut ? 124 : code,
+      stdout: rawStdout === undefined ? stdout : Buffer.concat(rawStdout),
+      stdoutTooLarge: rawStdoutSize > rawStdoutLimit,
+      log,
+      seconds,
+      timedOut,
+    }
   }
 }
 
@@ -931,7 +986,7 @@ async function packOnce(gate, context) {
     [process.execPath, PACK_SCRIPT, "--pack-destination", directory],
     { timeoutMs: 15 * MINUTE },
   )
-  context.pack = await packedTarball(directory, pack)
+  context.pack = await packedTarball(directory, pack, await snapshotManifests(gate.root))
   if (context.pack.error === undefined) return context.pack
   context.pack.error = `${context.pack.error}; ${describe("scripts/pack-release.mjs", pack)}`
   return context.pack
@@ -940,13 +995,21 @@ async function packOnce(gate, context) {
 /**
  * The tarball the pack script reported, or why it cannot be used: the script must have run the
  * release's pack command and written exactly the one tarball it names, with the SHA-256 it names.
+ * In a tree with a public snapshot manifest, the script must also have checked the tarball with it.
  */
-export async function packedTarball(directory, pack) {
+export async function packedTarball(directory, pack, manifests = []) {
   const packed = parseJson(pack.stdout.trim().split("\n").at(-1) ?? "")
   const files = (await readdir(directory)).filter((name) => name.endsWith(".tgz"))
   if (pack.code !== 0 || packed === undefined) return { error: "the pack failed" }
   if (packed.command !== PACK_COMMAND.join(" "))
     return { error: `the tarball was packed with ${packed.command}, not ${PACK_COMMAND.join(" ")}` }
+  if (
+    manifests.length > 0 &&
+    (packed.public_check?.findings !== 0 ||
+      !(packed.public_check.files > 0) ||
+      packed.public_check.manifest !== manifests[0])
+  )
+    return { error: `the tarball did not pass the public check with ${manifests[0]}` }
   if (files.length !== 1 || files[0] !== packed.name)
     return { error: `the pack wrote ${files.join(", ") || "no tarball"}, reported ${packed.name}` }
   const tarball = join(directory, files[0])
@@ -1019,10 +1082,12 @@ async function checkInstall(gate, context, major, options) {
   }
   const pkg = context.texts.pkg
   const version = await gate.run(id, [goppi, "--version"], { cwd: project, env })
-  if (version.code !== 0 || version.stdout.trim() !== `${pkg.name} ${pkg.version}`)
+  const code = versionLineCode(version.stdout.trim(), pkg.name, pkg.version)
+  // An installed package always has a code number; "unknown" or none is a fault of the package.
+  if (version.code !== 0 || !/^[0-9a-f]{12}$/.test(code ?? ""))
     return {
       status: "failed",
-      reason: `goppi --version printed "${version.stdout.trim()}", expected "${pkg.name} ${pkg.version}"; ${describe("goppi --version", version)}`,
+      reason: `goppi --version printed "${version.stdout.trim()}", expected "${pkg.name} ${pkg.version} (code <12 hex digits>)"; ${describe("goppi --version", version)}`,
     }
   const help = await gate.run(id, [goppi, "--help"], { cwd: project, env })
   if (
@@ -1102,6 +1167,48 @@ export function eosaPinProblem(pinsText, sha256, pin, candidate) {
   return undefined
 }
 
+/**
+ * Why the eosa commit's release pin does not record this goppi's exchange contract digest, or
+ * undefined when it matches. Kept separate from `eosaPinProblem` so version pinning evolves
+ * independently. Pre-0.0.5 pins without `release` do not record a contract digest.
+ */
+export function eosaContractPinProblem(pinsText, contractSha256, pin, candidate) {
+  try {
+    return parsedEosaContractPinProblem(
+      parseContractJsonText(pinsText),
+      contractSha256,
+      pin,
+      candidate,
+    )
+  } catch (error) {
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} is not a pins object: ${error.message}`
+  }
+}
+
+function parsedEosaContractPinProblem(pins, contractSha256, pin, candidate) {
+  if (pins === null || typeof pins !== "object" || Array.isArray(pins))
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} is not a pins object`
+  if (!Object.hasOwn(pins, "release")) {
+    if (candidate.version === "0.0.3" || candidate.version === "0.0.4") return undefined
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has no release pin for goppi ${candidate.version}`
+  }
+  const release = pins.release
+  if (release === null || typeof release !== "object" || Array.isArray(release))
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has an invalid release pin`
+  const remedy =
+    !Object.hasOwn(release, "exchange_contract_path") &&
+    !Object.hasOwn(release, "exchange_contract_sha256")
+      ? "add both fields to eosa's release pin with scripts/goppi_release_pin.py refresh --contract using the original candidate inputs"
+      : "restore the contract fields from eosa's reviewed release pin"
+  if (!isSafeRelativePath(release.exchange_contract_path))
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has no valid release.exchange_contract_path; ${remedy}`
+  if (!isContractDigest(release.exchange_contract_sha256))
+    return `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has no valid release.exchange_contract_sha256; ${remedy}`
+  if (release.exchange_contract_sha256 !== contractSha256)
+    return `eosa commit ${pin.commit} pins goppi exchange contract ${release.exchange_contract_sha256} in ${EOSA_TARBALL_PINS}, but this goppi has ${contractSha256}; pass the eosa commit that pins this goppi's exchange contract with --eosa-ref`
+  return undefined
+}
+
 /** The pip direct-reference requirements for `pin.repository` at `pin.commit`. */
 export function eosaPipRequirements(pin) {
   const requirement = `git+${pin.repository}@${pin.commit}`
@@ -1142,6 +1249,313 @@ export function eosaInstalledProblem(pipFreezeText, pin) {
   return undefined
 }
 
+async function checkEosaContractPin(gate, source, parsedPins, pin, candidate) {
+  const local = await readSafeRegularFile(join(gate.root, "fixtures"), CONTRACT_PATH, {
+    maxBytes: MAX_CONTRACT_BYTES,
+  })
+  if (local.problem !== undefined) return `cannot read fixtures/${local.problem}`
+  try {
+    parseContractJson(local.bytes)
+  } catch (error) {
+    return `cannot read fixtures/${CONTRACT_PATH}: ${error.message}`
+  }
+  const contractSha256 = contractDigest(local.bytes)
+  const contractProblem = parsedEosaContractPinProblem(parsedPins, contractSha256, pin, candidate)
+  if (contractProblem !== undefined) return contractProblem
+  if (parsedPins && Object.hasOwn(parsedPins, "release")) {
+    const contractRelPath = `fixtures/conformance/goppi-execution-v2/${parsedPins.release.exchange_contract_path}`
+    const treeEntry = await gate.run("eosa", [
+      "git",
+      "-C",
+      source,
+      "ls-tree",
+      pin.commit,
+      "--",
+      contractRelPath,
+    ])
+    const treeLines = treeEntry.stdout.split("\n").filter(Boolean)
+    const treeMatch =
+      treeLines.length === 1 ? /^100644 blob [0-9a-f]{40}\t(.+)$/.exec(treeLines[0]) : null
+    if (treeEntry.code !== 0 || treeMatch === null || treeMatch[1] !== contractRelPath)
+      return `${contractRelPath} at eosa commit ${pin.commit} is missing or not a regular file; restore the pinned index in eosa and pass that commit with --eosa-ref`
+    const pinnedShow = spawnSync(
+      "git",
+      ["-C", source, "show", `${pin.commit}:${contractRelPath}`],
+      {
+        env: COMMAND_ENVIRONMENT,
+        maxBuffer: MAX_CONTRACT_BYTES + 1,
+      },
+    )
+    if (pinnedShow.stdout?.byteLength > MAX_CONTRACT_BYTES)
+      return `${contractRelPath} at eosa commit ${pin.commit}: exceeds ${MAX_CONTRACT_BYTES} bytes`
+    if (pinnedShow.status !== 0 || !Buffer.isBuffer(pinnedShow.stdout)) {
+      const detail =
+        pinnedShow.stderr?.toString("utf8").trim() ||
+        pinnedShow.error?.message ||
+        `exit ${pinnedShow.status}`
+      return `git show ${contractRelPath} failed: ${detail}`
+    }
+    // Matching the digest binds the pinned bytes to the local index checked above.
+    const pinnedDigest = contractDigest(pinnedShow.stdout)
+    if (pinnedDigest !== contractSha256)
+      return `${contractRelPath} at eosa commit ${pin.commit} has ${pinnedDigest}, not this goppi's ${contractSha256}; restore the pinned index in eosa and pass that commit with --eosa-ref`
+  }
+}
+
+/** `goppi run export-paired` of one run in the Quickstart project, in the given format. */
+async function exportPaired(gate, { install, root }, { run, format }) {
+  const exchange = join(root, `export-${format}`)
+  const outcome = await gate.run(
+    "eosa",
+    [
+      install.goppi,
+      "run",
+      "export-paired",
+      "--run",
+      run,
+      "--output",
+      exchange,
+      // v1 is the default, and no other check of the gate exports without the flag.
+      ...(format === "v1"
+        ? []
+        : ["--exchange-format", format, "--assignment-salt-output", join(root, `salt-${format}`)]),
+      "--json",
+    ],
+    { cwd: join(install.project, "goppi-try"), env: install.env },
+  )
+  const result = parseJson(outcome.stdout)
+  // Read back what goppi says it wrote: another format would pass for the one under test.
+  return outcome.code === 0 && result?.status === "success" && result.data?.format === format
+    ? { exchange, data: result.data, format }
+    : { problem: describe(`goppi run export-paired (${format})`, outcome) }
+}
+
+/**
+ * Why goppi's own verifier does not accept the files as the export that goppi reported, or undefined
+ * when it does. The manifest digest and the row count tie the files to the run that was exported.
+ */
+async function exportedFilesProblem(gate, { install, root }, { exchange, data, format }) {
+  const verify = await gate.run(
+    "eosa",
+    [install.goppi, "run", "verify-paired", "--input", exchange, "--json"],
+    { cwd: root, env: install.env },
+  )
+  const found = parseJson(verify.stdout)?.data
+  return verify.code === 0 &&
+    found?.status === "valid" &&
+    found.format === format &&
+    typeof found.manifest_digest === "string" &&
+    found.manifest_digest === data.manifest_digest &&
+    found.row_count > 0 &&
+    found.row_count === data.row_count
+    ? undefined
+    : `goppi run verify-paired on the ${format} export returned status ${found?.status}, format ${found?.format}, manifest ${found?.manifest_digest}, ${found?.row_count ?? "no"} rows, but goppi exported manifest ${data.manifest_digest} with ${data.row_count ?? "no"} rows; ${describe("goppi run verify-paired", verify)}`
+}
+
+/**
+ * Why eosa's `check-result` answer does not confirm the exported result, or undefined when it does.
+ * `recorded` is `paired/result.json` and `manifestSha256` the outer manifest's hash, both read by
+ * the gate itself, so an answer about other bytes or with another conclusion does not pass.
+ */
+export function resultCheckProblem(answer, { recorded, manifestSha256, goppi, eosa }) {
+  if (answer === null || typeof answer !== "object" || Array.isArray(answer))
+    return "eosa check-result printed no JSON object"
+  const expected = {
+    schema: "eosa.result_check.v1",
+    status: "passed",
+    conclusion: "human_review_required",
+    conclusion_reason: null,
+    "checker.name": "eosa",
+    "checker.version": eosa,
+    "manifest.reference": "matched",
+    "manifest.sha256": manifestSha256,
+    "goppi.version": goppi,
+    human_review: "required",
+    merge_authorized: false,
+  }
+  for (const side of ["goppi", "recomputed"])
+    for (const field of ["result", "reason", "stage"])
+      expected[`${side}.${field}`] = recorded?.[field]
+  for (const [path, value] of Object.entries(expected)) {
+    const found = path.split(".").reduce((node, key) => node?.[key], answer)
+    // A field that the record itself lacks must not agree with one that the answer lacks.
+    if (value === undefined) return `the exported paired/result.json has no ${path.split(".")[1]}`
+    if (found !== value)
+      return `eosa check-result returned ${path} ${JSON.stringify(found)}, expected ${JSON.stringify(value)}`
+  }
+  for (const field of ["differences", "reasons"])
+    if (!Array.isArray(answer[field]) || answer[field].length > 0)
+      return `eosa check-result returned ${field} ${JSON.stringify(answer[field])}, expected none`
+  return undefined
+}
+
+/**
+ * The Quickstart run in format v4, the only one that goppi exports for a sealed comparison: eosa
+ * calculates its result again and must get the recorded one, and goppi's own verifier must accept it.
+ */
+async function checkResultExport(gate, { eosa, install, root, versions }) {
+  const exported = await exportPaired(gate, { install, root }, { run: "try-1", format: "v4" })
+  if (exported.problem !== undefined) return exported
+  const { exchange } = exported
+  let manifest
+  let recorded
+  try {
+    manifest = await readFile(join(exchange, "manifest.json"))
+    recorded = parseJson(await readFile(join(exchange, "paired", "result.json"), "utf8"))
+  } catch (error) {
+    return { problem: `cannot read the v4 export: ${error.message}` }
+  }
+  const manifestSha256 = createHash("sha256").update(manifest).digest("hex")
+  if (exported.data.manifest_digest !== `sha256:${manifestSha256}`)
+    return {
+      problem: `goppi run export-paired (v4) reported manifest ${exported.data.manifest_digest}, but the export's manifest.json is sha256:${manifestSha256}`,
+    }
+  const check = await gate.run(
+    "eosa",
+    [
+      eosa,
+      "check-result",
+      "--exchange",
+      exchange,
+      "--expected-manifest-sha256",
+      manifestSha256,
+      "--json",
+    ],
+    { cwd: root, env: install.env, timeoutMs: 10 * MINUTE },
+  )
+  await writeFile(join(gate.out, "eosa-check-v4.json"), check.stdout)
+  const problem =
+    check.code !== 0
+      ? "eosa did not check the v4 export"
+      : resultCheckProblem(parseJson(check.stdout), {
+          recorded,
+          manifestSha256,
+          ...versions,
+        })
+  if (problem !== undefined)
+    return { problem: `${problem}; ${describe("eosa check-result", check)}` }
+  const filesProblem = await exportedFilesProblem(gate, { install, root }, exported)
+  if (filesProblem !== undefined) return { problem: filesProblem }
+  return {
+    reviews: [
+      `v4 export: eosa calculated the recorded result (${recorded.result}, ${recorded.reason}, ${recorded.stage}) again, goppi's verifier accepted ${exported.data.row_count} rows`,
+    ],
+  }
+}
+
+/** The plan of the self-improvement gate that `goppi try` leaves in its project unused. */
+const GATE_PLAN = ".goppi/examples/local/better/native-plan-authoring.json"
+
+/**
+ * Formats v1 and v2. goppi refuses them for the Quickstart's sealed comparison and still writes them
+ * for a run of the self-improvement gate, so the gate makes one with the installed goppi: no model,
+ * about a minute. eosa must read both and accept the installed goppi's verifier report.
+ */
+async function checkTrajectoryExports(gate, { eosa, install, root }) {
+  const cwd = join(install.project, "goppi-try")
+  const sealed = await gate.run(
+    "eosa",
+    [
+      install.goppi,
+      "config",
+      "plan",
+      "seal",
+      "--spec",
+      GATE_PLAN,
+      "--for-self-improvement-gate",
+      "--json",
+    ],
+    { cwd, env: install.env },
+  )
+  const plan = parseJson(sealed.stdout)?.alias
+  if (sealed.code !== 0 || typeof plan !== "string")
+    return { problem: describe(`goppi config plan seal --spec ${GATE_PLAN}`, sealed) }
+  const cycle = await gate.run(
+    "eosa",
+    [
+      install.goppi,
+      "cycle",
+      "--plan",
+      plan,
+      "--run",
+      "gate-1",
+      "--for-self-improvement-gate",
+      "--json",
+    ],
+    { cwd, env: install.env, timeoutMs: 10 * MINUTE },
+  )
+  const ran = parseJson(cycle.stdout)
+  if (cycle.code !== 0 || ran?.status !== "success")
+    return { problem: describe("goppi cycle --run gate-1", cycle) }
+  // The Quickstart's result lines were checked at installation. This run needs its own check: the
+  // example is `better`, and a busy computer can leave pairs without an outcome.
+  const { comparison_result: result, accounting } = ran.data ?? {}
+  if (result !== "better" || accounting?.missing !== 0 || !(accounting.paired > 0))
+    return {
+      problem: `goppi cycle --run gate-1 ended as ${result} with ${accounting?.paired ?? "no"} complete and ${accounting?.missing ?? "no"} missing pairs, expected better with none missing; ${describe("goppi cycle", cycle)}`,
+    }
+  const reviews = []
+  for (const [format, review] of [
+    ["v1", "goppi_trajectory_review.v3"],
+    ["v2", "goppi_trajectory_review.v4"],
+  ]) {
+    const exported = await exportPaired(gate, { install, root }, { run: "gate-1", format })
+    if (exported.problem !== undefined) return exported
+    if (exported.data.row_count !== 2 * accounting.paired)
+      return {
+        problem: `goppi run export-paired (${format}) wrote ${exported.data.row_count} rows for ${accounting.paired} pairs`,
+      }
+    const audit = await gate.run(
+      "eosa",
+      [
+        eosa,
+        "audit-trajectory",
+        "--exchange",
+        exported.exchange,
+        "--goppi-executable",
+        install.goppi,
+        "--json",
+      ],
+      { cwd: root, env: install.env, timeoutMs: 10 * MINUTE },
+    )
+    const answer = parseJson(audit.stdout)
+    await writeFile(join(gate.out, `eosa-audit-${format}.json`), audit.stdout)
+    const trust = answer?.trust_scope
+    if (
+      audit.code !== 0 ||
+      answer?.schema !== review ||
+      answer?.state !== "analyzed" ||
+      trust?.verifier_report_state !== "report_accepted" ||
+      trust?.content_closure !== "verifier_reported_valid" ||
+      trust?.verifier_source !== "operator_configured_executable" ||
+      answer?.populations?.paired_rows !== exported.data.row_count
+    )
+      return {
+        problem: `eosa audit-trajectory on the ${format} export returned ${answer?.schema ?? "no result"}, state ${answer?.state}, verifier report ${trust?.verifier_report_state}, closure ${trust?.content_closure}, verifier source ${trust?.verifier_source}, ${answer?.populations?.paired_rows ?? "no"} of ${exported.data.row_count} paired rows; ${describe("eosa audit-trajectory", audit)}`,
+      }
+    const filesProblem = await exportedFilesProblem(gate, { install, root }, exported)
+    if (filesProblem !== undefined) return { problem: filesProblem }
+    reviews.push(
+      `${format} export: ${review} analyzed over ${answer.populations.paired_rows} paired rows, goppi's verifier report accepted, closure valid`,
+    )
+  }
+  return { reviews }
+}
+
+/**
+ * What the installed eosa says about the exports of the installed goppi: `{ reviews }`, one line per
+ * format, or `{ problem }` for the first one that does not hold.
+ */
+export async function checkExports(gate, input) {
+  const reviews = []
+  for (const check of [checkResultExport, checkTrajectoryExports]) {
+    const outcome = await check(gate, input)
+    if (outcome.problem !== undefined) return outcome
+    reviews.push(...outcome.reviews)
+  }
+  return { reviews }
+}
+
 async function checkEosa(gate, context, options) {
   const pin = options.eosa
   // eosa tests one goppi tarball; a pin for other bytes says nothing about this one.
@@ -1161,20 +1575,57 @@ async function checkEosa(gate, context, options) {
     const outcome = await gate.run("eosa", argv, { timeoutMs: 10 * MINUTE })
     if (outcome.code !== 0) return { status: "failed", reason: describe(step, outcome) }
   }
-  const pins = await gate.run("eosa", [
-    "git",
-    "-C",
-    source,
-    "show",
-    `${pin.commit}:${EOSA_TARBALL_PINS}`,
-  ])
+  const pins = await gate.run(
+    "eosa",
+    ["git", "-C", source, "show", `${pin.commit}:${EOSA_TARBALL_PINS}`],
+    { rawStdoutLimit: MAX_CONTRACT_BYTES },
+  )
+  const unavailable = "Cannot check the exchange contract pin without readable release pins."
   if (pins.code !== 0)
-    return { status: "failed", reason: describe(`git show ${EOSA_TARBALL_PINS}`, pins) }
-  const problem = eosaPinProblem(pins.stdout, pack.sha256, pin, {
+    return {
+      status: "failed",
+      reason: `${describe(`git show ${EOSA_TARBALL_PINS}`, pins)}. ${unavailable}`,
+    }
+  if (pins.stdoutTooLarge)
+    return {
+      status: "failed",
+      reason: `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} exceeds ${MAX_CONTRACT_BYTES} bytes. ${unavailable}`,
+    }
+  let pinsText
+  try {
+    pinsText = decodeContractText(pins.stdout)
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    return {
+      status: "failed",
+      reason: `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} is not UTF-8. ${unavailable}`,
+    }
+  }
+  let parsedPins
+  try {
+    parsedPins = parseContractJsonText(pinsText)
+  } catch (error) {
+    return {
+      status: "failed",
+      reason: `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} is not a pins object: ${error.message}. ${unavailable}`,
+    }
+  }
+  const candidate = {
     version: context.texts.pkg.version,
     commit: context.commit,
-  })
-  if (problem !== undefined) return { status: "failed", reason: problem }
+  }
+  let pinProblem
+  try {
+    pinProblem = eosaPinProblem(pinsText, pack.sha256, pin, candidate)
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    pinProblem = `${EOSA_TARBALL_PINS} at eosa commit ${pin.commit} has an invalid release pin: ${error.message}`
+  }
+  const contractProblem = await checkEosaContractPin(gate, source, parsedPins, pin, candidate)
+  const problems = [...new Set([pinProblem, contractProblem])].filter(
+    (problem) => problem !== undefined,
+  )
+  if (problems.length > 0) return { status: "failed", reason: problems.join(". ") }
   const install = context.installs.at(-1)
   if (install === undefined)
     return { status: "not_checked", reason: "no installed goppi passed its Quickstart" }
@@ -1213,72 +1664,20 @@ async function checkEosa(gate, context, options) {
   if (installedProblem !== undefined) return { status: "failed", reason: installedProblem }
   const eosa = join(venv, "bin", "eosa")
   const version = await gate.run("eosa", [eosa, "--version"])
-  if (version.stdout.trim() !== `eosa ${pin.version}`)
+  const code = versionLineCode(version.stdout.trim(), "eosa", pin.version)
+  // eosa 0.0.6 prints no code number. The eosa that this gate installed never has an unknown one.
+  if (code === undefined || code === "unknown")
     return {
       status: "failed",
-      reason: `eosa --version printed "${version.stdout.trim()}" at commit ${pin.commit}, expected eosa ${pin.version}`,
+      reason: `eosa --version printed "${version.stdout.trim()}" at commit ${pin.commit}, expected eosa ${pin.version}, without a code number or with a known one`,
     }
-  const formats = [
-    { format: "v1", args: [], review: "goppi_trajectory_review.v3" },
-    {
-      format: "v2",
-      args: ["--exchange-format", "v2", "--assignment-salt-output", join(root, "salt-v2")],
-      review: "goppi_trajectory_review.v4",
-    },
-  ]
-  const reviews = []
-  for (const { format, args, review } of formats) {
-    const exchange = join(root, `export-${format}`)
-    const exported = await gate.run(
-      "eosa",
-      [
-        install.goppi,
-        "run",
-        "export-paired",
-        "--run",
-        "try-1",
-        "--output",
-        exchange,
-        ...args,
-        "--json",
-      ],
-      { cwd: join(install.project, "goppi-try"), env: install.env },
-    )
-    if (exported.code !== 0 || parseJson(exported.stdout)?.status !== "success")
-      return { status: "failed", reason: describe(`goppi run export-paired (${format})`, exported) }
-    const audit = await gate.run(
-      "eosa",
-      [
-        eosa,
-        "audit-trajectory",
-        "--exchange",
-        exchange,
-        "--goppi-executable",
-        install.goppi,
-        "--json",
-      ],
-      { cwd: root, env: install.env, timeoutMs: 10 * MINUTE },
-    )
-    const result = parseJson(audit.stdout)
-    await writeFile(join(gate.out, `eosa-audit-${format}.json`), audit.stdout)
-    const trust = result?.trust_scope
-    if (
-      audit.code !== 0 ||
-      result?.schema !== review ||
-      result?.state !== "analyzed" ||
-      trust?.verifier_report_state !== "report_accepted" ||
-      trust?.content_closure !== "verifier_reported_valid" ||
-      trust?.verifier_source !== "operator_configured_executable" ||
-      !(result?.populations?.paired_rows > 0)
-    )
-      return {
-        status: "failed",
-        reason: `eosa audit-trajectory on the ${format} export returned ${result?.schema ?? "no result"}, state ${result?.state}, verifier report ${trust?.verifier_report_state}, closure ${trust?.content_closure}, verifier source ${trust?.verifier_source}, ${result?.populations?.paired_rows ?? "no"} paired rows; ${describe("eosa audit-trajectory", audit)}`,
-      }
-    reviews.push(
-      `${format} export: ${review} analyzed over ${result.populations.paired_rows} paired rows, goppi's verifier report accepted, closure valid`,
-    )
-  }
+  const { problem: exportProblem, reviews } = await checkExports(gate, {
+    eosa,
+    install,
+    root,
+    versions: { goppi: context.texts.pkg.version, eosa: pin.version },
+  })
+  if (exportProblem !== undefined) return { status: "failed", reason: exportProblem }
   return {
     status: "passed",
     reason: `eosa ${pin.version} from ${pin.repository} commit ${pin.commit}, which pins this tarball (sha256 ${pack.sha256}); ${reviews.join("; ")}`,
@@ -1296,7 +1695,7 @@ async function checkEosa(gate, context, options) {
  * It reads Git history, without file contents, because the GitHub API limits unauthenticated
  * reads and the Linux run has no token. An unreadable eosa is not_checked, never a pass.
  */
-async function checkEosaAcceptance(gate, _context, options) {
+export async function checkEosaAcceptance(gate, _context, options) {
   const { commit, problem } = await acceptedEosaCommit(join(gate.root, "fixtures"))
   if (problem !== undefined) return { status: "failed", reason: problem }
   const pin = options.eosa
@@ -1507,9 +1906,9 @@ export function agentRunHostProblem({ env, platform, arch }) {
 }
 
 /** The `docker run` arguments: no network, no credential, no capability, read-only image. */
-export function agentRunContainer({ image, source, inputs, results, uid, gid }) {
+export function agentRunContainer({ name, image, source, inputs, results, uid, gid }) {
   return [
-    ...["docker", "run", "--rm", "--pull", "never", "--platform", "linux/amd64"],
+    ...["docker", "run", "--rm", "--name", name, "--pull", "never", "--platform", "linux/amd64"],
     ...["--network", "none", "--read-only", "--cap-drop", "ALL"],
     ...["--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "4g"],
     // The bind mounts belong to the runner's account, and root without capabilities cannot use them.
@@ -1570,6 +1969,38 @@ export function judgeAgentRunReport(report) {
   return { tests }
 }
 
+/** Negative when version `a` is older than `b`, 0 when they are equal. */
+function compareVersions(a, b) {
+  const [left, right] = [a, b].map((version) => version.split(".").map(Number))
+  const index = left.findIndex((part, position) => part !== right[position])
+  return index === -1 ? 0 : left[index] - right[index]
+}
+
+/** The file with the list of Claude Code versions that a new run may use. */
+export const CLAUDE_VERSION_LIST = "src/runner/claude-code-native-versions.ts"
+
+/**
+ * Why the pinned CLIs are not the oldest and the newest version of the candidate's list, or undefined
+ * when they are. The list must be in order, oldest first. It reads the list as text: this process must not run the candidate's code.
+ */
+export function agentRunPinProblem(source, pins = AGENT_RUN.claude) {
+  const list = /^export const CLAUDE_CODE_NATIVE_VERSIONS = \[([\s\d.",]*)\] as const$/m.exec(
+    source,
+  )
+  const versions = [...(list?.[1] ?? "").matchAll(/"(\d+\.\d+\.\d+)"/g)].map((match) => match[1])
+  if (versions.length === 0) return `cannot read the Claude Code versions in ${CLAUDE_VERSION_LIST}`
+  const unordered = versions.findIndex(
+    (version, index) => index > 0 && compareVersions(versions[index - 1], version) >= 0,
+  )
+  if (unordered !== -1)
+    return `the Claude Code versions in ${CLAUDE_VERSION_LIST} are not oldest first at ${versions[unordered]}`
+  const expected = [...new Set([versions[0], versions.at(-1)])].join(", ")
+  const pinned = pins.map(({ version }) => version).join(", ")
+  if (pinned !== expected)
+    return `AGENT_RUN pins Claude Code ${pinned || "nothing"}, but the oldest and the newest version in ${CLAUDE_VERSION_LIST} are ${expected}`
+  return undefined
+}
+
 /** Why an agent-run record does not show a pass for `commit`, or undefined when it does. */
 export function agentRunProblem(record, commit) {
   if (record == null) return "there is no agent-run record"
@@ -1577,7 +2008,26 @@ export function agentRunProblem(record, commit) {
     return `the agent run tested ${record.commit ?? "no commit"}, not ${commit}`
   if (record.status !== "passed") return `the agent run is recorded as ${record.status}`
   if (typeof record.run_url !== "string") return "the agent-run record has no run link"
+  const runs = Array.isArray(record.claude_code) ? record.claude_code : []
+  for (const { version } of AGENT_RUN.claude) {
+    const found = runs.filter((entry) => entry?.version === version)
+    if (found.length !== 1 || found[0].status !== "passed")
+      return `the agent-run record has no single pass with Claude Code ${version}`
+  }
+  if (runs.length !== AGENT_RUN.claude.length)
+    return "the agent-run record names a Claude Code version that the gate does not pin"
   return undefined
+}
+
+/** The commit ID that `git archive` wrote into the tar `bytes`, or null. */
+export function archivedCommit(bytes) {
+  const { status, error, stdout } = spawnSync("git", ["get-tar-commit-id"], {
+    input: bytes.subarray(0, 4096),
+    env: COMMAND_ENVIRONMENT,
+    encoding: "utf8",
+  })
+  if (error || status !== 0) return null
+  return stdout.trim() || null
 }
 
 async function checkAgentRun(gate, context, options) {
@@ -1600,57 +2050,72 @@ async function checkAgentRun(gate, context, options) {
   const nodeVersion = (await readFile(join(gate.root, ".nvmrc"), "utf8")).trim()
   const image = AGENT_RUN.images[nodeVersion]
   if (image === undefined) return failed(`AGENT_RUN pins no image for Node.js ${nodeVersion}`)
-  Object.assign(record, { node: nodeVersion, image, claude_code: AGENT_RUN.claude.version })
+  const list = await gate.run("agent-run", [
+    "git",
+    "show",
+    `${context.commit}:${CLAUDE_VERSION_LIST}`,
+  ])
+  const stale = agentRunPinProblem(list.code === 0 ? list.stdout : "")
+  if (stale !== undefined) return failed(stale)
+  Object.assign(record, {
+    node: nodeVersion,
+    image,
+    claude_code: AGENT_RUN.claude.map(({ version }) => ({ version, status: "not_run" })),
+  })
 
   const root = await physicalTemp("goppi-gate-agent-run-")
   context.cleanup.push(root)
-  const [source, inputs] = [join(root, "source"), join(root, "inputs")]
-  const results = join(gate.out, "agent-run")
-  await Promise.all([source, inputs, results].map((path) => mkdir(path)))
   const archive = join(root, "source.tar")
-  const claude = join(inputs, "claude")
+  const claudeOf = (version) => join(root, `inputs-${version}`, "claude")
+  for (const { version } of AGENT_RUN.claude) await mkdir(dirname(claudeOf(version)))
   for (const [step, argv] of [
     ["git archive", ["git", "archive", "--format=tar", "-o", archive, context.commit]],
-    ["tar", ["tar", "-xf", archive, "-C", source]],
-    ["cp node_modules", ["cp", "-a", join(gate.root, "node_modules"), source]],
-    ["claude download", ["curl", "-fsSL", "--proto", "=https", "-o", claude, AGENT_RUN.claude.url]],
+    ...AGENT_RUN.claude.map(({ version, url }) => [
+      `claude ${version} download`,
+      ["curl", "-fsSL", "--proto", "=https", "-o", claudeOf(version), url],
+    ]),
     ["docker pull", ["docker", "pull", "--platform", "linux/amd64", image]],
   ]) {
     const outcome = await gate.run("agent-run", argv)
     if (outcome.code !== 0) return failed(describe(step, outcome))
   }
-  // Git wrote this commit ID into the archive that the container runs.
-  const tested = spawnSync("git", ["get-tar-commit-id"], {
-    input: (await readFile(archive)).subarray(0, 4096),
-    env: COMMAND_ENVIRONMENT,
-    encoding: "utf8",
-  })
-  record.commit = tested.stdout.trim() || null
-  const sha256 = createHash("sha256")
-    .update(await readFile(claude))
-    .digest("hex")
-  if (sha256 !== AGENT_RUN.claude.sha256)
-    return failed(`Claude Code has SHA-256 ${sha256}, not ${AGENT_RUN.claude.sha256}`)
-  await chmod(claude, 0o555)
+  // Git wrote this commit ID into the archive that the containers run.
+  record.commit = archivedCommit(await readFile(archive))
+  for (const { version, sha256: pinned } of AGENT_RUN.claude) {
+    const sha256 = createHash("sha256")
+      .update(await readFile(claudeOf(version)))
+      .digest("hex")
+    if (sha256 !== pinned)
+      return failed(`Claude Code ${version} has SHA-256 ${sha256}, not ${pinned}`)
+    await chmod(claudeOf(version), 0o555)
+  }
 
-  const [uid, gid] = [process.getuid(), process.getgid()]
-  const run = await gate.run(
-    "agent-run",
-    agentRunContainer({ image, source, inputs, results, uid, gid }),
-    { timeoutMs: 20 * MINUTE },
-  )
-  const read = (name) => readFile(join(results, name), "utf8").catch(() => "")
-  const { tests, problem } = judgeAgentRunReport(parseJson(await read("vitest.json")))
-  if (tests !== undefined) record.tests = tests
-  if (run.code !== 0) return failed(describe("the isolated agent run", run))
-  if (problem !== undefined) return failed(`${problem}; see ${run.log}`)
-  const versions = [
-    [await read("node-version.txt"), `v${nodeVersion}`],
-    [await read("claude-version.txt"), `${AGENT_RUN.claude.version} (Claude Code)`],
-  ]
-  for (const [observed, expected] of versions)
-    if (observed.trim() !== expected)
-      return failed(`the container ran "${observed.trim()}", not ${expected}`)
+  // One after the other: each container may use 4 GB, and a hosted runner can have only 8 GB. A
+  // failed run does not stop the next version, so the result shows every version that fails.
+  const problems = []
+  const passed = []
+  for (const entry of record.claude_code) {
+    entry.status = "failed"
+    const started = Date.now()
+    const problem = await runAgentVersion(gate, {
+      root,
+      archive,
+      image,
+      nodeVersion,
+      entry,
+      claudeOf,
+    })
+    const seconds = Math.round((Date.now() - started) / 1000)
+    if (problem !== undefined) {
+      problems.push(`Claude Code ${entry.version}: ${problem}`)
+      continue
+    }
+    entry.status = "passed"
+    passed.push(
+      `Claude Code ${entry.version} (${entry.tests.passed} of ${entry.tests.total} tests passed in ${seconds}s)`,
+    )
+  }
+  if (problems.length > 0) return failed(problems.join("; "))
   record.status = "passed"
   const mismatch = agentRunProblem(record, context.commit)
   if (mismatch !== undefined) {
@@ -1659,8 +2124,49 @@ async function checkAgentRun(gate, context, options) {
   }
   return {
     status: "passed",
-    reason: `Claude Code ${record.claude_code} on Node.js ${nodeVersion} ran commit ${record.commit} with no network and a fake provider: ${tests.passed} of ${tests.total} tests passed, ${AGENT_RUN.tests.length} of them with the installed CLI; ${record.run_url}`,
+    reason: `${passed.join(" and ")} on Node.js ${nodeVersion} ran commit ${record.commit} with no network and a fake provider, each with the ${AGENT_RUN.tests.length} required tests of the installed CLI; ${record.run_url}`,
   }
+}
+
+/**
+ * Run the candidate's tests with one pinned CLI, in a container and a source copy of its own.
+ * Returns what keeps it from passing, or undefined, and writes the test counts to `entry`.
+ */
+async function runAgentVersion(gate, { root, archive, image, nodeVersion, entry, claudeOf }) {
+  const { version } = entry
+  const source = join(root, `source-${version}`)
+  const results = join(gate.out, "agent-run", version)
+  await mkdir(source)
+  await mkdir(results, { recursive: true })
+  for (const [step, argv] of [
+    ["tar", ["tar", "-xf", archive, "-C", source]],
+    ["cp node_modules", ["cp", "-a", join(gate.root, "node_modules"), source]],
+  ]) {
+    const outcome = await gate.run("agent-run", argv)
+    if (outcome.code !== 0) return describe(step, outcome)
+  }
+  const inputs = dirname(claudeOf(version))
+  const name = `goppi-gate-agent-run-${version}`
+  const [uid, gid] = [process.getuid(), process.getgid()]
+  const run = await gate.run(
+    "agent-run",
+    agentRunContainer({ name, image, source, inputs, results, uid, gid }),
+    { timeoutMs: 20 * MINUTE },
+  )
+  // The time limit ends only the Docker client. The container must not run on beside the next one.
+  if (run.timedOut) await gate.run("agent-run", ["docker", "rm", "--force", name])
+  const read = (name) => readFile(join(results, name), "utf8").catch(() => "")
+  const { tests, problem } = judgeAgentRunReport(parseJson(await read("vitest.json")))
+  if (tests !== undefined) entry.tests = tests
+  if (run.code !== 0) return describe("the isolated agent run", run)
+  if (problem !== undefined) return `${problem}; see ${run.log}`
+  for (const [observed, expected] of [
+    [await read("node-version.txt"), `v${nodeVersion}`],
+    [await read("claude-version.txt"), `${version} (Claude Code)`],
+  ])
+    if (observed.trim() !== expected)
+      return `the container ran "${observed.trim()}", not ${expected}`
+  return undefined
 }
 
 const RUNNERS = Object.freeze({
@@ -1849,20 +2355,12 @@ async function runMerge(options) {
 
 export async function main(args) {
   const options = parseArguments(args)
+  requireGitVariables()
   const result = options.command === "merge" ? await runMerge(options) : await runGate(options)
   return exitCodeOf(result)
 }
 
-/** Whether Node started this file, not another module or `node -e` that imports it. */
-function isEntryPoint() {
-  try {
-    return fileURLToPath(import.meta.url) === realpathSync(process.argv[1] ?? "")
-  } catch {
-    return false
-  }
-}
-
-if (isEntryPoint()) {
+if (isDirectRun(import.meta)) {
   try {
     process.exitCode = await main(process.argv.slice(2))
   } catch (error) {

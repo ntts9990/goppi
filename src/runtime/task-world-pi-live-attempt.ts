@@ -1,4 +1,3 @@
-import { canonicalJson } from "../content-addressing/canonical-json.js"
 import {
   DOCKER_CREATE_WITHOUT_PULL,
   LABEL_ATTEMPT,
@@ -8,6 +7,13 @@ import {
   LABEL_REQUEST,
   LABEL_ROLE,
 } from "./docker-container-ops.js"
+import {
+  absentOrEmpty,
+  commonHostPolicy,
+  sameJson,
+  singleInspection,
+  volumeMount,
+} from "./docker-container-policy.js"
 import type { DockerEngineContainerSpec } from "./docker-engine-contracts.js"
 import { TASK_WORLD_PI_LIVE_RELAY_ALIAS } from "./docker-pi-live-contracts.js"
 import type { DockerReservationV6 } from "./docker-pi-live-journal.js"
@@ -466,88 +472,12 @@ function noCredential(environment: unknown, reservation: DockerReservationV6): b
   )
 }
 
-function singleInspection(
-  inspection: unknown,
-  containerId: string,
-  imageId: string,
-): Readonly<{
-  config: Record<string, unknown>
-  host: Record<string, unknown>
-  mounts: readonly unknown[]
-  networks: Record<string, unknown>
-}> | null {
-  if (!Array.isArray(inspection) || inspection.length !== 1 || !isRecord(inspection[0])) return null
-  const value = inspection[0]
-  const config = value["Config"]
-  const host = value["HostConfig"]
-  const mounts = value["Mounts"]
-  const settings = value["NetworkSettings"]
-  const networks = isRecord(settings) ? settings["Networks"] : undefined
-  if (
-    value["Id"] !== containerId ||
-    value["Image"] !== imageId ||
-    !isRecord(config) ||
-    !isRecord(host) ||
-    !Array.isArray(mounts) ||
-    !isRecord(networks)
-  )
-    return null
-  return { config, host, mounts, networks }
-}
-
-function commonHostPolicy(
-  host: Record<string, unknown>,
-  limits: Readonly<{ memory_bytes: number; cpu_count: number; pids: number }>,
-): boolean {
-  return (
-    host["ReadonlyRootfs"] === true &&
-    host["Privileged"] === false &&
-    host["Memory"] === limits.memory_bytes &&
-    host["NanoCpus"] === limits.cpu_count * 1_000_000_000 &&
-    host["PidsLimit"] === limits.pids &&
-    Array.isArray(host["CapDrop"]) &&
-    host["CapDrop"].includes("ALL") &&
-    Array.isArray(host["SecurityOpt"]) &&
-    host["SecurityOpt"].some(
-      (option: unknown) => typeof option === "string" && option.startsWith("no-new-privileges"),
-    )
-  )
-}
-
-function volumeMount(value: unknown, name: string, target: string, writable: boolean): boolean {
-  return (
-    isRecord(value) &&
-    value["Type"] === "volume" &&
-    value["Name"] === name &&
-    value["Destination"] === target &&
-    value["RW"] === writable
-  )
-}
-
 function logArgv(log: DockerEngineContainerSpec["log"]): readonly string[] {
   return [
     "--log-driver",
     log.driver,
     ...Object.entries(log.options).flatMap(([key, value]) => ["--log-opt", `${key}=${value}`]),
   ]
-}
-
-function sameJson(actual: unknown, expected: unknown): boolean {
-  try {
-    return canonicalJson(actual) === canonicalJson(expected)
-  } catch {
-    return false
-  }
-}
-
-/** Full `docker container inspect` output omits empty HostConfig maps and lists. */
-function absentOrEmpty(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === null ||
-    (Array.isArray(value) && value.length === 0) ||
-    (isRecord(value) && Object.keys(value).length === 0)
-  )
 }
 
 function quoteMountCsv(value: string): string {

@@ -7,13 +7,14 @@ import {
   type AgentNextAction,
   type AgentResult,
   agentVerdictReasons,
+  isComparisonInputError,
 } from "../agent-result.js"
 import {
   type ApplicationCommandResult,
   ApplicationCommandResultSchema,
   sealApplicationCommandResult,
 } from "../command-contracts.js"
-import { renderApplicationCommand } from "../command-presentation.js"
+import { refuseUnreadableLocalRunView, renderApplicationCommand } from "../command-presentation.js"
 import { ExecutionStateSchema } from "../execution-state.js"
 import { type LocalFailureFamily, localFailureFamily } from "../live-execution/failure-family.js"
 import { resolveLocalPlanReference } from "../live-execution/references.js"
@@ -88,6 +89,7 @@ export async function validatedPlanBackend(
   projectRoot: string,
   input: ApplicationCommandResult,
 ): Promise<PlanBackend | undefined> {
+  if (input.status !== "success") return undefined
   const data = ValidatePlanResultDataSchema.parse(input.data)
   if (!data.next_actions.some((next) => next.action === "evaluate")) return undefined
   return (
@@ -118,18 +120,30 @@ export function withEvaluationAvailability(
  * alias and charged budget, so the limits keep both unknown.
  */
 export function planEvaluationEnvelope(
-  call: Readonly<{ plan: string; run_alias: string }>,
+  call: Readonly<{
+    plan: string
+    run_alias: string
+    for_self_improvement_gate?: boolean | undefined
+  }>,
   input: ApplicationCommandResult,
   profile: AgentSurfaceProfile,
 ): AgentResult {
-  const result = ApplicationCommandResultSchema.parse(input)
+  const parsed = ApplicationCommandResultSchema.parse(input)
+  const result = refuseUnreadableLocalRunView(parsed) ?? parsed
   const subject = result as unknown as JsonValue
   const summary = commandSummary(result)
   if (result.status !== "success")
     return agentError("plan.evaluate", evaluationErrorCode(result), profile, {
       summary,
       args: { plan: call.plan, run_alias: call.run_alias },
-      call: { action: "evaluate", arguments: { plan: call.plan, run_alias: call.run_alias } },
+      call: {
+        action: "evaluate",
+        arguments: {
+          plan: call.plan,
+          run_alias: call.run_alias,
+          ...(call.for_self_improvement_gate === true ? { for_self_improvement_gate: true } : {}),
+        },
+      },
       subject,
       sealed_refs: [subjectRef(result)],
       limits: ["activity_unknown", "billing_settlement_unknown"],
@@ -170,6 +184,17 @@ function planValidation(
   profile: AgentSurfaceProfile,
   backend: PlanBackend | undefined,
 ): AgentResult {
+  if (result.status !== "success") {
+    const versionCode = documentVersionErrorCode(result)
+    const code = (result.data as Record<string, unknown>)?.["failure_code"]
+    const refusal = isComparisonInputError(code) ? code : versionCode
+    if (refusal !== undefined)
+      return agentError("plan.validate", refusal, profile, {
+        summary: commandSummary(result),
+        subject: result as unknown as JsonValue,
+        sealed_refs: [subjectRef(result)],
+      })
+  }
   const data = ValidatePlanResultDataSchema.parse(result.data)
   const piCode = data.reason_codes.find(isPiInstallationCode)
   if (piCode !== undefined)
@@ -226,9 +251,17 @@ function run(
   result: ApplicationCommandResult,
   profile: AgentSurfaceProfile,
 ): AgentResult {
-  const data = GetRunResultDataUnionSchema.parse(result.data)
   const subject = result as unknown as JsonValue
   const summary = commandSummary(result)
+  // The run is stored, but this version cannot read the run or the view of it.
+  if (result.status !== "success")
+    return agentError("run.get", documentVersionErrorCode(result) ?? "run_read_failed", profile, {
+      summary,
+      args: { run_alias: runAlias },
+      subject,
+      sealed_refs: [subjectRef(result)],
+    })
+  const data = GetRunResultDataUnionSchema.parse(result.data)
   if (data.storage_state === "missing" || data.storage_state === "invalid")
     return agentError(
       "run.get",
@@ -269,7 +302,7 @@ function run(
         ? []
         : [{ role: "plan" as const, digest: data.reservation.plan_digest }]),
     ],
-    summary,
+    summary: data.remediation ?? summary,
     subject,
   })
 }
@@ -279,9 +312,18 @@ function executionState(
   result: ApplicationCommandResult,
   profile: AgentSurfaceProfile,
 ): AgentResult {
-  const data = ExecutionStateSchema.parse(result.data)
   const subject = result as unknown as JsonValue
   const summary = commandSummary(result)
+  if (result.status !== "success") {
+    const versionCode = documentVersionErrorCode(result)
+    if (versionCode !== undefined)
+      return agentError("run.state", versionCode, profile, {
+        summary,
+        subject,
+        sealed_refs: [subjectRef(result)],
+      })
+  }
+  const data = ExecutionStateSchema.parse(result.data)
   if (data.result_record === "unavailable")
     return agentError("run.state", "run_not_found", profile, {
       summary,
@@ -313,9 +355,16 @@ function usabilityActions(
   // Arguments that only steer a person, such as the field to edit, are not a tool's arguments.
   return actions.map((next) =>
     next.action === "evaluate"
-      ? agentNextAction("evaluate", profile, next.arguments, {
-          command: { plan_flag: backend === "native" ? "--plan" : "--docker-plan" },
-        })
+      ? agentNextAction(
+          "evaluate",
+          profile,
+          next.arguments.for_self_improvement_gate === false
+            ? { plan: next.arguments.plan, run_alias: next.arguments.run_alias }
+            : { ...next.arguments, for_self_improvement_gate: true },
+          {
+            command: { plan_flag: backend === "native" ? "--plan" : "--docker-plan" },
+          },
+        )
       : next.action === "get_run" || next.action === "list_runs" || next.action === "validate_plan"
         ? agentNextAction(next.action, profile, next.arguments)
         : agentNextAction(next.action, profile),
@@ -352,9 +401,17 @@ function commandSummary(result: ApplicationCommandResult): string {
  * plan for another Pi identity, its command code where the registry has one, the row of its failure
  * family, or COMMAND_FAILED for a precondition a change can meet.
  */
+function documentVersionErrorCode(result: ApplicationCommandResult) {
+  const data = result.data as Readonly<Record<string, unknown>> | null
+  const code = data?.["failure_code"]
+  return code === "VERSION_NOT_READ" || code === "VERSION_ONLY_FOR_THE_GATE" ? code : undefined
+}
+
 function evaluationErrorCode(result: ApplicationCommandResult): AgentErrorCode {
   const data = result.data as Readonly<Record<string, unknown>> | null
   const failure = data?.["failure_code"] ?? data?.["storage_code"]
+  const versionCode = documentVersionErrorCode(result)
+  if (versionCode) return versionCode
   if (failure === "LOCAL_RUN_FIXED_PROGRAM_CHANGED") return "EVALUATION_RUN_PROGRAM_CHANGED"
   if (failure === "EXECUTION_RECOVERY_REQUIRED") return "EVALUATION_RECOVERY_REQUIRED"
   if (

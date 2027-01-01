@@ -155,13 +155,15 @@ async function assertExactNames<Name extends string>(
     throw new StableDirectoryReadError("INPUT_INVALID")
 }
 
-async function readStableFile<Name extends string>(
+export async function readStableFile<Name extends string>(
   root: string,
   name: Name,
   maxBytes: number,
   assertWithinDeadline: () => void,
 ): Promise<Readonly<{ bytes: Buffer; stats: Stats }>> {
   if (maxBytes < 0) throw new StableDirectoryReadError("LIMIT_EXCEEDED")
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\"))
+    throw new StableDirectoryReadError("INPUT_INVALID")
   const path = join(root, name)
   const handle = await openNonBlockingNoFollow(path)
   try {
@@ -208,7 +210,7 @@ export function sameStableDirectory(left: Stats, right: Stats): boolean {
   )
 }
 
-function sameStableFile(left: Stats, right: Stats): boolean {
+export function sameStableFile(left: Stats, right: Stats): boolean {
   return (
     sameIdentity(left, right) &&
     right.isFile() &&

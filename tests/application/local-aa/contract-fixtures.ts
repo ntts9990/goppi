@@ -116,6 +116,7 @@ export function createFrozenLocalAaEnrollment(): Readonly<{
   enrollment: LocalAaPairEnrollmentV1
 }> {
   const plan = createLocalAaPairPlan({
+    forSelfImprovementGate: true,
     authoring: createLocalAaAuthoring(),
     approvedDraftDigest: AA_DIGEST_A,
     integrityKey: LOCAL_AA_GOLDEN_KEY,

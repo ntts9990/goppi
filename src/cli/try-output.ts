@@ -7,7 +7,12 @@
 
 import { z } from "zod"
 import type { ApplicationCommandResult } from "../application/command-contracts.js"
-import { HumanLocalRunViewSchema } from "../application/command-presentation.js"
+import {
+  type ComparisonViewSchema,
+  type CurrentLocalRunViewSchema,
+  describeCheckedEosaRejection,
+  type HumanLocalRunViewSchema,
+} from "../application/command-presentation.js"
 import {
   isDisruptedRunLimitation,
   missingResultCauses,
@@ -22,9 +27,13 @@ export type TryOutcome = Readonly<{
   /** The seal command's own report of whether sealing contacted a model. */
   modelContacted: boolean
   report: ApplicationCommandResult
+  /** The `gate` command result for v3 comparison runs (includes eosa check summary). */
+  gate?: ApplicationCommandResult
+  /** The final run view (v7 gate view for comparison runs, or v6 report view for policy-better). */
+  view: RunView
 }>
 
-export type TryRefusalExitCode = 3 | 130 | 143
+export type TryRefusalExitCode = 3 | 129 | 130 | 143
 
 export type TryInvocation = Readonly<{
   executable: string
@@ -45,9 +54,11 @@ const AUTHORITY = {
 
 /**
  * A run with at least one complete pair exits 0 whatever it found; only `goppi gate` maps a run's
- * classification onto the exit code. A run without one does not get here: `goppi cycle` exits 3, and
- * so does goppi try, with `measuredNothingAdvice`. A stored run that is not a clean completed run is
- * still reported as one, but never silently: the result says so and how to start a fresh one.
+ * classification onto the exit code. A run without one does not get here: `goppi cycle` exits 3,
+ * and so does goppi try, with `measuredNothingAdvice`. One whose view this version cannot read does
+ * not get here either: `goppi cycle` and `goppi report` exit 3 for it. A stored run that is not a
+ * clean completed run is still reported as one, but never silently: the result says so and how to
+ * start a fresh one.
  */
 export function renderTrySuccess(
   options: TryOptions,
@@ -57,9 +68,7 @@ export function renderTrySuccess(
   lockLeft?: string,
   followup?: TryHumanFollowup,
 ): string {
-  const parsed = HumanLocalRunViewSchema.safeParse(outcome.report.data)
-  const view = parsed.success ? parsed.data : undefined
-  const warning = storedRunWarning(options, view, followup)
+  const warning = storedRunWarning(options, outcome.view, followup)
   if (options.format === "json") {
     return jsonLine({
       ...successResult(options, commands, outcome, warning, followup),
@@ -70,7 +79,7 @@ export function renderTrySuccess(
     options,
     outcome.report,
     outcome.approvedEvalset,
-    view,
+    outcome.view,
     warning,
     followup,
   )
@@ -81,6 +90,9 @@ const FinishedCycleSchema = z.object({
   data: z.object({ limitations: z.array(z.string()), next_action: z.string() }),
 })
 
+/** A finished cycle whose run view cannot be read. Its message says so. */
+const CycleWithoutViewSchema = z.object({ data: z.object({ message: z.string() }) })
+
 /**
  * What to do when the cycle finished without any complete pair. The run is stored, so the same goppi
  * try shows it again. This replaces the advice of `goppi cycle`, whose command works only inside the
@@ -89,8 +101,12 @@ const FinishedCycleSchema = z.object({
 export function measuredNothingAdvice(options: TryOptions, cycle: unknown): string {
   const fresh = tryCommand({ ...options, alias: nextAlias(options.alias) })
   const run = FinishedCycleSchema.safeParse(cycle).data?.data
+  const unreadable =
+    run === undefined ? CycleWithoutViewSchema.safeParse(cycle).data?.data.message : undefined
   return [
-    "No finished stage of the example has a case with an outcome on both sides, so goppi try counts the example as not finished.",
+    unreadable === undefined
+      ? "No finished stage of the example has a case with an outcome on both sides, so goppi try counts the example as not finished."
+      : `${unreadable} goppi try counts the example as not finished.`,
     ...(run === undefined ? [] : missingResultCauses(run)),
     `To run it again, use a new alias: ${fresh}. If the computer was busy, let the other work finish first. The same goppi try only shows the run stored as ${options.alias} again.`,
     `To see the cause: cd ${shellWord(options.directory)} && goppi run show --run ${options.alias} --include-attempts --human`,
@@ -133,7 +149,9 @@ export function printable(text: string): string {
   )
 }
 
-type RunView = z.infer<typeof HumanLocalRunViewSchema>
+type RunView = z.infer<typeof CurrentLocalRunViewSchema>
+type V6RunView = z.infer<typeof HumanLocalRunViewSchema>
+type V7RunView = z.infer<typeof ComparisonViewSchema>
 
 type StoredRunWarning = Readonly<{
   problems: readonly string[]
@@ -144,22 +162,17 @@ type StoredRunWarning = Readonly<{
 /**
  * The shipped scenarios each complete every unit in one pass, except `incomplete`, which is
  * built to leave one missing. A run resumed with stored attempts replayed as missing, one that
- * lost its runner or verifier, one incomplete in any other scenario, an `incomplete` one with
- * nothing missing, or one whose view cannot be read is not what the example produces, and because
- * a later `goppi try` replays the alias rather than running it again, it would otherwise be shown
- * as the example's result every time.
+ * lost its runner or verifier, one with an agent run that failed before its answer was judged, one
+ * incomplete in any other scenario, or an `incomplete` one with nothing missing is not what the
+ * example produces, and because a later `goppi try` replays the alias rather than running it again,
+ * it would otherwise be shown as the example's result every time.
  */
 function storedRunWarning(
   options: TryOptions,
-  view: RunView | undefined,
+  view: RunView,
   followup: TryHumanFollowup | undefined,
 ): StoredRunWarning | undefined {
-  const problems =
-    view === undefined
-      ? [
-          "The report does not carry a run view goppi try can read, so it cannot show that the stored run is clean.",
-        ]
-      : runViewProblems(options, view)
+  const problems = runViewProblems(options, view)
   if (problems.length === 0) return undefined
   const freshOptions = { ...options, alias: nextAlias(options.alias) }
   const fresh =
@@ -178,9 +191,11 @@ function storedRunWarning(
 }
 
 function runViewProblems(options: TryOptions, view: RunView): readonly string[] {
+  if (view.schema === "goppi.local_run_view.v7") return comparisonViewProblems(options, view)
   const { classification, accounting, limitations } = view
   return [
     ...limitations.filter(isDisruptedRunLimitation),
+    ...endpointFailureProblems(view),
     ...(options.scenario !== "incomplete" &&
     (classification === "incomplete" || accounting.missing > 0)
       ? [
@@ -195,6 +210,82 @@ function runViewProblems(options: TryOptions, view: RunView): readonly string[] 
   ]
 }
 
+function comparisonViewProblems(options: TryOptions, view: V7RunView): readonly string[] {
+  const problems: string[] = []
+  let timedOutBaseline = 0
+  let timedOutCandidate = 0
+  let otherStops = 0
+  let blankTotal = 0
+  for (const counts of [view.counts, view.other_stage_counts]) {
+    if (!counts) continue
+    timedOutBaseline += counts.slots.baseline.stopped.agent_timeout
+    timedOutCandidate += counts.slots.candidate.stopped.agent_timeout
+    for (const [key, value] of Object.entries(counts.slots.baseline.stopped)) {
+      if (key !== "agent_timeout") otherStops += value
+    }
+    for (const [key, value] of Object.entries(counts.slots.candidate.stopped)) {
+      if (key !== "agent_timeout") otherStops += value
+    }
+    for (const value of Object.values(counts.slots.baseline.blanks)) blankTotal += value
+    for (const value of Object.values(counts.slots.candidate.blanks)) blankTotal += value
+  }
+  const timedOut = timedOutBaseline + timedOutCandidate
+  if (timedOut > 0) {
+    problems.push(
+      `${agentRuns(timedOut)} did not end before the time limit (baseline ${timedOutBaseline}, candidate ${timedOutCandidate}). Goppi counts each such run as a wrong answer, so the result can be different from the usual result of the example. The agent of the example answers immediately, so it is possible that this computer stopped or was busy for a time.`,
+    )
+  }
+  if (otherStops > 0) {
+    problems.push(
+      `${agentRuns(otherStops)} failed for a reason other than the time limit. Goppi counts each such run as a wrong answer, so the result can be different from the usual result of the example.`,
+    )
+  }
+  const closedStage = view.stages.some((stage) => stage.execution_status === "closed")
+  if (options.scenario !== "incomplete" && (closedStage || blankTotal > 0)) {
+    problems.push(
+      `The "${options.scenario}" scenario completes every unit, but this run has ${blankTotal} missing outcome(s)${closedStage ? " and a closed stage" : ""}.`,
+    )
+  }
+  if (options.scenario === "incomplete" && blankTotal === 0 && !closedStage) {
+    problems.push(
+      `The "incomplete" scenario leaves one unit missing, but this run has 0 missing outcomes.`,
+    )
+  }
+  return problems
+}
+
+/**
+ * The agent runs that count as wrong answers although no answer was judged: the `endpoint failures`
+ * of the report. They leave no unit missing, so without this a lower score shows no reason. Such a
+ * failure is not always the time limit, so only the runs that the time limit stopped are called
+ * that. The computer can be named as a possible cause because `goppi try` runs only the unchanged
+ * example, whose agent computes one sum and ends.
+ */
+function endpointFailureProblems(view: V6RunView): readonly string[] {
+  const timeLimit = view.limit_stops?.find(({ setting }) => setting === "workload_timeout_ms")
+  const { baseline, candidate } = timeLimit ?? { baseline: 0, candidate: 0 }
+  const timedOut = baseline + candidate
+  // The view has this total only as a line of the report.
+  const total = Number(/; endpoint failures: (\d+) \(/u.exec(view.markdown ?? "")?.[1] ?? 0)
+  const others = total - timedOut
+  return [
+    ...(timedOut === 0
+      ? []
+      : [
+          `${agentRuns(timedOut)} did not end before the time limit (baseline ${baseline}, candidate ${candidate}). Goppi counts each such run as a wrong answer, so the result can be different from the usual result of the example. The agent of the example answers immediately, so it is possible that this computer stopped or was busy for a time.`,
+        ]),
+    ...(others <= 0
+      ? []
+      : [
+          `${agentRuns(others)} failed for a reason other than the time limit. Goppi counts each such run as a wrong answer, so the result can be different from the usual result of the example.`,
+        ]),
+  ]
+}
+
+function agentRuns(count: number): string {
+  return `${count} agent run${count === 1 ? "" : "s"}`
+}
+
 /**
  * The words are the product's own — the classification, the observed change, the authority
  * fields — printed as they are, never mapped to a pass or a fail and never called an improvement.
@@ -203,18 +294,26 @@ function closingLines(
   options: TryOptions,
   report: ApplicationCommandResult,
   approvedEvalset: TryOutcome["approvedEvalset"],
-  view: RunView | undefined,
+  view: RunView,
   warning: StoredRunWarning | undefined,
   followup: TryHumanFollowup | undefined,
 ): readonly string[] {
   const directory = followup?.directory ?? options.directory
   const documentation = followup?.documentation ?? TRY_DEFAULTS.documentation
+  if (view.schema === "goppi.local_run_view.v7") {
+    return comparisonClosingLines(
+      options,
+      report,
+      approvedEvalset,
+      view,
+      warning,
+      directory,
+      documentation,
+      followup,
+    )
+  }
   return [
-    ...(view === undefined
-      ? []
-      : [
-          `Result: classification ${view.classification}; observed change ${view.observed_change}; ${view.accounting.paired} paired / ${view.accounting.missing} missing (synthetic example, not model or harness evidence)`,
-        ]),
+    `Result: classification ${view.classification}; observed change ${view.observed_change}; ${view.accounting.paired} paired / ${view.accounting.missing} missing (synthetic example, not model or harness evidence)`,
     ...(warning === undefined
       ? []
       : [
@@ -236,6 +335,69 @@ function closingLines(
   ]
 }
 
+function comparisonClosingLines(
+  options: TryOptions,
+  report: ApplicationCommandResult,
+  approvedEvalset: TryOutcome["approvedEvalset"],
+  view: V7RunView,
+  warning: StoredRunWarning | undefined,
+  directory: string,
+  documentation: string,
+  followup: TryHumanFollowup | undefined,
+): readonly string[] {
+  const check = view.eosa_check
+  const resultLine =
+    check === undefined
+      ? `Result: ${view.result}; gate ${view.gate.conclusion}; eosa not checked (synthetic example, not model or harness evidence)`
+      : check.status === "checked"
+        ? `Result: ${view.result}; gate ${view.gate.conclusion}; eosa checked (synthetic example, not model or harness evidence)`
+        : `Result: ${view.result}; gate ${view.gate.conclusion}; eosa not checked (${check.cause}) (synthetic example, not model or harness evidence)`
+  const detailLines: string[] = []
+  if (check === undefined) {
+    detailLines.push(`Reason: ${view.reason} (${view.stage}); eosa check did not run.`)
+  } else if (check.status === "not_checked") {
+    detailLines.push(`Reason: ${view.reason} (${view.stage}); eosa not checked: ${check.fix.en}`)
+    if (check.executable !== null) detailLines.push(`Selected eosa: ${printable(check.executable)}`)
+    if (check.detail !== null) detailLines.push(`Detail: ${printable(check.detail)}`)
+  } else if (view.gate.conclusion === "human_review_required") {
+    detailLines.push(
+      `Reason: ${view.reason} (${view.stage}); eosa check passed and agreed with goppi.`,
+    )
+    detailLines.push(`Eosa JSON: ${printable(check.json_path)}`)
+  } else {
+    const rejection = describeCheckedEosaRejection(check)
+    if (rejection.kind === "mismatch") {
+      detailLines.push(`Reason: ${rejection.summary}.`)
+    } else {
+      detailLines.push(`Reason: ${view.reason} (${view.stage}); eosa check (${rejection.summary}).`)
+    }
+    detailLines.push(`Eosa JSON: ${printable(check.json_path)}`)
+  }
+  return [
+    resultLine,
+    ...detailLines,
+    `Next: ${printable(view.next_action)}`,
+    ...(warning === undefined
+      ? []
+      : [
+          `Warning: ${printable(warning.remediation)}`,
+          ...warning.problems.map((problem) => `  - ${problem}`),
+        ]),
+    `Authority: human_review ${report.human_review}; merge authorized ${report.merge_authorized}; revert authorized ${report.revert_authorized}`,
+    `Approval: filled by goppi try (reviewer_id ${TRY_APPROVAL.reviewer_id}, decided_at ${TRY_APPROVAL.decided_at}) for a generated synthetic fixture. It is not a human leakage review; real evaluation sets require a human approval.`,
+    `Approved synthetic evalset: alias ${printable(approvedEvalset.alias)}; draft digest ${approvedEvalset.draftDigest} (digest identifies the approved draft; alias is a convenience reference).`,
+    "",
+    `Next, from inside ${printable(directory)}:`,
+    `  cd ${shellWord(directory)}`,
+    ...followupCommands(options, followup).map((command) => `  ${command}`),
+    "Gate exit codes: 3 rejected or not checked by eosa; 4 human_review_required (merge not authorized).",
+    ...(warning === undefined
+      ? []
+      : [`A fresh run instead of the stored one: ${printable(warning.fresh_command)}`]),
+    `Documentation: ${shellWord(documentation)}`,
+  ]
+}
+
 function successResult(
   options: TryOptions,
   commands: readonly CommandRecord[],
@@ -243,6 +405,8 @@ function successResult(
   warning: StoredRunWarning | undefined,
   followup: TryHumanFollowup | undefined,
 ) {
+  const eosaCheck =
+    outcome.view.schema === "goppi.local_run_view.v7" ? outcome.view.eosa_check : undefined
   return {
     ...resultHeader(options, "success", 0),
     model_contacted: outcome.modelContacted,
@@ -258,6 +422,8 @@ function successResult(
     },
     commands: commands.map(commandJson),
     report: outcome.report,
+    ...(outcome.gate === undefined ? {} : { gate: outcome.gate }),
+    ...(eosaCheck === undefined ? {} : { eosa_check: eosaCheck }),
     run_clean: warning === undefined,
     ...(warning === undefined ? {} : { run_warning: warning }),
     ...(followup === undefined ? {} : { next_command_working_directory: followup.directory }),

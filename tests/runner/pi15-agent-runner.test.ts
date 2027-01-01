@@ -262,21 +262,53 @@ describe("Pi 1.8.0 agent runner reader rejections", () => {
     }
   })
 
-  it("keeps a step-budget stop beside the cut last line the stopped Pi leaves", () => {
-    // The reader that splits stdout keeps reading after the event reader stops at the budget, so
-    // the cut line the abort leaves still marks the stream malformed, as it did before.
+  it.each(["the same chunk", "a later chunk"])(
+    "keeps a step-budget stop beside the cut last line in %s",
+    (where) => {
+      // The reader that splits stdout keeps reading after the event reader stops at the budget, so
+      // the cut line the abort leaves still marks the stream malformed, as it did before.
+      const abortController = new AbortController()
+      const controller = pi180AgentRunner.createCaptureController({ maxSteps: 1, abortController })
+      const encoder = new TextEncoder()
+      const throughStop = `${lines([...stream.slice(0, 12), { type: "turn_start" }]).join("\n")}\n`
+      const cut = '{"type":"mess'
+      controller.onStdoutChunk(
+        encoder.encode(where === "the same chunk" ? throughStop + cut : throughStop),
+        "100",
+      )
+
+      expect(abortController.signal.aborted).toBe(true)
+      if (where === "a later chunk") controller.onStdoutChunk(encoder.encode(cut), "101")
+      expect(controller.finish()).toMatchObject({
+        controllerCause: "agent_budget",
+        malformed: true,
+        rejection: { reason: "not_json", line: 14 },
+      })
+    },
+  )
+
+  it("stops reading on an out-of-plan model and keeps the selected model evidence", () => {
     const abortController = new AbortController()
-    const controller = pi180AgentRunner.createCaptureController({ maxSteps: 1, abortController })
-    const firstTurn = stream.slice(0, 12)
-    controller.onStdoutChunk(
-      new TextEncoder().encode(
-        `${lines([...firstTurn, { type: "turn_start" }]).join("\n")}\n{"type":"mess`,
-      ),
-      "100",
-    )
+    const plan = { provider: "openai_compatible", model: "example-model" }
+    const controller = pi180AgentRunner.createCaptureController({
+      maxSteps: 1,
+      abortController,
+      stopOnOtherModel: plan,
+    })
+    const message = {
+      ...piAssistantMessage(piUsage(7), "완료"),
+      provider: plan.provider,
+      model: "other-model",
+    }
+    const throughStop = lines([...stream.slice(0, 10), { type: "message_end", message }]).join("\n")
+    controller.onStdoutChunk(new TextEncoder().encode(`${throughStop}\n{"type":"mess`), "100")
 
     expect(abortController.signal.aborted).toBe(true)
-    expect(controller.finish()).toMatchObject({ controllerCause: "agent_budget", malformed: true })
+    const capture = controller.finish()
+    expect(capture.malformed).toBe(false)
+    expect(capture.controllerCause).toBeUndefined()
+    expect(capture.rejection).toBeUndefined()
+    expect(pi180AgentRunner.selectedModel?.(capture, plan)).toMatchObject({ other_than_plan: true })
   })
 
   it("counts the lines read the same way as the Pi 0.84.4 reader", () => {

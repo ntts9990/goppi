@@ -1,9 +1,11 @@
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { describe, expect, it, vi } from "vitest"
-
+import {
+  calculateArmScheduleSeed,
+  createArmSchedule,
+} from "../../../src/application/live-execution/arm-schedule.js"
 import { runLocalCycle } from "../../../src/application/live-execution/cycle.js"
 import {
   createLocalDockerCyclePlan,
@@ -23,14 +25,24 @@ import { prepareLocalDockerCycle } from "../../../src/application/live-execution
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../../src/content-addressing/length-prefixed-sha256.js"
 import { sealGateClaimPolicy } from "../../../src/evidence/gate-claim-policy.js"
-import { calculateMeasurementPolicyDigest } from "../../../src/measurement/policy.js"
+import { DocumentVersionError } from "../../../src/measurement/document-version.js"
+import {
+  calculateMeasurementPolicyDigest,
+  MeasurementPolicyV2Schema,
+} from "../../../src/measurement/policy.js"
 import { COMPANION_TEST_VERIFIER_SCRIPT } from "../../../src/verifier/companion-test-script.js"
 import { calculateVerifierRuntimeDigest } from "../../../src/verifier/docker-protocol.js"
 import { createFixture } from "../cycle-fixtures.js"
+import { STAGE_CASES } from "./plan-version-fixtures.js"
 
 const DIGEST = `sha256:${"a".repeat(64)}`
 const IMAGE = `node@${DIGEST}`
-const resolved = { approvedDraftDigest: DIGEST, proposalDigest: DIGEST }
+const resolved = {
+  forSelfImprovementGate: true,
+  approvedDraftDigest: DIGEST,
+  proposalDigest: DIGEST,
+  stageCases: STAGE_CASES,
+}
 
 describe("case image plan binding", () => {
   it("binds the map in the digest while preserving an unmapped plan", () => {
@@ -75,8 +87,8 @@ function authoring() {
   const fixture = createFixture(join(tmpdir(), "goppi-plan-readonly"))
   const { content_digest: _digest, ...gate } = fixture.ports.context.gatePolicy
   return {
-    schema: "goppi.local_docker_cycle_plan_authoring.v1",
-    plan_id: "example-v1",
+    schema: "goppi.local_docker_cycle_plan_authoring.v5",
+    plan_id: "example-v5",
     approved_draft: "approved-cases",
     proposal: "candidate-edit",
     runner: {
@@ -106,7 +118,12 @@ function authoring() {
     repeats: 1,
     measurement_policy: {
       ...fixture.ports.context.measurementPolicy,
-      fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 12 },
+      fixed_horizon: {
+        alpha: 0.05,
+        minimum_meaningful_improvement: 0.05,
+        non_inferiority_margin: 0.1,
+        minimum_pairs: 12,
+      },
     },
     gate_policy: gate,
   }
@@ -191,7 +208,7 @@ function sealHistoricalPiPlan(
 ): LocalDockerCyclePlan {
   const gatePolicy = sealGateClaimPolicy(input.gate_policy)
   const schema = input.schema.replace("_authoring", "")
-  const payload = {
+  const withoutSchedule = {
     ...input,
     schema,
     approved_draft: digests.approvedDraftDigest,
@@ -199,6 +216,14 @@ function sealHistoricalPiPlan(
     gate_policy: gatePolicy,
     measurement_policy_digest: calculateMeasurementPolicyDigest(input.measurement_policy),
     gate_policy_digest: gatePolicy.content_digest,
+  }
+  const payload = {
+    ...withoutSchedule,
+    arm_schedule: createArmSchedule({
+      seed: calculateArmScheduleSeed(withoutSchedule),
+      repeats: input.repeats,
+      stageCases: digests.stageCases,
+    }),
   }
   const version = schema.slice(schema.lastIndexOf(".") + 1)
   const contentDigest = calculateLengthPrefixedSha256([
@@ -216,16 +241,16 @@ const TRANSPORT_FIELDS = [
 ] as const
 
 describe("sealed local Docker cycle plan", () => {
-  it("authors Pi 1.5 plans and keeps historical Pi authoring read-only", () => {
-    const current = goldenPiSpec("v3", 2, "pi_0_84_4")
-    const pi15 = {
+  it("authors Pi 1.8 plans and keeps historical Pi authoring read-only", () => {
+    const current = goldenPiSpec("v5", 2, "pi_0_84_4")
+    const pi18 = {
       ...current,
       runner: { ...current.runner, profile: "pi_1_8_0" },
     }
 
     expect(LocalDockerCyclePlanAuthoringSchema.safeParse(current).success).toBe(false)
-    expect(LocalDockerCyclePlanAuthoringSchema.safeParse(pi15).success).toBe(true)
-    expect(createLocalDockerCyclePlan(pi15, resolved).runner.profile).toBe("pi_1_8_0")
+    expect(LocalDockerCyclePlanAuthoringSchema.safeParse(pi18).success).toBe(true)
+    expect(createLocalDockerCyclePlan(pi18, resolved).runner.profile).toBe("pi_1_8_0")
   })
 
   it.each([1, 2, 3])("seals project criteria only in plan v3 with %i repeats", (repeats) => {
@@ -247,23 +272,28 @@ describe("sealed local Docker cycle plan", () => {
     }
     const spec = {
       ...base,
-      schema: "goppi.local_docker_cycle_plan_authoring.v3",
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       repeats,
       measurement_policy: policy,
     }
     const plan = createLocalDockerCyclePlan(spec, resolved)
-    expect(plan.schema).toBe("goppi.local_docker_cycle_plan.v3")
+    expect(plan.schema).toBe("goppi.local_docker_cycle_plan.v5")
     expect(LocalDockerCyclePlanSchema.safeParse(plan).success).toBe(true)
     for (const schema of [
       "goppi.local_docker_cycle_plan_authoring.v1",
       "goppi.local_docker_cycle_plan_authoring.v2",
+      "goppi.local_docker_cycle_plan_authoring.v3",
+      "goppi.local_docker_cycle_plan_authoring.v4",
     ]) {
       expect(LocalDockerCyclePlanAuthoringSchema.safeParse({ ...spec, schema }).success).toBe(false)
+      expect(() => createLocalDockerCyclePlan({ ...spec, schema }, resolved)).toThrow(
+        DocumentVersionError,
+      )
     }
     expect(
       LocalDockerCyclePlanAuthoringSchema.safeParse({
         ...spec,
-        measurement_policy: base.measurement_policy,
+        measurement_policy: { ...base.measurement_policy, schema: "goppi.measurement_policy.v1" },
       }).success,
     ).toBe(false)
     for (const field of ["minimum_meaningful_improvement", "non_inferiority_margin"] as const) {
@@ -282,22 +312,19 @@ describe("sealed local Docker cycle plan", () => {
     }
   })
 
-  it.each([2, 3, 100])("binds an explicit %i-repeat plan without widening v1", (repeats) => {
+  it.each([2, 3, 100])("binds an explicit %i-repeat plan in v5", (repeats) => {
     const base = authoring()
     const spec = {
       ...base,
-      schema: "goppi.local_docker_cycle_plan_authoring.v2",
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       repeats,
       measurement_policy: { ...base.measurement_policy, expected_repeats: repeats },
     }
     const plan = createLocalDockerCyclePlan(spec, resolved)
-    expect(plan.schema).toBe("goppi.local_docker_cycle_plan.v2")
+    expect(plan.schema).toBe("goppi.local_docker_cycle_plan.v5")
     expect(plan.repeats).toBe(repeats)
     expect(LocalDockerCyclePlanSchema.safeParse(plan).success).toBe(true)
     expect(plan.content_digest).not.toBe(createLocalDockerCyclePlan(base, resolved).content_digest)
-    expect(
-      LocalDockerCyclePlanAuthoringSchema.safeParse({ ...spec, schema: base.schema }).success,
-    ).toBe(false)
     expect(
       LocalDockerCyclePlanAuthoringSchema.safeParse({
         ...spec,
@@ -306,14 +333,14 @@ describe("sealed local Docker cycle plan", () => {
     ).toBe(false)
   })
 
-  it.each([0, 1, 1.5, 101, Number.MAX_SAFE_INTEGER])(
-    "rejects invalid v2 repeat count %s",
+  it.each([0, 1.5, 101, Number.MAX_SAFE_INTEGER])(
+    "rejects invalid v5 repeat count %s",
     (repeats) => {
       const base = authoring()
       expect(
         LocalDockerCyclePlanAuthoringSchema.safeParse({
           ...base,
-          schema: "goppi.local_docker_cycle_plan_authoring.v2",
+          schema: "goppi.local_docker_cycle_plan_authoring.v5",
           repeats,
           measurement_policy: { ...base.measurement_policy, expected_repeats: repeats },
         }).success,
@@ -326,7 +353,9 @@ describe("sealed local Docker cycle plan", () => {
     expect(plan.approved_draft).toBe(DIGEST)
     expect(plan.proposal).toBe(DIGEST)
     expect(plan.gate_policy_digest).toBe(plan.gate_policy.content_digest)
-    expect(plan.measurement_policy.fixed_horizon.minimum_pairs).toBe(12)
+    expect(
+      MeasurementPolicyV2Schema.parse(plan.measurement_policy).fixed_horizon.minimum_pairs,
+    ).toBe(12)
     expect(LocalDockerCyclePlanSchema.safeParse(plan).success).toBe(true)
     expect(createLocalDockerCyclePlan(authoring(), resolved)).toEqual(plan)
   })
@@ -341,7 +370,12 @@ describe("sealed local Docker cycle plan", () => {
         ...spec,
         measurement_policy: {
           ...spec.measurement_policy,
-          fixed_horizon: { alpha: 0.01, non_inferiority_margin: 0.1, minimum_pairs: 12 },
+          fixed_horizon: {
+            alpha: 0.01,
+            minimum_meaningful_improvement: 0.05,
+            non_inferiority_margin: 0.1,
+            minimum_pairs: 12,
+          },
         },
       },
       {
@@ -369,34 +403,67 @@ describe("sealed local Docker cycle plan", () => {
     ).toBe(false)
   })
 
-  // Neutral synthetic v1-v4 records pin the exact bytes without a declared thinking level.
-  it.each([
-    ["v1", 1, "sha256:695bb49946e7f83d95252a7b3e0c52f9c5cbb44e3e3d9f2016d3dcd0c5babedf"],
-    ["v2", 2, "sha256:b07da85182a5ab6ea0de0f33b1e5264cfa55a72675528d13ac29c177d0ff7e23"],
-    ["v3", 2, "sha256:5c0575364c336a747af2abfe415ef44c4485e2bfa99d4b9f42977fa751f5942b"],
-    ["v4", 2, "sha256:06ff18128e9087b4db824af5836b16bad767be9b115f15aca2934e0dfae82d52"],
-  ])(
-    "pins the neutral %s digest for a Pi plan that omits the thinking level",
-    (version, repeats, expected) => {
-      const plan = sealHistoricalPiPlan(goldenPiSpec(version, repeats, "pi_0_84_4"), resolved)
+  // Neutral synthetic v5 record omits the thinking level and optional transport fields.
+  it("pins the neutral v5 digest for a Pi plan that omits thinking and transport fields", () => {
+    const plan = sealHistoricalPiPlan(goldenPiSpec("v5", 2, "pi_0_84_4"), resolved)
+    const expected = "sha256:69050f2088bdac401acde3dfea7ab99d68f85057dd04bf9293a2b22f071c8184"
 
-      expect(plan.content_digest).toBe(expected)
-      expect("thinking_level" in plan.runner).toBe(false)
-      expect(canonicalJson(plan)).not.toContain("thinking_level")
-      // The four transport fields joined the runner on the same terms and must not move these
-      // digests either.
-      for (const field of TRANSPORT_FIELDS) {
-        expect(field in plan.runner).toBe(false)
-        expect(canonicalJson(plan)).not.toContain(field)
+    expect(plan.content_digest).toBe(expected)
+    expect("thinking_level" in plan.runner).toBe(false)
+    expect(canonicalJson(plan)).not.toContain("thinking_level")
+    for (const field of TRANSPORT_FIELDS) {
+      expect(field in plan.runner).toBe(false)
+      expect(canonicalJson(plan)).not.toContain(field)
+    }
+    expect(loadableDigest(plan)).toBe(expected)
+  })
+
+  it.each([
+    [
+      "goppi.local_docker_cycle_plan.v1",
+      "Read the run with goppi 0.0.6. For a new test, write the new policy.",
+    ],
+    [
+      "goppi.local_docker_cycle_plan.v2",
+      "Read the run with goppi 0.0.6. For a new test, write the new policy.",
+    ],
+    [
+      "goppi.local_docker_cycle_plan.v3",
+      "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+    ],
+    [
+      "goppi.local_docker_cycle_plan.v4",
+      "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+    ],
+  ] as const)(
+    "refuses stored removed %s with VERSION_NOT_READ on load",
+    async (schema, remediation) => {
+      const root = await mkdtemp(join(tmpdir(), "goppi-removed-docker-plan-"))
+      try {
+        const digest = `sha256:${"e".repeat(64)}`
+        const dir = join(root, ".goppi/docker-plans")
+        await mkdir(dir, { recursive: true, mode: 0o700 })
+        await writeFile(
+          join(dir, `${digest.slice(7)}.json`),
+          `${JSON.stringify({ schema, content_digest: digest })}\n`,
+          { mode: 0o600 },
+        )
+        await expect(loadLocalDockerCyclePlan(root, digest)).rejects.toMatchObject({
+          name: DocumentVersionError.name,
+          code: "VERSION_NOT_READ",
+          version: schema,
+          remediation,
+        })
+      } finally {
+        await rm(root, { recursive: true, force: true })
       }
-      expect(loadableDigest(plan)).toBe(expected)
     },
   )
 
   it("refuses a stored Pi 0.84 plan before reading project state or creating a workspace", async () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-legacy-docker-preparation-"))
     try {
-      const plan = sealHistoricalPiPlan(goldenPiSpec("v3", 2, "pi_0_84_4"), resolved)
+      const plan = sealHistoricalPiPlan(goldenPiSpec("v5", 2, "pi_0_84_4"), resolved)
 
       await expect(
         prepareLocalDockerCycle({ projectRoot: root, plan, runAlias: "legacy-refused" }),
@@ -416,10 +483,16 @@ describe("sealed local Docker cycle plan", () => {
         EXAMPLE_PROVIDER_API_KEY: "must-not-be-read",
       }))
       try {
-        const plan = sealHistoricalPiPlan(goldenPiSpec("v3", 2, "pi_0_84_4"), resolved)
+        const plan = sealHistoricalPiPlan(goldenPiSpec("v5", 2, "pi_0_84_4"), resolved)
 
         await expect(
-          runLocalCycle({ projectRoot, plan, runAlias, resolveCredential }),
+          runLocalCycle({
+            forSelfImprovementGate: true,
+            projectRoot,
+            plan,
+            runAlias,
+            resolveCredential,
+          }),
         ).rejects.toMatchObject({ code: "LEGACY_PI_RUNTIME_UNAVAILABLE" })
         expect(resolveCredential).not.toHaveBeenCalled()
         await expect(access(projectRoot)).rejects.toMatchObject({ code: "ENOENT" })
@@ -435,12 +508,21 @@ describe("sealed local Docker cycle plan", () => {
       EXAMPLE_PROVIDER_API_KEY: "fake-key-for-test-only",
     }))
     try {
-      const plan = createLocalDockerCyclePlan(goldenPiSpec("v3", 2), resolved)
+      const plan = createLocalDockerCyclePlan(goldenPiSpec("v5", 2), resolved)
+      await storeLocalDockerCyclePlan(projectRoot, plan, resolved)
       await expect(
-        runLocalCycle({ projectRoot, plan, runAlias: "provider-refused", resolveCredential }),
+        runLocalCycle({
+          forSelfImprovementGate: true,
+          projectRoot,
+          plan,
+          runAlias: "provider-refused",
+          resolveCredential,
+        }),
       ).rejects.toMatchObject({ code: "INVALID_PROVIDER" })
       expect(resolveCredential).not.toHaveBeenCalled()
-      await expect(access(join(projectRoot, ".goppi"))).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(access(join(projectRoot, ".goppi", "runs"))).rejects.toMatchObject({
+        code: "ENOENT",
+      })
     } finally {
       await rm(projectRoot, { recursive: true, force: true })
     }
@@ -451,10 +533,10 @@ describe("sealed local Docker cycle plan", () => {
    * The shape must still seal as it is; only the argv text, and through it
    * `verifier_runtime_digest` and the plan digest, may differ from a plan sealed with the old script.
    */
-  it("seals a v3 companion-test plan unchanged but for the verifier script", () => {
+  it("seals a v5 companion-test plan unchanged but for the verifier script and schedule", () => {
     const spec = {
-      ...goldenPiSpec("v3", 2),
-      resources: { ...goldenPiSpec("v3", 2).resources, output_bytes: 67_108_864 },
+      ...goldenPiSpec("v5", 2),
+      resources: { ...goldenPiSpec("v5", 2).resources, output_bytes: 67_108_864 },
     }
     const current = {
       ...spec,
@@ -484,13 +566,13 @@ describe("sealed local Docker cycle plan", () => {
         argv: plan.verifier.argv,
       })
     expect(runtime(sealed)).not.toBe(runtime(before))
-    const { verifier: _a, content_digest: _b, ...rest } = sealed
-    const { verifier: _c, content_digest: _d, ...restBefore } = before
+    const { verifier: _a, content_digest: _b, arm_schedule: _s1, ...rest } = sealed
+    const { verifier: _c, content_digest: _d, arm_schedule: _s2, ...restBefore } = before
     expect(canonicalJson(rest)).toBe(canonicalJson(restBefore))
   })
 
   it("means the default wait budget when the plan omits it and moves the digest when it does not", () => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const omitted = createLocalDockerCyclePlan(spec, resolved)
 
     expect("transport_wait_seconds" in omitted.runner).toBe(false)
@@ -514,7 +596,7 @@ describe("sealed local Docker cycle plan", () => {
   })
 
   it("means the default streak limit when the plan omits it and moves the digest when it does not", () => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const omitted = createLocalDockerCyclePlan(spec, resolved)
 
     expect("max_consecutive_transport_failures" in omitted.runner).toBe(false)
@@ -551,7 +633,7 @@ describe("sealed local Docker cycle plan", () => {
   ] as const)(
     "means the default %s when the plan omits it and moves the digest when it does not",
     (_label, field, defaultValue, expectedDefault) => {
-      const spec = goldenPiSpec("v3", 2)
+      const spec = goldenPiSpec("v5", 2)
       const omitted = createLocalDockerCyclePlan(spec, resolved)
 
       expect(field in omitted.runner).toBe(false)
@@ -572,7 +654,7 @@ describe("sealed local Docker cycle plan", () => {
     ["max_transport_failures", [0, -1, 1.5, 1_001], [1, 1_000]],
     ["transport_wait_total_seconds", [-1, 1.5, 604_801], [0, 604_800]],
   ] as const)("rejects a present-but-undefined or out-of-range %s", (field, rejected, accepted) => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const plan = createLocalDockerCyclePlan(spec, resolved)
 
     expect(
@@ -600,7 +682,7 @@ describe("sealed local Docker cycle plan", () => {
   })
 
   it("keeps the transport fields independent in the digest", () => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const digests = new Set(
       [
         {},
@@ -625,7 +707,7 @@ describe("sealed local Docker cycle plan", () => {
   })
 
   it("rejects a present-but-undefined or out-of-range transport failure limit", () => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const plan = createLocalDockerCyclePlan(spec, resolved)
 
     expect(
@@ -645,7 +727,7 @@ describe("sealed local Docker cycle plan", () => {
   })
 
   it("rejects a present-but-undefined or out-of-range transport wait budget", () => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const plan = createLocalDockerCyclePlan(spec, resolved)
 
     expect(
@@ -672,7 +754,7 @@ describe("sealed local Docker cycle plan", () => {
   })
 
   it("moves the digest off the pre-change value as soon as a level is declared", () => {
-    const spec = goldenPiSpec("v3", 2)
+    const spec = goldenPiSpec("v5", 2)
     const omitted = createLocalDockerCyclePlan(spec, resolved)
 
     for (const level of ["low", "high", "max"] as const) {
@@ -686,7 +768,7 @@ describe("sealed local Docker cycle plan", () => {
   })
 
   it("reports a present-but-undefined thinking level instead of throwing out of safeParse", () => {
-    const plan = createLocalDockerCyclePlan(goldenPiSpec("v3", 2), resolved)
+    const plan = createLocalDockerCyclePlan(goldenPiSpec("v5", 2), resolved)
     const poisoned = { ...plan, runner: { ...plan.runner, thinking_level: undefined } }
 
     // `.optional()` accepts a key that is present and undefined, and the canonical encoder
@@ -697,8 +779,8 @@ describe("sealed local Docker cycle plan", () => {
     expect(sealed.success).toBe(false)
 
     const authoring = LocalDockerCyclePlanAuthoringSchema.safeParse({
-      ...goldenPiSpec("v3", 2),
-      runner: { ...goldenPiSpec("v3", 2).runner, thinking_level: undefined },
+      ...goldenPiSpec("v5", 2),
+      runner: { ...goldenPiSpec("v5", 2).runner, thinking_level: undefined },
     })
     expect(authoring.success).toBe(false)
     expect(LocalDockerCyclePlanSchema.safeParse(plan).success).toBe(true)
@@ -780,8 +862,8 @@ describe("sealed local Docker cycle plan", () => {
     const root = await mkdtemp(join(tmpdir(), "goppi-sealed-plan-"))
     try {
       const plan = createLocalDockerCyclePlan(authoring(), resolved)
-      await storeLocalDockerCyclePlan(root, plan)
-      await storeLocalDockerCyclePlan(root, plan)
+      await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
+      await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
       expect(await loadLocalDockerCyclePlan(root, plan.content_digest)).toEqual(plan)
       await writeFile(
         join(root, ".goppi", "docker-plans", `${plan.content_digest.slice(7)}.json`),
@@ -795,59 +877,51 @@ describe("sealed local Docker cycle plan", () => {
 })
 
 describe("opt-in held-out exposure receipt plan", () => {
-  it.each([1, 2, 100])("seals an explicit plan v4 with %i repeats", (repeats) => {
-    const spec = receiptAuthoring(repeats)
-    const plan = createLocalDockerCyclePlan(spec, resolved)
+  it.each([1, 2, 100])(
+    "seals an explicit plan v5 with holdout_exposure and %i repeats",
+    (repeats) => {
+      const spec = receiptAuthoring(repeats)
+      const plan = createLocalDockerCyclePlan(spec, resolved)
 
-    expect(plan).toMatchObject({
-      schema: "goppi.local_docker_cycle_plan.v4",
-      repeats,
-      holdout_exposure: { mode: "local_receipt_v1" },
-      measurement_policy: {
-        schema: "goppi.measurement_policy.v2",
-        confirmation: { mode: "disabled" },
-      },
-    })
-    expect(requiresHoldoutExposureReceipt(plan)).toBe(true)
-    expect(declaresEvaluationCriteria(plan)).toBe(true)
-    expect(LocalDockerCyclePlanSchema.safeParse(plan).success).toBe(true)
-    const { content_digest: digest, ...payload } = plan
-    expect(digest).toBe(
-      calculateLengthPrefixedSha256(["goppi:local-docker-cycle-plan:v4", canonicalJson(payload)]),
-    )
-    const { holdout_exposure: _mode, ...declared } = spec
-    const v3 = createLocalDockerCyclePlan(
-      { ...declared, schema: "goppi.local_docker_cycle_plan_authoring.v3" },
-      resolved,
-    )
-    expect(requiresHoldoutExposureReceipt(v3)).toBe(false)
-    expect(plan.content_digest).not.toBe(v3.content_digest)
-  })
+      expect(plan).toMatchObject({
+        schema: "goppi.local_docker_cycle_plan.v5",
+        repeats,
+        holdout_exposure: { mode: "local_receipt_v1" },
+        measurement_policy: {
+          schema: "goppi.measurement_policy.v2",
+          confirmation: { mode: "disabled" },
+        },
+      })
+      expect(requiresHoldoutExposureReceipt(plan)).toBe(true)
+      expect(declaresEvaluationCriteria(plan)).toBe(true)
+      expect(LocalDockerCyclePlanSchema.safeParse(plan).success).toBe(true)
+      const { content_digest: digest, ...payload } = plan
+      expect(digest).toBe(
+        calculateLengthPrefixedSha256(["goppi:local-docker-cycle-plan:v5", canonicalJson(payload)]),
+      )
+      const { holdout_exposure: _mode, ...declared } = spec
+      const withoutReceipt = createLocalDockerCyclePlan(declared, resolved)
+      expect(requiresHoldoutExposureReceipt(withoutReceipt)).toBe(false)
+      expect(plan.content_digest).not.toBe(withoutReceipt.content_digest)
+    },
+  )
 
-  it("keeps the receipt field out of every older authoring and sealed schema", () => {
+  it("refuses removed authoring schemas v1..v4", () => {
     const spec = receiptAuthoring(1)
     for (const schema of [
       "goppi.local_docker_cycle_plan_authoring.v1",
       "goppi.local_docker_cycle_plan_authoring.v2",
       "goppi.local_docker_cycle_plan_authoring.v3",
+      "goppi.local_docker_cycle_plan_authoring.v4",
     ]) {
       expect(LocalDockerCyclePlanAuthoringSchema.safeParse({ ...spec, schema }).success).toBe(false)
+      expect(() => createLocalDockerCyclePlan({ ...spec, schema }, resolved)).toThrow(
+        DocumentVersionError,
+      )
     }
-    const { holdout_exposure: _mode, ...declared } = spec
-    const v3 = createLocalDockerCyclePlan(
-      { ...declared, schema: "goppi.local_docker_cycle_plan_authoring.v3" },
-      resolved,
-    )
-    expect(
-      LocalDockerCyclePlanSchema.safeParse({
-        ...v3,
-        holdout_exposure: { mode: "local_receipt_v1" },
-      }).success,
-    ).toBe(false)
   })
 
   it.each([
-    ["a missing receipt mode", (spec: ReturnType<typeof receiptAuthoring>) => omitMode(spec)],
     [
       "a default receipt mode",
       (spec: ReturnType<typeof receiptAuthoring>) => ({
@@ -866,7 +940,10 @@ describe("opt-in held-out exposure receipt plan", () => {
       "a v1 measurement policy",
       (spec: ReturnType<typeof receiptAuthoring>) => ({
         ...spec,
-        measurement_policy: authoring().measurement_policy,
+        measurement_policy: {
+          ...authoring().measurement_policy,
+          schema: "goppi.measurement_policy.v1",
+        },
       }),
     ],
     [
@@ -881,25 +958,25 @@ describe("opt-in held-out exposure receipt plan", () => {
         measurement_policy: { ...spec.measurement_policy, expected_repeats: 101 },
       }),
     ],
-  ])("rejects plan v4 with %s", (_label, change) => {
+  ])("rejects plan v5 with %s", (_label, change) => {
     expect(LocalDockerCyclePlanAuthoringSchema.safeParse(change(receiptAuthoring(1))).success).toBe(
       false,
     )
   })
 
-  it("detects a tampered receipt mode or digest in a stored plan v4", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-sealed-plan-v4-"))
+  it("detects a tampered receipt mode or digest in a stored plan v5", async () => {
+    const root = await mkdtemp(join(tmpdir(), "goppi-sealed-plan-v5-"))
     try {
       const plan = createLocalDockerCyclePlan(receiptAuthoring(2), resolved)
-      if (!requiresHoldoutExposureReceipt(plan)) throw new Error("expected plan v4")
-      await storeLocalDockerCyclePlan(root, plan)
+      if (!requiresHoldoutExposureReceipt(plan)) throw new Error("expected receipt plan")
+      await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
       expect(await loadLocalDockerCyclePlan(root, plan.content_digest)).toEqual(plan)
       const { holdout_exposure: _mode, ...withoutMode } = plan
       expect(LocalDockerCyclePlanSchema.safeParse(withoutMode).success).toBe(false)
       expect(
         LocalDockerCyclePlanSchema.safeParse({
           ...plan,
-          schema: "goppi.local_docker_cycle_plan.v3",
+          schema: "goppi.local_docker_cycle_plan.v4",
         }).success,
       ).toBe(false)
       await writeFile(
@@ -917,7 +994,7 @@ function receiptAuthoring(repeats: number) {
   const base = authoring()
   return {
     ...base,
-    schema: "goppi.local_docker_cycle_plan_authoring.v4",
+    schema: "goppi.local_docker_cycle_plan_authoring.v5",
     repeats,
     measurement_policy: {
       ...base.measurement_policy,
@@ -936,9 +1013,4 @@ function receiptAuthoring(repeats: number) {
     },
     holdout_exposure: { mode: "local_receipt_v1" },
   }
-}
-
-function omitMode(spec: ReturnType<typeof receiptAuthoring>) {
-  const { holdout_exposure: _mode, ...rest } = spec
-  return rest
 }

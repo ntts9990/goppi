@@ -6,7 +6,7 @@
 
 장기 목표는 하네스 또는 AI 행동 변경의 **과제별 성과를 정확히 평가**하고, 개선·회귀·결측과 과제·조건 사이의 실패 전이를 해석해 다음 후보를 선택·수정한 뒤 독립적인 과제에서 다시 확인하는 순환을 돕는 것이다. 지표와 성공 기준은 과제에 맞게 선언해야 한다. 검토가 빨라지거나 점수가 높아졌다는 사실만으로 AI 서비스 성능이 지속적으로 개선됐다고 주장하지 않는다. 현재 지원 경로와 근거의 범위는 아래 계약이 정한다.
 
-이 문서의 실행 계약과 [첫 실행 안내](QUICKSTART.md)는 npm에 게시된 `@ntts9990/goppi` `0.0.6`과
+이 문서의 실행 계약과 [첫 실행 안내](QUICKSTART.md)는 npm에 게시된 `@ntts9990/goppi` `0.0.7`과
 그 소스에 적용된다. 재현할 때는 `goppi --version` 출력과 설치한 버전 또는 소스 커밋을 함께 적는다.
 
 한 줄 원칙: **모를 때 모른다고 말하는 옵티마이저.**
@@ -24,7 +24,7 @@
 
 ### v1 호환성 표면
 
-다음 기존 계약은 직렬화와 digest 호환성을 유지한다.
+`0.0.x` 버전은 과거 버전과의 호환성을 유지하지 않는다([버전과 호환성](../README.ko.md#버전과-호환성)). 지금 버전은 다음 기존 계약의 직렬화와 digest를 그대로 쓴다. 다음 `0.0.x` 버전에서는 이 목록이 바뀔 수 있다.
 
 - `goppi.eval_trace.v1`: 민감한 원문을 제외한 실행 구조와 하네스 정체성
 - `goppi.evalset.v1` / `goppi.evalset_partition.v1`: 개발 평가셋과 결정적 분할 영수증
@@ -54,7 +54,10 @@ v1 digest의 canonicalization과 domain tag는 바꾸지 않는다. 의미 변�
 `prompt_only`로 적는다. 제출자의 격리 주장은 판정 근거가 아니다. `prompt_only`이면
 품질 관문은 사람 확인을 요구한다. 이 경로의 결과에는 `evidence_grade: "external_submission"`을
 적는다. 외부 제출 결과와 Goppi의 통제 실행 결과를 같은 강도로 보고하지 않는다.
-현재 CLI는 접근 경계를 직접 확인하지 못하므로 항상 `prompt_only`를 기록한다.
+CLI는 도구가 제출 전에 무엇을 읽을 수 있었는지 확인하지 못한다. 그래서 평가 전체 값은 항상
+`prompt_only`다. `repo_head` 사례의 행만 예외다. 제출된 코드가 Goppi가 검사한 컨테이너 안에서만
+실행됐으면 그 행에 `unreadable`을 적는다. 빌드 실패(`build_failure`)와 환경 실패
+(`infrastructure_failure`)는 판정 실패와 다른 상태로 적는다.
 제출자가 적은 도구 이름, 버전, 모델, 에이전트 수, 시간, 비용은 `operator_declared_unverified`다.
 Goppi는 이 값을 보고서에 남긴다. 이 값은 판정 근거나 eosa 입력으로 쓰지 않는다. 비용을 적지
 않은 제출은 "비용 없음"(`no_cost`)으로 센다. 비용 0과 비용 없음은 다르다.
@@ -194,20 +197,30 @@ complete-case 추론과 worst/best missingness sensitivity, 정확-binomial A/A 
 confirmation-readiness receipt도 구현되어 있다. 이 layer는 gate에 evidence를 공급할 뿐,
 병합·되돌리기·Git 변경을 승인하지 않는다.
 
-기본 native plan v1과 명시적 로컬 Docker plan v3·v4는 봉인된 예산 안에서 1–100회, Docker plan v2는 2–100회 반복을 실행한다. 반복의 출처 run ID는
+기본 native plan v2와 명시적 로컬 Docker plan v5는 봉인된 예산 안에서 1–100회 반복을 실행하며, 짝마다
+봉인된 `arm_schedule` 순서로 두 arm을 실행한다. 이전 고정 순서 계획(native plan v1, Docker plan v1–v4)과
+`measurement_policy.v1`은 제거되어 `VERSION_NOT_READ`(종료 코드 3)로 거부한다. 반복의 출처 run ID는
 외부 run·단계·단계 입력·반복 번호에서 도출되고, 변경하지 않은 v1 verifier bundle 안에 결속된다.
 v2 실행 확인 기록과 measurement receipt는 같은 순서의 반복 참조를 포함한다. 같은 과제의 추가 실행은
 통계 표본 수를 늘리지 않으며 A/A 근거가 없는 로컬 실행의 reliability나 confirmation을 승격하지 않는다.
 완료된 반복 실행의 오프라인 재생은 인증된 결과와 참조 파일을 확인하며, 누락된 파일 때문에 새 실행을
-시작하지 않는다. 기존 Docker 단일 실행 v1의 형식·digest는 유지한다.
+시작하지 않는다.
+
+비교 정책 v3는 native와 Docker 모두 관문 옵션 없이 실행한다. 실행 결과에 비교 결론을 저장하지 않는다.
+조회·보고·관문·native v4 내보내기는 인증된 계획·배정·관측·단계 증명과 측정 영수증으로 답을 다시 계산한다.
+원본이 없거나 손상되면 답을 내지 않는다. 조회 v7은 결과·까닭·판정 단계와 실패 조건, 중단과 누락,
+사례가 200개를 넘을 때의 묶음 규칙, 순서와 제외된 반복 수를 표시한다. 독립 검사가 없으면 관문은
+거부한다. 자기 개선 관문 전용 정책 v2는 조회 v6과 기존 계산을 유지한다. 이때 `catastrophe_absence`와
+`selection_validity`는 모두 재지 않음으로 표시하며 기록된 실패와 후보 사전 선언만 읽는다.
 
 새 native/Docker cycle은 항상 `goppi.local_run_reservation.v3`를 예약하고
 `goppi.local_run_result.v4`를 봉인한다. CLI·Pi·MCP에는 reservation/result generation을
 선택하는 인자가 없다. v3 reservation은 예상 result schema와 held-out 노출 요구를
 `result_contract`에 미리 결속한다.
 
-기존 v1/v2 reservation과 봉인된 v1/v2/v3 result는 읽기 호환성을 유지한다. 봉인된 historical
-result와 v4 result를 읽을 때 live observation·transport-wait·resume-replay inventory와
+지금 버전은 봉인된 v4 result만 읽는다. `0.0.6`과 그 전 버전의 비교 실행은 끝났든 끝나지 않았든
+`VERSION_NOT_READ`로 거부한다. 그 실행은 만든 버전으로 읽는다([버전과 호환성](../README.ko.md#버전과-호환성)).
+v4 result를 읽을 때 live observation·transport-wait·resume-replay inventory와
 presence marker는 필요하지 않다. 그러나 result가 결속한 근거는 계속 검증한다. 특히 paused
 result가 결속한 authenticated fixed execution scope가 없거나 유효하지 않으면 replay는 fail-close한다.
 
@@ -246,17 +259,17 @@ runtime 시도 상태가 있으면 비용을 0으로 추정하거나 새 시도�
 부여하지 않는다.
 
 명시적 measurement policy v2는 프로젝트가 이진 성공률 지표·최소 유의미 개선폭·NI margin·alpha를
-선언한다. native plan v1과 명시적 Docker plan v3·v4에서 사용하며, held-in의 명목 Tango 하한이 개선폭을 엄격히 넘어야 통과한다.
-held-out NI는 별개다. 기존 정책 v1의 mid-p 방향성 screen은 변경하지 않는다. 새 정책은 confirmation을
+선언한다. 현재 활성 계획(native plan v2와 명시적 Docker plan v5)에서 사용하며, held-in의 명목 Tango 하한이 개선폭을 엄격히 넘어야 통과한다.
+held-out NI는 별개다. 제거된 정책 v1과 이전 고정 순서 계획은 `VERSION_NOT_READ`로 거부한다. 새 정책은 confirmation을
 활성화하지 않으며 검정력·유한 표본 오탐률 보장이나 비용·시간 지표의 판정을 제공하지 않는다.
 
-native plan v1과 명시적 Docker plan v4의 선택 기능은 held-out private 사례를 공개하기 전에 실행별 불변 노출 영수증을 인증해 기록하고, 완료 결과
+native plan v2와 명시적 Docker plan v5의 선택 기능(`holdout_exposure`)은 held-out private 사례를 공개하기 전에 실행별 불변 노출 영수증을 인증해 기록하고, 완료 결과
 v4와 현재 조회 v6이 그 영수증과 제한된 과거 영수증 스냅숏을 결속한다. 이는 best-effort 프로젝트 로컬 기록이다.
 동시·비추적 노출과 실제 workload 읽기는 측정하지 않으며 freshness·독립성·재사용 한도·confirmation·merge 권한을
 제공하지 않는다. 기본 경로는 [native 평가](LOCAL_NATIVE_EVALUATION.md), Docker 영수증 계약과 한도는
 [로컬 Docker 평가](LOCAL_DOCKER_EVALUATION.md#held-out-노출-영수증-선택-기능)에 둔다.
 
-Pi 1.8.0의 새 실행은 동일한 로컬 평가 경로를 사용하고, 결과를 Pi 메시지로 명시적으로 표시한다. Pi 0.84.4와 1.3.0의 저장 근거는 읽기 전용이다.
+Pi 1.8.0의 새 실행은 동일한 로컬 평가 경로를 사용하고, 결과를 Pi 메시지로 명시적으로 표시한다. Pi 0.84.4와 1.3.0의 기준 실행 기록은 읽기 전용이다.
 호출별 취소는 신호를 보냈다는 사실과 소유 프로세스 그룹 또는 Docker 컨테이너 정리 완료를 구분한다. 중단된 단계·최종 결과는 성공으로
 게시하지 않고, 이미 봉인했거나 게시가 시작된 근거를 되돌리지 않는다. 결과 메시지 게시가 실패하면
 정제한 오류를 호스트에 전달하며, UI 실패가 이미 저장한 평가를 무효화하지는 않는다.
@@ -355,7 +368,8 @@ Docker 계획에는 기대값과 무관한 고정 채점 프로그램만 들어�
 
 CLI gate의 프로세스 종료 코드는 품질을 반영하지만 sealed command result의 success/0은 명령 완료를 뜻한다.
 다만 `cycle`과 `baseline execute`는 실행을 마치고 결과를 저장했어도 측정한 것이 하나도 없으면 refused/3과
-`RUN_MEASURED_NOTHING`으로 끝난다.
+`RUN_MEASURED_NOTHING`으로 끝난다. 실행 view를 읽지 못한 명령도 refused/3과 `LOCAL_RUN_VIEW_UNREADABLE`로 끝난다.
+예외로 `run state`는 결과 기록을 `invalid`로 보여 주고 0으로 끝난다.
 미확인 근거는 indeterminate로 남으며 자동 merge/revert 권한은 발급하지 않는다.
 [로컬 실행 절차](LOCAL_DOCKER_EVALUATION.md)와 [지원 범위](SUPPORT_MATRIX.md)에 현재 보장·제한·검증
 상태를 기록한다.

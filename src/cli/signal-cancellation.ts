@@ -1,9 +1,14 @@
 import type { LocalCommandPort } from "../application/local-command.js"
 
-type TerminalSignal = "SIGINT" | "SIGTERM"
+type TerminalSignal = "SIGINT" | "SIGTERM" | "SIGHUP"
+type TaskTerminalSignal = "SIGINT" | "SIGTERM"
 export type SignalSource = Readonly<{
   on: (signal: TerminalSignal, listener: () => void) => unknown
   off: (signal: TerminalSignal, listener: () => void) => unknown
+}>
+export type TaskSignalSource = Readonly<{
+  on: (signal: TaskTerminalSignal, listener: () => void) => unknown
+  off: (signal: TaskTerminalSignal, listener: () => void) => unknown
 }>
 
 /** The CLI runs one command; active local execution owns graceful signal handling. */
@@ -13,27 +18,38 @@ export function withLocalExecutionSignalHandlers(
   source: SignalSource = process,
 ): LocalCommandPort {
   return async (request) => {
+    // `paired-grade` can have submitted code in containers, and `gate` can run an installed eosa
+    // child in its own process group: a signal (including SIGHUP on terminal close) must abort the
+    // controller so owned children are terminated rather than left behind.
     if (
       request.command !== "cycle" &&
-      !(request.command === "assessment" && request.args[0] === "execute")
+      request.command !== "gate" &&
+      !(
+        (request.command === "assessment" &&
+          (request.args[0] === "execute" || request.args[0] === "paired-grade")) ||
+        (request.command === "baseline" && request.args[0] === "execute")
+      )
     )
       return execute(request)
     const interrupt = () => controller.abort("SIGINT")
     const terminate = () => controller.abort("SIGTERM")
+    const hangup = () => controller.abort("SIGHUP")
     try {
       source.on("SIGINT", interrupt)
       source.on("SIGTERM", terminate)
+      source.on("SIGHUP", hangup)
       return await execute(request)
     } finally {
       source.off("SIGINT", interrupt)
       source.off("SIGTERM", terminate)
+      source.off("SIGHUP", hangup)
     }
   }
 }
 
 /**
  * For a CLI composite that runs several commands (`goppi try`): from the moment it is called
- * until `stop`, a SIGINT or SIGTERM no longer terminates the process. The first one aborts
+ * until `stop`, a SIGINT, SIGTERM or SIGHUP no longer terminates the process. The first one aborts
  * `signal` with the signal's name as its reason and calls `onSignal`; the composite finishes the
  * step it is in and stops before the next, so no step is cut off halfway through a write.
  */
@@ -49,13 +65,16 @@ export function holdTerminalSignals(
   }
   const interrupt = () => receive("SIGINT")
   const terminate = () => receive("SIGTERM")
+  const hangup = () => receive("SIGHUP")
   source.on("SIGINT", interrupt)
   source.on("SIGTERM", terminate)
+  source.on("SIGHUP", hangup)
   return {
     signal: controller.signal,
     stop: () => {
       source.off("SIGINT", interrupt)
       source.off("SIGTERM", terminate)
+      source.off("SIGHUP", hangup)
     },
   }
 }
@@ -96,13 +115,26 @@ export async function runHoldingTerminalSignals<T extends 0 | 3>(
   command: keyof typeof TASK_SIGNAL_NOTICES,
   stderr: (text: string) => void,
   run: (signal: AbortSignal) => Promise<T>,
-  source: SignalSource = process,
+  source: TaskSignalSource = process,
 ): Promise<T | 130 | 143> {
-  const held = holdTerminalSignals(() => stderr(`${TASK_SIGNAL_NOTICES[command]}\n`), source)
+  const controller = new AbortController()
+  const receive = (signal: TaskTerminalSignal) => {
+    if (controller.signal.aborted) return
+    controller.abort(signal)
+    stderr(`${TASK_SIGNAL_NOTICES[command]}\n`)
+  }
+  const interrupt = () => receive("SIGINT")
+  const terminate = () => receive("SIGTERM")
+  source.on("SIGINT", interrupt)
+  source.on("SIGTERM", terminate)
   try {
-    return localCliExitCode(held.signal, await run(held.signal))
+    const code = await run(controller.signal)
+    if (controller.signal.reason === "SIGINT") return 130
+    if (controller.signal.reason === "SIGTERM") return 143
+    return code
   } finally {
-    held.stop()
+    source.off("SIGINT", interrupt)
+    source.off("SIGTERM", terminate)
   }
 }
 
@@ -110,7 +142,8 @@ export async function runHoldingTerminalSignals<T extends 0 | 3>(
 export function localCliExitCode<T extends 0 | 2 | 3 | 4>(
   signal: AbortSignal,
   fallback: T,
-): T | 130 | 143 {
+): T | 129 | 130 | 143 {
+  if (signal.reason === "SIGHUP") return 129
   if (signal.reason === "SIGINT") return 130
   if (signal.reason === "SIGTERM") return 143
   return fallback

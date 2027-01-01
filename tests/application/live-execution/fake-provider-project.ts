@@ -1,6 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
+import { expect } from "vitest"
 
 import {
   executeBaselineDiscovery,
@@ -10,7 +12,10 @@ import {
   type ApplicationCommandRequest,
   sealApplicationCommandResult,
 } from "../../../src/application/command-contracts.js"
-import { renderApplicationCommand } from "../../../src/application/command-presentation.js"
+import {
+  refuseUnreadableLocalRunView,
+  renderApplicationCommand,
+} from "../../../src/application/command-presentation.js"
 import { createLocalCommandPort } from "../../../src/application/live-execution/command.js"
 import { runLocalNativeCycle } from "../../../src/application/live-execution/cycle.js"
 import { loadLocalIntegrityKey } from "../../../src/application/live-execution/integrity-key.js"
@@ -25,6 +30,7 @@ import {
 import { EXAMPLE_CREDENTIAL_ENV, EXAMPLE_ENDPOINT } from "../../support/provider-selection.js"
 import { preparePairedTrajectoryCycleFixture } from "./paired-trajectory-fixture.js"
 
+const EXTRA_EXTENSION = "harness/middleware/extra-extension.mjs"
 const CREDENTIAL = "fake-provider-key-000000"
 
 type ProviderBehavior = Parameters<typeof startFakeOpenAiProvider>[0]
@@ -35,12 +41,15 @@ export async function fakeProviderProject(
     provider: ProviderBehavior
     costCapUsd: number
     runner?: Readonly<Record<string, unknown>>
+    /** The source of one more Pi extension of the harness. */
+    extension?: string
     endpoint?: string
     /** Fewer cases than the 12 of the example, because each case starts a real Pi. */
     exploreCases?: number
     /** One run of each case, and an improvement rule that three pairs can meet. */
     threePairsRule?: boolean
     stdoutBytes?: number
+    caseMaxTokens?: number
     attemptTimeoutMs?: number
     onCleanup: (cleanup: () => Promise<void>) => void
   }>,
@@ -50,11 +59,20 @@ export async function fakeProviderProject(
   const provider = await startFakeOpenAiProvider(input.provider)
   input.onCleanup(provider.close)
   const endpoint = input.endpoint ?? EXAMPLE_ENDPOINT
+  const { extension } = input
   const fixture = await preparePairedTrajectoryCycleFixture(root, {
-    prepareHarness: () => installProviderRedirect(root, { endpoint, baseUrl: provider.baseUrl }),
+    prepareHarness: async () => {
+      await installProviderRedirect(root, { endpoint, baseUrl: provider.baseUrl })
+      if (extension !== undefined) await writeFile(join(root, EXTRA_EXTENSION), extension)
+    },
     runner: {
       endpoint,
-      pi_resources: { extension_entrypoints: [PROVIDER_REDIRECT_EXTENSION] },
+      pi_resources: {
+        extension_entrypoints: [
+          PROVIDER_REDIRECT_EXTENSION,
+          ...(extension === undefined ? [] : [EXTRA_EXTENSION]),
+        ],
+      },
       ...input.runner,
     },
     rolloutCostUsd: input.costCapUsd,
@@ -65,6 +83,7 @@ export async function fakeProviderProject(
       ? { repeats: 1, improvementRule: { minimum_pairs: 3, alpha: 0.25 } }
       : {}),
     ...(input.stdoutBytes === undefined ? {} : { stdoutBytes: input.stdoutBytes }),
+    ...(input.caseMaxTokens === undefined ? {} : { caseMaxTokens: input.caseMaxTokens }),
     // A real Pi needs more than the 10 seconds of the example to start on a busy computer.
     attemptTimeoutMs: input.attemptTimeoutMs ?? 120_000,
   })
@@ -126,6 +145,7 @@ export function runPaired(
   options: Pick<Parameters<typeof runLocalNativeCycle>[0], "pauseAfterStage"> = {},
 ) {
   return runLocalNativeCycle({
+    forSelfImprovementGate: true,
     ...options,
     projectRoot: root,
     plan: fixture.plan,
@@ -161,6 +181,14 @@ export async function pairedReport(root: string, result: PairedRunResult) {
   return { view: await viewOf("report"), text: await textOf("cycle"), gate: await textOf("gate") }
 }
 
+/** The report states the cost of the run at the top and in its accounting, and both must agree. */
+export function expectOneRunCost(markdown: string | undefined, cost: string) {
+  const lines = markdown?.split("\n").filter((line) => /^- (?:Cost:|.*cost estimate:)/u.test(line))
+  expect(lines).toHaveLength(2)
+  expect(lines?.[0]).toContain(`-reported cost estimate: ${cost}`)
+  expect(lines?.[1]).toBe(lines?.[0])
+}
+
 /** Runs a command that only reads stored records: a live command or a credential is an error. */
 export async function runStoredCommand(
   root: string,
@@ -185,4 +213,20 @@ export async function runStoredCommand(
     host: { kind: "cli", trusted: true, has_ui: false },
     system: { cwd: root, env: {}, node_version: process.versions.node, platform: process.platform },
   })
+}
+
+/** Each command refuses a run view that it cannot read. It must show this one, with `fields`. */
+export async function expectReadableRun(
+  root: string,
+  alias: string,
+  fields: Readonly<Record<string, unknown>>,
+) {
+  for (const name of ["gate", "report", "measure"] as const) {
+    const command = await runStoredCommand(root, name, ["--run", alias])
+    expect(command).toMatchObject({ status: "success", exit_code: 0, data: fields })
+    expect(refuseUnreadableLocalRunView(command)).toBeUndefined()
+  }
+  const shown = await runStoredCommand(root, "run", ["show", "--run", alias])
+  expect(shown).toMatchObject({ status: "success", exit_code: 0, data: { view: fields } })
+  expect(refuseUnreadableLocalRunView(shown)).toBeUndefined()
 }

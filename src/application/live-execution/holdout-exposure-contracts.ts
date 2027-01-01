@@ -135,7 +135,7 @@ export function holdoutExposureLimitationLines(): readonly string[] {
   return [
     "Held-out exposure receipts are best-effort and project-local; concurrent or untracked admissions may be absent.",
     "Actual workload reads of released held-out material are not measured.",
-    "Held-out freshness and cross-run independence are not established; selection_validity only records that this run's candidate was predeclared.",
+    "Held-out freshness and cross-run independence are not established; selection_validity is not measured. The gate only records that this run's candidate was predeclared.",
   ]
 }
 

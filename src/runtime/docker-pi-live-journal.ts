@@ -65,8 +65,9 @@ import {
 //   33-workspace-measured.json   runtime statfs judgment
 //   35-workspace-collected.json  collection outcome
 //   44-relay-terminal.json, 45-gateway-terminal.json
-//   46-gateway-ledger.json       live ledger bytes and the contact, completion and Q5 dimensions
-//   47-gateway-exchange.json     exchange slots v2, checked against 46
+//   46-gateway-ledger.json       live ledger text and the contact, completion and Q5 dimensions
+//   47-gateway-exchange.json     exchange slots v2, checked against 46; neither record keeps what a
+//                                provider wrote in an error (`task-world-pi-live-error-answer.ts`)
 //   receipt.json + 40-receipt-persisted.json
 //   50-container-cleaned.json, 51-gateway-cleaned.json, 52-socket-volume-removed.json,
 //   53-relay-cleaned.json, 54-workspace-removed.json, 55-networks-removed.json
@@ -809,8 +810,9 @@ type LiveSide = TaskWorldPiLiveExchangeRecord["slots"][number]["request_side"]
  * Seals the collected slots against the live ledger (46): each slot belongs to a ledger request; a
  * forward intent's request slot is present and has its received digest; a settled `recorded` or
  * `withheld` response is present with the settled body digest; a response slot exists only after
- * `http_response_received` (a slot committed before a settlement that was not written is kept, as
- * delivery unknown). Throws when the slots and the ledger disagree.
+ * `http_response_received` (a slot committed before a settlement that was not written is accepted
+ * as delivery unknown; the owner no longer collects one, but earlier versions sealed it). Throws
+ * when the slots and the ledger disagree.
  */
 export function sealTaskWorldPiLiveExchangeRecord(
   reservation: DockerReservationV6,
@@ -981,6 +983,12 @@ export type DockerPiLiveSnapshot = Readonly<{
   journal: TaskWorldPiLiveJournal
   receipt: DockerProcessReceipt | null
   cleanup: DockerCleanupState
+  /** Docker did not confirm the result of the credential-bearing create. */
+  gatewayCreateUnconfirmed?: true
+  /** The create was never sent or Docker definitively refused it. */
+  gatewayCreateRejected?: true
+  /** An explicit recovery got a not-found answer while the create was unconfirmed. */
+  gatewayRecoveryMissing?: true
 }>
 
 /**
@@ -1244,6 +1252,18 @@ export function taskWorldPiLiveSocketVolumeRetained(journal: TaskWorldPiLiveJour
 
 export function taskWorldPiLiveReceiptReady(journal: TaskWorldPiLiveJournal): boolean {
   return receiptPrerequisites(journal)
+}
+
+/** A keyed create may still materialize when neither create nor stop identified a container. */
+export function taskWorldPiLiveGatewayCreateUnresolved(snapshot: DockerPiLiveSnapshot): boolean {
+  const { journal } = snapshot
+  return (
+    journal.workspaceSeeded?.status === "seeded" &&
+    snapshot.gatewayCreateRejected !== true &&
+    journal.gatewayCreated?.container_id == null &&
+    journal.gatewayTerminal?.container_id == null &&
+    journal.gatewayCleaned === null
+  )
 }
 
 function taskWorldPiLiveCleanup(journal: TaskWorldPiLiveJournal): DockerCleanupState {

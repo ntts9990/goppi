@@ -242,6 +242,8 @@ const PROFILES = Object.freeze({ read_only: false, execution: true })
 const SAMPLES = Object.freeze([
   ["read_only", "goppi_inspect_project", "empty_project", {}],
   ["read_only", "goppi_list_runs", "empty_project", {}],
+  ["read_only", "goppi_list_external", "empty_project", {}],
+  ["read_only", "goppi_get_external", "missing_import", { import_alias: "absent" }],
   ["read_only", "goppi_get_run", "missing_run", { run_alias: "absent-run" }],
   ["read_only", "goppi_get_run", "unknown_argument", { run_alias: "absent-run", extra: true }],
   ["read_only", "goppi_get_execution_state", "missing_run", { run_alias: "absent-run" }],

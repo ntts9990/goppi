@@ -8,12 +8,19 @@ import {
 } from "../../binding/final-verifier-evidence.js"
 import type { RunnerAnswerDetail } from "../../binding/outcome-detail.js"
 import type { PairedTrajectoryVerifierObservation } from "../../binding/paired-trajectory.js"
+import { normalizeSafeIdentifier } from "../../binding/safe-identifier.js"
 import { calculateTraceDigest } from "../../binding/trace-digest.js"
 import type { ExternalVerifierOutcome } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { frozenCopy } from "../../contracts/frozen-copy.js"
-import type { ResponseModelRecord } from "../../contracts/response-model.js"
+import {
+  type ResponseModelRecord,
+  recordHasOtherSelectedModel,
+  recordOtherSelectedModels,
+  type SelectedModel,
+  type SelectedModelRecord,
+} from "../../contracts/response-model.js"
 import type { EvalTrace } from "../../contracts/trace.js"
 import { calculateCandidateJsonCallDigest } from "../../evalset/candidate-call-contracts.js"
 import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
@@ -63,6 +70,7 @@ import type {
   FinalArmExecutionResult,
   FinalArmParsedOutcomeFact,
   FinalArmUnitTerminalFact,
+  FinishedSessionGrades,
   RecordedRunnerAttempt,
   RunnerReportedUsage,
   RunnerUnknownAttemptCost,
@@ -102,12 +110,28 @@ import {
 } from "./attempt-accounting-contracts.js"
 import {
   composedExecutionSignal,
+  LocalExecutionCancellationError,
   reportLocalExecutionProgress,
   throwAfterLocalCancellation,
   throwIfLocalExecutionCancelled,
 } from "./cancellation.js"
 import { admitCandidateOutput, CandidateOutputAdmissionError } from "./candidate-output-script.js"
 import { assertCaseImageCoverage } from "./case-images.js"
+import {
+  COST_UNKNOWN_LIMITATION,
+  type EarlyStopCause,
+  type GradingEnd,
+  INSTRUCTION_UNREPRESENTABLE_LIMITATION,
+  ROLLOUT_BUDGET_LIMITATION,
+  RUNNER_UNAVAILABLE_LIMITATION,
+  selectedModelChangedLimitation,
+  TRANSPORT_PROBE_UNAVAILABLE_LIMITATION,
+  transportCeilingLimitation,
+  transportOutageLimitation,
+  transportStreakLimitation,
+  transportTotalLimitation,
+  VERIFIER_UNAVAILABLE_LIMITATION,
+} from "./early-stop.js"
 import {
   EvaluationUnitIdentityProjectionSchema,
   EvaluationUnitIdentitySchema,
@@ -120,6 +144,7 @@ import {
   type LocalProcessReceipt,
 } from "./execution-port.js"
 import { candidateCodeStarted, fixedProgramOutputBytes } from "./fixed-programs.js"
+import { type ImageDelivery, recordedImageDelivery } from "./image-delivery.js"
 import { CLAUDE_NATIVE_ENVIRONMENT } from "./native-claude-account.js"
 import { claudePreviewPublicEnvironment } from "./native-claude-preview.js"
 import type { LocalNativeCyclePlan } from "./native-plan.js"
@@ -145,14 +170,10 @@ import {
   reserveRollout,
   rolloutRefusal,
   settleTransportStreak,
-  transportCeilingLimitation,
-  transportOutageLimitation,
-  transportStreakLimitation,
-  transportTotalLimitation,
   transportWaitSeconds,
   transportWaitTotalSeconds,
 } from "./paired-transport-policy.js"
-import { settlePiUsage } from "./pi-declared-model.js"
+import { openRequestCost, settlePiUsage, stopsOnSelectedModelChange } from "./pi-declared-model.js"
 import {
   assertExecutablePiRunnerProfile,
   isPiRunnerProfile,
@@ -191,6 +212,7 @@ export type {
   FinalArmProcessFact,
   FinalArmSafeParsedOutcome,
   FinalArmUnitTerminalFact,
+  FinishedSessionGrades,
   IsolatedJsonRunnerEvidence,
   LocalRolloutBudgetLedger,
   RecordedRunnerAttempt,
@@ -273,6 +295,7 @@ type EmptyArmStop<A extends string> = Readonly<{
   kind: "stopped"
   arm: A
   reason: "budget" | "partial"
+  cause: EarlyStopCause
   limitation: string
   partialOutcomes: readonly never[]
 }>
@@ -319,6 +342,49 @@ export async function executeLocalArm<A extends string, P extends number>(
 export async function executeLocalArm<A extends string, P extends number>(
   sourceInput: AnyArmExecutionInput<A, P>,
 ): Promise<ArmExecutionResult<A> | FinalArmExecutionResult<A>> {
+  // One arm alone never waits at a pause: every runner session, then the grading.
+  const steps = localArmSteps(sourceInput)
+  let step = await steps.next()
+  while (!step.done) step = await steps.next()
+  return step.value
+}
+
+/** Where an arm pauses: before the runner session of its next case, and before its grading. */
+export type ArmStepPause = "before_session" | "before_grading"
+
+/** What ends an arm at a pause: the stage stopped in the other arm, for this reason. */
+export type ArmStepStop = Readonly<{
+  reason: "budget" | "partial"
+  cause: EarlyStopCause
+  limitation: string
+}>
+
+export type ArmSteps<A extends string> = AsyncGenerator<
+  ArmStepPause,
+  ArmExecutionResult<A>,
+  ArmStepStop | undefined
+>
+
+/**
+ * One development arm in steps, for a caller that takes turns between two arms. The first
+ * `next()` checks the input and pauses before the first runner session; each later `next()`
+ * runs one runner session, and the one after the last session runs the grading and returns the
+ * arm's result. `next(stop)` at a pause ends the arm as stopped without another session; the
+ * sessions it had finished are graded as for an arm that stopped on its own.
+ */
+export function openLocalArmSteps<A extends string, P extends number>(
+  input: ArmExecutionInput<A, P>,
+): ArmSteps<A> {
+  return localArmSteps(input) as ArmSteps<A>
+}
+
+async function* localArmSteps<A extends string, P extends number>(
+  sourceInput: AnyArmExecutionInput<A, P>,
+): AsyncGenerator<
+  ArmStepPause,
+  ArmExecutionResult<A> | FinalArmExecutionResult<A>,
+  ArmStepStop | undefined
+> {
   if (sourceInput.evaluation !== "final") assertIsolatedArmPreflight(sourceInput)
   let input = sourceInput
   if (input.evaluation === "final" && (input.backend !== "native" || input.runnerStartIndex))
@@ -347,19 +413,52 @@ export async function executeLocalArm<A extends string, P extends number>(
   }
   const runs: CaseRun[] = []
   const preparedCases: PreparedCaseCheckpoint[] = []
+  /**
+   * Ends the loop early with its first reason. Only the sessions that failed on their own have an
+   * outcome here. A caller that asked for it also gets `gradeFinished`, so it can store the stop
+   * before a verifier runs: grading can take long, and a signal or an error in it must not lose
+   * the stop.
+   */
   const stop = (
     reason: "budget" | "partial",
+    cause: EarlyStopCause,
     limitation: string,
-  ): Extract<ArmExecutionResult<A> | FinalArmExecutionResult<A>, { kind: "stopped" }> =>
-    input.evaluation === "final"
-      ? armStop(
-          input.arm,
-          reason,
-          limitation,
-          partialFinalRunnerOutcomes(input, privateCases, runs),
-        )
-      : armStop(input.arm, reason, limitation, partialRunnerOutcomes(input, privateCases, runs))
+  ): Extract<ArmExecutionResult<A> | FinalArmExecutionResult<A>, { kind: "stopped" }> => {
+    const stopped = input
+    if (stopped.evaluation === "final")
+      return armStop(
+        stopped.arm,
+        reason,
+        cause,
+        limitation,
+        partialFinalRunnerOutcomes(stopped, privateCases, runs),
+      )
+    const result = armStop(
+      stopped.arm,
+      reason,
+      cause,
+      limitation,
+      partialRunnerOutcomes(stopped, privateCases, runs),
+    )
+    // An arm that ends because the other arm lost the verifier process does not start it again.
+    return stopped.gradeFinishedOnStop === true &&
+      cause !== "verifier_unavailable" &&
+      (stopped.backend === "native" || stopped.isolatedJson === undefined)
+      ? {
+          ...result,
+          gradeFinished: () =>
+            gradeFinishedRuns(
+              { ...stopped, verifierObservations: trajectoryVerifierObservations },
+              privateCases,
+              runs,
+            ),
+        }
+      : result
+  }
   for (const privateCase of privateCases) {
+    const stopBeforeSession = yield "before_session"
+    if (stopBeforeSession !== undefined)
+      return stop(stopBeforeSession.reason, stopBeforeSession.cause, stopBeforeSession.limitation)
     throwIfLocalExecutionCancelled(input.signal)
     const instructionBytes = Buffer.byteLength(privateCase.instruction, "utf8")
     if (
@@ -370,38 +469,46 @@ export async function executeLocalArm<A extends string, P extends number>(
           privateCase.instruction.startsWith("@") ||
           instructionBytes > 131_071))
     ) {
-      return stop(
-        "partial",
-        "The approved instruction cannot be represented by the runner. Pi text must not begin with @, contain NUL, or exceed 131071 UTF-8 bytes.",
-      )
+      return stop("partial", "instruction_unrepresentable", INSTRUCTION_UNREPRESENTABLE_LIMITATION)
     }
     const runnerAttemptId = input.identity.attemptId(privateCase.case_id, "runner")
+    const evalCase = requiredExecutionCase(input, privateCase.case_id)
+    const admission = {
+      budget: input.budget,
+      budgetLedger: input.budgetLedger,
+      runner: input.runner,
+      nextCaseMaxCostUsd: evalCase.budget.max_cost_usd,
+    }
     // Wait only in front of a fresh attempt the rollout budget would still admit. A run that
     // is about to stop for another reason must neither sleep nor report an outage as its cause.
     if (
       !input.budgetLedger.attemptIds.has(runnerAttemptId) &&
-      rolloutRefusal(input) === undefined
+      rolloutRefusal(admission) === undefined
     ) {
       const outage = await settleTransportOutage(input)
-      if (outage !== undefined) return stop("partial", outage)
+      if (outage !== undefined) return stop("partial", outage.cause, outage.limitation)
     }
-    const reservation = reserveRollout(input, runnerAttemptId)
+    const reservation = reserveRollout(admission, runnerAttemptId)
     if (reservation === "budget") {
-      return stop("budget", "The approved rollout budget was exhausted before all stage attempts.")
+      return stop("budget", "rollout_budget", ROLLOUT_BUDGET_LIMITATION)
     }
     if (reservation === "cost_unknown") {
-      return stop("partial", "Prior paid runner usage is unavailable; no fresh attempt started.")
+      return stop("partial", "cost_unknown", COST_UNKNOWN_LIMITATION)
     }
     if (reservation === "transport_streak") {
       return stop(
         "partial",
+        "transport_streak",
         transportStreakLimitation(maxConsecutiveTransportFailures(input.runner)),
       )
     }
     if (reservation === "transport_total") {
-      return stop("partial", transportTotalLimitation(maxTransportFailures(input.runner)))
+      return stop(
+        "partial",
+        "transport_total",
+        transportTotalLimitation(maxTransportFailures(input.runner)),
+      )
     }
-    const evalCase = requiredExecutionCase(input, privateCase.case_id)
     const recorded =
       reservation === "recorded"
         ? input.budgetLedger.recordedAttempts?.get(runnerAttemptId)
@@ -411,9 +518,7 @@ export async function executeLocalArm<A extends string, P extends number>(
     const run = await executeRunner(activeInput, privateCase, evalCase, recorded)
     if (!("trace" in run)) {
       if (run.kind !== "stopped") throw new LocalDockerStageError("RUN_RESULT_MISSING")
-      return input.evaluation === "final"
-        ? { ...run, partialOutcomes: partialFinalRunnerOutcomes(input, privateCases, runs) }
-        : { ...run, partialOutcomes: partialRunnerOutcomes(input, privateCases, runs) }
+      return stop(run.reason, run.cause, run.limitation)
     }
     if (
       input.evaluation !== "final" &&
@@ -422,6 +527,8 @@ export async function executeLocalArm<A extends string, P extends number>(
     )
       preparedCases.push(await persistIsolatedPreparedCase(input, privateCase, run))
     runs.push(run)
+    if (run.disposition !== "infra" && run.disposition !== "agent_transport")
+      input.budgetLedger.hasOutcome = true
     if (run.disposition === "completed" && run.answer !== undefined) {
       await input.recordSettledAnswer?.({
         arm: input.arm,
@@ -433,6 +540,9 @@ export async function executeLocalArm<A extends string, P extends number>(
       })
     }
   }
+  const stopBeforeGrading = yield "before_grading"
+  if (stopBeforeGrading !== undefined)
+    return stop(stopBeforeGrading.reason, stopBeforeGrading.cause, stopBeforeGrading.limitation)
   const trace = aggregateCaseTraces(runs.map((run) => run.trace))
   const traceDigest = calculateTraceDigest(trace)
   if (
@@ -523,12 +633,56 @@ export async function executeLocalArm<A extends string, P extends number>(
     ...input,
     verifierObservations: trajectoryVerifierObservations,
   }
+  if (runs.length !== privateCases.length) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  const graded = await gradeRuns(developmentInput, privateCases, runs, traceDigest, "complete_arm")
+  if (graded.verifierStop !== undefined) {
+    return {
+      ...graded.verifierStop,
+      partialOutcomes: [...graded.outcomes, ...graded.verifierStop.partialOutcomes],
+    }
+  }
+  return publishCompletedArm(
+    input,
+    privateCases,
+    runs,
+    trace,
+    graded.outcomes,
+    graded.terminalFacts,
+    trajectoryVerifierObservations,
+  )
+}
+
+/**
+ * Grades settled runs in case order: a run that failed on its own gets its failure outcome and
+ * a run with an answer goes to the verifier. Losing the verifier process ends the grading of
+ * answers. A complete arm stops there, as it always did, and a signal or an error in it is
+ * thrown. A stopped arm has a stop that must be kept, so there a signal or a grader error also
+ * ends only the grading of answers: no verifier starts after it, the first reason is kept as
+ * `endedBy`, and the later runs that failed on their own still get their outcome. A detected
+ * credential leak is thrown from both.
+ */
+async function gradeRuns<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & ArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+  traceDigest: string,
+  scope: "complete_arm" | "stopped_arm",
+): Promise<
+  Readonly<{
+    outcomes: ExternalVerifierOutcome[]
+    terminalFacts: ArmUnitTerminalFact<A, P>[]
+    verifierStop?: Extract<VerifiedArmUnit<A, P>, { kind: "stopped" }>
+    endedBy?: GradingEnd
+  }>
+> {
   const outcomes: ExternalVerifierOutcome[] = []
   const terminalFacts: ArmUnitTerminalFact<A, P>[] = []
-  for (const [index, privateCase] of privateCases.entries()) {
-    throwIfLocalExecutionCancelled(input.signal)
-    const run = runs[index]
-    if (run === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
+  let verifierStop: Extract<VerifiedArmUnit<A, P>, { kind: "stopped" }> | undefined
+  let endedBy: GradingEnd | undefined
+  for (const [index, run] of runs.entries()) {
+    if (scope === "complete_arm") throwIfLocalExecutionCancelled(input.signal)
+    const privateCase = privateCases[index]
+    if (privateCase === undefined) throw new LocalDockerStageError("RUN_RESULT_MISSING")
     const expected = createArmPendingVerifierOutcome(input, privateCase, traceDigest)
     if (run.disposition !== "completed" || run.answer === undefined) {
       const terminal = runnerFailureTerminal(run)
@@ -539,9 +693,21 @@ export async function executeLocalArm<A extends string, P extends number>(
       )
       continue
     }
-    const verified = await executeVerifier(developmentInput, privateCase, run.answer, expected)
+    if (endedBy !== undefined) continue
+    let verified: VerifiedArmUnit<A, P>
+    try {
+      throwIfLocalExecutionCancelled(input.signal)
+      verified = await executeVerifier(input, privateCase, run.answer, expected)
+    } catch (cause) {
+      if (scope === "complete_arm" || isCredentialStop(cause)) throw cause
+      endedBy = gradingEndOf(cause, input.signal)
+      continue
+    }
     if (verified.kind === "stopped") {
-      return { ...verified, partialOutcomes: [...outcomes, ...verified.partialOutcomes] }
+      verifierStop = verified
+      if (scope === "complete_arm") break
+      endedBy = "verifier_unavailable"
+      continue
     }
     outcomes.push(verified.finalized.outcome)
     terminalFacts.push(
@@ -555,15 +721,49 @@ export async function executeLocalArm<A extends string, P extends number>(
       ),
     )
   }
-  return publishCompletedArm(
+  return {
+    outcomes,
+    terminalFacts,
+    ...(verifierStop === undefined ? {} : { verifierStop }),
+    ...(endedBy === undefined ? {} : { endedBy }),
+  }
+}
+
+/** A found credential, or a check for one that failed, ends a command without a result. */
+function isCredentialStop(cause: unknown): boolean {
+  return (
+    cause instanceof LocalDockerStageError &&
+    (cause.code === "CREDENTIAL_LEAK_DETECTED" || cause.code === "CREDENTIAL_SCAN_FAILED")
+  )
+}
+
+/** Any other error after a signal leaves open whether the verifier process ended. */
+function gradingEndOf(cause: unknown, signal: AbortSignal | undefined): GradingEnd {
+  if (cause instanceof LocalExecutionCancellationError)
+    return cause.code === "LOCAL_EXECUTION_CANCELLED" ? "cancelled" : "cancelled_cleanup_pending"
+  return signal?.aborted === true ? "cancelled_cleanup_pending" : "grader_error"
+}
+
+/**
+ * The outcomes of a stopped arm whose finished sessions are graded. The trace is the one the
+ * sessions that ran produced, the same one `partialRunnerOutcomes` binds. Nothing here is
+ * published as a completed arm: no terminal unit, no arm capture.
+ */
+async function gradeFinishedRuns<A extends string, P extends number>(
+  input: ActiveArmExecutionInput<A, P> & ArmExecutionInput<A, P>,
+  privateCases: readonly LocalPrivateCase[],
+  runs: readonly CaseRun[],
+): Promise<FinishedSessionGrades> {
+  if (runs.length === 0) return { outcomes: [] }
+  const traceDigest = calculateTraceDigest(aggregateCaseTraces(runs.map((run) => run.trace)))
+  const { outcomes, endedBy } = await gradeRuns(
     input,
     privateCases,
     runs,
-    trace,
-    outcomes,
-    terminalFacts,
-    trajectoryVerifierObservations,
+    traceDigest,
+    "stopped_arm",
   )
+  return { outcomes, ...(endedBy === undefined ? {} : { endedBy }) }
 }
 
 async function publishCompletedArm<A extends string, P extends number>(
@@ -1219,7 +1419,12 @@ async function executeVerifierProcess<
     input.signal === undefined ? undefined : { signal: input.signal },
   )
   if (execution.kind === "unavailable")
-    return armStop<A, never>(input.arm, "partial", "verifier unavailable")
+    return armStop<A, never>(
+      input.arm,
+      "partial",
+      "verifier_unavailable",
+      VERIFIER_UNAVAILABLE_LIMITATION,
+    )
   if (recordReceipt !== undefined) await recordReceipt(execution.receipt)
   await record(input, privateCase.case_id, "verifier", request, execution.receipt, {
     expectedPublicIdentity: identity.expectedPublicIdentity,
@@ -1554,7 +1759,7 @@ async function executeRunner<A extends string, P extends number>(
       dockerRequest,
       input.signal === undefined ? undefined : { signal: input.signal },
     )
-    if (execution.kind === "unavailable") return armStop(input.arm, "partial", "runner unavailable")
+    if (execution.kind === "unavailable") return runnerUnavailableStop(input.arm)
     await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt)
     throwAfterLocalCancellation(input.signal, execution.cleanup)
     if (!execution.outputAvailable) {
@@ -1610,9 +1815,15 @@ async function executeRunner<A extends string, P extends number>(
     throw new LocalDockerStageError("PI_PROFILE_UNAVAILABLE")
   const runtime = agentRuntime(input, privateCase, evalCase, attemptId, traceContext)
   const abortController = new AbortController()
+  const hasOutcome = input.budgetLedger.hasOutcome === true
+  const planModel = plannedPiModel(input.runner)
+  const stopOnOtherModel =
+    planModel !== undefined && stopsOnSelectedModelChange(input.runner) ? planModel : undefined
   const controller = runtime.adapter.createCaptureController({
+    hasOutcome,
     maxSteps: evalCase.budget.max_steps,
     abortController,
+    ...(stopOnOtherModel === undefined ? {} : { stopOnOtherModel }),
   })
   const dockerRequest = runnerRequest(
     input,
@@ -1632,7 +1843,9 @@ async function executeRunner<A extends string, P extends number>(
       dockerRequest,
       recorded,
     )
-    return stopsRun(recorded.runnerReport) ? runnerStop(input.arm, recorded.runnerReport) : run
+    if (stopsRun(recorded.runnerReport)) return runnerStop(input.arm, recorded.runnerReport)
+    const modelStop = selectedModelStop(input.arm, input.runner, recorded.selectedModel)
+    return modelStop ?? run
   }
   const executionSignal = composedExecutionSignal(input.signal, abortController.signal)
   const execution = await executeArmProcess(input, dockerRequest, {
@@ -1645,7 +1858,7 @@ async function executeRunner<A extends string, P extends number>(
     ...(runtime.dropStdoutLine === undefined ? {} : { dropStdoutLine: runtime.dropStdoutLine }),
   })
   const captured = controller.finish()
-  if (execution.kind === "unavailable") return armStop(input.arm, "partial", "runner unavailable")
+  if (execution.kind === "unavailable") return runnerUnavailableStop(input.arm)
   if (!execution.outputAvailable) {
     markUnknownCost(input, attemptId)
     await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt)
@@ -1660,7 +1873,20 @@ async function executeRunner<A extends string, P extends number>(
     context: runtime.parseContext,
     capture: captured,
     end: runnerProcessEnd(execution.process),
+    errorOutput: execution.output.stderr.exactText(),
+    hasOutcome,
   })
+  const selectedModel = runtime.adapter.selectedModel?.(captured, planModel)
+  const modelStop = selectedModelStop(input.arm, input.runner, selectedModel)
+  // An interrupted or failed attempt cannot prove every model call used the plan model (an
+  // in-flight turn cut by stdout_bytes, timeout, step limit, or crash never emitted `message_end`),
+  // so failure branches persist `selectedModel` only when an out-of-plan model was already confirmed.
+  const failedSelectedModel =
+    selectedModel !== undefined &&
+    planModel !== undefined &&
+    recordHasOtherSelectedModel(safeSelectedModel(planModel), selectedModel)
+      ? selectedModel
+      : undefined
   const disposition = processDisposition(execution, captured.controllerCause)
   if (disposition !== "completed") {
     /**
@@ -1705,9 +1931,11 @@ async function executeRunner<A extends string, P extends number>(
       disposition: run.disposition,
       ...(transport === undefined ? {} : { transport }),
       ...(runnerReport === undefined ? {} : { runnerReport }),
+      ...(failedSelectedModel === undefined ? {} : { selectedModel: failedSelectedModel }),
     })
     throwAfterLocalCancellation(input.signal, execution.cleanup)
-    return stopsRun(runnerReport) ? runnerStop(input.arm, runnerReport) : run
+    if (stopsRun(runnerReport)) return runnerStop(input.arm, runnerReport)
+    return modelStop ?? run
   }
   const parsed = runtime.adapter.parse({
     context: runtime.parseContext,
@@ -1738,6 +1966,10 @@ async function executeRunner<A extends string, P extends number>(
       execution.receipt,
       classification.failure,
     )
+    const parsedSelectedModel =
+      parsed.disposition === "no_answer" || parsed.disposition === "answer_byte_limit"
+        ? selectedModel
+        : failedSelectedModel
     await chargeFailedAttempt(input, {
       attemptId,
       caseId: privateCase.case_id,
@@ -1750,9 +1982,11 @@ async function executeRunner<A extends string, P extends number>(
       ...(classification.transport === undefined ? {} : { transport: classification.transport }),
       ...(outage === undefined ? {} : { outage }),
       ...(runnerReport === undefined ? {} : { runnerReport }),
+      ...(parsedSelectedModel === undefined ? {} : { selectedModel: parsedSelectedModel }),
     })
     throwAfterLocalCancellation(input.signal, execution.cleanup)
-    return stopsRun(runnerReport) ? runnerStop(input.arm, runnerReport) : run
+    if (stopsRun(runnerReport)) return runnerStop(input.arm, runnerReport)
+    return modelStop ?? run
   }
   const { chargedUsd, ...cost } = chargeReportedUsage(input, attemptId, parsed.usage)
   const credentialScan = await outputCredentialScan(input, parsed.answer, execution.output)
@@ -1760,16 +1994,20 @@ async function executeRunner<A extends string, P extends number>(
     throw credentialScanStop(input, execution.cleanup, credentialScan.status)
   const { responseModel } = parsed.usage
   const answerStop = recordedAnswerStop(parsed.usage.answerEnd, evalCase.budget.max_tokens)
+  const imageDelivery = recordedImageDelivery(parsed.usage.images, input.runner)
   await record(input, privateCase.case_id, "runner", dockerRequest, execution.receipt, {
     ...cost,
     ...(runnerReport === undefined ? {} : { runnerReport }),
     ...(answerStop === undefined ? {} : { answerStop }),
+    ...(imageDelivery === undefined ? {} : { imageDelivery }),
     ...(responseModel === undefined ? {} : { responseModel }),
+    ...(selectedModel === undefined ? {} : { selectedModel }),
   })
   throwAfterLocalCancellation(input.signal, execution.cleanup)
   // The answer of an attempt that stops the run is not used: the CLI that gave it is not the one
   // the plan names, or it does not behave as Goppi tested it.
   if (stopsRun(runnerReport)) return runnerStop(input.arm, runnerReport)
+  if (modelStop !== undefined) return modelStop
   const overCaseBudget = compareCostWithLimit(chargedUsd, evalCase.budget.max_cost_usd) === "above"
   const overRolloutBudget =
     compareCostWithLimit(input.budgetLedger.piReportedCostUsd, input.budget.maxCostUsd) === "above"
@@ -1850,9 +2088,13 @@ async function chargeFailedAttempt<A extends string, P extends number>(
     readonly outputLimit: number
     readonly disposition: CaseRun["disposition"]
     readonly runnerReport?: RunnerReport
+    readonly selectedModel?: SelectedModelRecord
   }>,
 ): Promise<void> {
-  const reported = attempt.runnerReport === undefined ? {} : { runnerReport: attempt.runnerReport }
+  const reported = {
+    ...(attempt.runnerReport === undefined ? {} : { runnerReport: attempt.runnerReport }),
+    ...(attempt.selectedModel === undefined ? {} : { selectedModel: attempt.selectedModel }),
+  }
   // Lower-bound usage: `undefined` when no assistant message completed, which is unknown cost and
   // never zero.
   const observed = attempt.adapter.estimateCompletedUsage(attempt.capture)
@@ -1877,11 +2119,13 @@ async function chargeFailedAttempt<A extends string, P extends number>(
         ? "output_size_limit"
         : attempt.disposition,
     )
+    const imageDelivery = recordedImageDelivery(observed.images, input.runner)
     await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt, {
       ...reported,
       ...settled,
       ...(attempt.outage === undefined ? {} : { providerOutage: attempt.outage }),
       ...(answerStop === undefined ? {} : { answerStop }),
+      ...(imageDelivery === undefined ? {} : { imageDelivery }),
       ...(responseModel === undefined ? {} : { responseModel }),
     })
     return
@@ -1897,6 +2141,25 @@ async function chargeFailedAttempt<A extends string, P extends number>(
     return
   }
   input.budgetLedger.consecutiveTransportFailures = 0
+  const open =
+    attempt.receipt.termination_reason === "timeout" &&
+    !("stdout" in attempt.receipt && attempt.receipt.stdout.truncated) &&
+    attempt.capture.onlyOpenRequestBytes !== undefined &&
+    isPiRunnerProfile(input.runner.profile)
+      ? openRequestCost(input.runner, {
+          bytes: attempt.capture.onlyOpenRequestBytes,
+          maxOutputTokens: attempt.outputLimit,
+        })
+      : undefined
+  if (open !== undefined) {
+    input.budgetLedger.assumedCostUsd =
+      (input.budgetLedger.assumedCostUsd ?? 0) + open.at_most.cost_usd
+    await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt, {
+      ...reported,
+      unknownCost: open,
+    })
+    return
+  }
   markUnknownCost(input, attempt.attemptId)
   await record(input, attempt.caseId, "runner", attempt.request, attempt.receipt, reported)
 }
@@ -2073,7 +2336,9 @@ function transportCost(
 function unreportedCost(
   unknownCost: RecordedRunnerAttempt["unknownCost"],
 ): UnreportedAttemptCost | undefined {
-  return unknownCost === undefined || unknownCost.kind === "transport_error"
+  return unknownCost === undefined ||
+    unknownCost.kind === "transport_error" ||
+    unknownCost.kind === "open_request"
     ? undefined
     : unknownCost
 }
@@ -2337,7 +2602,7 @@ function requiredExecutionCase<A extends string, P extends number>(
  */
 async function settleTransportOutage<A extends string, P extends number>(
   input: AnyArmExecutionInput<A, P>,
-): Promise<string | undefined> {
+): Promise<Readonly<{ cause: EarlyStopCause; limitation: string }> | undefined> {
   const ledger = input.budgetLedger
   const attemptId = ledger.pendingTransportOutage
   if (attemptId === undefined) return undefined
@@ -2352,7 +2617,10 @@ async function settleTransportOutage<A extends string, P extends number>(
       ? resolveRunnerTransportProbeTarget(input.runner)
       : null
   if (input.transportWait === undefined && probeTarget === null) {
-    return "Transport failure ended this stage without an endpoint connectivity probe: no explicit endpoint was declared on the runner, so Goppi did not guess a provider host to probe."
+    return {
+      cause: "transport_probe_unavailable",
+      limitation: TRANSPORT_PROBE_UNAVAILABLE_LIMITATION,
+    }
   }
   const wait = await waitForTransport({
     attemptId,
@@ -2375,8 +2643,11 @@ async function settleTransportOutage<A extends string, P extends number>(
     return undefined
   }
   return budgetSeconds < perOutageSeconds
-    ? transportCeilingLimitation(ledger.transportWaitedSeconds, ceilingSeconds)
-    : transportOutageLimitation(wait)
+    ? {
+        cause: "transport_wait_ceiling",
+        limitation: transportCeilingLimitation(ledger.transportWaitedSeconds, ceilingSeconds),
+      }
+    : { cause: "transport_outage", limitation: transportOutageLimitation(wait) }
 }
 
 function reportTransportWaitProgress<A extends string, P extends number>(
@@ -2424,8 +2695,10 @@ async function record<A extends string, P extends number>(
     unknownCost?: UnknownAttemptCost
     providerOutage?: AgentRunnerProviderOutage
     answerStop?: AnswerStop
+    imageDelivery?: ImageDelivery
     runnerReport?: RunnerReport
     responseModel?: ResponseModelRecord
+    selectedModel?: SelectedModelRecord
   }> = {},
 ): Promise<void> {
   const {
@@ -2434,8 +2707,10 @@ async function record<A extends string, P extends number>(
     unknownCost,
     providerOutage,
     answerStop,
+    imageDelivery,
     runnerReport,
     responseModel,
+    selectedModel,
   } = facts
   const common = {
     arm: input.arm,
@@ -2456,8 +2731,10 @@ async function record<A extends string, P extends number>(
         : { unknownCost }),
     ...(providerOutage === undefined ? {} : { providerOutage }),
     ...(answerStop === undefined ? {} : { answerStop }),
+    ...(imageDelivery === undefined ? {} : { imageDelivery }),
     ...(runnerReport === undefined ? {} : { runnerReport }),
     ...(responseModel === undefined ? {} : { responseModel }),
+    ...(selectedModel === undefined ? {} : { selectedModel }),
   }
   switch (input.backend) {
     case "native":
@@ -2568,12 +2845,14 @@ function armStop<
 >(
   arm: A,
   reason: "budget" | "partial",
+  cause: EarlyStopCause,
   limitation: string,
   partialOutcomes: readonly Outcome[] = [],
 ): Readonly<{
   kind: "stopped"
   arm: A
   reason: "budget" | "partial"
+  cause: EarlyStopCause
   limitation: string
   partialOutcomes: readonly Outcome[]
 }> {
@@ -2581,9 +2860,14 @@ function armStop<
     kind: "stopped" as const,
     arm,
     reason,
+    cause,
     limitation,
     partialOutcomes,
   }
+}
+
+function runnerUnavailableStop<A extends string>(arm: A) {
+  return armStop<A, never>(arm, "partial", "runner_unavailable", RUNNER_UNAVAILABLE_LIMITATION)
 }
 
 /** Ends the arm, and so the run, at an attempt whose CLI cannot serve any later case. */
@@ -2591,7 +2875,44 @@ function runnerStop<A extends string>(
   arm: A,
   report: Parameters<typeof runnerStopLimitation>[0],
 ): EmptyArmStop<A> {
-  return armStop(arm, "partial", runnerStopLimitation(report))
+  return armStop<A, never>(arm, "partial", "runner_stop", runnerStopLimitation(report))
+}
+
+function plannedPiModel(runner: AnyArmExecutionInput["runner"]): SelectedModel | undefined {
+  if (
+    !isPiRunnerProfile(runner.profile) ||
+    !("provider" in runner) ||
+    runner.provider === undefined ||
+    !("model" in runner)
+  )
+    return undefined
+  return { provider: runner.provider, model: runner.model }
+}
+
+function safeSelectedModel(model: SelectedModel): SelectedModel {
+  return {
+    provider: normalizeSafeIdentifier(model.provider),
+    model: normalizeSafeIdentifier(model.model),
+  }
+}
+
+/** Ends a price-declared Pi run when the harness selects another model or provider than the plan's. */
+function selectedModelStop<A extends string>(
+  arm: A,
+  runner: AnyArmExecutionInput["runner"],
+  record: SelectedModelRecord | undefined,
+): EmptyArmStop<A> | undefined {
+  if (record === undefined || !stopsOnSelectedModelChange(runner)) return undefined
+  const rawPlan = plannedPiModel(runner)
+  if (rawPlan === undefined) return undefined
+  const safePlan = safeSelectedModel(rawPlan)
+  if (!recordHasOtherSelectedModel(safePlan, record)) return undefined
+  return armStop<A, never>(
+    arm,
+    "partial",
+    "selected_model_changed",
+    selectedModelChangedLimitation(safePlan, recordOtherSelectedModels(safePlan, record)),
+  )
 }
 
 function partialRunnerOutcomes<A extends string, P extends number>(

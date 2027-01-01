@@ -290,6 +290,106 @@ describe("architecture metrics: export use", () => {
       "sdkTestOnly",
     ])
   })
+
+  test("keeps declaration files and separates external re-exports from local symbols", async () => {
+    const root = await fixtureTree({
+      "package.json": JSON.stringify({
+        name: "sample-pkg",
+        exports: { "./origin": "./src/origin.ts" },
+        imports: {
+          "#local": "./src/subpath.ts",
+          "#external": "fake-dep",
+        },
+      }),
+      "node_modules/fake-dep/package.json": JSON.stringify({
+        name: "fake-dep",
+        types: "./index.d.ts",
+      }),
+      "node_modules/fake-dep/index.d.ts": "export declare const dead: number\n",
+      "src/origin.ts": "export const used = 1\nexport const dead = 2\n",
+      "src/subpath.ts": "export const viaSubpath = 1\nexport const schemaConst = 'goppi.sub.v1'\n",
+      "src/consumer.ts": [
+        '/// <reference types="node" />',
+        'import { readFileSync } from "node:fs"',
+        'import { dead } from "fake-dep"',
+        'import { dead as extSubpath } from "#external"',
+        'import { viaSubpath, schemaConst } from "#local"',
+        'import { used } from "sample-pkg/origin"',
+        'import { missing } from "./does-not-exist.js"',
+        'export { readFileSync } from "node:fs"',
+        'export { dead as reexportedDead } from "fake-dep"',
+        "export function result() { return { schema: schemaConst, refs: [readFileSync, dead, extSubpath, viaSubpath, used, missing] } }",
+      ].join("\n"),
+    })
+    const files = new Map<string, "src">([
+      ["src/origin.ts", "src"],
+      ["src/subpath.ts", "src"],
+      ["src/consumer.ts", "src"],
+    ])
+    const program = createRepositoryProgram(root, files)
+    expect(program.getSourceFile(join(root, "node_modules/fake-dep/index.d.ts"))).toBeDefined()
+    expect(program.getGlobalDiagnostics()).toEqual([])
+
+    const rows = classifyExports(program, {
+      root,
+      files,
+      publicEntry: "src/consumer.ts",
+      entries: ["src/consumer.ts"],
+    })
+    expect(rows.map(({ path, name, category }) => `${path} ${name} ${category}`)).toEqual([
+      "src/consumer.ts result unimported_public_sdk",
+      "src/origin.ts used imported_by_src",
+      "src/origin.ts dead unused_dead",
+      "src/subpath.ts viaSubpath imported_by_src",
+      "src/subpath.ts schemaConst imported_by_src",
+    ])
+
+    // Also works when root is a subdirectory (`--source-root`) whose package.json lives in parent.
+    const subProgram = createRepositoryProgram(
+      join(root, "src"),
+      new Map([
+        ["origin.ts", "src"],
+        ["subpath.ts", "src"],
+        ["consumer.ts", "src"],
+      ]),
+    )
+    const schemas = classifySchemaVersions(
+      subProgram,
+      new Map([
+        [join(root, "src/subpath.ts"), "subpath.ts"],
+        [join(root, "src/consumer.ts"), "consumer.ts"],
+      ]),
+    )
+    expect(schemas).toEqual([
+      {
+        family: "sub",
+        version: 1,
+        status: "current_written",
+        written_at: ["consumer.ts:10"],
+      },
+    ])
+  })
+
+  test("keeps JavaScript JSDoc types and missing-module diagnostics", async () => {
+    const root = await fixtureTree({
+      "scripts/input.js": "/** @type {string} */\nexport const input = JSON.parse('1')",
+      "src/consumer.ts": [
+        'import { input } from "../scripts/input.js"',
+        'import { absent } from "./missing.js"',
+        "export const value: number = input",
+      ].join("\n"),
+    })
+    const program = createRepositoryProgram(
+      root,
+      new Map([
+        ["scripts/input.js", "scripts"],
+        ["src/consumer.ts", "src"],
+      ]),
+    )
+    const consumer = program.getSourceFile(join(root, "src/consumer.ts"))
+    expect(consumer).toBeDefined()
+    expect(program.getSemanticDiagnostics(consumer).map(({ code }) => code)).toEqual([2307, 2322])
+  })
 })
 
 describe("architecture metrics: schema versions", () => {

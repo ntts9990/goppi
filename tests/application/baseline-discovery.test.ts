@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmod,
@@ -14,7 +15,6 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as baselineActivityAdmission from "../../src/application/baseline-discovery/baseline-activity-admission.js"
 import { acquireBaselineActivity } from "../../src/application/baseline-discovery/baseline-activity-admission.js"
@@ -24,11 +24,20 @@ import {
   sealBaselineActivityReconciliationResult,
 } from "../../src/application/baseline-discovery/baseline-activity-contracts.js"
 import { createBaselineActivityStore } from "../../src/application/baseline-discovery/baseline-activity-store.js"
-import { createBaselineExecuteOutput } from "../../src/application/baseline-discovery/command-output.js"
 import {
+  createBaselineExecuteOutput,
+  createBaselineInspectOutput,
+} from "../../src/application/baseline-discovery/command-output.js"
+import {
+  AnyBaselineDiscoveryResultSchema,
   BaselineDiscoveryResultV2Schema,
   sealBaselineResult,
+  verifyBaselineResult,
 } from "../../src/application/baseline-discovery/contracts.js"
+import {
+  BaselineCaseExchangeRowV2Schema,
+  exportBaselineDiscoveryV2,
+} from "../../src/application/baseline-discovery/export-v2.js"
 import { renderBaselineDiscovery } from "../../src/application/baseline-discovery/presentation.js"
 import {
   executeBaselineDiscovery,
@@ -53,6 +62,7 @@ import {
 } from "../../src/application/live-execution/native-claude-preview.js"
 import { readNativePiBaseIdentityForProfile } from "../../src/application/live-execution/native-pi-identity.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import { baselineRunFailure } from "../../src/application/live-execution/run-failure.js"
 import { readRestoredBaselineObservation } from "../../src/application/observations/archive.js"
 import { PendingBaselineAnswerMetadataListSchema } from "../../src/application/observations/pending-query.js"
 import {
@@ -64,6 +74,7 @@ import { VerifierEvidenceBundleSchema } from "../../src/binding/types.js"
 import { runCli } from "../../src/cli/run.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
+import { CLAUDE_API_KEY_VARIABLE } from "../../src/runner/claude-agent-runner.js"
 import {
   type AnyNativeProcessRequest,
   calculateAnyNativeRequestDigest,
@@ -77,6 +88,7 @@ import {
   providerTextIn,
   QUOTED_KEY_ERROR,
 } from "../support/provider-text-scan.js"
+import { withVerifierCode } from "./baseline-discovery-fixture.js"
 import {
   CLAUDE_LOOPBACK_ISOLATED,
   createClaudeLoopbackProvider,
@@ -89,6 +101,7 @@ import {
   FAKE_CLAUDE_KEY,
   FAKE_CLAUDE_KEY_VARIABLE,
   FAKE_CLAUDE_PROMPTS_FILE,
+  NO_BUBBLEWRAP_MESSAGE,
   OTHER_MODEL_ANSWERS,
   PASSING_PROVIDER_ERRORS,
   setFakeClaudeBehavior,
@@ -237,7 +250,7 @@ describe("product baseline discovery", () => {
     300_000,
   )
   it.skipIf(!CLAUDE_LOOPBACK_ISOLATED)(
-    "stops the installed Claude CLI at the first refusal of its key",
+    "stops the installed Claude CLI at the first refusal of its key, its account or its model",
     async () => {
       for (const [refusal, stop] of [
         [
@@ -245,6 +258,8 @@ describe("product baseline discovery", () => {
           "api_key_refused",
         ],
         [{ status: 403, type: "permission_error", message: "No permission." }, "api_key_refused"],
+        [{ status: 402, type: "billing_error", message: "No credit." }, "billing_refused"],
+        [{ status: 404, type: "not_found_error", message: "No such model." }, "model_not_found"],
         [
           {
             status: 400,
@@ -272,8 +287,9 @@ describe("product baseline discovery", () => {
               },
             ],
           })
-          // For HTTP 400, Claude Code tries other request forms before it gives up.
-          if (refusal.status !== 400) expect(provider.requests).toHaveLength(1)
+          // For HTTP 400 and 404, Claude Code tries other request forms before it gives up.
+          if (refusal.status !== 400 && refusal.status !== 404)
+            expect(provider.requests).toHaveLength(1)
           expect(await filesContaining(join(fixture.root, ".goppi"), refusal.message)).toEqual([])
           expect(await filesContaining(fixture.root, FAKE_CLAUDE_KEY)).toEqual([])
         } finally {
@@ -579,6 +595,41 @@ describe("product baseline discovery", () => {
       )
     },
   )
+  it("grades the case that finished before the provider refused the key", async () => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount()
+    const planned = preparation.approved.explore_case_ids.length
+    await setFakeClaudeBehavior(fixture.root, {
+      whenPrompt: "CLAUDE_HARNESS_SENTINEL_COMMAND",
+      whenRuns: [2],
+      run: { providerError: { kind: "authentication_failed", status: 401 } },
+    })
+    const execute = () =>
+      executeBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        authorization: baselineGrant(alias, preparation.input_binding_digest, planned, 1),
+        environment: { [FAKE_CLAUDE_KEY_VARIABLE]: FAKE_CLAUDE_KEY },
+        now: new Date("2026-10-11T01:00:00.000Z"),
+      })
+    const result = await execute()
+    expect(result).toMatchObject({
+      status: "partial",
+      terminal_reason: "partial",
+      stop: { cause: "runner_stop" },
+      observed_cases: 1,
+      missing: planned - 1,
+      fresh_runner_attempts_started: 2,
+      runner_reports: [{}, { stop: "api_key_refused" }],
+    })
+    const human = renderBaselineDiscovery(createBaselineExecuteOutput(result, undefined))
+    expect(human).toContain("(authentication_failed, HTTP 401); no later case started.")
+    expect(human).toContain("What you can do: Correct the cause that this result names")
+    // The key works again, but the stored result is returned and no session starts.
+    await setFakeClaudeBehavior(fixture.root, {})
+    expect(await execute()).toEqual(result)
+    const prompts = await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+    expect(prompts.match(/CLAUDE_HARNESS_SENTINEL_COMMAND/gu)).toHaveLength(2)
+  })
   it.each([
     [
       "a refused key",
@@ -605,11 +656,50 @@ describe("product baseline discovery", () => {
       "workspace_required",
     ],
     [
+      "a payment error",
+      { kind: "billing_error", status: 402, text: "PROVIDER_ERROR_TEXT" },
+      {
+        failure_code: "CLAUDE_BILLING_REFUSED",
+        message:
+          "The provider refused the request because of the billing of the account (billing_error, HTTP 402). Goppi started no later case.",
+      },
+      "billing_refused",
+    ],
+    [
+      "a model or an address that the provider does not find",
+      { kind: "model_not_found", status: 404, text: "PROVIDER_ERROR_TEXT" },
+      {
+        failure_code: "CLAUDE_MODEL_NOT_FOUND",
+        message:
+          "The provider answered that it did not find the model of this plan, or the address of the request (model_not_found, HTTP 404). Goppi started no later case.",
+      },
+      "model_not_found",
+    ],
+    [
       "a server error in every case",
       { kind: "server_error", status: 500 },
       {
         failure_code: "RUN_MEASURED_NOTHING",
         message: "No case of this run has an outcome (server_error, HTTP 500).",
+      },
+      undefined,
+    ],
+    // The CLI names the kind from this text, also when the provider only repeats a part of the case.
+    [
+      "HTTP 500 whose text names the credit balance",
+      { kind: "billing_error", status: 500, text: "credit balance is too low" },
+      {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message: "No case of this run has an outcome (billing_error, HTTP 500).",
+      },
+      undefined,
+    ],
+    [
+      "HTTP 529 whose text names the credit balance",
+      { kind: "billing_error", status: 529, text: "credit balance is too low" },
+      {
+        failure_code: "RUN_MEASURED_NOTHING",
+        message: "No case of this run has an outcome (billing_error, HTTP 529).",
       },
       undefined,
     ],
@@ -681,33 +771,233 @@ describe("product baseline discovery", () => {
     // The kind and the status are kept, never the provider's sentence.
     expect(await filesContaining(join(fixture.root, ".goppi"), "PROVIDER_ERROR_TEXT")).toEqual([])
   })
-  it("fails a Claude account baseline whose budget ended it before a case had a verdict", async () => {
-    const { fixture, preparation, alias } = await preparedClaudeAccount()
-    expect(preparation.approved.explore_case_ids.length).toBeGreaterThan(1)
-    // The only attempt answers, and the run stops before a verifier judges the answer.
+  // A balance is often used up in the middle of a run. The answers from before it must count.
+  it.each([
+    ["HTTP 402", { kind: "billing_error", status: 402 }, 2, "yes"],
+    ["HTTP 404", { kind: "model_not_found", status: 404 }, 2, "yes"],
+    ["HTTP 400 for an empty balance", { kind: "billing_error", status: 400 }, 2, "yes"],
+    ["HTTP 402 in the middle", { kind: "billing_error", status: 402 }, 3, "yes"],
+    // An administrator setting can turn the retries of the CLI on.
+    ["a retried HTTP 402", { kind: "billing_error", status: 402, retries: "ends" }, 3, "yes"],
+    ["a retried HTTP 404", { kind: "model_not_found", status: 404, retries: "ends" }, 3, "yes"],
+    // A failure counts too. If the run stopped here, only the failure would be left of it.
+    ["HTTP 402 after a counted failure", { kind: "billing_error", status: 402 }, 3, "failure"],
+  ] as const)(
+    "leaves out only the second case for %s, and keeps the outcomes of the others",
+    async (_label, providerError, cases, first) => {
+      const { fixture, preparation, alias } = await preparedClaudeAccount(
+        writeFakeClaudeAccount,
+        {},
+        cases,
+      )
+      expect(preparation.approved.explore_case_ids).toHaveLength(cases)
+      const whenPrompt = "CLAUDE_HARNESS_SENTINEL_COMMAND"
+      await setFakeClaudeBehavior(fixture.root, {
+        repeatsAnswer: true,
+        whenPrompt,
+        whenRuns: [2],
+        run: { providerError },
+        ...(first === "failure"
+          ? { runs: { 1: { unanswered: { subtype: "error_max_turns" } } } }
+          : {}),
+      })
+      const run = await claudeBaselineCli(fixture.root, {
+        alias,
+        digest: preparation.input_binding_digest,
+        attempts: cases,
+      })
+      const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+      const ended = await run([...execute, "--human"])
+      expect(ended.stdout).toContain(
+        `Cases: ${cases} planned; ${cases - 1} observed; ${first === "failure" ? cases - 2 : cases - 1} passed; ${first === "failure" ? 1 : 0} failed; 1 missing.`,
+      )
+      expect(ended.stdout).toContain(
+        `Claude Code reported an error in 1 attempt (${providerError.kind}, HTTP ${providerError.status})`,
+      )
+      expect(ended.exitCode).toBe(0)
+      const { data } = JSON.parse((await run([...execute, "--json"])).stdout)
+      expect(JSON.stringify(data)).not.toMatch(/"stop"|no later case started/u)
+      const prompts = await readFile(join(fixture.root, FAKE_CLAUDE_PROMPTS_FILE), "utf8")
+      expect(prompts.split(whenPrompt)).toHaveLength(cases + 1)
+    },
+  )
+  it.each([
+    // No case has an outcome yet, so a stop costs nothing.
+    [
+      "HTTP 402 after a missing case",
+      { providerError: { kind: "overloaded", status: 529 } },
+      { kind: "billing_error", status: 402 },
+      "billing_refused",
+    ],
+    // As in 0.0.6: the later cases cannot run, also when a case has an outcome.
+    [
+      "HTTP 401 after an answer",
+      {},
+      { kind: "authentication_failed", status: 401 },
+      "api_key_refused",
+    ],
+  ] as const)("stops at %s", async (_label, first, providerError, stop) => {
+    const { fixture, preparation, alias } = await preparedClaudeAccount(
+      writeFakeClaudeAccount,
+      {},
+      3,
+    )
+    await setFakeClaudeBehavior(fixture.root, {
+      repeatsAnswer: true,
+      runs: { 1: first, 2: { providerError } },
+    })
+    const run = await claudeBaselineCli(fixture.root, {
+      alias,
+      digest: preparation.input_binding_digest,
+      attempts: 3,
+    })
+    const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+    const ended = await run([...execute, "--json"])
+    expect(ended.exitCode).toBe(3)
+    const { result } = JSON.parse(ended.stdout).data
+    expect(result.fresh_runner_attempts_started).toBe(2)
+    expect(result.runner_reports.at(-1)).toMatchObject({ stop, http_status: providerError.status })
+  })
+  it("tells that Claude Code needs bubblewrap, in Goppi's words", async () => {
+    const text = `${NO_BUBBLEWRAP_MESSAGE} STDERR_CANARY`
+    const { failed, screens, root } = await failedClaudeStart({ variable: "HOME", text })
+    expect(failed.data).toMatchObject({
+      failure_code: "CLAUDE_BUBBLEWRAP_REQUIRED",
+      message:
+        "Claude Code did not start, because it needs bubblewrap and did not find it on this computer. Goppi started no later case.",
+      remediation: expect.stringContaining("sudo apt-get install -y bubblewrap"),
+      result: {
+        fresh_runner_attempts_started: 1,
+        runner_reports: [{ exit_code: 1, stop: "bubblewrap_required" }],
+      },
+    })
+    expect(screens).not.toContain("subprocess env scrubbing")
+    expect(screens).not.toContain("STDERR_CANARY")
+    expect(await filesContaining(root, "STDERR_CANARY")).toEqual([])
+  })
+  it("gives a command without the key that shows an error which only a Goppi start has", async () => {
+    // Goppi sets this variable. A start without it, or with --version, shows no error.
+    const variable = "CLAUDE_CODE_NO_MODEL_FALLBACK"
+    const partOfKey = FAKE_CLAUDE_KEY.slice(0, -4)
+    const text = `STDERR_CANARY: cannot start, ${partOfKey}`
+    const { failed, screens, root, executable, behavior } = await failedClaudeStart({
+      variable,
+      text,
+    })
+    expect(failed.data).toMatchObject({
+      failure_code: "CLAUDE_CLI_FAILED",
+      message:
+        "Claude Code ended with an error before it printed a result (exit code 1). Goppi started no later case.",
+      result: { runner_reports: [{ exit_code: 1, stop: "cli_failed" }] },
+    })
+    for (const hidden of ["STDERR_CANARY", partOfKey, FAKE_CLAUDE_KEY]) {
+      expect(screens).not.toContain(hidden)
+      expect(await filesContaining(root, hidden)).toEqual([])
+    }
+    const command = failed.data.remediation.split(" Command: ")[1] ?? ""
+    for (const name of [CLAUDE_API_KEY_VARIABLE, FAKE_CLAUDE_KEY_VARIABLE])
+      expect(command).not.toContain(name)
+
+    await setFakeClaudeBehavior(root, behavior)
+    // The shell of the operator can hold the key, and the command must not pass it on.
+    const temporary = join(root, "command-tmp")
+    await mkdir(temporary)
+    const env = {
+      PATH: process.env["PATH"],
+      TMPDIR: temporary,
+      [CLAUDE_API_KEY_VARIABLE]: FAKE_CLAUDE_KEY,
+    }
+    const start = (file: string, args: readonly string[]) =>
+      spawnSync(file, args, { cwd: root, env, encoding: "utf8", input: "" })
+    expect(start("sh", ["-c", command])).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: `${text}\n`,
+    })
+    expect(await readdir(temporary)).toEqual([])
+    expect(start(executable, ["--version"])).toMatchObject({ status: 0, stderr: "" })
+    const observed = await readFile(join(root, FAKE_CLAUDE_ENVIRONMENT_FILE), "utf8")
+    const [ofCase, ofCommand, ...more] = observed
+      .split("\n")
+      .filter((line) => line.startsWith("run "))
+      .map((line) => line.slice("run ".length).split(","))
+    expect(more).toEqual([])
+    expect(ofCase).toContain(variable)
+    expect(ofCommand).toEqual(ofCase?.filter((name) => name !== CLAUDE_API_KEY_VARIABLE))
+  })
+  it.each([
+    ["a known", NO_BUBBLEWRAP_MESSAGE],
+    ["an unknown", "cannot start"],
+  ])("shows and stores nothing of %s error that quotes the key", async (_label, reason) => {
+    const text = `${reason}\nSTDERR_CANARY key=$KEY`
+    const { failed, screens, root } = await failedClaudeStart({ variable: "HOME", text })
+    expect(failed.data.failure_code).toBe("CREDENTIAL_LEAK_DETECTED")
+    for (const hidden of ["STDERR_CANARY", FAKE_CLAUDE_KEY]) {
+      expect(screens).not.toContain(hidden)
+      expect(await filesContaining(root, hidden)).toEqual([])
+    }
+  })
+  /** The grant allows one session of two. That session answers, and then the run is at its limit. */
+  async function stoppedAtItsLimit(verifierCode?: (code: string) => string) {
+    const { fixture, preparation, alias } = await preparedClaudeAccount(
+      undefined,
+      undefined,
+      undefined,
+      verifierCode,
+    )
+    expect(preparation.approved.explore_case_ids).toHaveLength(2)
     const run = await claudeBaselineCli(fixture.root, {
       alias,
       digest: preparation.input_binding_digest,
       attempts: 1,
     })
-    const ended = await run([
-      "execute",
-      "--run",
-      alias,
-      "--authorization",
-      "claude-grant.json",
-      "--json",
-    ])
+    return (format: "--json" | "--human") =>
+      run(["execute", "--run", alias, "--authorization", "claude-grant.json", format])
+  }
+  it("fails a Claude account baseline whose budget ended it before a case had a verdict", async () => {
+    // The verifier ends without a verdict, so the graded session has no outcome either.
+    const execute = await stoppedAtItsLimit(() => "process.exit(3)")
+    const ended = await execute("--json")
     expect(JSON.parse(ended.stdout)).toMatchObject({
       status: "refused",
       data: {
         failure_code: "RUN_MEASURED_NOTHING",
         message: "No case of this run has an outcome (the run stopped at its budget).",
-        remediation: expect.stringContaining("larger budget"),
+        remediation: expect.stringContaining(
+          "A person must decide whether to start a new run and which limit it has.",
+        ),
         result: { terminal_reason: "budget", observed_cases: 0, fresh_runner_attempts_started: 1 },
       },
     })
     expect(ended.exitCode).toBe(3)
+  })
+  it("ends with 0 and says partial when a baseline stops at its limit after a graded case", async () => {
+    const execute = await stoppedAtItsLimit()
+    const ended = await execute("--json")
+    expect(ended.exitCode).toBe(0)
+    expect(JSON.parse(ended.stdout)).toMatchObject({
+      status: "success",
+      data: {
+        stop: { cause: "rollout_budget" },
+        result: {
+          status: "partial",
+          terminal_reason: "budget",
+          planned_cases: 2,
+          observed_cases: 1,
+          missing: 1,
+          fresh_runner_attempts_started: 1,
+        },
+      },
+    })
+    // The stored result is read again: no session starts, and the screen does not read as complete.
+    const human = await execute("--human")
+    expect(human.exitCode).toBe(0)
+    expect(human.stdout).toMatch(
+      /^Baseline partial: .*\n(?:.*\n)?Cases: 2 planned; 1 observed; 0 passed; 1 failed; 1 missing\.\n/u,
+    )
+    expect(human.stdout).toContain("Stop reason: budget. Missing outcomes are not passes")
+    expect(human.stdout).toContain("Why it stopped: The approved rollout budget")
+    expect(human.stdout).not.toContain("ERROR")
   })
   // The plan allows 0.5 dollars for a case. A verifier judges an answer only within the limits.
   it.each([
@@ -1592,6 +1882,184 @@ describe("product baseline discovery", () => {
     await expect(stat(join(fixture.root, ".goppi/workspaces"))).rejects.toMatchObject({
       code: "ENOENT",
     })
+  })
+
+  /**
+   * Six tasks, the second session times out before any assistant message completed,
+   * so its cost is unknown and no further session starts. The first session had finished: it
+   * must be graded, counted, and present in the export. Grading starts no model session.
+   */
+  it("grades the session that finished when a later one leaves the cost unknown", async () => {
+    const stopped = await piBaselineStoppedByUnknownCost("pi-stopped-early")
+    const { result, fixture, alias } = stopped
+    expect(stopped.operations).toEqual(["runner", "runner", "verifier"])
+    expect(result).toMatchObject({
+      schema: "goppi.baseline_discovery_result.v2",
+      status: "partial",
+      terminal_reason: "partial",
+      stop: { cause: "cost_unknown" },
+      planned_cases: 6,
+      observed_cases: 2,
+      observed_true: 1,
+      observed_false: 1,
+      missing: 4,
+      fresh_runner_attempts_started: 2,
+      runner_reported_cost_usd: 0.000_022_2,
+      cost_is_lower_bound: true,
+    })
+    // A partial run never carries the completed-arm evidence bundle.
+    expect("baseline_evidence" in result).toBe(false)
+
+    const view = await inspectBaselineDiscovery({ projectRoot: fixture.root, alias })
+    expect(view).toMatchObject({ state: "partial", resume_possible: false })
+    expect(view.result).toEqual(result)
+
+    const executed = createBaselineExecuteOutput(result, undefined)
+    const inspected = createBaselineInspectOutput(view)
+    for (const output of [executed, inspected]) {
+      expect(output).toMatchObject({
+        stop: {
+          cause: "cost_unknown",
+          explanation: expect.stringContaining("cost is unknown"),
+          next_step: expect.stringContaining("new alias"),
+        },
+      })
+      const human = renderBaselineDiscovery(output)
+      expect(human).toContain("Cases: 6 planned; 2 observed; 1 passed; 1 failed; 4 missing.")
+      expect(human).toContain("Why it stopped: ")
+      expect(human).toContain("cost is unknown")
+      expect(human).toContain("What you can do: ")
+      expect(human).toContain("The grades of sessions that finished before the stop are kept")
+      expect(human).toContain("do not compute a rate from the observed rows")
+    }
+
+    const output = join(await mkdtemp(join(tmpdir(), "goppi-baseline-stopped-")), "exchange")
+    roots.push(join(output, ".."))
+    await exportBaselineDiscoveryV2({
+      projectRoot: fixture.root,
+      alias,
+      outputRoot: output,
+      generatedAt: "2026-10-11T12:00:00.000Z",
+    })
+    const rows = (await readFile(join(output, "rows.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => BaselineCaseExchangeRowV2Schema.parse(JSON.parse(line)))
+    const statusByCase = new Map(rows.map((row) => [row.case_id, row.outcome.primary_status]))
+    expect(rows).toHaveLength(6)
+    expect(statusByCase.get(stopped.sessionCaseIds[0] ?? "")).toBe("observed_true")
+    expect(statusByCase.get(stopped.sessionCaseIds[1] ?? "")).toBe("observed_false")
+    expect(rows.filter((row) => row.outcome.primary_status === "missing")).toHaveLength(4)
+
+    // The cause is bound to the run it describes: the budget cause needs the budget stop, a
+    // complete run names no cause, and an unknown cause is refused.
+    for (const invalid of [
+      { ...result, stop: { cause: "rollout_budget" } },
+      { ...result, terminal_reason: "budget" },
+      { ...result, status: "complete", terminal_reason: "completed" },
+    ]) {
+      const parsed = AnyBaselineDiscoveryResultSchema.safeParse(invalid)
+      expect(parsed.success).toBe(false)
+      expect(JSON.stringify(parsed.error?.issues)).toContain("baseline discovery stop mismatch")
+    }
+    expect(
+      AnyBaselineDiscoveryResultSchema.safeParse({ ...result, stop: { cause: "anything" } })
+        .success,
+    ).toBe(false)
+
+    // The same result without the `stop` key, sealed again: it reads back byte for byte, and its
+    // output is what it was. A record that 0.0.5 itself wrote is read in the test below.
+    const key = await loadLocalIntegrityKey(fixture.root, { create: false })
+    const {
+      stop: _stop,
+      content_digest: _digest,
+      authentication_tag: _tag,
+      ...legacy
+    } = result as typeof result & { stop?: unknown }
+    const sealed = sealBaselineResult(legacy as Parameters<typeof sealBaselineResult>[0], key)
+    expect("stop" in sealed).toBe(false)
+    const bytes = `${canonicalJson(sealed)}\n`
+    const reread = AnyBaselineDiscoveryResultSchema.parse(JSON.parse(bytes))
+    expect(`${canonicalJson(reread)}\n`).toBe(bytes)
+    expect(createBaselineExecuteOutput(reread, undefined)).not.toHaveProperty("stop")
+    const legacyHuman = renderBaselineDiscovery(createBaselineExecuteOutput(reread, undefined))
+    expect(legacyHuman).toContain("Stop reason: partial. Missing outcomes are not passes")
+    expect(legacyHuman).not.toContain("Why it stopped")
+    await rm(join(fixture.root, ".goppi/baseline-discoveries", alias, "result.json"))
+    await writeFile(
+      join(fixture.root, ".goppi/baseline-discoveries", alias, "result.json"),
+      bytes,
+      {
+        mode: 0o600,
+      },
+    )
+    const legacyView = await inspectBaselineDiscovery({ projectRoot: fixture.root, alias })
+    expect(legacyView.result).toEqual(sealed)
+  })
+
+  /**
+   * `tests/fixtures/stopped-baseline-0.0.6/result.json.raw` is the result that the released 0.0.6
+   * sealed: a session finished before the run stopped at its limit, and 0.0.6 did not grade it.
+   */
+  it("does not grade the finished session of a 0.0.6 record again, and it still measured nothing", async () => {
+    const fixture = join(import.meta.dirname, "../fixtures/stopped-baseline-0.0.6")
+    const bytes = await readFile(join(fixture, "result.json.raw"), "utf8")
+    const key = Buffer.from(
+      (await readFile(join(fixture, "integrity-key.hex"), "utf8")).trim(),
+      "hex",
+    )
+    const result = verifyBaselineResult(JSON.parse(bytes), key)
+    expect(`${canonicalJson(result)}\n`).toBe(bytes)
+    expect(result).toMatchObject({ status: "partial", observed_cases: 0, missing: 6 })
+    expect(result).not.toHaveProperty("stop")
+    const output = createBaselineExecuteOutput(result, undefined)
+    expect(output).not.toHaveProperty("stop")
+    // A failure of a finished run ends the command with exit code 3.
+    expect(baselineRunFailure(result)).toMatchObject({ failure_code: "RUN_MEASURED_NOTHING" })
+    expect(renderBaselineDiscovery(output)).toContain(
+      "Cases: 6 planned; 0 observed; 0 passed; 0 failed; 6 missing.",
+    )
+    // Without an observed case there is no rate to warn about.
+    expect(renderBaselineDiscovery(output)).not.toContain("do not compute a rate")
+  })
+
+  /**
+   * `tests/fixtures/stopped-baseline-0.0.5/result.json.raw` is the result that goppi 0.0.5 sealed
+   * for the scenario above. It graded no session of the stopped run and has no `stop` key.
+   */
+  it("reads a stopped baseline result sealed by 0.0.5, which names no cause, byte for byte", async () => {
+    const fixture = join(import.meta.dirname, "../fixtures/stopped-baseline-0.0.5")
+    const bytes = await readFile(join(fixture, "result.json.raw"), "utf8")
+    const key = Buffer.from(
+      (await readFile(join(fixture, "integrity-key.hex"), "utf8")).trim(),
+      "hex",
+    )
+    const result = verifyBaselineResult(JSON.parse(bytes), key)
+    expect("stop" in result).toBe(false)
+    // The stored file is the canonical form of what was read: nothing was added or defaulted.
+    expect(`${canonicalJson(result)}\n`).toBe(bytes)
+    const { content_digest: digest, authentication_tag: tag, ...payload } = result
+    expect(sealBaselineResult(payload, key)).toMatchObject({
+      content_digest: digest,
+      authentication_tag: tag,
+    })
+    // What 0.0.5 stored: the finished first session is not graded, and only the session that
+    // reached its time limit has an outcome.
+    expect(result).toMatchObject({
+      status: "partial",
+      terminal_reason: "partial",
+      planned_cases: 6,
+      observed_cases: 1,
+      observed_true: 0,
+      observed_false: 1,
+      missing: 5,
+    })
+    const output = createBaselineExecuteOutput(result, undefined)
+    expect(output).not.toHaveProperty("stop")
+    const human = renderBaselineDiscovery(output)
+    expect(human).toContain("Cases: 6 planned; 1 observed; 0 passed; 1 failed; 5 missing.")
+    expect(human).toContain("Stop reason: partial. Missing outcomes are not passes")
+    expect(human).not.toContain("Why it stopped")
   })
 
   it("prepares and executes approved explore cases without proposal or confirm access", async () => {
@@ -2719,6 +3187,71 @@ describe("product baseline discovery", () => {
   })
 })
 
+/** A Pi baseline over six tasks whose second session times out with nothing completed. */
+async function piBaselineStoppedByUnknownCost(alias: string) {
+  const fixture = await createNativeAaFixture({ maxCostUsd: 0.5, exploreCases: 6 })
+  roots.push(fixture.root)
+  const identity = await readNativePiBaseIdentityForProfile(PI_1_8_0_PROFILE_DESCRIPTOR)
+  const preparation = await prepareBaselineDiscovery({
+    projectRoot: fixture.root,
+    alias,
+    plan: {
+      schema: "goppi.baseline_discovery_plan_authoring.v2" as const,
+      plan_id: `${alias}-plan`,
+      approved_draft: fixture.authored.draft.content_digest,
+      backend: "native" as const,
+      runner: {
+        profile: "pi_1_8_0" as const,
+        executable: fixture.plan.runner.executable,
+        profile_identity_digest: identity.base_profile_identity_digest,
+        provider: "openai_compatible" as const,
+        endpoint: "https://models.example.com/v1",
+        declared_model: exampleDeclaredModel(),
+        model: "example-model-1" as const,
+        ordinary_environment_names: [],
+        credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as ["EXAMPLE_PROVIDER_API_KEY"],
+        pi_resources: { extension_entrypoints: [] },
+      },
+      verifier: fixture.plan.verifier,
+      resources: fixture.plan.resources,
+      rollout_budget: {
+        max_fresh_runner_attempts: 6,
+        max_reported_cost_usd: 1,
+        reported_cost_is_not_provider_billing_cap: true as const,
+      },
+      retention_profile: "audit_private" as const,
+    },
+  })
+  expect(preparation.approved.explore_case_ids).toHaveLength(6)
+  const operations: string[] = []
+  const sessionCaseIds: string[] = []
+  const createExecutor: typeof nativeExecutor.createLocalNativeExecutor = (config) => {
+    const delegate = nativeExecutor.createLocalNativeExecutor(config)
+    return {
+      ...delegate,
+      execute: async (request, options) => {
+        operations.push(request.operation)
+        if (request.operation !== "runner") return delegate.execute(request, options)
+        // Sessions run in the order of the approved explore cases.
+        sessionCaseIds.push(preparation.approved.explore_case_ids[sessionCaseIds.length] ?? "")
+        if (sessionCaseIds.length === 2) return timeoutObservation(request)
+        const stdout = piSuccessStream(String(JSON.parse(request.stdin.content).answer))
+        options?.onStdoutChunk?.(new TextEncoder().encode(stdout), "100")
+        return completedObservation(request, stdout)
+      },
+    }
+  }
+  const result = await executeBaselineDiscovery({
+    projectRoot: fixture.root,
+    alias,
+    authorization: baselineGrant(alias, preparation.input_binding_digest, 6, 1),
+    now: new Date("2026-10-11T01:00:00.000Z"),
+    createExecutor,
+    resolvePrivateEnvironment: async () => ({ EXAMPLE_PROVIDER_API_KEY: "offline-pi-canary" }),
+  })
+  return { fixture, alias, result, operations, sessionCaseIds }
+}
+
 function commandRequest(cwd: string, args: readonly string[]) {
   return {
     schema: "goppi.command_request.v1" as const,
@@ -2892,7 +3425,7 @@ function piSuccessStream(answer: string): string {
     role: "assistant",
     content: [{ type: "text", text: answer }],
     api: "openai-responses",
-    provider: "openai",
+    provider: "openai_compatible",
     model: "example-model-1",
     usage: {
       input: 11,
@@ -2954,11 +3487,15 @@ async function prepareClaudeHarness(root: string, sentinel: string) {
 async function preparedClaudeAccount(
   writeExecutable = writeFakeClaudeAccount,
   resources: Readonly<{ workload_timeout_ms?: number; stdout_bytes?: number }> = {},
+  exploreCases?: number,
+  verifierCode?: (code: string) => string,
 ) {
-  const fixture = await createNativeAaFixture({
+  const created = await createNativeAaFixture({
+    ...(exploreCases === undefined ? {} : { exploreCases }),
     maxCostUsd: 0.5,
     attemptTimeoutMs: REAL_CLAUDE_CASE_TIMEOUT_MS,
   })
+  const fixture = { ...created, plan: withVerifierCode(created.plan, verifierCode) }
   roots.push(fixture.root)
   await prepareClaudeHarness(fixture.root, "CLAUDE_HARNESS_SENTINEL_COMMAND")
   const runner = createClaudeAccountRunner({
@@ -2977,7 +3514,7 @@ async function preparedClaudeAccount(
       runner,
     },
   })
-  return { fixture, preparation, alias }
+  return { fixture, preparation, alias, runner }
 }
 
 /** A baseline of the real CLI. Only the provider that its requests reach is not real. */
@@ -3033,6 +3570,39 @@ function previewRunner(fixture: Awaited<ReturnType<typeof createNativeAaFixture>
       endpointClass: "loopback_conformance",
     }),
   })
+}
+
+/** Runs a baseline whose CLI fails before its first event, and reads it again on each screen. */
+async function failedClaudeStart(startFailure: Readonly<{ variable: string; text: string }>) {
+  const { fixture, preparation, alias, runner } = await preparedClaudeAccount()
+  const behavior = { run: { startFailure } }
+  await setFakeClaudeBehavior(fixture.root, behavior)
+  const run = await claudeBaselineCli(fixture.root, {
+    alias,
+    digest: preparation.input_binding_digest,
+    attempts: preparation.approved.explore_case_ids.length,
+  })
+  const execute = ["execute", "--run", alias, "--authorization", "claude-grant.json"]
+  const json = await run([...execute, "--json"])
+  expect(json.exitCode).toBe(3)
+  const printed = [json]
+  for (const args of [
+    [...execute, "--human"],
+    ["inspect", "--run", alias, "--human"],
+  ])
+    printed.push(await run(args))
+  // This file is the test's own. It holds the text that the fake CLI prints.
+  await rm(join(fixture.root, FAKE_CLAUDE_BEHAVIOR_FILE))
+  const failed: Readonly<{
+    data: Readonly<{ failure_code: string; message: string; remediation: string }>
+  }> = JSON.parse(json.stdout)
+  return {
+    failed,
+    screens: JSON.stringify(printed),
+    root: fixture.root,
+    executable: runner.executable.path,
+    behavior,
+  }
 }
 
 /** Runs `goppi baseline` as a user does, with the test key in the variable that the plan names. */

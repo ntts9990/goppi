@@ -1,3 +1,4 @@
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 /**
  * Builds a real project tree for the run summary export: a sealed plan, a manual cycle,
  * the verifier evidence bundles on disk, an integrity key, an alias reservation and an
@@ -151,7 +152,7 @@ export async function createRunProject(options: FixtureOptions = {}): Promise<Ru
   }
   const context = {
     ...cycleFixture.ports.context,
-    measurementPolicy: plan.measurement_policy,
+    measurementPolicy: MeasurementPolicyV2Schema.parse(plan.measurement_policy),
     gatePolicy: plan.gate_policy,
     projectConfigDigest: project.config.content_digest,
   }
@@ -331,7 +332,7 @@ function bindVerifiers(
 }
 
 function planAuthoring(options: FixtureOptions): unknown {
-  const authoring = fixtureAuthoring("v3", options.repeats ?? 1)
+  const authoring = fixtureAuthoring("v5", options.repeats ?? 1)
   const plan =
     options.runner !== "pi"
       ? authoring

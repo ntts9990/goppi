@@ -236,7 +236,27 @@ export function assertReleaseWorkflow(workflow) {
     publishSteps[draft],
     new RegExp(`^ {8}run: ${script} github-release .* --draft$`, "m"),
   )
-  assert.match(publishSteps[npm], new RegExp(`^ {8}run: ${script} publish .* --submit-only$`, "m"))
+  // Both npm steps name the tag, so a tarball of another version stops.
+  const npmStep = (step, name, command) =>
+    assert.equal(
+      step,
+      [
+        `      - name: ${name}`,
+        "        id: npm",
+        "        env:",
+        `          PACKAGE: ${expression("needs.verify.outputs.package")}`,
+        `          EXPECTED_SHA256: ${expression("steps.tag.outputs.sha256")}`,
+        `          RELEASE_TAG: ${expression("github.ref_name")}`,
+        `        run: ${script} ${command}`,
+        "",
+      ].join("\n"),
+    )
+  const verified = `--tarball "$RUNNER_TEMP/package/$PACKAGE" --expected-sha256 "$EXPECTED_SHA256" --tag "$RELEASE_TAG"`
+  npmStep(
+    publishSteps[npm],
+    "Publish the verified bytes to npm",
+    `publish ${verified} --submit-only`,
+  )
   assert.doesNotMatch(publish, new RegExp(`${script} read-back `))
 
   const readback = code(jobs.get("readback"))
@@ -260,7 +280,7 @@ export function assertReleaseWorkflow(workflow) {
     )
     assert.doesNotMatch(step, /--dry-run/)
   }
-  assert.match(readbackSteps[npmRead], new RegExp(`^ {8}run: ${script} read-back `, "m"))
+  npmStep(readbackSteps[npmRead], "Verify npm tarball read-back", `read-back ${verified}`)
   assert.match(readbackSteps[release], new RegExp(`^ {8}run: ${script} github-release `, "m"))
   assert.doesNotMatch(readbackSteps[release], /--draft/)
 

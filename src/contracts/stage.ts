@@ -5,6 +5,12 @@ export const DevelopmentStageSchema = z.enum(["same_batch", "held_in", "held_out
 
 export type DevelopmentStage = z.infer<typeof DevelopmentStageSchema>
 
+export const stageStopCode = {
+  partial: "partial_stage",
+  budget: "budget_stop",
+  hard_failure: "hard_failure",
+} as const
+
 /** A report-only stage that must remain outside development acceptance. */
 export const SealedReportStageSchema = z.literal("sealed_test")
 

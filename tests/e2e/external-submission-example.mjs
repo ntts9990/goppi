@@ -86,10 +86,13 @@ export async function prepareExternalSubmissionExample(root, goppi) {
     harness: join(trial, "harness"),
     behave,
     goppi: (...args) => start(join(bin, "goppi"), args),
-    runExample: (script, args, { extra = {}, ...options } = {}) =>
+    runExample: (script, args, { extra = {}, nodeOptions = [], ...options } = {}) =>
       start(
         process.execPath,
-        [join(examples, script), "--plan", "plan.json", "--repo", "../harness", ...args],
+        [
+          ...[...nodeOptions, join(examples, script)],
+          ...["--plan", "plan.json", "--repo", "../harness", ...args],
+        ],
         { ...options, variables: { ...env, ...extra } },
       ),
     cliRuns: () => readRuns().map((line) => JSON.parse(line)),

@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 import { gzipSync } from "node:zlib"
 import { EOSA_PIN } from "../../scripts/release-gate.mjs"
 import {
@@ -13,6 +14,8 @@ import {
   checkEosaTag,
   compareWithReleaseBranch,
   expectedPackSha256,
+  GH_API_TIMEOUT_MS,
+  ghCommand,
   githubRelease,
   jobSummaryLine,
   main,
@@ -24,6 +27,8 @@ import {
   publish,
   READ_BACK_ATTEMPTS,
   READ_BACK_DELAY_MS,
+  READ_BACK_TIMEOUT_MS,
+  REGISTRY_READ_TIMEOUT_MS,
   RELEASE_PAIRS,
   ReleaseError,
   readBack,
@@ -236,13 +241,154 @@ test("GitHub compares main with the tagged commit", () => {
   assert.throws(
     () =>
       compareWithReleaseBranch("c0ffee", { repository: "owner/repo", gh: gh(1, "", "HTTP 404") }),
-    /gh api repos\/owner\/repo\/compare\/main\.\.\.c0ffee failed: HTTP 404/,
+    {
+      message:
+        "cannot confirm that main of owner/repo contains c0ffee; the branch or the commit may not exist: gh api repos/owner/repo/compare/main...c0ffee failed: HTTP 404",
+    },
+  )
+  // The same reasons as for the eosa tag, with the words of this comparison.
+  assert.throws(
+    () =>
+      compareWithReleaseBranch("c0ffee", {
+        repository: "owner/repo",
+        gh: gh(1, "", "gh: Not Found (HTTP 404)\n"),
+      }),
+    /contains c0ffee; the branch or the commit may not exist: gh api .* failed: gh: Not Found \(HTTP 404\)$/,
+  )
+  for (const status of ["identical", "ahead", "diverged"])
+    assert.equal(
+      compareWithReleaseBranch("c0ffee", { repository: "owner/repo", gh: gh(0, `${status}\n`) }),
+      status,
+    )
+  // An answer of no known form does not say that main lacks the commit.
+  for (const answer of ["", "null", "behind 0", "ahead\nbehind"])
+    assert.throws(
+      () =>
+        compareWithReleaseBranch("c0ffee", { repository: "owner/repo", gh: gh(0, `${answer}\n`) }),
+      {
+        name: "Error",
+        message: `cannot confirm that main of owner/repo contains c0ffee; GitHub gave an answer of no known form: ${JSON.stringify(answer)}`,
+      },
+    )
+  assert.throws(
+    () =>
+      compareWithReleaseBranch("c0ffee", { repository: "owner/repo", gh: gh(0, "ghs_abc123\n") }),
+    /no known form: "\*\*\*"$/,
   )
   assert.throws(
     () => compareWithReleaseBranch("c0ffee", { repository: "", gh: gh(0, "behind") }),
     /GITHUB_REPOSITORY is not set/,
   )
 })
+
+const UNREACHABLE = "GitHub could not be reached; check the network connection"
+const LOGIN = "GitHub did not accept the login: gh has no token, or the token is wrong or expired"
+const spawnError = (code) => Object.assign(new Error(`spawnSync gh ${code}`), { code })
+/**
+ * [what gh returned, the reason, the text after `failed:`]. The texts of gh 2.106.1 are real ones,
+ * except those of 403, 422, 429 and 5xx.
+ */
+const GH_FAILURES = [
+  [
+    { status: 1, stderr: "gh: Not Found (HTTP 404)\n" },
+    "the tag or the commit may not exist",
+    "gh: Not Found (HTTP 404)",
+  ],
+  [
+    { status: 1, stderr: "gh: Bad credentials (HTTP 401)\n" },
+    LOGIN,
+    "gh: Bad credentials (HTTP 401)",
+  ],
+  [
+    {
+      status: 4,
+      stderr: "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, x.\n",
+    },
+    LOGIN,
+    "To get started with GitHub CLI, please run:  gh auth login Alternatively, x.",
+  ],
+  [
+    { status: 1, stderr: "gh: Resource not accessible by integration (HTTP 403)\n" },
+    "GitHub refused the permission: the token may not read this repository",
+    "gh: Resource not accessible by integration (HTTP 403)",
+  ],
+  ...[
+    "gh: API rate limit exceeded for installation ID 1. (HTTP 403)",
+    "gh: Too Many Requests (HTTP 429)",
+  ].map((stderr) => [
+    { status: 1, stderr },
+    "GitHub refused the read because of its rate limit; wait before the next try",
+    stderr,
+  ]),
+  [
+    {
+      status: 1,
+      stderr:
+        "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n",
+    },
+    UNREACHABLE,
+    "error connecting to api.github.com check your internet connection or https://githubstatus.com",
+  ],
+  ...[
+    "proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused",
+    "read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer",
+    "net/http: TLS handshake timeout",
+    "unexpected EOF",
+    "tls: failed to verify certificate: x",
+    "x509: certificate signed by unknown authority",
+    "dial tcp: lookup api.github.com: i/o timeout",
+    "context deadline exceeded",
+    "http2: client connection lost",
+    "http2: server sent GOAWAY and closed the connection",
+    "write: broken pipe",
+    "read tcp 10.0.0.1:1->10.0.0.2:443: read: connection timed out",
+    "read tcp 10.0.0.1:1->10.0.0.2:443: read: operation timed out",
+    "net/http: request canceled (Client.Timeout exceeded while awaiting headers)",
+  ].map((text) => [
+    { status: 1, stderr: `Get "https://x": ${text}` },
+    UNREACHABLE,
+    `Get "https://x": ${text}`,
+  ]),
+  [
+    { status: -1, error: spawnError("ENOENT") },
+    "the GitHub CLI (gh) is not installed or not on PATH",
+    "spawnSync gh ENOENT",
+  ],
+  [
+    { status: -1, error: spawnError("ETIMEDOUT"), signal: "SIGKILL" },
+    "gh did not answer within 60 seconds and was stopped",
+    "spawnSync gh ETIMEDOUT",
+  ],
+  ...["gh: Server Error (HTTP 500)", "gh: HTTP 502", "gh: Service Unavailable (HTTP 503)"].map(
+    (stderr) => [{ status: 1, stderr }, "GitHub had an error on its side; try again later", stderr],
+  ),
+  // A failure of no known kind is called that, and still has a text.
+  [
+    { status: 1, stderr: "gh: Validation Failed (HTTP 422)" },
+    "the reason is unknown",
+    "gh: Validation Failed (HTTP 422)",
+  ],
+  [{ status: 1 }, "the reason is unknown", "it exited 1 and printed no reason"],
+  [{ status: -1, signal: "SIGTERM" }, "the reason is unknown", "it was ended by SIGTERM"],
+  [
+    { status: -1, error: spawnError("EACCES"), stderr: "half a line" },
+    "the reason is unknown",
+    "spawnSync gh EACCES: half a line",
+  ],
+]
+
+const INVALID_TAG_COMPARISONS = [
+  "identical 9",
+  "ahead 0",
+  "behind 9",
+  "diverged 0",
+  "ahead",
+  "ahead -1",
+  "ahead 1.0",
+  "ahead 1.5",
+  "ahead 9007199254740992",
+  `ahead ${"9".repeat(400)}`,
+]
 
 test("the pinned eosa version's tag must contain the accepting commit and the tested commit", async () => {
   await withDir(async (dir) => {
@@ -262,8 +408,9 @@ test("the pinned eosa version's tag must contain the accepting commit and the te
     const check = (answers = {}, tested = E) =>
       checkEosaTag(tested, {
         cwd: dir,
-        gh: (args) => {
+        gh: (args, options) => {
           calls.push(args)
+          assert.deepEqual(options, { timeoutMs: GH_API_TIMEOUT_MS })
           return answers[/compare\/([0-9a-f]+)\.\.\./.exec(args[1])[1]] ?? ahead
         },
       })
@@ -290,29 +437,35 @@ test("the pinned eosa version's tag must contain the accepting commit and the te
     })
     // Each comparison alone stops the release, whatever the other one found.
     for (const [base, role] of roles) {
-      // The tag lacks the commit; an answer of no known form is not a pass either.
-      for (const answer of ["behind 0", "diverged 2", "ahead", "ahead null", ""])
+      // The tag lacks the commit.
+      for (const answer of ["behind 0", "diverged 2"])
         await assert.rejects(check({ [base]: { status: 0, stdout: `${answer}\n`, stderr: "" } }), {
           name: "Error",
           message: `eosa tag ${tag} does not contain ${base}, ${role} (GitHub compares it as ${JSON.stringify(answer)})`,
         })
-      // No such tag, and a tag that cannot be read.
-      for (const stderr of ["gh: Not Found (HTTP 404)", "error connecting to api.github.com"])
-        await assert.rejects(check({ [base]: { status: 1, stdout: "", stderr } }), (error) => {
+      // An answer of no known form is not a pass, and it does not say that the commit is missing.
+      for (const answer of [...INVALID_TAG_COMPARISONS, "ahead null", ""])
+        await assert.rejects(check({ [base]: { status: 0, stdout: `${answer}\n`, stderr: "" } }), {
+          name: "Error",
+          message: `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; GitHub gave an answer of no known form: ${JSON.stringify(answer)}`,
+        })
+      for (const [failure, reason, said] of GH_FAILURES)
+        await assert.rejects(check({ [base]: { stdout: "", stderr: "", ...failure } }), (error) => {
           assert.ok(error instanceof ReleaseError)
-          assert.ok(
-            error.message.startsWith(
-              `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; `,
-            ),
+          assert.equal(
             error.message,
+            `cannot confirm that eosa tag ${tag} contains ${base}, ${role}; ${reason}: gh api repos/ntts9990/eosa/compare/${base}...refs/tags/${tag} failed: ${said}`,
           )
-          assert.ok(error.message.endsWith(stderr), error.message)
           return true
         })
     }
     // Without a usable commit or record, GitHub is not asked.
     calls.length = 0
-    for (const value of [null, "", "main", E.slice(1), E.toUpperCase(), `${E}\n`, `${E}/../x`])
+    for (const value of [
+      ...[null, "", "main", E.slice(1), E.toUpperCase(), `${E}\n`, `${E}/../x`],
+      // A list of one commit reads as that commit in a regular expression.
+      [E],
+    ])
       await assert.rejects(check({}, value), /release gate tested is not 40 lowercase hex digits: /)
     // eosa accepted another contract than the one of this tree.
     const acceptancePath = join(contract, "eosa-acceptance.json")
@@ -322,6 +475,20 @@ test("the pinned eosa version's tag must contain the accepting commit and the te
       JSON.stringify({ ...recorded, contract_sha256: "0".repeat(64) }),
     )
     await assert.rejects(check(), /eosa accepted contract 0{64}, not sha256:/)
+    // The recorded commit in a list, and files that hold no JSON object.
+    await writeFile(acceptancePath, JSON.stringify({ ...recorded, commit: [commit] }))
+    await assert.rejects(check(), /commit must be 40 lowercase hex characters/)
+    await writeFile(acceptancePath, JSON.stringify(recorded))
+    const contractPath = join(contract, "contract.json")
+    const bytes = await readFile(contractPath)
+    for (const text of ["null", "[]", '"text"', "1"]) {
+      await writeFile(contractPath, text)
+      await assert.rejects(check(), {
+        name: "Error",
+        message: "fixtures/exchange-contract/contract.json is not a JSON object",
+      })
+    }
+    await writeFile(contractPath, bytes)
     await rm(acceptancePath)
     await assert.rejects(check(), /cannot read fixtures\/exchange-contract\/eosa-acceptance\.json/)
     assert.deepEqual(calls, [])
@@ -359,7 +526,13 @@ test("the eosa-tag command stops with the reason unless the tag contains both co
     assert.equal(result.tested_ahead_by, 49)
     assert.equal(await readFile(summary, "utf8"), resultLine("eosa-tag", result))
     for (const [answer, args, reason] of [
+      ...INVALID_TAG_COMPARISONS.map((answer) => [
+        answer,
+        undefined,
+        `cannot confirm that eosa tag ${tag} contains ${E}, `,
+      ]),
       ["behind 0", undefined, `eosa tag ${tag} does not contain ${E}, `],
+      ["diverged 2", undefined, `eosa tag ${tag} does not contain ${E}, `],
       ["ahead 49", ["--eosa-commit", ""], "is not 40 lowercase hex digits"],
       ["ahead 49", [], "eosa-tag needs --eosa-commit"],
     ]) {
@@ -368,6 +541,75 @@ test("the eosa-tag command stops with the reason unless the tag contains both co
       assert.equal(refused.stdout, "")
       assert.ok(refused.stderr.includes(reason), refused.stderr)
     }
+  })
+})
+
+/** Runs `body` with `value` for each environment variable, and restores them. */
+async function withEnvironment(values, body) {
+  const before = Object.keys(values).map((name) => [name, process.env[name]])
+  Object.assign(process.env, values)
+  try {
+    return await body()
+  } finally {
+    for (const [name, value] of before)
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+  }
+}
+
+test("a gh that is missing, hangs or prints a token stops with a reason and no token", async () => {
+  await withDir(async (dir) => {
+    const token = "s3cret-token-value"
+    const check = () => checkEosaTag(E, { cwd: new URL("../../", import.meta.url).pathname })
+    const gh = (script) => writeFile(join(dir, "gh"), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    await withEnvironment({ PATH: dir }, () =>
+      assert.rejects(
+        check(),
+        /; the GitHub CLI \(gh\) is not installed or not on PATH: gh api \S+ failed: spawnSync gh ENOENT$/,
+      ),
+    )
+    await withEnvironment(
+      {
+        PATH: `${dir}${delimiter}${process.env.PATH}`,
+        GH_TOKEN: token,
+        GITHUB_TOKEN: "other-value",
+      },
+      async () => {
+        await gh(
+          `echo "bad header: $GH_TOKEN ghp_abcDEF123 github_pat_11AB_cd http://user:pw@proxy.example:1 ghs_12_eyJhead.eyJbody.c2ln-x $GITHUB_TOKEN Authorization: Basic eDpzZWNyZXQ=" >&2; exit 1`,
+        )
+        await assert.rejects(check(), (error) => {
+          assert.doesNotMatch(
+            error.message,
+            /s3cret|abcDEF123|11AB_cd|user:pw|eyJ|c2ln|other-value|eDpz/,
+          )
+          assert.match(
+            error.message,
+            /failed: bad header: \*\*\* \*\*\* \*\*\* http:\/\/\*\*\*@proxy\.example:1 \*\*\* \*\*\* Authorization: Basic \*\*\*$/,
+          )
+          return true
+        })
+        // Tokens that are not in the environment. A commit and npm's variables stay.
+        await gh(
+          `echo "npm_Ab12Cd34 https://x.example/a?token=q1.w-2&b=1#c https://x.example/?b=1&access_token=e3 npm_config_registry ${E} npm_config__authToken=s1x npm_config_//r.example/:_authToken=s2x npm_config__auth='s3x' _password = s4x NODE_AUTH_TOKEN=s5x npm_config_registry=https://r.example/" >&2; exit 1`,
+        )
+        await assert.rejects(check(), (error) => {
+          assert.ok(
+            error.message.endsWith(
+              `failed: *** https://x.example/a?token=***&b=1#c https://x.example/?b=1&access_token=*** npm_config_registry ${E} npm_config__authToken=*** npm_config_//r.example/:_authToken=*** npm_config__auth='***' _password = *** NODE_AUTH_TOKEN=*** npm_config_registry=https://r.example/`,
+            ),
+            error.message,
+          )
+          return true
+        })
+        // The child of the shell keeps the output open, as a helper of gh could.
+        await gh("sleep 20\necho late")
+        const started = Date.now()
+        const { status, error } = ghCommand(["api"], { timeoutMs: 200 })
+        assert.deepEqual([status, error?.code], [-1, "ETIMEDOUT"])
+        assert.ok(Date.now() - started < 10_000)
+      },
+    )
   })
 })
 
@@ -521,6 +763,21 @@ test("the registry is read for the version's tarball SHA-256", async () => {
     /was removed; npm never accepts that version again/,
   )
   await assert.rejects(registrySha256("@scope/x", "1.0.0", options({ [url]: 503 })), /answered 503/)
+  // Each read has a time limit, and a read that hangs says so.
+  await assert.rejects(
+    registrySha256("@scope/x", "1.0.0", {
+      timeoutMs: 20,
+      fetch: (_url, { signal }) =>
+        new Promise((_done, fail) => {
+          const open = setTimeout(() => {}, 10_000)
+          signal.addEventListener("abort", () => {
+            clearTimeout(open)
+            fail(signal.reason)
+          })
+        }),
+    }),
+    /^Error: GET \S+ failed: The operation was aborted due to timeout$/,
+  )
   await assert.rejects(
     registrySha256(
       "@scope/x",
@@ -685,7 +942,9 @@ function lateNpm({ reads, later }) {
   return {
     clock,
     options: {
-      readRegistry: (name, version) => registrySha256(name, version, { fetch }),
+      readRegistry: (name, version, options = {}) =>
+        registrySha256(name, version, { ...options, fetch }),
+      now: () => clock.ms,
       sleep: async (ms) => {
         clock.ms += ms
       },
@@ -700,13 +959,14 @@ test("the read-back passes when npm serves the version later than the old limit 
       const { clock, options } = lateNpm({ reads, later: { versions: ["0.0.3"], bytes } })
       const result = await readBack({ tarball: file, expectedSha256: sha, ...options })
       assert.equal(result.registry_sha256, sha)
-      // It stops at the first read that finds the version.
+      // It stops at the first read that finds the version, always before the 20-minute deadline.
       assert.deepEqual(clock, { reads: reads + 1, ms: reads * READ_BACK_DELAY_MS })
+      assert.ok(clock.ms < READ_BACK_TIMEOUT_MS)
     }
   })
 })
 
-test("the read-back stops after 20 minutes when npm never serves the version", async () => {
+test("the read-back stops within 20 minutes when npm never serves the version", async () => {
   await withTarball("0.0.3", async ({ file, sha }) => {
     // Nothing new, or only another version, which is not the release.
     for (const versions of [[], ["0.0.4"]]) {
@@ -715,7 +975,11 @@ test("the read-back stops after 20 minutes when npm never serves the version", a
         name: "Error",
         message: `npm did not serve @ntts9990/goppi@0.0.3 after ${READ_BACK_ATTEMPTS} reads`,
       })
-      assert.deepEqual(clock, { reads: READ_BACK_ATTEMPTS, ms: 20 * 60_000 })
+      assert.deepEqual(clock, {
+        reads: READ_BACK_ATTEMPTS,
+        ms: (READ_BACK_ATTEMPTS - 1) * READ_BACK_DELAY_MS,
+      })
+      assert.ok(clock.ms < READ_BACK_TIMEOUT_MS)
     }
   })
 })
@@ -734,6 +998,1045 @@ test("the read-back refuses a late version with other bytes at once", async () =
       )
       assert.equal(clock.reads, 31)
     }
+  })
+})
+
+const lostConnection = () => {
+  throw new TypeError("fetch failed", { cause: new Error("read ECONNRESET") })
+}
+const brokenBody = () =>
+  new Response(
+    new ReadableStream({
+      start: (controller) => controller.error(new TypeError("terminated")),
+    }),
+  )
+/** Answers that say nothing about the version: [name, answer, the text of the failure]. */
+const NOT_NOW = [
+  ["503", () => new Response("", { status: 503 }), "answered 503"],
+  ["500", () => new Response("", { status: 500 }), "answered 500"],
+  ["408", () => new Response("", { status: 408 }), "answered 408"],
+  ["429", () => new Response("", { status: 429 }), "answered 429"],
+  ["a lost connection", lostConnection, "failed: fetch failed: read ECONNRESET"],
+  ["a body that ends early", brokenBody, "failed: terminated"],
+]
+const BROKEN_DOCUMENTS = [
+  ["not JSON", () => new Response("<html>"), "is not valid JSON"],
+  ["not an object", () => new Response("null"), "failed: the answer is not a JSON object"],
+  ...[{ dist: {} }, {}, null, false, "invalid"].map((entry) => [
+    `no tarball address in ${JSON.stringify(entry)}`,
+    () => Response.json({ versions: { "0.0.3": entry } }),
+    "failed: the answer has no tarball address for 0.0.3",
+  ]),
+]
+
+/**
+ * An npm that has 0.0.3 with `bytes`, but gives the answers in `document` and `tarball` first. The
+ * clock moves with sleep() and with each request, by `requestMs`. When `respectTimeout` is true, a
+ * request whose `requestMs` reaches its `timeoutMs` cap advances only by `timeoutMs` and aborts as
+ * a timeout.
+ */
+function shakyNpm({
+  bytes,
+  document = [],
+  tarball: file = [],
+  requestMs = 0,
+  respectTimeout = false,
+}) {
+  const clock = { reads: 0, ms: 0 }
+  const timeouts = []
+  const sleeps = []
+  const later = { document: [...document], file: [...file] }
+  let activeTimeoutMs
+  const fetch = async (url) => {
+    const isDocument = url === "https://registry.npmjs.org/@ntts9990%2fgoppi"
+    if (isDocument) clock.reads += 1
+    if (respectTimeout && activeTimeoutMs !== undefined && requestMs >= activeTimeoutMs) {
+      clock.ms += activeTimeoutMs
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
+    }
+    clock.ms += requestMs
+    const answer = (isDocument ? later.document : later.file).shift()
+    if (answer !== undefined) return answer()
+    return new Response(
+      isDocument
+        ? JSON.stringify({ versions: { "0.0.3": { dist: { tarball: "https://x.example/t" } } } })
+        : bytes,
+    )
+  }
+  return {
+    clock,
+    timeouts,
+    sleeps,
+    options: {
+      readRegistry: (name, version, options = {}) => {
+        activeTimeoutMs = options.timeoutMs
+        if (options.timeoutMs !== undefined) timeouts.push(options.timeoutMs)
+        return registrySha256(name, version, { ...options, fetch })
+      },
+      now: () => clock.ms,
+      sleep: async (ms) => {
+        assert.ok(ms > 0, `a wait of ${ms} ms`)
+        sleeps.push(ms)
+        clock.ms += ms
+      },
+    },
+  }
+}
+
+test("the read-back reads again after a failure that can pass, and still checks the bytes", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    const once = [
+      ...[...NOT_NOW, ...BROKEN_DOCUMENTS].map(([name, answer]) => [name, { document: [answer] }]),
+      ...NOT_NOW.map(([name, answer]) => [`${name}, for the tarball`, { tarball: [answer] }]),
+    ]
+    for (const [name, answers] of once) {
+      const good = shakyNpm({ bytes, ...answers })
+      const result = await readBack({ tarball: file, expectedSha256: sha, ...good.options })
+      assert.equal(result.registry_sha256, sha, name)
+      assert.deepEqual(good.clock, { reads: 2, ms: READ_BACK_DELAY_MS }, name)
+      // Other bytes stop at the read that finds them.
+      const other = shakyNpm({ bytes: Buffer.from("other"), ...answers })
+      await assert.rejects(
+        readBack({ tarball: file, expectedSha256: sha, ...other.options }),
+        /npm serves .* not the verified/,
+        name,
+      )
+      assert.deepEqual(other.clock, { reads: 2, ms: READ_BACK_DELAY_MS }, name)
+    }
+  })
+})
+
+test("the read-back stops at once when npm refuses for good", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    const status = (code) => () => new Response("", { status: code })
+    const removed = () => new Response('{"versions":{},"time":{"0.0.3":"2026-12-24"}}')
+    const permanent = [
+      [{ document: [status(400)] }, /answered 400$/],
+      [{ document: [status(401)] }, /answered 401$/],
+      [{ document: [status(403)] }, /answered 403$/],
+      [{ document: [status(410)] }, /answered 410$/],
+      [{ tarball: [status(404)] }, /answered 404$/],
+      [{ document: [removed] }, /was removed; npm never accepts that version again$/],
+    ]
+    for (const [answers, reason] of permanent) {
+      const { clock, options } = shakyNpm({ bytes, ...answers })
+      await assert.rejects(readBack({ tarball: file, expectedSha256: sha, ...options }), reason)
+      assert.deepEqual({ reads: clock.reads, ms: clock.ms }, { reads: 1, ms: 0 })
+      // A permanent refusal after a transient error also stops immediately without another retry.
+      const after503 = shakyNpm({
+        bytes,
+        document: [NOT_NOW[0][1], ...(answers.document ?? [])],
+        tarball: answers.tarball ?? [],
+      })
+      await assert.rejects(
+        readBack({ tarball: file, expectedSha256: sha, ...after503.options }),
+        reason,
+      )
+      assert.deepEqual(
+        { reads: after503.clock.reads, ms: after503.clock.ms },
+        { reads: 2, ms: READ_BACK_DELAY_MS },
+      )
+    }
+  })
+})
+
+test("a read-back that never reads npm finishes within the 20-minute monotonic deadline", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    // Reads that take 0s, 1s, and 7s for every transient/broken answer. The final read's timeout is
+    // capped to the remaining budget, and no sleep starts unless a next read still fits.
+    const expected = [
+      [0, { reads: 120, ms: 1_190_000, lastTimeout: 10_000 }],
+      [1_000, { reads: 110, ms: 1_200_000, lastTimeout: 1_000 }],
+      [7_000, { reads: 71, ms: 1_197_000, lastTimeout: 10_000 }],
+    ]
+    for (const [, answer, text] of [...NOT_NOW, ...BROKEN_DOCUMENTS]) {
+      for (const [requestMs, want] of expected) {
+        const { clock, timeouts, sleeps, options } = shakyNpm({
+          bytes,
+          document: Array(READ_BACK_ATTEMPTS + 1).fill(answer),
+          requestMs,
+        })
+        await assert.rejects(
+          readBack({ tarball: file, expectedSha256: sha, ...options }),
+          (error) => {
+            assert.ok(error instanceof ReleaseError)
+            const reads = `after ${clock.reads} reads; ${clock.reads} of them failed, the last one with: GET `
+            assert.ok(error.message.includes(reads), error.message)
+            assert.ok(error.message.includes(text), error.message)
+            return true
+          },
+        )
+        assert.equal(clock.reads, want.reads, `requestMs=${requestMs}`)
+        assert.equal(clock.ms, want.ms, `requestMs=${requestMs}`)
+        assert.ok(clock.ms <= READ_BACK_TIMEOUT_MS, `${clock.ms}`)
+        assert.equal(timeouts.at(-1), want.lastTimeout, `requestMs=${requestMs}`)
+        assert.ok(
+          timeouts.every((ms) => Number.isInteger(ms) && ms >= 1 && ms <= REGISTRY_READ_TIMEOUT_MS),
+        )
+        assert.ok(sleeps.every((ms) => ms === READ_BACK_DELAY_MS))
+      }
+    }
+    // Hanging 60s reads: 17 full 60s reads + 17 10s sleeps = 1190s; read 18 is capped to 10s and
+    // aborts at exactly 1200s (20m00s), never 20m50s.
+    {
+      const { clock, timeouts, sleeps, options } = shakyNpm({
+        bytes,
+        document: Array(READ_BACK_ATTEMPTS + 1).fill(NOT_NOW[0][1]),
+        requestMs: 60_000,
+        respectTimeout: true,
+      })
+      await assert.rejects(
+        readBack({ tarball: file, expectedSha256: sha, ...options }),
+        (error) => {
+          assert.ok(error instanceof ReleaseError)
+          assert.match(
+            error.message,
+            /after 18 reads; 18 of them failed, the last one with: GET .* aborted due to timeout/,
+          )
+          return true
+        },
+      )
+      assert.equal(clock.reads, 18)
+      assert.equal(clock.ms, 1_200_000)
+      assert.equal(timeouts.at(-1), 10_000)
+      assert.equal(sleeps.length, 17)
+    }
+    // One failure among the reads of a version that never comes is not the reason, but it is named.
+    const { options } = lateNpm({ reads: 200, later: { versions: [] } })
+    let reads = 0
+    const readRegistry = (name, version, opts) =>
+      ++reads === 5
+        ? registrySha256(name, version, { ...opts, fetch: lostConnection })
+        : options.readRegistry(name, version, opts)
+    await assert.rejects(
+      readBack({ tarball: file, expectedSha256: sha, ...options, readRegistry }),
+      new RegExp(
+        `after ${READ_BACK_ATTEMPTS} reads; 1 of them failed, the last one with: GET \\S+ failed: fetch failed`,
+      ),
+    )
+  })
+})
+
+test("read-back rejects valid responses at or after expiry, accepts 1ms before, and keeps mismatch immediate", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    const otherSha = sha256("other bytes")
+    // After 17 hanging 60s reads + 17 10s sleeps, read 18 starts at 1_190_000ms (10s remaining).
+    const runAtBoundary = async ({ finishAt, servedSha = sha, failBefore = true }) => {
+      let ms = 0
+      let reads = 0
+      const timeouts = []
+      const result = await readBack({
+        tarball: file,
+        expectedSha256: sha,
+        now: () => ms,
+        sleep: async (d) => {
+          ms += d
+        },
+        readRegistry: async (name, version, options = {}) => {
+          reads += 1
+          timeouts.push(options.timeoutMs)
+          if (ms < 1_190_000) {
+            ms += 60_000
+            if (failBefore)
+              return registrySha256(name, version, {
+                fetch: async () => new Response("", { status: 503 }),
+              })
+            return undefined
+          }
+          ms = finishAt
+          return servedSha
+        },
+      })
+      return { result, ms, reads, timeouts }
+    }
+
+    // 1ms before expiry: timely recovery succeeds on the capped final attempt.
+    const timely = await runAtBoundary({ finishAt: READ_BACK_TIMEOUT_MS - 1 })
+    assert.equal(timely.result.registry_sha256, sha)
+    assert.equal(timely.reads, 18)
+    assert.equal(timely.timeouts.at(-1), 10_000)
+
+    // At expiry (20m00.000s) and after expiry: even valid bytes must fail.
+    for (const finishAt of [
+      READ_BACK_TIMEOUT_MS,
+      READ_BACK_TIMEOUT_MS + 1,
+      READ_BACK_TIMEOUT_MS + 5_000,
+    ]) {
+      await assert.rejects(runAtBoundary({ finishAt, failBefore: true }), (error) => {
+        assert.ok(error instanceof ReleaseError)
+        assert.match(
+          error.message,
+          /within the deadline after 18 reads \(response arrived at or after expiry\)/,
+        )
+        assert.match(
+          error.message,
+          /17 earlier reads failed, the last one with: GET .* answered 503/,
+        )
+        return true
+      })
+      await assert.rejects(
+        runAtBoundary({ finishAt, failBefore: false }),
+        /within the deadline after 18 reads \(response arrived at or after expiry\)$/,
+      )
+    }
+
+    // Even on the first attempt, valid bytes arriving before expiry pass and at expiry fail.
+    {
+      let ms = 0
+      const ok = await readBack({
+        tarball: file,
+        expectedSha256: sha,
+        readBackTimeoutMs: 1_000,
+        now: () => ms,
+        readRegistry: async () => {
+          ms = 999
+          return sha
+        },
+      })
+      assert.equal(ok.registry_sha256, sha)
+    }
+    {
+      let ms = 0
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readBackTimeoutMs: 1_000,
+          now: () => ms,
+          readRegistry: async () => {
+            ms = 1_000
+            return sha
+          },
+        }),
+        /within the deadline after 1 reads \(response arrived at or after expiry\)/,
+      )
+    }
+
+    // Mismatched bytes arriving at or after expiry still report the mismatch (never disguised as timeout).
+    for (const finishAt of [READ_BACK_TIMEOUT_MS, READ_BACK_TIMEOUT_MS + 5_000]) {
+      await assert.rejects(
+        runAtBoundary({ finishAt, servedSha: otherSha }),
+        new RegExp(
+          `npm serves @ntts9990/goppi@0\\.0\\.3 with SHA-256 ${otherSha}, not the verified ${sha}`,
+        ),
+      )
+    }
+
+    // Two-step read (metadata then tarball) spanning the boundary: timely succeeds, at expiry fails.
+    for (const [tarballAt, shouldPass] of [
+      [READ_BACK_TIMEOUT_MS - 1, true],
+      [READ_BACK_TIMEOUT_MS, false],
+    ]) {
+      let ms = 0
+      const fetch = async (url) => {
+        if (url.endsWith("goppi")) {
+          if (ms < 1_190_000) {
+            ms += 60_000
+            return new Response("", { status: 503 })
+          }
+          ms = 1_195_000
+          return new Response(
+            JSON.stringify({ versions: { "0.0.3": { dist: { tarball: "https://x.example/t" } } } }),
+          )
+        }
+        ms = tarballAt
+        return new Response(bytes)
+      }
+      const run = readBack({
+        tarball: file,
+        expectedSha256: sha,
+        now: () => ms,
+        sleep: async (d) => {
+          ms += d
+        },
+        readRegistry: (n, v, opts) => registrySha256(n, v, { ...opts, fetch }),
+      })
+      if (shouldPass) assert.equal((await run).registry_sha256, sha)
+      else await assert.rejects(run, /arrived at or after expiry/)
+    }
+  })
+})
+
+test("read-back starts no tarball GET when the monotonic deadline elapses before that fetch", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    // After 17 hanging 60s reads + 17 10s sleeps (1_190_000ms), attempt 18 has 10s left.
+    const runFinalAttempt = async ({ metaEndMs, tarballUrl = "https://x.example/t.tgz" }) => {
+      let ms = 0
+      let tarballGets = 0
+      const fetch = async (url) => {
+        if (url.endsWith("goppi")) {
+          if (ms < 1_190_000) {
+            ms += 60_000
+            return new Response("", { status: 503 })
+          }
+          ms = metaEndMs
+          return new Response(
+            JSON.stringify({ versions: { "0.0.3": { dist: { tarball: tarballUrl } } } }),
+          )
+        }
+        tarballGets += 1
+        return new Response(bytes)
+      }
+      const outcome = await readBack({
+        tarball: file,
+        expectedSha256: sha,
+        now: () => ms,
+        sleep: async (d) => {
+          ms += d
+        },
+        readRegistry: (n, v, opts) => registrySha256(n, v, { ...opts, fetch }),
+      }).then(
+        (result) => ({ ok: true, result }),
+        (error) => ({ ok: false, error }),
+      )
+      return { ...outcome, tarballGets, ms }
+    }
+
+    // Nearby timely success: metadata finishes 1ms before expiry -> tarball GET starts and passes.
+    const timely = await runFinalAttempt({ metaEndMs: READ_BACK_TIMEOUT_MS - 1 })
+    assert.equal(timely.ok, true)
+    assert.equal(timely.result.registry_sha256, sha)
+    assert.equal(timely.tarballGets, 1)
+
+    // At expiry and after expiry: zero tarball GETs are initiated, and URL credentials stay masked.
+    for (const metaEndMs of [
+      READ_BACK_TIMEOUT_MS,
+      READ_BACK_TIMEOUT_MS + 1,
+      READ_BACK_TIMEOUT_MS + 5_000,
+    ]) {
+      const late = await runFinalAttempt({
+        metaEndMs,
+        tarballUrl: "http://user:pw@x.example/t.tgz",
+      })
+      assert.equal(late.ok, false)
+      assert.ok(late.error instanceof ReleaseError)
+      assert.equal(late.tarballGets, 0, `metaEndMs=${metaEndMs}`)
+      assert.match(
+        late.error.message,
+        /after 18 reads; 18 of them failed, the last one with: GET http:\/\/\*\*\*@x\.example\/t\.tgz failed: The operation was aborted due to timeout/,
+      )
+    }
+
+    // Per-read 60s timeout exceeded during attempt 1 metadata: zero tarball GET on attempt 1,
+    // then retry recovers on attempt 2 within the 20-minute budget.
+    {
+      let ms = 0
+      let metadataGets = 0
+      let tarballGets = 0
+      const fetch = async (url) => {
+        if (url.endsWith("goppi")) {
+          metadataGets += 1
+          ms += metadataGets === 1 ? REGISTRY_READ_TIMEOUT_MS : 500
+          return new Response(
+            JSON.stringify({ versions: { "0.0.3": { dist: { tarball: "https://x.example/t" } } } }),
+          )
+        }
+        tarballGets += 1
+        return new Response(bytes)
+      }
+      const recovered = await readBack({
+        tarball: file,
+        expectedSha256: sha,
+        now: () => ms,
+        sleep: async (d) => {
+          ms += d
+        },
+        readRegistry: (n, v, opts) => registrySha256(n, v, { ...opts, fetch }),
+      })
+      assert.equal(recovered.registry_sha256, sha)
+      assert.deepEqual({ metadataGets, tarballGets }, { metadataGets: 2, tarballGets: 1 })
+    }
+
+    // Deadline already elapsed (or partially consumed) between readBackRegistry and registrySha256:
+    // the original monotonic deadline still governs (never reset to startedAt + timeoutMs).
+    {
+      let ms = 0
+      let metadataGets = 0
+      let tarballGets = 0
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readBackTimeoutMs: 1_000,
+          readBackDelayMs: 100,
+          now: () => ms,
+          readRegistry: (n, v, opts) => {
+            // Delay 400ms before entering registrySha256; remaining budget is 600ms, not 1000ms.
+            ms += 400
+            return registrySha256(n, v, {
+              ...opts,
+              fetch: async (url) => {
+                if (url.endsWith("goppi")) {
+                  metadataGets += 1
+                  // Finishes at 1_000ms (at the original deadline, though only 600ms after startedAt).
+                  ms += 600
+                  return new Response(
+                    JSON.stringify({
+                      versions: { "0.0.3": { dist: { tarball: "https://x.example/t" } } },
+                    }),
+                  )
+                }
+                tarballGets += 1
+                return new Response(bytes)
+              },
+            })
+          },
+        }),
+        /GET https:\/\/x\.example\/t failed: The operation was aborted due to timeout/,
+      )
+      assert.deepEqual({ metadataGets, tarballGets }, { metadataGets: 1, tarballGets: 0 })
+    }
+    {
+      const ms = 100
+      let metadataGets = 0
+      let tarballGets = 0
+      await assert.rejects(
+        registrySha256("@ntts9990/goppi", "0.0.3", {
+          timeoutMs: 1_000,
+          deadline: 100,
+          now: () => ms,
+          fetch: async (url) => {
+            if (url.endsWith("goppi")) metadataGets += 1
+            else tarballGets += 1
+            return new Response("{}")
+          },
+        }),
+        /aborted due to timeout/,
+      )
+      assert.deepEqual({ metadataGets, tarballGets }, { metadataGets: 0, tarballGets: 0 })
+    }
+
+    // Permanently removed version arriving at exact deadline still fails immediately as removed.
+    {
+      let ms = 0
+      let tarballGets = 0
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readBackTimeoutMs: 1_000,
+          now: () => ms,
+          readRegistry: (n, v, opts) =>
+            registrySha256(n, v, {
+              ...opts,
+              fetch: async (url) => {
+                if (url.endsWith("goppi")) {
+                  ms = 1_000
+                  return new Response('{"versions":{},"time":{"0.0.3":"2026-12-24"}}')
+                }
+                tarballGets += 1
+                return new Response(bytes)
+              },
+            }),
+        }),
+        /was removed; npm never accepts that version again/,
+      )
+      assert.equal(tarballGets, 0)
+    }
+
+    // Non-finite deadline fails closed as a non-retryable ReleaseError.
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])
+      await assert.rejects(
+        registrySha256("@ntts9990/goppi", "0.0.3", {
+          deadline: bad,
+          fetch: async () => new Response("{}"),
+        }),
+        (error) => {
+          assert.ok(error instanceof ReleaseError)
+          assert.match(error.message, /deadline must be a finite number/)
+          return true
+        },
+      )
+  })
+})
+
+test("read-back handles sleep overshoot, float clocks, single-read limit, and invalid budgets", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    // Sleep overshoot (e.g. timer jitter waking past expiry): no extra read starts.
+    let ms = 0
+    let reads = 0
+    await assert.rejects(
+      readBack({
+        tarball: file,
+        expectedSha256: sha,
+        readBackTimeoutMs: 25_000,
+        readBackDelayMs: 10_000,
+        now: () => ms,
+        sleep: async (d) => {
+          // 1st sleep wakes 500ms past the deadline.
+          ms += d + 5_500
+        },
+        readRegistry: async () => {
+          reads += 1
+          ms += 10_000
+          return undefined
+        },
+      }),
+      /after 1 reads$/,
+    )
+    assert.equal(reads, 1)
+
+    // Sub-millisecond remaining budget and non-integer performance.now() timestamps do not throw RangeError.
+    let floatMs = 100.4
+    const seenTimeouts = []
+    await assert.rejects(
+      readBack({
+        tarball: file,
+        expectedSha256: sha,
+        readBackTimeoutMs: 25_000,
+        readBackDelayMs: 10_000,
+        now: () => floatMs,
+        sleep: async (d) => {
+          floatMs += d
+        },
+        readRegistry: (name, version, opts) => {
+          seenTimeouts.push(opts.timeoutMs)
+          floatMs += 14_999.6
+          return registrySha256(name, version, {
+            ...opts,
+            fetch: async () => new Response("{}"),
+          })
+        },
+      }),
+      /after 1 reads$/,
+    )
+    assert.deepEqual(seenTimeouts, [25_000])
+
+    // Float timeoutMs passed directly to registrySha256 floors safely; 0 times out and invalid
+    // values fail as non-retryable ReleaseErrors.
+    await assert.rejects(
+      registrySha256("@ntts9990/goppi", "0.0.3", {
+        timeoutMs: 0,
+        fetch: async () => new Response("{}"),
+      }),
+      /aborted due to timeout/,
+    )
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])
+      await assert.rejects(
+        registrySha256("@ntts9990/goppi", "0.0.3", {
+          timeoutMs: bad,
+          fetch: async () => new Response("{}"),
+        }),
+        /registry read time limit must be between 0 and/,
+      )
+
+    // Small sample: readBackAttempts: 1 succeeds in 1 read, or fails in 1 read with 0 sleeps.
+    let sleeps = 0
+    assert.equal(
+      (
+        await readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readBackAttempts: 1,
+          sleep: async () => {
+            sleeps += 1
+          },
+          readRegistry: async () => sha,
+        })
+      ).registry_sha256,
+      sha,
+    )
+    assert.equal(sleeps, 0)
+    await assert.rejects(
+      readBack({
+        tarball: file,
+        expectedSha256: sha,
+        readBackAttempts: 1,
+        sleep: async () => {
+          sleeps += 1
+        },
+        readRegistry: async () => undefined,
+      }),
+      /after 1 reads$/,
+    )
+    assert.equal(sleeps, 0)
+
+    // Zero delay retries without calling sleep(0).
+    let zeroDelayReads = 0
+    let zeroDelaySleeps = 0
+    assert.equal(
+      (
+        await readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readBackAttempts: 3,
+          readBackDelayMs: 0,
+          sleep: async () => {
+            zeroDelaySleeps += 1
+          },
+          readRegistry: async () => (++zeroDelayReads === 2 ? sha : undefined),
+        })
+      ).registry_sha256,
+      sha,
+    )
+    assert.deepEqual({ reads: zeroDelayReads, sleeps: zeroDelaySleeps }, { reads: 2, sleeps: 0 })
+
+    // Invalid budget or limits fail closed.
+    for (const bad of [0, 0.5, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      await assert.rejects(
+        readBack({ tarball: file, expectedSha256: sha, readBackTimeoutMs: bad }),
+        /time limit must be at least 1 millisecond/,
+      )
+    await assert.rejects(
+      readBack({ tarball: file, expectedSha256: sha, readBackAttempts: 0 }),
+      /attempt limit must be a positive integer/,
+    )
+    await assert.rejects(
+      readBack({ tarball: file, expectedSha256: sha, readBackDelayMs: -1 }),
+      /delay must be a non-negative number/,
+    )
+  })
+})
+
+test("publish preserves pre-publish fail-fast behavior on transient and permanent registry errors", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const { npmVersion } = publishWith({ reads: [] }).options
+    for (const [name, answer] of [
+      ...NOT_NOW,
+      ...BROKEN_DOCUMENTS,
+      ["401", () => new Response("", { status: 401 })],
+      ["403", () => new Response("", { status: 403 })],
+      ["removed", () => new Response('{"versions":{},"time":{"0.0.3":"2026-12-24"}}')],
+    ]) {
+      for (const extra of [{}, { submitOnly: true }, { dryRun: true }]) {
+        let reads = 0
+        const sleeps = []
+        const npmCalls = []
+        await assert.rejects(
+          publish({
+            tarball: file,
+            expectedSha256: sha,
+            npm: (args) => {
+              npmCalls.push(args)
+              return { status: 0 }
+            },
+            npmVersion,
+            sleep: async (ms) => {
+              sleeps.push(ms)
+            },
+            readRegistry: (n, v, opts) => {
+              reads += 1
+              return registrySha256(n, v, { ...opts, fetch: async () => answer() })
+            },
+            ...extra,
+          }),
+          ReleaseError,
+          name,
+        )
+        assert.equal(reads, 1, name)
+        assert.deepEqual(sleeps, [], name)
+        assert.deepEqual(npmCalls, [], name)
+      }
+    }
+  })
+})
+
+test("read-back enforces real AbortSignal timeout capping against a synthetic local HTTP registry", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    let mode = "ok"
+    let metadataRequests = 0
+    let tarballRequests = 0
+    const openResponses = new Set()
+    const server = createServer((req, res) => {
+      openResponses.add(res)
+      res.on("close", () => openResponses.delete(res))
+      if (req.url === "/@ntts9990%2fgoppi") {
+        metadataRequests += 1
+        if (mode === "transient-then-ok" && metadataRequests === 1) {
+          res.writeHead(503)
+          res.end()
+          return
+        }
+        if (mode === "permanent-401") {
+          res.writeHead(401)
+          res.end()
+          return
+        }
+        if (mode === "stall-final-headers") {
+          if (metadataRequests === 1) {
+            res.writeHead(503)
+            res.end()
+            return
+          }
+          // Hold connection open past remaining budget so AbortSignal.timeout must abort it.
+          return
+        }
+        const origin = `http://127.0.0.1:${server.address().port}`
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            versions: { "0.0.3": { dist: { tarball: `${origin}/pkg.tgz` } } },
+          }),
+        )
+        return
+      }
+      if (req.url === "/pkg.tgz") {
+        tarballRequests += 1
+        if (mode === "mismatch") {
+          res.writeHead(200)
+          res.end("wrong bytes")
+          return
+        }
+        if (mode === "stall-tarball-body") {
+          res.writeHead(200, { "content-length": String(bytes.length + 100) })
+          res.write(bytes.subarray(0, 16))
+          return
+        }
+        res.writeHead(200)
+        res.end(bytes)
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise((done) => server.listen(0, "127.0.0.1", done))
+    const registry = `http://127.0.0.1:${server.address().port}`
+    const readRegistry = (name, version, options) =>
+      registrySha256(name, version, { ...options, registry })
+    try {
+      // 1. Timely transient recovery over real HTTP.
+      mode = "transient-then-ok"
+      metadataRequests = 0
+      const recovered = await readBack({
+        tarball: file,
+        expectedSha256: sha,
+        readRegistry,
+        readBackTimeoutMs: 2_000,
+        readBackDelayMs: 30,
+      })
+      assert.equal(recovered.registry_sha256, sha)
+      assert.equal(metadataRequests, 2)
+
+      // 2. Immediate mismatched bytes failure.
+      mode = "mismatch"
+      metadataRequests = 0
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readRegistry,
+          readBackTimeoutMs: 2_000,
+          readBackDelayMs: 30,
+        }),
+        /npm serves .* not the verified/,
+      )
+      assert.equal(metadataRequests, 1)
+
+      // 3. Immediate permanent error failure.
+      mode = "permanent-401"
+      metadataRequests = 0
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readRegistry,
+          readBackTimeoutMs: 2_000,
+          readBackDelayMs: 30,
+        }),
+        /answered 401/,
+      )
+      assert.equal(metadataRequests, 1)
+
+      // 4. Stalled final request headers are aborted by the capped remaining timeout (not 60s).
+      mode = "stall-final-headers"
+      metadataRequests = 0
+      const startedHeaders = performance.now()
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readRegistry,
+          readBackTimeoutMs: 450,
+          readBackDelayMs: 40,
+        }),
+        /aborted due to timeout/,
+      )
+      assert.equal(metadataRequests, 2)
+      assert.ok(performance.now() - startedHeaders < 2_000)
+
+      // 5. Stalled tarball body is aborted by the shared capped AbortSignal.timeout.
+      mode = "stall-tarball-body"
+      metadataRequests = 0
+      const startedBody = performance.now()
+      await assert.rejects(
+        readBack({
+          tarball: file,
+          expectedSha256: sha,
+          readRegistry,
+          readBackTimeoutMs: 250,
+          readBackDelayMs: 40,
+        }),
+        /aborted due to timeout/,
+      )
+      assert.equal(metadataRequests, 1)
+      assert.ok(performance.now() - startedBody < 2_000)
+
+      // 6. Delayed metadata processing crossing the real monotonic deadline before Node's abort
+      // timer callback runs must initiate zero tarball GETs (both forwarding all options and
+      // forwarding only timeoutMs).
+      mode = "ok"
+      const realFetch = globalThis.fetch
+      for (const forwardAll of [true, true, true, false]) {
+        metadataRequests = 0
+        tarballRequests = 0
+        let clientTarballFetches = 0
+        let signalAbortedAfterParse = null
+        const budgetMs = 150
+        const started = performance.now()
+        const slowMetadataFetch = async (url, init) => {
+          if (url.endsWith("/pkg.tgz")) clientTarballFetches += 1
+          const response = await realFetch(url, init)
+          if (!url.endsWith("/pkg.tgz")) {
+            const origJson = response.json.bind(response)
+            response.json = async () => {
+              const parsed = await origJson()
+              const until = started + budgetMs + 50
+              while (performance.now() < until) {}
+              signalAbortedAfterParse = init.signal.aborted
+              return parsed
+            }
+          }
+          return response
+        }
+        await assert.rejects(
+          readBack({
+            tarball: file,
+            expectedSha256: sha,
+            readBackTimeoutMs: budgetMs,
+            readBackDelayMs: 20,
+            readRegistry: (name, version, options = {}) =>
+              registrySha256(name, version, {
+                ...(forwardAll ? options : { timeoutMs: options.timeoutMs }),
+                registry,
+                fetch: slowMetadataFetch,
+              }),
+          }),
+          /GET http:\/\/127\.0\.0\.1:\d+\/pkg\.tgz failed: The operation was aborted due to timeout/,
+        )
+        assert.equal(metadataRequests, 1)
+        assert.equal(signalAbortedAfterParse, false)
+        assert.equal(clientTarballFetches, 0)
+        assert.equal(tarballRequests, 0)
+      }
+    } finally {
+      for (const res of openResponses) res.destroy()
+      await new Promise((done) => server.close(done))
+    }
+  })
+})
+
+test("the waits use the monotonic clock, ignore Date.now jumps, and cap each read within one minute", async (t) => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const bytes = await readFile(file)
+    const { npm, npmVersion } = publishWith({ reads: [] }).options
+    for (const [name, wait, before] of [
+      ["read-back", readBack, 0],
+      ["publish", (options) => publish({ npm, npmVersion, ...options }), 1],
+    ]) {
+      // publish() reads npm once before it publishes; npm has no such version then.
+      const document = [
+        ...Array(before).fill(() => new Response("{}")),
+        ...Array(200).fill(NOT_NOW[0][1]),
+      ]
+      const { clock, options } = shakyNpm({ bytes, document, requestMs: 7_000 })
+      const { now, ...rest } = options
+      let wall = 1_700_000_000_000
+      const perf = mock.method(performance, "now", now)
+      // Jump wall clock backward by 1 hour mid-wait: monotonic deadline must not extend.
+      const date = mock.method(Date, "now", () => {
+        if (clock.reads >= 10) return wall - 3_600_000
+        wall += 7_000
+        return wall
+      })
+      try {
+        await assert.rejects(
+          wait({ tarball: file, expectedSha256: sha, ...rest }),
+          /of them failed/,
+          name,
+        )
+      } finally {
+        perf.mock.restore()
+        date.mock.restore()
+      }
+      assert.equal(clock.ms, 1_197_000 + before * 7_000, `${name}: ${clock.ms}`)
+    }
+    // Forward Date.now jump (+1 hour) does not prematurely fail a timely recovery.
+    {
+      const { clock, options } = shakyNpm({ bytes, document: [NOT_NOW[0][1]], requestMs: 1_000 })
+      const { now, ...rest } = options
+      const perf = mock.method(performance, "now", now)
+      const date = mock.method(Date, "now", () =>
+        clock.reads >= 1 ? 1_700_000_000_000 + 3_600_000 : 1_700_000_000_000,
+      )
+      try {
+        const result = await readBack({ tarball: file, expectedSha256: sha, ...rest })
+        assert.equal(result.registry_sha256, sha)
+      } finally {
+        perf.mock.restore()
+        date.mock.restore()
+      }
+    }
+    // Both requests of a read share one limit, and a float timeoutMs floors cleanly to an integer.
+    const timeout = t.mock.method(AbortSignal, "timeout")
+    const signals = []
+    await registrySha256("@ntts9990/goppi", "0.0.3", {
+      fetch: async (url, { signal }) => {
+        signals.push(signal)
+        return new Response(
+          url.endsWith("goppi")
+            ? '{"versions":{"0.0.3":{"dist":{"tarball":"https://x.example/t"}}}}'
+            : bytes,
+        )
+      },
+    })
+    await registrySha256("@ntts9990/goppi", "0.0.3", {
+      timeoutMs: 9_857.6,
+      fetch: async () => new Response("{}"),
+    })
+    assert.deepEqual(
+      timeout.mock.calls.map(({ arguments: [ms] }) => ms),
+      [REGISTRY_READ_TIMEOUT_MS, 9_857],
+    )
+    const [{ result }] = timeout.mock.calls
+    assert.deepEqual(
+      signals.map((signal) => signal === result),
+      [true, true],
+    )
+    // A login in the address of the tarball stays out of the message.
+    for (const answer of [lostConnection, () => new Response("", { status: 404 })])
+      await assert.rejects(
+        registrySha256("@ntts9990/goppi", "0.0.3", {
+          fetch: async (url) =>
+            url.endsWith("goppi")
+              ? new Response(
+                  '{"versions":{"0.0.3":{"dist":{"tarball":"http://user:pw@x.example/t"}}}}',
+                )
+              : answer(),
+        }),
+        /^Error: GET http:\/\/\*\*\*@x\.example\/t (?:failed|answered)/,
+      )
+  })
+})
+
+test("publish without --submit-only waits for npm as long as the read-back", async () => {
+  await withTarball("0.0.3", async ({ file, sha }) => {
+    const { npm, npmVersion } = publishWith({ reads: [] }).options
+    const { clock, options } = lateNpm({ reads: 200, later: { versions: [] } })
+    await assert.rejects(
+      publish({ tarball: file, expectedSha256: sha, npm, npmVersion, ...options }),
+      new RegExp(`did not serve .* after ${READ_BACK_ATTEMPTS} reads$`),
+    )
+    // One read before the publication.
+    assert.deepEqual(clock, {
+      reads: 1 + READ_BACK_ATTEMPTS,
+      ms: (READ_BACK_ATTEMPTS - 1) * READ_BACK_DELAY_MS,
+    })
   })
 })
 
@@ -1876,20 +3179,24 @@ test("the CI acceptance job and the release verify job install the uv the statis
 })
 
 /** Fails unless every limit of the readback job is at least 10 minutes longer than the npm wait. */
-function assertReadBackFits(workflow, { attempts, delayMs }) {
+function assertReadBackFits(workflow, { attempts, delayMs, timeoutMs }) {
   const readback = workflowJobs(workflow).get("readback")
   const limits = [...readback.matchAll(/^\s+timeout-minutes: (\S+)$/gm)].map(([, limit]) => +limit)
   assert.ok(limits.length > 0, "the readback job has a timeout-minutes")
-  const wait = ((attempts - 1) * delayMs) / 60_000
+  const wait = Math.max((attempts * delayMs) / 60_000, timeoutMs / 60_000)
   for (const limit of limits)
     assert.ok(
       limit >= wait + 10,
-      `the readback job stops after ${limit} minutes, but its npm read-back can wait ${wait}; keep the timeout-minutes of release.yml at least 10 minutes above READ_BACK_ATTEMPTS and READ_BACK_DELAY_MS`,
+      `the readback job stops after ${limit} minutes, but its npm read-back can wait ${wait}; keep the timeout-minutes of release.yml at least 10 minutes above READ_BACK_ATTEMPTS, READ_BACK_DELAY_MS and READ_BACK_TIMEOUT_MS`,
     )
 }
 
 test("the readback job outlasts the longest wait for npm", () => {
-  const wait = { attempts: READ_BACK_ATTEMPTS, delayMs: READ_BACK_DELAY_MS }
+  const wait = {
+    attempts: READ_BACK_ATTEMPTS,
+    delayMs: READ_BACK_DELAY_MS,
+    timeoutMs: READ_BACK_TIMEOUT_MS,
+  }
   assertReadBackFits(releaseWorkflow, wait)
   const job = /^( {2}readback:\n[\s\S]*?^ {4}timeout-minutes: )\d+\n/m
   // One side changed without the other.
@@ -1897,6 +3204,7 @@ test("the readback job outlasts the longest wait for npm", () => {
     [releaseWorkflow.replace(job, "$120\n"), wait],
     [releaseWorkflow, { ...wait, attempts: READ_BACK_ATTEMPTS * 2 }],
     [releaseWorkflow, { ...wait, delayMs: READ_BACK_DELAY_MS * 2 }],
+    [releaseWorkflow, { ...wait, timeoutMs: READ_BACK_TIMEOUT_MS * 2 }],
   ])
     assert.throws(() => assertReadBackFits(workflow, changed), assert.AssertionError)
 })
@@ -1906,6 +3214,16 @@ const replaceIn = (from, to) => (workflow) => {
   return workflow.replace(from, to)
 }
 const releaseMutations = [
+  ...["publish", "read-back"].map((command) => [
+    `a ${command} step that does not name the tag`,
+    (workflow) => {
+      const step = new RegExp(
+        `(scripts/release-workflow\\.mjs ${command} .*) --tag "\\$RELEASE_TAG"(?! --title)`,
+      )
+      assert.match(workflow, step)
+      return workflow.replace(step, "$1")
+    },
+  ]),
   [
     "a publish job that does not wait for the installed pairs",
     replaceIn("    needs: [verify, plan, candidate-pairs]\n", "    needs: [verify, plan]\n"),
@@ -2116,9 +3434,12 @@ for (const [name, mutate] of releaseMutations)
     assert.throws(() => assertReleaseWorkflow(mutated), assert.AssertionError)
   })
 
-test("a release version needs an installed pair list with its own default and candidate pairs", () => {
+test("a release version needs an installed pair list with its own default and candidate pairs", async () => {
   for (const [version, pairs] of Object.entries(RELEASE_PAIRS))
     assert.equal(releasePairs(`v${version}`), pairs)
+  // The Release workflow stops at the tag of a version that has no list.
+  const { version: current } = JSON.parse(await read("package.json"))
+  assert.equal(releasePairs(`v${current}`), RELEASE_PAIRS[current])
   for (const tag of ["v9.9.9", "v0.0.6-rc.1", "0.0.6", "vtoString"])
     assert.throws(() => releasePairs(tag), /lists no installed pairs/, tag)
   const own = (profile) => ({ goppi: "0.0.6", eosa: "0.0.6", profile })

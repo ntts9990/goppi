@@ -17,6 +17,7 @@ import { BASELINE_PLAN_INLINE_VERIFIER_BYTE_LIMIT } from "../../src/application/
 import { BaselineDiscoveryPlanAuthoringV2Schema } from "../../src/application/baseline-discovery/contracts.js"
 import { commandUsage } from "../../src/application/command-usage.js"
 import { createLocalCommandPort } from "../../src/application/live-execution/command.js"
+import { PI_THINKING_LEVELS } from "../../src/application/live-execution/pi-declared-model.js"
 import { isLocalCommand } from "../../src/application/local-command.js"
 import { createApplicationCommandService } from "../../src/application/orchestration/command-service.js"
 import { runCli } from "../../src/cli/run.js"
@@ -26,7 +27,7 @@ const PRIVATE_CANARY = "C21_PRIVATE_VERIFIER_CANARY"
 const PATH_CANARY = "c21-private-path-canary.cjs"
 const CREDENTIAL_CANARY = "C21_CREDENTIAL_CANARY"
 const REMEDIATION =
-  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes. Model facts for openai_compatible: --token-prices input=<usd>,output=<usd>,cache_read=<usd>,cache_write=<usd> (US dollars for one million tokens), --reasoning-field reasoning_effort, --output-limit-field <max_tokens|max_completion_tokens>, and --thinking-level <low|high|max>."
+  "Use the exact `goppi config baseline-plan draft` syntax with an explicit --provider, --model, --credential-env (and --endpoint <https-url> for openai_compatible), safe aliases or digest, attempts from 1 through 400, a positive plain decimal cost, and a nonempty private project-relative verifier file of at most 65,536 UTF-8 bytes. Model facts for openai_compatible: --token-prices input=<usd>,output=<usd>,cache_read=<usd>,cache_write=<usd> (US dollars for one million tokens), --request-api <chat_completions|responses>, --reasoning-field reasoning_effort, --output-limit-field <max_tokens|max_completion_tokens>, --input-types text,image, and --thinking-level <none|minimal|low|medium|high|xhigh|max>."
 const TOKEN_PRICES = "input=0.6,output=2.2,cache_read=0.11,cache_write=0.6"
 
 afterEach(async () => {
@@ -340,6 +341,42 @@ describe("baseline plan authoring command", () => {
     expectRedactedRawRefusal(unknownField)
   })
 
+  it.each(PI_THINKING_LEVELS)(
+    "writes the Responses API and the level %s into the plan as they are given",
+    async (level) => {
+      const test = await fixture()
+      const args = [
+        ...draftArgs(test.verifierPath),
+        "--request-api",
+        "responses",
+        "--thinking-level",
+        level,
+      ]
+      const drafted = await test.invoke([...args, "--json"])
+      expect(drafted.exit).toBe(0)
+      const plan = JSON.parse(drafted.stdout)
+      expect(plan.runner).toMatchObject({
+        thinking_level: level,
+        declared_model: { request_api: "responses" },
+      })
+      expect(plan.runner.declared_model).not.toHaveProperty("reasoning_request_field")
+      const human = await test.invoke([...args, "--human"])
+      expect(human.stdout).toContain("API of the model requests: Responses\n")
+      expect(human.stdout).toContain(`Reasoning level in the model requests: ${level}\n`)
+    },
+  )
+
+  it("refuses an unknown API or level, and names no API when the options name none", async () => {
+    const test = await fixture()
+    const args = draftArgs(test.verifierPath)
+    for (const extra of [
+      ["--request-api", "completions"],
+      ["--request-api", "responses", "--thinking-level", "ultra"],
+    ])
+      expectRedactedRawRefusal(await test.invoke([...args, ...extra, "--json"]))
+    expect((await test.invoke([...args, "--json"])).stdout).not.toContain("request_api")
+  })
+
   it("writes the request field of the output limit into the plan", async () => {
     const test = await fixture()
     const args = draftArgs(test.verifierPath)
@@ -356,6 +393,131 @@ describe("baseline plan authoring command", () => {
     expectRedactedRawRefusal(
       await test.invoke([...args, "--output-limit-field", "max_output_tokens", "--json"]),
     )
+  })
+
+  it("writes the input types into the plan, and shows them only for such a plan", async () => {
+    const test = await fixture()
+    const args = draftArgs(test.verifierPath)
+    const plan = async (extra: readonly string[]) => {
+      const result = await test.invoke([...args, ...extra, "--json"])
+      expect(result.exit).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    const [text, images] = [await plan([]), await plan(["--input-types", "text,image"])]
+    expect(JSON.stringify(text)).not.toContain("input_types")
+    expect(images.runner.declared_model.input_types).toEqual(["text", "image"])
+    delete images.runner.declared_model.input_types
+    expect(images).toEqual(text)
+    const shown = "Input types that the plan declares for the model: text, image\n"
+    const human = await test.invoke([...args, "--input-types", "text,image", "--human"])
+    expect(human.stdout).toContain(shown)
+    expect((await test.invoke([...args, "--human"])).stdout).not.toContain("Input types")
+  })
+
+  it.each([
+    ...["image", "text", "image,text", "text, image", "text,image,audio", "text,image,"],
+    ...["text,text", "TEXT,IMAGE", "text;image", '["text","image"]', " ", ""],
+    `text,${PRIVATE_CANARY}`,
+  ])("refuses the input types %j of an option, and names the correct value", async (value) => {
+    const test = await fixture()
+    const profile = ["config", "plan", "profile", "--context", "baseline-no-extensions"]
+    const selection = [
+      ...["--provider", "openai_compatible", "--endpoint", "https://provider.invalid/v1"],
+      ...["--model", "m", "--credential-env", "A_KEY"],
+    ]
+    for (const command of [draftArgs(test.verifierPath), [...profile, ...selection]]) {
+      const refused = await test.invoke([...command, "--input-types", value, "--json-envelope"])
+      expectInputTypesRefusal(
+        refused,
+        "INPUT_TYPES_NOT_VALID",
+        "The only valid value of --input-types is text,image.",
+      )
+      expect(refused.stdout + refused.stderr).not.toContain(PRIVATE_CANARY)
+    }
+    expect(test.credential).not.toHaveBeenCalled()
+    expect(test.live).not.toHaveBeenCalled()
+  })
+
+  it("keeps the general refusal for another wrong option", async () => {
+    const test = await fixture()
+    const args = [...draftArgs(test.verifierPath), "--input-types", "text,image"]
+    for (const wrong of [
+      ["--request-api", "other"],
+      ["--thinking-level", "other"],
+    ])
+      expectRedactedRawRefusal(await test.invoke([...args, ...wrong, "--json"]))
+    // No value at all is a wrong command, not a wrong value.
+    expect((await test.invoke([...args.slice(0, -1), "--json-envelope"])).stdout).toContain(
+      "LOCAL_COMMAND_INPUT_INVALID",
+    )
+  })
+
+  it("refuses input types for a built-in provider, and says why and how to correct it", async () => {
+    const test = await fixture()
+    const args = draftArgs(test.verifierPath)
+    args[args.indexOf("--provider") + 1] = "openrouter"
+    args.splice(args.indexOf("--endpoint"), 2)
+    args.splice(args.indexOf("--token-prices"), 2)
+    const profile = ["config", "plan", "profile", "--context", "baseline-no-extensions"]
+    const selection = ["--provider", "openrouter", "--model", "m", "--credential-env", "A_KEY"]
+    for (const command of [args, [...profile, ...selection]])
+      expectInputTypesRefusal(
+        await test.invoke([...command, "--input-types", "text,image", "--json-envelope"]),
+        "INPUT_TYPES_NOT_SUPPORTED",
+        "provider is not openai_compatible",
+      )
+    expectInputTypesRefusal(
+      await test.invoke([
+        ...["config", "plan", "profile", "--agent", "claude-account", "--executable", "/x"],
+        ...["--credential-env", "A_KEY", "--model", "m", "--input-types", "text,image"],
+        "--json-envelope",
+      ]),
+      "INPUT_TYPES_NOT_SUPPORTED",
+      "runner is Claude Code",
+    )
+    // Only `--context` is missing, so this is not a plan for Claude Code.
+    const incomplete = await test.invoke([
+      ...["config", "plan", "profile", ...selection, "--input-types", "text,image", "--json"],
+    ])
+    expect(JSON.parse(incomplete.stdout).failure_code).toBe("LOCAL_COMMAND_INPUT_INVALID")
+  })
+
+  it.each([
+    ["baseline", "prepare", "--run", "input-types"],
+    ["config", "plan", "seal"],
+    ["config", "docker-plan", "seal"],
+  ])("refuses input types that a written plan cannot use: %s %s", async (...command) => {
+    const test = await fixture()
+    const compatible = { profile: "pi_1_8_0", provider: "openai_compatible" }
+    const input_types = ["text", "image"]
+    for (const [runner, code, reason] of [
+      [
+        { profile: "claude_code_2_1_341_native", declared_model: { input_types } },
+        "INPUT_TYPES_NOT_SUPPORTED",
+        "runner is Claude Code",
+      ],
+      [
+        { profile: "pi_1_8_0", provider: "openrouter", declared_model: { input_types } },
+        "INPUT_TYPES_NOT_SUPPORTED",
+        "provider is not openai_compatible",
+      ],
+      [{ ...compatible, input_types }, "INPUT_TYPES_NOT_VALID", "in runner.declared_model"],
+      [
+        { ...compatible, declared_model: { input_types: ["image"] } },
+        "INPUT_TYPES_NOT_VALID",
+        "The only valid form",
+      ],
+    ] as const) {
+      const spec = ".goppi/authoring/input-types.json"
+      await writeFile(join(test.root, spec), JSON.stringify({ runner }), { mode: 0o600 })
+      expectInputTypesRefusal(
+        await test.invoke([...command, "--spec", spec, "--json-envelope"]),
+        code,
+        reason,
+      )
+    }
+    expect(test.credential).not.toHaveBeenCalled()
+    expect(test.live).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -444,6 +606,24 @@ describe("baseline plan authoring command", () => {
     )
   })
 })
+
+function expectInputTypesRefusal(
+  result: { exit: number; stdout: string },
+  code: string,
+  reason: string,
+): void {
+  expect(result.exit).toBe(3)
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    status: "refused",
+    data: {
+      failure_code: code,
+      message: expect.stringContaining(reason),
+      remediation: expect.stringMatching(
+        /input_types.*No model was called, and no grant was used/u,
+      ),
+    },
+  })
+}
 
 function expectRedactedRawRefusal(result: { exit: number; stdout: string; stderr: string }): void {
   expect(result.exit).toBe(3)

@@ -25,6 +25,7 @@ import {
   describeTaskWorldDockerFixtureLookupFailure,
   inspectTaskWorldDockerFixtureAttempt,
   TaskWorldDockerFixtureInspectionSchema,
+  taskWorldDockerFixtureReadFailure,
 } from "../task-world/docker-fixture-query.js"
 import { describeTaskWorldTaskResultHeadline } from "../task-world/task-result.js"
 import {
@@ -261,15 +262,27 @@ export async function worldCheckEnvelope(
       },
     )
   }
+  const attemptChanged = (): AgentResult =>
+    agentError(
+      "world.check",
+      "WORLD_CHECK_INCOMPLETE",
+      agentSurfaceProfile(executionTools, project),
+      {
+        summary: describeTaskWorldDockerFixtureLookupFailure(attemptId, "changed"),
+        args: { attempt_id: attemptId },
+      },
+    )
   // Observation is published last. Read it first so the later attempt snapshot cannot predate it.
   try {
     observation = await inspectTaskWorldAttemptObservation(project, attemptId)
-  } catch {
+  } catch (cause) {
+    if (taskWorldDockerFixtureReadFailure(cause) === "changed") return attemptChanged()
     observationReadFailed = true
   }
   try {
     attempt = await inspectTaskWorldDockerFixtureAttempt(project, attemptId)
-  } catch {
+  } catch (cause) {
+    if (taskWorldDockerFixtureReadFailure(cause) === "changed") return attemptChanged()
     return agentError(
       "world.check",
       "world_attempt_read_failed",

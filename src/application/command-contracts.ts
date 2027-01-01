@@ -19,6 +19,7 @@ export const APPLICATION_COMMANDS = [
   "cycle",
   "baseline",
   "assessment",
+  "external",
   "setup",
 ] as const
 

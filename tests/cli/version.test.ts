@@ -11,7 +11,7 @@ const packageJson = JSON.parse(
 ) as { name: string; version: string }
 
 describe("CLI package identity", () => {
-  it("prints the installed package identity without executing a project command", async () => {
+  it("prints the version, and no code number from source, without executing a project command", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "goppi-version-"))
     try {
       await writeFile(join(cwd, "package.json"), '{"name":"unrelated","version":"9.9.9"}')
@@ -19,7 +19,10 @@ describe("CLI package identity", () => {
       const execute = vi.fn()
 
       expect(await runCli(["--version"], context(cwd, output), execute)).toBe(0)
-      expect(output).toEqual({ stdout: `${packageJson.name} ${packageJson.version}\n`, stderr: "" })
+      expect(output).toEqual({
+        stdout: `${packageJson.name} ${packageJson.version} (code unknown)\n`,
+        stderr: "",
+      })
       expect(execute).not.toHaveBeenCalled()
       expect(await readdir(cwd)).toEqual(["package.json"])
     } finally {

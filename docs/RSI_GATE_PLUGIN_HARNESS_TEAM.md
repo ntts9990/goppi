@@ -31,14 +31,14 @@ One score before and one score after cannot answer this question:
 2. Set the design from that rate: the pairs for each stage, the criterion, the nominal alpha and
    the significance level budget of the loop.
 3. Seal the held-out cases. Keep the case texts in a private place.
-4. Write the registration. It has the digests of the evaluation side and of the held-out case
-   list, the design of the independent check, the two budgets and the limits. That design is the
-   harm margin, the stage and the digest of the policy file.
+4. Write the registration. It has the digests of the evaluation side, of the baseline and of the
+   held-out case list, the design of the independent check, the two budgets and the limits. That
+   design is the harm margin, the stage and the digest of the policy file.
 5. During work, let each agent make quick checks with its sample of the public cases.
-6. For one candidate plug-in change, let the gate runner compare the two harness versions on the
-   sealed set.
+6. For one candidate plug-in change, let the gate runner check that the baseline is the version in
+   use. Then let it compare the two harness versions on the sealed set.
 7. Let the gate runner run the independent check on the exported record.
-8. Let the gate runner write the call and start the gate.
+8. Let the gate runner read the version in use again, write the call and start the gate.
 9. Read the answer of the gate.
 
 Until step 1 gives a measured rate, the default values of the contract apply. They are
@@ -54,7 +54,7 @@ provisional. Replace them with the result of the A/A measurement.
 The person who reviews reads these parts of the result:
 
 - The review reasons. Example: the grader isolation is `prompt_only`, or the budget is provisional.
-- The candidate change, the run and the record that the two results come from.
+- The candidate change, the baseline, the run and the record that the two results come from.
 - The items that the independent check did and did not check, and its harm margin. The gate accepts
   a large registered margin.
 - The value that this call took from the significance level budget, and the sum for the loop.

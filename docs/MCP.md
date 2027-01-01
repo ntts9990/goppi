@@ -42,9 +42,12 @@ stored evidence. A reservation without a final result has **activity unknown**:
 it may have been interrupted or may still be executing. Listing a run never
 starts or resumes evaluation.
 
-Sealed historical v1/v2/v3 results and current v4 results remain readable without
-their live observation, transport-wait, resume-replay, or inventory-presence
-entries. Result-bound evidence is still required: for example, replay of a paused
+For external imports, use `/goppi-external` or `/goppi-external show --import <alias>` in Pi. These commands read stored state. They do not attach, grade, or run an external agent. Use the CLI for authorized write steps.
+
+Sealed v4 results remain readable without their live observation, transport-wait,
+resume-replay, or inventory-presence entries. This version refuses each comparison run
+of Goppi 0.0.6 or earlier, finished or not, with `VERSION_NOT_READ`. Read such a run with
+the version that made it. Result-bound evidence is still required: for example, replay of a paused
 result fails closed when its authenticated fixed execution scope is missing or
 invalid.
 For current v4 runs, a missing stage artifact/reference copy also makes list, show,
@@ -56,8 +59,9 @@ structured next action requires a user decision; the read tool does not run it
 or claim that the project is ready for a real evaluation. Missing or invalid
 projects and incomplete run inventories do not receive this suggestion.
 
-An unfinished historical v1/v2 reservation is refused by the current cycle path
-and receives no evaluate action. An unfinished v3 reservation receives an
+An unfinished comparison run of Goppi 0.0.6 or earlier receives no evaluate action, and
+this version cannot show its state. `goppi_list_runs` gives it as `invalid`. Inspect it with
+the version that started it. An unfinished v3 reservation receives an
 evaluate action only when its authenticated inventory-presence marker and all
 three private inventory directories are valid, and, for a run that starts
 goppi's fixed programs, when the marker records the current fixed program
@@ -186,7 +190,17 @@ The equivalent command/args shape is:
 ```
 
 Explicitly add `--allow-execution` at server startup to expose
-`goppi_evaluate_plan`. This tool accepts a sealed plan and run alias. It uses the
+`goppi_evaluate_plan`. This tool accepts a sealed plan and run alias. Seal plans via CLI.
+Only a self-improvement gate may use policy v2. Seal with `--for-self-improvement-gate`
+and explicitly pass `for_self_improvement_gate: true` to evaluate or resume it. Without
+both statements the operation returns `VERSION_ONLY_FOR_THE_GATE`.
+Replaying a completed result is a read and requires neither statement. Evaluate and resume a
+sealed policy v3 plan without the gate flag. `goppi_get_run` returns a fresh
+`goppi.local_run_view.v7` for an authenticated comparison. Its classification and the decision
+in `goppi_get_execution_state` name the comparison result. Read the reason, decided stage,
+failed screen claims, mixed order, excluded repeats and notices in the view. The separate gate
+refuses without an Eosa check, even for `better`. The self-improvement gate keeps view v6.
+The tool uses the
 native runtime, approval evidence, budgets, and credential resolver.
 Credentials belong in the private project environment, never in tool arguments
 or the client configuration. Startup execution permission does not authorize
@@ -219,15 +233,17 @@ Goppi's runtime support or establish isolation inside the server.
 <!-- goppi:mcp-tools:start -->
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `goppi_inspect_project` | none | The project state, its checks and next actions; the limits say whether execution readiness stays unknown. |
-| `goppi_get_world_check` | `attempt_id` | The attempt, the observation state, evidence limits and next actions. |
-| `goppi_list_tasks` | optional `limit`, optional `cursor` | A bounded page of task IDs; the next action continues the list. |
-| `goppi_get_task` | `task_id`, optional `check_workspace`, optional `paths_offset` | The verdict, limits, next action and the task result, its changed paths paged: a file review is an unverified operator declaration and an accept stays local and unverified. A verdict is not merge approval. |
-| `goppi_validate_plan` | `plan` | Valid or invalid for the checks performed and the next actions; evaluating needs an explicit user decision and startup execution permission, else the action names its CLI command. |
-| `goppi_list_runs` | optional `limit`, optional `cursor` | A bounded page of aliases, storage states and classifications; the next action continues the list. |
-| `goppi_get_run` | `run_alias`, optional `include_attempts` | The classification (screened, confirmed, improvement_observed, indeterminate, rejected or incomplete), limits and next actions; only subject.data.storage_state=complete includes a locally authenticated stored result, and subject.data.view.evidence_scope states per-stage source binding. A verdict is not merge approval. |
-| `goppi_get_execution_state` | `run_alias` | The record state, decision, resume_possible and may_have_charged; the limits keep activity, cleanup and billing unknown. |
-| `goppi_evaluate_plan` | `plan`, `run_alias` | The run's classification, or a failure code with next actions; reuse the run_alias to recover. Never approves a merge or an evaluation set. (execution profile only) |
+| `goppi_inspect_project` | none | Project state, checks, execution readiness limits and next actions. |
+| `goppi_get_world_check` | `attempt_id` | The attempt, observation state, limits and next actions. |
+| `goppi_list_tasks` | optional `limit`, optional `cursor` | A bounded page of task IDs; next action continues. |
+| `goppi_get_task` | `task_id`, optional `check_workspace`, optional `paths_offset` | Verdict, limits, next action, result and paged changed paths. Limits: a file review is an unverified operator declaration and an accept stays local and unverified. No merge approval. |
+| `goppi_list_external` | none | The aliases and the next read action. |
+| `goppi_get_external` | `import_alias` | The state, mismatch count or staged gates, evidence limits and next human review action. |
+| `goppi_validate_plan` | `plan` | Validity and evaluate arguments. Execution requires user decision and startup permission, else use CLI. |
+| `goppi_list_runs` | optional `limit`, optional `cursor` | Paged aliases, storage states, classifications and continuation action. |
+| `goppi_get_run` | `run_alias`, optional `include_attempts` | The gate classification or comparison result, limits and next actions. Only subject.data.storage_state=complete includes a locally authenticated stored result. See subject.data.view.evidence_scope for stage source binding. No merge approval. |
+| `goppi_get_execution_state` | `run_alias` | Stored result record state, decision, resume_possible and may_have_charged. Activity, cleanup and billing remain unknown. |
+| `goppi_evaluate_plan` | `plan`, optional `for_self_improvement_gate`, `run_alias` | Classification or failure code and next actions. Reuse run_alias to recover. Never approves merges or evaluation sets. (execution profile only) |
 <!-- goppi:mcp-tools:end -->
 
 ### Agent results
@@ -331,9 +347,10 @@ neither path starts or recovers execution. The older `world show-attempt` and
 `world show-observation` commands remain available for raw journal and observation inspection.
 For a failed attempt with no observation, the combined read says `not_recorded`. A successful
 attempt without its observation is `WORLD_CHECK_INCOMPLETE` and preserves the verified attempt
-while asking for a later recheck; a damaged observation is unavailable and asks to preserve
-evidence. An absent observation does not prove no Docker attempt ran. The observation is not
-producer-authenticated, an AI run, or an independently approved acceptance result. No MCP tool
+while asking for a later recheck. The same code answers when a folder of the attempt moved while
+Goppi looked for it: nothing is known about the record yet, so ask again. A damaged observation is
+unavailable and asks to preserve evidence. An absent observation does not prove no Docker attempt
+ran. The observation is not producer-authenticated, an AI run, or an independently approved acceptance result. No MCP tool
 currently starts a coding task world.
 
 After `goppi task create`, use `goppi_list_tasks` if the output was interrupted,
@@ -573,10 +590,15 @@ Its verdict is the run's classification once a verified local result exists
 (`local_result_authenticated`) and `unfinished`, with the reason `run_unfinished`, for a reserved
 run. A reserved run that goppi's current fixed programs cannot resume adds the reason
 `run_fixed_program_changed`; its next actions are `get_execution_state`, for its possible charges,
-and `edit_input`, for a new run alias, and its execution state's `resume_possible` is `no`. The read model holds no reason for a completed classification, so the verdict names none;
-the report gives the gate's reasons. A run whose record cannot be read or verified is a tool error
+and `edit_input`, for a new run alias, and its execution state's `resume_possible` is `no`. A completed verdict carries no reason codes. Read `subject.data.view.reason` for policy v3
+or the gate report for policy v2. A run whose record cannot be read or verified is a tool error
 with status `unavailable`, code `run_read_failed` and the next steps `preserve_evidence` and the
-operator's `goppi run diagnose`; the execution state of the same alias still answers.
+operator's `goppi run diagnose`; the execution state of the same alias still answers. The same error
+answers a run whose result is authentic but whose
+[run view goppi cannot read](REPORT_SCHEMA.md#a-run-view-that-goppi-cannot-read): the subject's
+`data.failure_code` is then `LOCAL_RUN_VIEW_UNREADABLE` and `data.causes` tells why. For such a run
+`goppi_evaluate_plan` ends in `EVALUATION_EVIDENCE_UNVERIFIABLE`. If the cycle was refused for another
+cause first, for example `RUN_MEASURED_NOTHING`, that cause stays and only the view is left out.
 The agent result lists the read model's project-relative `evidence_refs` as `evidence` that is
 `not_checked`, with the limit `evidence_refs_not_proof`: a displayed reference is not proof that
 its source or contents are valid. A resumable reservation names `evaluate` as an operator's next
@@ -613,9 +635,11 @@ goppi run state --run SAME_ALIAS --json-envelope
 
 Keep live activity, cleanup, billing, result completion, and quality decision distinct when they
 remain unknown. Do not create a fresh alias or automatically rerun merely because the client timed
-out or stopped. Only a v3 reservation whose authenticated marker and all three required private
-inventory directories are present receives a resume action, and it still requires execution
-validation plus a user spending decision. Historical
+out or stopped. A resume action requires a v3 reservation with an authenticated marker and all
+three required private inventory directories. For measurement policy v2 the reservation must
+also record `for_self_improvement_gate: true` at creation and the plan must still have a valid
+gate sidecar matching its digest. Resuming still requires execution validation and a user
+spending decision. Historical
 unfinished v1/v2 reservations and v3 reservations with unavailable inventory coverage receive no
 evaluate action. One goppi process at a time evaluates a run alias. An evaluation of an alias that
 another evaluation on this host holds is refused before it prepares or runs anything
@@ -638,7 +662,7 @@ the [2026-07-28 transport specification](https://modelcontextprotocol.io/specifi
 
 Standard output is reserved for JSON-RPC. Diagnostics go to standard error.
 Requests and responses are bounded, and stored artifact reads and directory
-inventories have explicit limits. `goppi_get_run` on a native-plan-v1 or Docker-plan-v4 run with held-out
+inventories have explicit limits. `goppi_get_run` on a native-plan-v2 or Docker-plan-v5 run with held-out
 exposure receipts may read up to 64 MiB more for the receipt summary, which uses
 its own budget so every surface renders the same summary. An incomplete **directory scan** does not
 issue a cursor that could skip undiscovered aliases. If alias enumeration completed but per-run
@@ -659,7 +683,7 @@ time/input/output and owned POSIX process-group cleanup. It does not provide res
 isolation. EOF/SIGTERM cancellation applies the same local execution contract. A sealed explicit
 Docker plan selects the Docker backend. See [Native boundary](LOCAL_NATIVE_EVALUATION.md).
 
-Local A/A uses the installed CLI `goppi aa --plan <private authoring path> --run <alias>` and its
+Local A/A uses the installed CLI `goppi aa --plan <private authoring path> --run <alias> --for-self-improvement-gate` and its
 separate `.goppi/aa-pairs` records. See [A/A setup and replay](LOCAL_AA_PAIR.md). The MCP adapter's
 attached evaluation remains the cycle path; it does not expose an A/A execution tool or grant
 additional execution authority.

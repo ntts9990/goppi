@@ -5,8 +5,10 @@ import { assembleEvidence } from "../../src/evidence/assemble-evidence.js"
 import { sealGateClaimPolicy } from "../../src/evidence/gate-claim-policy.js"
 import { evaluateAcceptance } from "../../src/gates/evaluate-acceptance.js"
 import { createConfirmationEvidenceBundle } from "../../src/measurement/confirmation-evidence.js"
+import { pairStableBinary } from "../../src/measurement/paired.js"
 import { measureStableBinary } from "../../src/measurement/provider.js"
 import { claimsToSignals } from "../../src/measurement/provider-claims.js"
+import { assessProviderConfirmation } from "../../src/measurement/provider-confirmation.js"
 import { createPatchManifestV2Payload } from "../contracts/fixtures.js"
 import { createVerifierBundle } from "../evidence/fixtures.js"
 import { createProviderFixture } from "./fixed-horizon-fixtures.js"
@@ -69,6 +71,14 @@ describe("stable provider confirmation authority", () => {
     })
 
     // When
+    const pairing = pairStableBinary(request.input, [...fixture.expected_case_ids].sort())
+    if (pairing.kind !== "complete") throw new Error("expected complete pairing")
+    const directReadiness = assessProviderConfirmation({
+      policy: request.policy.confirmation,
+      fixed_alpha: fixture.request.policy.fixed_horizon.alpha,
+      sample: pairing.sample,
+      evidence,
+    })
     const result = measureStableBinary({ ...fixture, request, confirmation_evidence: evidence })
     const policy = sealGateClaimPolicy({
       schema: "goppi.gate_claim_policy.v1",
@@ -102,10 +112,15 @@ describe("stable provider confirmation authority", () => {
     })
 
     // Then
+    expect(directReadiness).toEqual({
+      read: "not_measured",
+      reasons: ["confirmation_evidence_untrusted"],
+      power_guaranteed: false,
+    })
     expect(read(result, "confirmation_readiness")).toBe("not_measured")
     expect(result.confirmation_readiness).toEqual({
       read: "not_measured",
-      reasons: ["confirmation_evidence_untrusted"],
+      reasons: ["stable_prerequisites_unavailable"],
       power_guaranteed: false,
     })
     expect(decision).toMatchObject({
@@ -155,11 +170,17 @@ describe("stable provider confirmation authority", () => {
     })
 
     // When
-    const result = measureStableBinary({ ...fixture, request, confirmation_evidence: evidence })
+    const pairing = pairStableBinary(request.input, [...fixture.expected_case_ids].sort())
+    if (pairing.kind !== "complete") throw new Error("expected complete pairing")
+    const directReadiness = assessProviderConfirmation({
+      policy: request.policy.confirmation,
+      fixed_alpha: fixture.request.policy.fixed_horizon.alpha,
+      sample: pairing.sample,
+      evidence,
+    })
 
     // Then
-    expect(read(result, "confirmation_readiness")).toBe("not_measured")
-    expect(result.confirmation_readiness).toEqual({
+    expect(directReadiness).toEqual({
       read: "not_measured",
       reasons: ["confirmation_evidence_policy_mismatch", "confirmation_evidence_untrusted"],
       power_guaranteed: false,

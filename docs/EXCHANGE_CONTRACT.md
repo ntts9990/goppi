@@ -14,7 +14,7 @@ that an evaluation result is correct. It gives no merge or execution authority.
 
 ## Formats
 
-Contract version: `1.1.0`. It has the formats that goppi and eosa both handle.
+Contract version: `1.3.0`. It has the formats that goppi and eosa both handle.
 
 | Format | goppi command | eosa command | Accepted examples | Refused examples |
 | --- | --- | --- | --- | --- |
@@ -23,11 +23,24 @@ Contract version: `1.1.0`. It has the formats that goppi and eosa both handle.
 | `paired-run-exchange.v2` | `goppi run export-paired --exchange-format v2` | `eosa audit-trajectory` | `retained`, `incomplete`, `complete`, `not-sent` | none |
 | `evalset-authoring-exchange.v1` | `goppi evalset export-authoring` | `eosa audit-authoring` | `approved`, `pending` | `missing`, `tampered`, `cross-mismatch` |
 | `operator-answer-exchange.v1` | `goppi evalset export-assessment` | `eosa inspect-result` | `partial` | none |
-| `paired-binary-common.v1` | `goppi run statistics-paired --input` | `eosa statistics-paired --input` | nine `common-*` inputs | none |
+| `paired-binary-common.v1` | `goppi run statistics-paired --input` | `eosa statistics-paired --input` | ten `common-*` inputs | none |
 | `paired-binary-common-report.v1` | `goppi run statistics-paired --exchange` | `eosa statistics-paired --exchange` | `report` | none |
+| `paired-binary-common.v3` | `goppi run statistics-paired --input` | `eosa statistics-paired --input` | five `common-*` inputs | none |
+| `paired-binary-common-report.v3` | `goppi run statistics-paired --exchange` | `eosa statistics-paired --exchange` | `report` | none |
+| `paired-run-exchange.v4` | `goppi run export-paired --exchange-format v4` | `eosa check-result` | `tie`, `better`, `worse`, `closed`, `blank`, `reverse`, `equal` | none |
+| `paired-binary-common-input.v2` | `goppi assessment paired-grade` | `eosa statistics-paired --input` | `empty-slots`, `reasons` | none |
+| `external-paired-exchange.v1` | `goppi external export-paired` | `eosa statistics-paired --external --exchange` | `normal`, `missing`, `unjudged` | none |
 
-The paired formats contain two directories, `paired/` and `trajectory/`. Each directory has its own
-schema.
+A program does not choose between v1 and v3 of the common paired result formats
+(`paired-binary-common.v1`/`.v3` and `paired-binary-common-report.v1`/`.v3`). It writes result v3
+only if two or more reasons block the result. [Result version 3](STATISTICS_COMMON_REASONS_V3.md)
+has the rule. For those v1 and v3 result formats, the input and the policy stay v1, and eosa has a
+result v2 that goppi does not write, so the contract does not contain it. External assessments
+separately write `paired-binary-common-input.v2` for eosa.
+
+The paired formats (`v1`, `v2`, `v4`, and `external-paired-exchange.v1`) contain two directories,
+`paired/` and `trajectory/`, each with its own schema. `paired-run-exchange.v4` also includes a
+root `manifest.json` described by `goppi.paired_run_exchange.manifest.v2.schema.json`.
 
 ## Schemas
 
@@ -49,6 +62,13 @@ The paths are relative to `fixtures/`.
 | `exchange-contract/schemas/goppi_eosa.paired_binary_common_policy.v1.schema.json` | eosa | `5f0137ef9815c425215c2f89835ec4cc46dee6904c893fe9351a9dcdc79beba7` |
 | `exchange-contract/schemas/goppi_eosa.paired_binary_common_result.v1.schema.json` | eosa | `a5dc696454b729a1cea46ccd2eb859227db5a9663c6ce34f67ad747656d8df86` |
 | `exchange-contract/schemas/goppi_eosa.paired_binary_common_report.v1.schema.json` | eosa | `c60206995cd9e6cc27aab4aa08c6d2d057c853bbf662d5e335e71d48ca444cfa` |
+| `exchange-contract/schemas/goppi_eosa.paired_binary_common_result.v3.schema.json` | eosa | `ff2a71c1dda0464cdb4dfb2d83a204d5bbc16084bbf881cb9f060219ec3aaf2e` |
+| `exchange-contract/schemas/goppi_eosa.paired_binary_common_report.v3.schema.json` | eosa | `8cbbf3bb9a7d00053cb9aa9e78e3c671c2396e747b339d21edd8fa96ac5dfb7b` |
+| `exchange-contract/schemas/goppi.paired_run_exchange.v4.schema.json` | goppi | `ad324788b915bfdf0c8b8b1e8dd2d09ed70c41ab3cd68cd4e850f2c6b13bd561` |
+| `exchange-contract/schemas/goppi.paired_run_exchange.manifest.v2.schema.json` | goppi | `f8bd90f5b56f8d0bf60c849597048f570c3409e14197dcacbc7b88ab49788400` |
+| `exchange-contract/schemas/goppi_eosa.paired_binary_common_input.v2.schema.json` | eosa | `d534602ab97c084f229167e2658ca893496bc1c6be100381f37c4b2b5411625a` |
+| `exchange-contract/schemas/goppi.external_paired_exchange.v1.schema.json` | goppi | `5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609` |
+| `exchange-contract/schemas/goppi.external_trajectory_exchange.v1.schema.json` | goppi | `0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92` |
 
 The owner repository changes the schema first. eosa checks that its own schema files are equal to
 the copies in the contract.
@@ -72,7 +92,11 @@ An exchange uses the extended schema only if it contains one of these values. eo
 values with the base schema. eosa also refuses the extended schema without the values. goppi does
 the same for the paired formats, which it can read. eosa 0.0.5 refuses the new values. It also
 refuses each baseline export of the runners `pi_1_8_0` and `claude_code_2_1_341_native`. It still
-reads the other files.
+reads the other files. Use eosa 0.0.6 or later for each baseline export, and for a paired v2 export of
+a run that sent no reasoning level.
+
+No format has a field for the API of the model requests (Chat Completions or Responses). The person
+who gives the files to another person must tell them the API.
 
 goppi 0.0.5 and earlier versions wrote a thinking level for each `openai_compatible` run, but they
 did not send it. The bytes of those files do not change. eosa reads them and shows a warning. It
@@ -98,7 +122,9 @@ Schema. A member with `copy_of` must have the same bytes as that schema file. An
 each member that is not `optional`.
 
 A recorded goppi result contains `<INPUT>` for the exchange directory. It contains
-`<CONTENT_DIGEST>` because that digest changes with the directory.
+`<CONTENT_DIGEST>` because that digest changes with the directory. Verification results for
+`external-paired-exchange.v1` do not contain a directory path, so they keep their fixed
+`content_digest`.
 
 The paired and baseline examples are synthetic. They contain no model output, credential or local
 path. The published goppi 0.0.5 wrote the `mixed`, `incomplete` and `complete` examples. The goppi
@@ -106,7 +132,25 @@ path. The published goppi 0.0.5 wrote the `mixed`, `incomplete` and `complete` e
 source for 0.0.6 wrote the `not-sent` and `cost-unknown` examples from synthetic runs. The build
 record in `not-sent` is also synthetic. A development version of goppi that stores the source of a
 cost wrote the `declared-cost` example from a synthetic run. The export writes these cost sources for
-each new `openai_compatible` run with a known cost.
+each new `openai_compatible` run with a known cost. For `1.3.0`, synthetic local runs from the
+development source produced the seven `paired-run-exchange.v4` examples (`tie`, `better`, `worse`,
+`closed`, `blank`, `reverse`, `equal`), the two `paired-binary-common-input.v2` examples
+(`empty-slots`, `reasons`), and the three `external-paired-exchange.v1` examples (`normal`,
+`missing`, `unjudged`) together with their `goppi run verify-paired` outputs.
+
+### JSON used by the release checks
+
+The containment check reads the contract indexes and their pins as UTF-8 JSON
+without a byte order mark. Object keys must be unique after decoding escapes.
+Strings must contain Unicode scalar values. Escaped and literal forms of the
+same character compare equally. Different normalization forms remain distinct.
+An input can nest up to 128 objects or arrays.
+
+Numbers compare by value, so `1`, `1.0`, and `1e0` are equivalent. Integral
+values must be within ±(2⁵³ − 1). A fractional token must denote the same
+decimal value as the shortest decimal that round-trips its IEEE 754 binary64
+value. The reader rejects overflow, underflow to zero, precision loss under
+this rule, and negative zero. Boolean values are distinct from numbers.
 
 ## Checks
 
@@ -156,7 +200,10 @@ exchange without the new value must keep their bytes.
    `pnpm exec vitest run tests/contracts/exchange-contract.test.ts -u`.
 4. Change `contract_version`. Use the version rules below.
 5. Run `node scripts/exchange-contract.mjs write`. It writes the new file hashes.
-6. Update the tables in this document.
+6. Update the tables in this document. In
+   `tests/quality/exchange-contract-containment.node.mjs`, add the digest of the previous contract
+   to `historicalContracts`, and remove the new additions in `deriveHistoricalContract`. In step 8,
+   do the same in eosa `tests/gates/test_goppi_exchange_contract_containment.py`.
 7. Commit the change in goppi. The goppi quick gate fails now, because eosa has not accepted the
    new contract.
 8. In eosa, run `scripts/import_goppi_exchange_contract.py` with the new contract digest and the
@@ -188,7 +235,7 @@ Use this procedure for the [planned formats](#planned-formats).
 
 ## Planned formats
 
-Contract `1.1.0` does not contain these formats, and no check uses them. A format gets its schema,
+Contract `1.3.0` does not contain these formats, and no check uses them. A format gets its schema,
 examples and SHA-256 in the contract only after its change is merged.
 
 | Format | Release | Use |
@@ -197,8 +244,8 @@ examples and SHA-256 in the contract only after its change is merged.
 | `external-paired-report.v1` | 0.0.6 | The grades of those submissions, and the eosa input files that goppi writes with them |
 | `external-paired-submission.v2` | 0.0.6 | The second submission format. It can also name the HEAD of a repository, which 0.0.6 does not grade |
 
-The formats for external runs are for a later release. These are the external paired exchange, the
-external trajectory exchange and the three-arm comparison. Do not add them to the 0.0.6 contract.
+The formats for staged external runs (`external-staged-exchange.v1`) and three-arm comparisons are
+for a later contract version once an eosa reader exists. Do not add them to the `1.3.0` contract.
 
 `paired-run-exchange.v3` is not in the contract, because eosa does not read it. The reviewed answer
 exchange is not in the contract, because eosa has no reader for the complete exchange.

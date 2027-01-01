@@ -1,17 +1,26 @@
 import type { VerifierEvidenceBundle } from "../binding/types.js"
 import { SALTED_COMMITMENT_PROFILE } from "../content-addressing/salted-commitment.js"
 import type { ProducerBuild } from "../contracts/producer-build.js"
-import type { RunResponseModel } from "../contracts/response-model.js"
+import type { RunResponseModel, RunSelectedModel } from "../contracts/response-model.js"
 import { splitSaltView } from "../evalset/split-salt.js"
 import { partitionForDevelopmentStage } from "../evalset/stage-partition.js"
+import { DocumentVersionError } from "../measurement/document-version.js"
 import { plannedDisposition } from "../measurement/planned-disposition.js"
+import { PRIMARY_INFERENCE_REPEAT_INDEX } from "../measurement/policy.js"
+import { comparisonInputs } from "./live-execution/comparison-run.js"
+
+export { mixedOrderKept } from "./live-execution/comparison-run.js"
+
 import type { LocalNativeCyclePlan } from "./live-execution/native-plan.js"
 import {
-  type AuthenticatedNativePairedRun,
   loadAuthenticatedNativePairedRun,
   PairedRunProjectionError,
+  type PairedRunSource,
+  slotKey,
+  unplannedImageSlots,
 } from "./live-execution/paired-run-projection.js"
 import { piThinkingLevelRequest } from "./live-execution/pi-declared-model.js"
+
 import { type PackageMeasurement, processPackageMeasurement } from "./package-measurement.js"
 import {
   calculatePairedManifestDigest,
@@ -25,7 +34,9 @@ import {
   PAIRED_MAX_OUTPUT_BYTES as MAX_OUTPUT_BYTES,
   PAIRED_MAX_ROWS as MAX_ROWS,
   PAIRED_MAX_SCHEMA_BYTES as MAX_SCHEMA_BYTES,
+  PAIRED_EXECUTION_SCHEMA_V4,
   PAIRED_PLANNED_STAGES,
+  PAIRED_ROW_SCHEMA_V3,
   type PairedExchangeBytes,
   type PairedRunExchangeExecution,
   PairedRunExchangeExecutionSchema,
@@ -33,19 +44,25 @@ import {
   PairedRunExchangeExecutionV2Schema,
   type PairedRunExchangeExecutionV3,
   PairedRunExchangeExecutionV3Schema,
+  type PairedRunExchangeExecutionV4,
+  PairedRunExchangeExecutionV4Schema,
   type PairedRunExchangeManifest,
   PairedRunExchangeManifestSchema,
   type PairedRunExchangeRow,
   PairedRunExchangeRowSchema,
   type PairedRunExchangeRowV2,
   PairedRunExchangeRowV2Schema,
+  type PairedRunExchangeRowV3,
+  PairedRunExchangeRowV3Schema,
   type PairedRunnerDeclaration,
   PairedRunResultSchema,
   PairedRunRunnerProfileSchema,
   type PairedRunStageV2,
   pairedAssignmentCommitment,
+  pairedComparisonResultBytes,
   pairedExchangeSchemaBytes,
   pairedExchangeSchemaBytesFor,
+  pairedExchangeSchemaBytesV4,
   pairedExecutionBytes,
   pairedFileClaim,
   pairedManifestBytes,
@@ -56,6 +73,7 @@ import {
   validatePairedExchangeClosure,
   validatePairedExchangeClosureV2,
   validatePairedExchangeClosureV3,
+  validatePairedExchangeClosureV4,
 } from "./paired-run-exchange.js"
 
 export {
@@ -64,10 +82,15 @@ export {
   PairedRunExchangeRowSchema,
 } from "./paired-run-exchange.js"
 
-export type PairedRunExportErrorDetails = Readonly<{
-  response_model: RunResponseModel
-  remediation: string
-}>
+export type PairedRunExportErrorDetails =
+  | Readonly<{
+      response_model: RunResponseModel
+      remediation: string
+    }>
+  | Readonly<{
+      selected_model: RunSelectedModel
+      remediation: string
+    }>
 
 export class PairedRunExportError extends Error {
   readonly name = "PairedRunExportError"
@@ -78,9 +101,10 @@ export class PairedRunExportError extends Error {
       | "PAIRED_EXPORT_LIMIT_EXCEEDED"
       | "PAIRED_EXPORT_OUTPUT_INVALID"
       | "PAIRED_EXPORT_SALT_OUTPUT_INVALID"
-      | "PAIRED_EXPORT_RESPONSE_MODELS_DIFFER",
+      | "PAIRED_EXPORT_RESPONSE_MODELS_DIFFER"
+      | "PAIRED_EXPORT_SELECTED_MODEL_CHANGED",
     options?: ErrorOptions,
-    /** What a person needs beside the code. Only the refusal for different model names has it. */
+    /** What a person needs beside the code. Only the model-refusal errors carry it. */
     readonly details?: PairedRunExportErrorDetails,
   ) {
     super(code, options)
@@ -103,7 +127,7 @@ export async function preparePairedRunExport(
 ) {
   const maxRows = limit(input.limits?.maxRows, MAX_ROWS)
   const maxOutputBytes = limit(input.limits?.maxOutputBytes, MAX_OUTPUT_BYTES)
-  let source: AuthenticatedNativePairedRun
+  let source: PairedRunSource
   try {
     source = await loadAuthenticatedNativePairedRun({
       projectRoot: input.projectRoot,
@@ -117,6 +141,7 @@ export async function preparePairedRunExport(
         : {}),
     })
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) throw cause
     if (cause instanceof PairedRunProjectionError)
       throw new PairedRunExportError(cause.code, { cause })
     throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID", { cause })
@@ -249,7 +274,9 @@ async function prepareSaltedProjection(
         })
       }),
     )
-    const execution = buildExecutionV2(v1.source, v1.execution, assignmentCommitment, exportBuild)
+    const execution = PairedRunExchangeExecutionV2Schema.parse(
+      buildSaltedExecution(v1.source, v1.execution, assignmentCommitment, exportBuild),
+    )
     return { source: v1.source, plainAssignmentDigest, rows, execution, maxOutputBytes }
   } catch (cause) {
     if (cause instanceof PairedRunExportError) throw cause
@@ -259,14 +286,15 @@ async function prepareSaltedProjection(
 
 /** Serializes, bounds, manifests and closure-checks the prepared documents of either format. */
 function sealExchange<
-  Row extends PairedRunExchangeRow | PairedRunExchangeRowV2,
+  Row extends PairedRunExchangeRow | PairedRunExchangeRowV2 | PairedRunExchangeRowV3,
   Execution extends
     | PairedRunExchangeExecution
     | PairedRunExchangeExecutionV2
-    | PairedRunExchangeExecutionV3,
+    | PairedRunExchangeExecutionV3
+    | PairedRunExchangeExecutionV4,
 >(
   input: Readonly<{
-    source: AuthenticatedNativePairedRun
+    source: PairedRunSource
     rows: readonly Row[]
     execution: Execution
     schemaBytes: Buffer
@@ -322,9 +350,14 @@ function sealExchange<
   return { rows, execution, manifest, bytes, totalBytes }
 }
 
-function buildRows(source: AuthenticatedNativePairedRun): readonly PairedRunExchangeRow[] {
-  const rows: PairedRunExchangeRow[] = []
-  const primary = source.plan.measurement_policy.primary_inference_repeat_index
+function buildRows(source: PairedRunSource): readonly PairedRunExchangeRow[]
+function buildRows(source: PairedRunSource, commitment: string): readonly PairedRunExchangeRowV3[]
+function buildRows(source: PairedRunSource, commitment?: string) {
+  const rows: (PairedRunExchangeRow | PairedRunExchangeRowV3)[] = []
+  const images = commitment === undefined ? new Set<string>() : unplannedImageSlots(source)
+  const schema =
+    commitment === undefined ? PairedRunExchangeRowSchema : PairedRunExchangeRowV3Schema
+  const primary = PRIMARY_INFERENCE_REPEAT_INDEX
   for (const stage of source.stages) {
     if (stage.executionStatus === "closed") continue
     const { artifact, facts } = stage
@@ -336,7 +369,11 @@ function buildRows(source: AuthenticatedNativePairedRun): readonly PairedRunExch
         ["candidate", repeat.candidate],
       ] as const) {
         const outcomes = new Map(bundle.outcomes.map((outcome) => [outcome.case_id, outcome]))
-        if (outcomes.size !== facts.plannedCaseIds.length)
+        if (
+          outcomes.size !== facts.plannedCaseIds.length ||
+          bundle.outcomes.length !== outcomes.size ||
+          bundle.assignment_digest !== source.approved.partition.assignment_digest
+        )
           throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID")
         for (const caseId of facts.plannedCaseIds) {
           const outcome = outcomes.get(caseId)
@@ -349,8 +386,8 @@ function buildRows(source: AuthenticatedNativePairedRun): readonly PairedRunExch
           )
             throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID")
           rows.push(
-            PairedRunExchangeRowSchema.parse({
-              schema: ROW_SCHEMA,
+            schema.parse({
+              schema: commitment === undefined ? ROW_SCHEMA : PAIRED_ROW_SCHEMA_V3,
               cycle_run_id: source.result.cycle.run_id,
               stage_run_id: facts.stageRunId,
               repeat_run_id: repeat.repeatRunId,
@@ -367,13 +404,17 @@ function buildRows(source: AuthenticatedNativePairedRun): readonly PairedRunExch
               trace_digest: bundle.trace_digest,
               evalset_digest: bundle.evalset_digest,
               split_policy_digest: bundle.split_policy_digest,
-              assignment_digest: bundle.assignment_digest,
+              assignment_digest: commitment ?? bundle.assignment_digest,
               config_digest: outcome.config_hash,
               verifier: {
                 verifier_id: evalCase.verifier.verifier_id,
                 verifier_digest: evalCase.verifier.verifier_digest,
               },
-              result: exportDisposition(outcome.outcome, bundle.content_digest),
+              result: exportDisposition(
+                outcome.outcome,
+                bundle.content_digest,
+                images.has(slotKey(artifact.stage, repeat.repeatIndex, caseId, arm)),
+              ),
             }),
           )
         }
@@ -390,11 +431,13 @@ function buildRows(source: AuthenticatedNativePairedRun): readonly PairedRunExch
 function exportDisposition(
   outcome: VerifierEvidenceBundle["outcomes"][number]["outcome"],
   digest: string,
-): PairedRunExchangeRow["result"] {
-  const disposition = plannedDisposition(outcome, digest)
+  unplannedImage: boolean,
+) {
+  const disposition = plannedDisposition(outcome, digest, unplannedImage)
   if (disposition.kind === "observed") {
     if (outcome.kind !== "binary" && outcome.kind !== "scalar")
       throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID")
+
     return PairedRunResultSchema.parse({
       status: "observed",
       value_kind: outcome.kind,
@@ -403,21 +446,21 @@ function exportDisposition(
     })
   }
   if (disposition.kind === "endpoint_failure")
-    return PairedRunResultSchema.parse({
+    return {
       status: "endpoint_failure",
       verifier_value: null,
       scored_value: false,
       reason: disposition.reason,
-    })
-  return PairedRunResultSchema.parse({
+    }
+  return {
     status: "missing",
     verifier_value: null,
     scored_value: null,
     reason: disposition.reason,
-  })
+  }
 }
 
-function buildExecution(source: AuthenticatedNativePairedRun, rowCount: number) {
+function buildExecution(source: PairedRunSource, rowCount: number) {
   const stages = source.stages.map((stage) => {
     const { artifact } = stage
     const plannedCaseCount = source.approved.partition.assignments.filter(
@@ -457,7 +500,7 @@ function buildExecution(source: AuthenticatedNativePairedRun, rowCount: number) 
       decision_digest: artifact.decision.content_digest,
       planned_case_count: facts.plannedCaseIds.length,
       authenticated_repeat_count: facts.repeats.length,
-      primary_inference_repeat_index: source.plan.measurement_policy.primary_inference_repeat_index,
+      primary_inference_repeat_index: PRIMARY_INFERENCE_REPEAT_INDEX,
       exported_row_count: facts.plannedCaseIds.length * 2 * facts.repeats.length,
     }
   })
@@ -522,12 +565,12 @@ function buildExecution(source: AuthenticatedNativePairedRun, rowCount: number) 
   return PairedRunExchangeExecutionSchema.parse(execution)
 }
 
-function buildExecutionV2(
-  source: AuthenticatedNativePairedRun,
+function buildSaltedExecution(
+  source: PairedRunSource,
   v1: PairedRunExchangeExecution,
   assignmentCommitment: string,
   exportBuild: ProducerBuild,
-): PairedRunExchangeExecutionV2 {
+) {
   const executed = v1.stages.map(
     (stage, index): Exclude<PairedRunStageV2, { execution_status: "not_run" }> => {
       const sourceStage = source.stages[index]
@@ -578,7 +621,7 @@ function buildExecutionV2(
     }
   })
   const stages = [...executed, ...notRun]
-  return PairedRunExchangeExecutionV2Schema.parse({
+  return {
     ...v1,
     schema: EXECUTION_SCHEMA_V2,
     export_build: producerBuildRecord(exportBuild),
@@ -598,7 +641,7 @@ function buildExecutionV2(
       not_run_stage_count: notRun.length,
       planned_stage_case_count_total: sum(stages, (stage) => stage.planned_case_count),
     },
-  })
+  }
 }
 
 /**
@@ -647,7 +690,7 @@ function producerBuildRecord(build: ProducerBuild) {
 }
 
 function stageBuildRecord(
-  attestation: NonNullable<AuthenticatedNativePairedRun["stages"][number]["localAttestation"]>,
+  attestation: NonNullable<PairedRunSource["stages"][number]["localAttestation"]>,
 ) {
   if (attestation.schema === "goppi.stored_artifact_attestation.v2")
     return producerBuildRecord(attestation.producer_build)
@@ -662,7 +705,7 @@ function stageBuildRecord(
 }
 
 function boundedRows(
-  rows: readonly (PairedRunExchangeRow | PairedRunExchangeRowV2)[],
+  rows: readonly (PairedRunExchangeRow | PairedRunExchangeRowV2 | PairedRunExchangeRowV3)[],
   maxBytes: number,
 ): Buffer {
   try {
@@ -683,4 +726,83 @@ function limit(value: number | undefined, fallback: number): number {
 
 function sum<T>(values: readonly T[], select: (value: T) => number): number {
   return values.reduce((total, value) => total + select(value), 0)
+}
+
+export async function preparePairedRunExportV4(
+  input: Parameters<typeof preparePairedRunExport>[0],
+  salt: Uint8Array,
+  options: Readonly<{ packageMeasurement?: PackageMeasurement }> = {},
+) {
+  const measurement = options.packageMeasurement ?? processPackageMeasurement
+  void measurement.start()
+  try {
+    const source = await loadAuthenticatedNativePairedRun({
+      ...input,
+      ...input.limits,
+      includeLocalStageAttestations: true,
+      comparison: true,
+    })
+    return projectPairedRunV4(source, salt, await measurement.confirm(), input.limits)
+  } catch (cause) {
+    if (cause instanceof RangeError)
+      throw new PairedRunExportError("PAIRED_EXPORT_LIMIT_EXCEEDED", { cause })
+    if (cause instanceof PairedRunProjectionError)
+      throw new PairedRunExportError(cause.code, { cause })
+    if (cause instanceof PairedRunExportError || cause instanceof DocumentVersionError) throw cause
+    throw new PairedRunExportError("PAIRED_EXPORT_SOURCE_INVALID", { cause })
+  }
+}
+
+/** The caller authenticates the complete local run before handing it to this projection. */
+export function projectPairedRunV4(
+  source: PairedRunSource,
+  salt: Uint8Array,
+  build: ProducerBuild,
+  limits?: Parameters<typeof preparePairedRunExport>[0]["limits"],
+) {
+  const maxOutputBytes = limit(limits?.maxOutputBytes, MAX_OUTPUT_BYTES)
+  const plainAssignmentDigest = source.approved.partition.assignment_digest
+  const commitment = pairedAssignmentCommitment(salt, plainAssignmentDigest)
+  const rows = buildRows(source, commitment)
+  const comparison = comparisonInputs(source, rows)
+  if (rows.length > limit(limits?.maxRows, MAX_ROWS))
+    throw new PairedRunExportError("PAIRED_EXPORT_LIMIT_EXCEEDED")
+  const base = buildSaltedExecution(source, buildExecution(source, rows.length), commitment, build)
+  const { cycle_status: _status, ...identity } = base.source
+  const stages = base.stages.map(
+    ({ classification: _classification, decision_digest: _decision, ...stage }) => ({
+      ...stage,
+      not_run_reason:
+        stage.not_run_reason === "earlier_stage_rejected" ||
+        stage.not_run_reason === "earlier_stage_indeterminate"
+          ? "earlier_stage_not_passed"
+          : stage.not_run_reason,
+    }),
+  )
+  const execution = PairedRunExchangeExecutionV4Schema.parse({
+    ...base,
+    schema: PAIRED_EXECUTION_SCHEMA_V4,
+    source: identity,
+    stages,
+    comparison,
+  })
+  const sealed = sealExchange({
+    source,
+    rows,
+    execution,
+    schemaBytes: pairedExchangeSchemaBytesV4(),
+    maxOutputBytes,
+    validate: validatePairedExchangeClosureV4,
+  })
+  const result = pairedComparisonResultBytes(execution, rows)
+  const totalBytes = sealed.totalBytes + result.byteLength
+  if (totalBytes > maxOutputBytes || result.byteLength > MAX_EXECUTION_BYTES)
+    throw new PairedRunExportError("PAIRED_EXPORT_LIMIT_EXCEEDED")
+  return {
+    ...sealed,
+    source,
+    plainAssignmentDigest,
+    totalBytes,
+    bytes: { ...sealed.bytes, "result.json": result },
+  }
 }

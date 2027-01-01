@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises"
 import { isBuiltin } from "node:module"
-import { isAbsolute, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 
 import * as ts from "typescript"
 
@@ -21,12 +21,64 @@ const compilerOptions: ts.CompilerOptions = {
   verbatimModuleSyntax: true,
 }
 
+const defaultLibraryDirectory = dirname(ts.getDefaultLibFilePath(compilerOptions))
+const sharedDeclarations = new Map<
+  string,
+  { sourceFile: ts.SourceFile; jsDocMode: ts.JSDocParsingMode | undefined }
+>()
+const declarationCacheLimit = 512
+
+function createGraphCompilerHost(): ts.CompilerHost {
+  const host = ts.createCompilerHost(compilerOptions)
+  const { getSourceFile } = host
+  host.getSourceFile = (fileName, options, onError, shouldCreateNewSourceFile) => {
+    // Share unchanged dependency syntax across Programs. Module resolution and the checker
+    // remain scoped to each graph, and all user source files are parsed afresh.
+    if (
+      shouldCreateNewSourceFile ||
+      !/\.d\.[cm]?ts$/u.test(fileName) ||
+      (dirname(fileName) !== defaultLibraryDirectory &&
+        !fileName.split(/[\\/]/u).includes("node_modules"))
+    ) {
+      return getSourceFile(fileName, options, onError, shouldCreateNewSourceFile)
+    }
+    const parseOptions = typeof options === "number" ? { languageVersion: options } : options
+    const { languageVersion, impliedNodeFormat, jsDocParsingMode } = parseOptions
+    const cached = sharedDeclarations.get(fileName)
+    if (
+      cached !== undefined &&
+      cached.sourceFile.languageVersion === languageVersion &&
+      cached.sourceFile.impliedNodeFormat === impliedNodeFormat &&
+      cached.jsDocMode === jsDocParsingMode &&
+      cached.sourceFile.text === host.readFile(fileName)
+    ) {
+      return cached.sourceFile
+    }
+    const sourceFile = getSourceFile(fileName, options, onError)
+    sharedDeclarations.delete(fileName)
+    if (sourceFile !== undefined) {
+      sharedDeclarations.set(fileName, { sourceFile, jsDocMode: jsDocParsingMode })
+      const oldest = sharedDeclarations.keys().next().value
+      if (sharedDeclarations.size > declarationCacheLimit && oldest !== undefined)
+        sharedDeclarations.delete(oldest)
+    }
+    return sourceFile
+  }
+  return host
+}
+
 export async function buildModuleGraph(root: string): Promise<ModuleGraph> {
   const absoluteRoot = resolve(root)
   const rootNames = await collectSourceFiles(absoluteRoot)
-  const program = ts.createProgram({ options: compilerOptions, rootNames })
+  const host = createGraphCompilerHost()
+  const program = ts.createProgram({ options: compilerOptions, rootNames, host })
   const checker = program.getTypeChecker()
-  const context: GraphContext = { absoluteRoot, checker }
+  const resolutionCache = ts.createModuleResolutionCache(
+    host.getCurrentDirectory(),
+    host.getCanonicalFileName,
+    compilerOptions,
+  )
+  const context: GraphContext = { absoluteRoot, checker, resolutionCache }
   const modules = rootNames.map((file) => modulePath(file, absoluteRoot)).sort(compareText)
   const edges: DependencyEdge[] = []
   const bindings: ImportedBinding[] = []
@@ -45,17 +97,18 @@ export async function buildModuleGraph(root: string): Promise<ModuleGraph> {
   return {
     root: absoluteRoot,
     modules,
-    edges: edges.sort(compareRecords),
-    bindings: bindings.sort(compareRecords),
-    exports: exports.sort(compareRecords),
-    wildcards: wildcards.sort(compareRecords),
-    unsupported: unsupported.sort(compareRecords),
+    edges: sortRecords(edges),
+    bindings: sortRecords(bindings),
+    exports: sortRecords(exports),
+    wildcards: sortRecords(wildcards),
+    unsupported: sortRecords(unsupported),
   }
 }
 
 type GraphContext = Readonly<{
   absoluteRoot: string
   checker: ts.TypeChecker
+  resolutionCache: ts.ModuleResolutionCache
 }>
 
 function collectStatements(
@@ -393,19 +446,28 @@ function makeEdge(
 ): DependencyEdge {
   return {
     source,
-    target: resolveTarget(specifier, sourceFile.fileName, context.absoluteRoot),
+    target: resolveTarget(specifier, sourceFile.fileName, context),
     specifier,
     kind,
     typeOnly,
   }
 }
 
-function resolveTarget(specifier: string, containingFile: string, root: string): string | null {
+function resolveTarget(
+  specifier: string,
+  containingFile: string,
+  context: GraphContext,
+): string | null {
   if (!specifier.startsWith(".")) return null
-  const resolved = ts.resolveModuleName(specifier, containingFile, compilerOptions, ts.sys)
-    .resolvedModule?.resolvedFileName
+  const resolved = ts.resolveModuleName(
+    specifier,
+    containingFile,
+    compilerOptions,
+    ts.sys,
+    context.resolutionCache,
+  ).resolvedModule?.resolvedFileName
   if (resolved === undefined) return null
-  return modulePath(resolved, root)
+  return modulePath(resolved, context.absoluteRoot)
 }
 
 function originsForNode(
@@ -426,14 +488,7 @@ function symbolOrigins(
   fallbackName: string,
   context: GraphContext,
 ): readonly SymbolOrigin[] {
-  let symbol = input
-  const seen = new Set<ts.Symbol>()
-  while ((symbol.flags & ts.SymbolFlags.Alias) !== 0 && !seen.has(symbol)) {
-    seen.add(symbol)
-    const next = context.checker.getAliasedSymbol(symbol)
-    if (next === symbol) break
-    symbol = next
-  }
+  const symbol = resolveAlias(input, context.checker)
   const builtinModuleSymbol = builtinModuleFromSymbolName(symbol.getName())
   if (builtinModuleSymbol !== undefined) {
     return [{ module: builtinModuleSymbol, name: "default" }]
@@ -480,7 +535,7 @@ function namespaceOrigins(
   context: GraphContext,
   includeTypeOnly: boolean,
 ): readonly SymbolOrigin[] {
-  const target = resolveTarget(specifier, sourceFile.fileName, context.absoluteRoot)
+  const target = resolveTarget(specifier, sourceFile.fileName, context)
   const moduleName = target ?? canonicalExternal(specifier)
   const origins: SymbolOrigin[] = [{ module: moduleName, name: "*" }]
   const moduleSymbol =
@@ -503,23 +558,14 @@ function moduleMemberOrigins(
   const moduleSymbol = resolveAlias(input, context.checker)
   if (visited.has(moduleSymbol)) return []
   visited.add(moduleSymbol)
-  const moduleSource = moduleSymbol
-    .getDeclarations()
-    ?.find((declaration): declaration is ts.SourceFile => ts.isSourceFile(declaration))
+  const moduleSource = moduleSourceFile(moduleSymbol)
+  const exports = context.checker.getExportsOfModule(moduleSymbol)
   const origins: SymbolOrigin[] = []
-  for (const exported of context.checker.getExportsOfModule(moduleSymbol)) {
-    if (!includeTypeOnly && !isRuntimeExport(exported, context.checker, moduleSource)) continue
-    const runtimeSymbols =
-      !includeTypeOnly &&
-      moduleSource !== undefined &&
-      directRuntimeExportStatus(moduleSource, exported.getName()) !== true
-        ? runtimeWildcardExports(
-            moduleSource,
-            exported.getName(),
-            context.checker,
-            new Set([exported]),
-          ).symbols
-        : []
+  for (const exported of exports) {
+    const runtimeSymbols = includeTypeOnly
+      ? []
+      : runtimeExportSymbols(exported, context.checker, moduleSource)
+    if (runtimeSymbols === undefined) continue
     for (const originSymbol of runtimeSymbols.length > 0 ? runtimeSymbols : [exported]) {
       const resolved = resolveAlias(originSymbol, context.checker)
       if (isModuleSymbol(resolved)) {
@@ -533,7 +579,62 @@ function moduleMemberOrigins(
       origins.push(...symbolOrigins(originSymbol, moduleName, originSymbol.getName(), context))
     }
   }
+  if (
+    !includeTypeOnly &&
+    moduleSource !== undefined &&
+    exports.some((exported) => exported.getName() === "export=") &&
+    exposesWildcardCreateRequire(moduleSymbol, context)
+  ) {
+    origins.push(nodeModuleCreateRequire)
+  }
   return origins
+}
+
+const nodeModuleCreateRequire = { module: "node:module", name: "createRequire" } as const
+
+// @types/node models node:module with export =. The checker doesn't expose createRequire
+// through an ESM export star, but Node does. Check only that runtime binding for the loader rule.
+function exposesWildcardCreateRequire(input: ts.Symbol, context: GraphContext): boolean {
+  const { name, module } = nodeModuleCreateRequire
+  const { checker } = context
+  const pending = [input]
+  const visited = new Set<ts.Symbol>()
+  let found = false
+  for (const symbol of pending) {
+    if (visited.has(symbol)) continue
+    visited.add(symbol)
+    const source = moduleSourceFile(symbol)
+    if (source !== undefined && directRuntimeExportStatus(source, name) !== true) {
+      for (const specifier of runtimeWildcardModules(source)) {
+        const target = checker.getSymbolAtLocation(specifier)
+        if (target === undefined) return false
+        pending.push(resolveAlias(target, checker))
+      }
+      continue
+    }
+    const exported = checker.getExportsOfModule(symbol).find((member) => member.getName() === name)
+    if (exported === undefined || runtimeExportSymbols(exported, checker, source) === undefined)
+      continue
+    // A distinct runtime export of the same name shadows the star or makes it ambiguous.
+    const resolved = resolveAlias(exported, checker)
+    if (
+      resolved.getName() !== name ||
+      !resolved.getDeclarations()?.some((declaration) => {
+        const ambientModule = enclosingAmbientModule(declaration)
+        return ambientModule !== undefined && canonicalExternal(ambientModule) === module
+      })
+    ) {
+      return false
+    }
+    found = true
+  }
+  return found
+}
+
+function moduleSourceFile(symbol: ts.Symbol): ts.SourceFile | undefined {
+  return symbol
+    .getDeclarations()
+    ?.find((declaration): declaration is ts.SourceFile => ts.isSourceFile(declaration))
 }
 
 function resolveAlias(symbol: ts.Symbol, checker: ts.TypeChecker): ts.Symbol {
@@ -570,19 +671,32 @@ function moduleNameForSymbol(
   return canonicalExternal(fallbackModule)
 }
 
-function isRuntimeExport(
+// Undefined means type-only or cut by a cycle. An empty array keeps the checker's
+// export symbol. A nonempty array supplies the runtime symbols from wildcard edges.
+function runtimeExportSymbols(
   symbol: ts.Symbol,
   checker: ts.TypeChecker,
   moduleSource: ts.SourceFile | undefined,
-  visited: ReadonlySet<ts.Symbol> = new Set(),
-): boolean {
-  if (visited.has(symbol)) return false
-  const nextVisited = new Set(visited).add(symbol)
-  const syntaxStatus =
-    moduleSource === undefined
-      ? undefined
-      : runtimeExportStatus(moduleSource, symbol.getName(), checker, nextVisited)
-  if (syntaxStatus !== undefined) return syntaxStatus
+  visited?: ReadonlySet<ts.Symbol>,
+): readonly ts.Symbol[] | undefined {
+  if (visited?.has(symbol)) return undefined
+  if (moduleSource !== undefined) {
+    const name = symbol.getName()
+    const directStatus = directRuntimeExportStatus(moduleSource, name)
+    if (directStatus === true) return []
+    const wildcard = runtimeWildcardExports(
+      moduleSource,
+      name,
+      checker,
+      new Set(visited).add(symbol),
+    )
+    if (wildcard.symbols.length > 0) return wildcard.symbols
+    if (!wildcard.unknown && (directStatus === false || wildcard.present)) return undefined
+  }
+  return hasRuntimeValue(symbol, checker) ? [] : undefined
+}
+
+function hasRuntimeValue(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
   const declarations = symbol.getDeclarations() ?? []
   const exportSpecifiers = declarations.filter((declaration) => ts.isExportSpecifier(declaration))
   if (exportSpecifiers.length > 0) {
@@ -602,20 +716,6 @@ function isRuntimeExport(
   const resolved =
     (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol
   return (resolved.flags & ts.SymbolFlags.Value) !== 0
-}
-
-function runtimeExportStatus(
-  sourceFile: ts.SourceFile,
-  exportedName: string,
-  checker: ts.TypeChecker,
-  visited: ReadonlySet<ts.Symbol>,
-): boolean | undefined {
-  const directStatus = directRuntimeExportStatus(sourceFile, exportedName)
-  if (directStatus === true) return true
-  const wildcardResolution = runtimeWildcardExports(sourceFile, exportedName, checker, visited)
-  if (wildcardResolution.symbols.length > 0) return true
-  if (wildcardResolution.unknown) return undefined
-  return directStatus ?? (wildcardResolution.present ? false : undefined)
 }
 
 function directRuntimeExportStatus(
@@ -670,17 +770,11 @@ function runtimeWildcardExports(
   checker: ts.TypeChecker,
   visited: ReadonlySet<ts.Symbol>,
 ): Readonly<{ symbols: readonly ts.Symbol[]; unknown: boolean; present: boolean }> {
-  const runtimeWildcardModules = sourceFile.statements.flatMap((statement) =>
-    ts.isExportDeclaration(statement) &&
-    statement.exportClause === undefined &&
-    !statement.isTypeOnly &&
-    statement.moduleSpecifier !== undefined
-      ? [statement.moduleSpecifier]
-      : [],
-  )
+  if (exportedName === "default") return { symbols: [], unknown: false, present: false }
+  const specifiers = runtimeWildcardModules(sourceFile)
   const symbols: ts.Symbol[] = []
   let hasUnknownWildcard = false
-  for (const moduleSpecifier of runtimeWildcardModules) {
+  for (const moduleSpecifier of specifiers) {
     const moduleSymbol = checker.getSymbolAtLocation(moduleSpecifier)
     if (moduleSymbol === undefined) {
       hasUnknownWildcard = true
@@ -691,16 +785,26 @@ function runtimeWildcardExports(
       .getExportsOfModule(resolvedModule)
       .find((candidate) => candidate.getName() === exportedName)
     if (exported === undefined) continue
-    const targetSource = resolvedModule
-      .getDeclarations()
-      ?.find((declaration): declaration is ts.SourceFile => ts.isSourceFile(declaration))
-    if (isRuntimeExport(exported, checker, targetSource, visited)) symbols.push(exported)
+    const targetSource = moduleSourceFile(resolvedModule)
+    if (runtimeExportSymbols(exported, checker, targetSource, visited) !== undefined)
+      symbols.push(exported)
   }
   return {
     symbols,
     unknown: hasUnknownWildcard,
-    present: runtimeWildcardModules.length > 0,
+    present: specifiers.length > 0,
   }
+}
+
+function runtimeWildcardModules(sourceFile: ts.SourceFile): readonly ts.Expression[] {
+  return sourceFile.statements.flatMap((statement) =>
+    ts.isExportDeclaration(statement) &&
+    statement.exportClause === undefined &&
+    !statement.isTypeOnly &&
+    statement.moduleSpecifier !== undefined
+      ? [statement.moduleSpecifier]
+      : [],
+  )
 }
 
 function unsupportedForm(
@@ -789,7 +893,7 @@ function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
 
 function uniqueOrigins(origins: readonly SymbolOrigin[]): readonly SymbolOrigin[] {
   const unique = new Map(origins.map((origin) => [`${origin.module}\0${origin.name}`, origin]))
-  return [...unique.values()].sort(compareRecords)
+  return sortRecords([...unique.values()])
 }
 
 async function collectSourceFiles(directory: string): Promise<readonly string[]> {
@@ -821,6 +925,9 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
 
-function compareRecords(left: object, right: object): number {
-  return compareText(JSON.stringify(left), JSON.stringify(right))
+function sortRecords<T extends object>(records: readonly T[]): T[] {
+  return records
+    .map((record) => ({ key: JSON.stringify(record), record }))
+    .sort((left, right) => compareText(left.key, right.key))
+    .map(({ record }) => record)
 }

@@ -163,17 +163,29 @@ describeFlow("ending every acceptance run of a sealed patch (fake Docker)", () =
     )
     const first = await attempt.evaluate()
     // The exercise concluded and the judge's start was not observed: no verdict yet, and the
-    // next call resumes the same generation.
+    // next call resumes the same generation and tries another judge start on the same observation.
     expect(first, JSON.stringify(first)).toMatchObject({
       patch_receipt: "sealed",
       acceptance_run: "in_progress",
+      reason_code: "evaluation_infrastructure_unobserved",
+      executor_code: null,
       refusals: [],
       next_action: "evaluate_attempt",
     })
     expect(existsSync(attempt.acceptancePath)).toBe(false)
+    expect(await readTaskWorldTask(attempt.project, attempt.taskId)).toMatchObject({
+      patch_receipt: "sealed",
+      acceptance_run: "in_progress",
+      next_action: "evaluate_attempt",
+    })
+    expect((await expectOneTaskResult(attempt.project, attempt.taskId)).attempt).toMatchObject({
+      evaluation_attempt_id: first.evaluation_attempt_id,
+      reason_code: "evaluation_infrastructure_unobserved",
+    })
     const second = await attempt.evaluate()
     expect(second).toMatchObject({
       acceptance_run: "observed_accept_local_unverified",
+      reason_code: "verifier_accept",
       evaluation_attempt_id: first.evaluation_attempt_id,
     })
     const record = judged(await attempt.record())
@@ -190,7 +202,14 @@ describeFlow("ending every acceptance run of a sealed patch (fake Docker)", () =
       }),
     )
     for (let call = 0; call < 2; call += 1)
-      expect(await attempt.evaluate()).toMatchObject({ acceptance_run: "in_progress" })
+      expect(await attempt.evaluate()).toMatchObject({
+        patch_receipt: "sealed",
+        acceptance_run: "in_progress",
+        reason_code: "evaluation_infrastructure_unobserved",
+        executor_code: null,
+        refusals: [],
+        next_action: "evaluate_attempt",
+      })
     const last = await attempt.evaluate()
     expect(last).toMatchObject({
       acceptance_run: "unknown",
@@ -202,6 +221,7 @@ describeFlow("ending every acceptance run of a sealed patch (fake Docker)", () =
       judge_try: 2,
       verdict: "unknown",
       evidence_state: "operational_unknown",
+      reason_code: "evaluation_attempts_exhausted",
       exercise: { termination_reason: "completed", exit_code: 0 },
       judge: { termination_reason: "start_failed" },
     })

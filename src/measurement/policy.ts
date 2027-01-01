@@ -2,7 +2,13 @@ import { z } from "zod"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
+import { comparisonPolicyProblem } from "./comparison-question-record.js"
 import { MeasurementInputSchema, StableMeasurementClaimSchema } from "./contracts.js"
+import {
+  assertNotRemovedGoppiDocumentVersion,
+  COMPARISON_POLICY_SCHEMA_V2,
+  COMPARISON_POLICY_SCHEMA_V3,
+} from "./document-version.js"
 import { measurementContractError } from "./errors.js"
 
 export const PRIMARY_INFERENCE_REPEAT_INDEX = 0
@@ -19,7 +25,7 @@ const REQUIRED_STABLE_CLAIMS = [
 
 /** Fixed contract values for the stable paired-binary policy; authoring choices live outside core. */
 export const STABLE_PAIRED_BINARY_POLICY_DECLARATION = {
-  schema: "goppi.measurement_policy.v2",
+  schema: COMPARISON_POLICY_SCHEMA_V2,
   profile: "stable",
   stable_claims: REQUIRED_STABLE_CLAIMS,
   primary_metric: {
@@ -40,49 +46,10 @@ const StableClaimListSchema = z
     message: "stable claims must be unique and complete",
   })
 
-const FixedHorizonPolicyV1Schema = z
-  .object({
-    alpha: z.number().gt(0).lt(1),
-    non_inferiority_margin: z.number().gt(0).lt(1),
-    minimum_pairs: z.number().int().positive(),
-  })
-  .strict()
-  .readonly()
-
 const CompletenessPolicySchema = z
   .object({ maximum_case_drop_rate: z.number().gte(0).lt(1) })
   .strict()
   .readonly()
-
-const ConfirmationPolicyV1Schema = z.discriminatedUnion("mode", [
-  z
-    .object({ mode: z.literal("disabled") })
-    .strict()
-    .readonly(),
-  z
-    .object({
-      mode: z.literal("enabled"),
-      human_approved_non_inferiority_margin: z.number().gte(0.15).lte(0.2),
-      gate_policy_digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-      baseline_pilot_digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-      calibration_bundle_digests: z
-        .array(z.string().regex(/^sha256:[a-f0-9]{64}$/))
-        .min(1)
-        .readonly()
-        .refine((digests) => new Set(digests).size === digests.length, {
-          message: "calibration bundle digests must be unique",
-        }),
-      missingness: z
-        .object({
-          active: z.literal(true),
-          maximum_arm_missing_rate_difference: z.number().gte(0).lte(1),
-        })
-        .strict()
-        .readonly(),
-    })
-    .strict()
-    .readonly(),
-])
 
 const AaPolicySchema = z
   .object({
@@ -93,57 +60,6 @@ const AaPolicySchema = z
   })
   .strict()
   .readonly()
-
-const PolicyV1BaseShape = {
-  schema: z.literal("goppi.measurement_policy.v1"),
-  expected_repeats: z.number().int().positive(),
-  stable_claims: StableClaimListSchema,
-  fixed_horizon: FixedHorizonPolicyV1Schema,
-  completeness: CompletenessPolicySchema,
-  primary_inference_repeat_index: z.literal(PRIMARY_INFERENCE_REPEAT_INDEX),
-  confirmation: ConfirmationPolicyV1Schema,
-  aa: AaPolicySchema,
-} as const
-
-const StablePolicyV1Schema = z
-  .object({ ...PolicyV1BaseShape, profile: z.literal("stable") })
-  .strict()
-  .readonly()
-  .superRefine(assertConfirmationMarginMatches)
-
-const ExperimentalPolicyV1Schema = z
-  .object({
-    ...PolicyV1BaseShape,
-    profile: z.literal("experimental"),
-    sequential: z
-      .object({
-        enabled: z.literal(true),
-        alpha: z.number().gt(0).lt(1),
-        null_id: z.string().trim().min(1),
-        max_observations: z.number().int().positive(),
-        max_cost_usd: z.number().positive(),
-        timeout_ms: z.number().int().positive(),
-      })
-      .strict()
-      .readonly(),
-    family: z
-      .object({
-        enabled: z.literal(true),
-        alpha: z.number().gt(0).lt(1),
-        maximum_hypotheses: z.number().int().positive(),
-        global_filtration_required: z.literal(true),
-      })
-      .strict()
-      .readonly(),
-  })
-  .strict()
-  .readonly()
-  .superRefine(assertConfirmationMarginMatches)
-
-export const MeasurementPolicyV1Schema = z.discriminatedUnion("profile", [
-  StablePolicyV1Schema,
-  ExperimentalPolicyV1Schema,
-])
 
 const RepresentableV2AlphaSchema = z
   .number()
@@ -175,7 +91,7 @@ const FixedHorizonPolicyV2Schema = z
 
 export const MeasurementPolicyV2Schema = z
   .object({
-    schema: z.literal("goppi.measurement_policy.v2"),
+    schema: z.literal(COMPARISON_POLICY_SCHEMA_V2),
     profile: z.literal("stable"),
     expected_repeats: z.number().int().positive(),
     stable_claims: StableClaimListSchema,
@@ -192,17 +108,43 @@ export const MeasurementPolicyV2Schema = z
   .strict()
   .readonly()
 
+const ComparisonPolicyFields = {
+  schema: z.literal(COMPARISON_POLICY_SCHEMA_V3),
+  one_means: z.literal("pass"),
+  error_per_direction: z.string(),
+  improvement_threshold: z.string(),
+  missing_outcomes: z.enum(["count_against_candidate", "refuse"]),
+}
+export const MeasurementPolicyV3Schema = z
+  .discriminatedUnion("question", [
+    z.strictObject({
+      ...ComparisonPolicyFields,
+      question: z.literal("improvement"),
+      minimum_pairs: z.int().positive(),
+      maximum_case_drop_rate: z.string().optional(),
+    }),
+    z.strictObject({
+      ...ComparisonPolicyFields,
+      question: z.literal("non_regression"),
+      margin: z.string(),
+    }),
+  ])
+  .superRefine(({ schema: _schema, ...fields }, context) => {
+    const problem = comparisonPolicyProblem(fields)
+    if (problem) context.addIssue({ code: "custom", message: problem.message })
+  })
+  .readonly()
+export type MeasurementPolicyV3 = z.infer<typeof MeasurementPolicyV3Schema>
 export const MeasurementPolicySchema = z.union([
-  MeasurementPolicyV1Schema,
   MeasurementPolicyV2Schema,
+  MeasurementPolicyV3Schema,
 ])
 
-export type MeasurementPolicyV1 = z.infer<typeof MeasurementPolicyV1Schema>
 export type MeasurementPolicyV2 = z.infer<typeof MeasurementPolicyV2Schema>
 export type MeasurementPolicy = z.infer<typeof MeasurementPolicySchema>
 
 export const MeasurementRequestSchema = z
-  .object({ input: MeasurementInputSchema, policy: MeasurementPolicySchema })
+  .object({ input: MeasurementInputSchema, policy: MeasurementPolicyV2Schema })
   .strict()
   .readonly()
   .superRefine((request, context) => {
@@ -217,77 +159,50 @@ export const MeasurementRequestSchema = z
 export type MeasurementRequest = z.infer<typeof MeasurementRequestSchema>
 
 export function canonicalMeasurementPolicy(input: unknown): string {
+  assertNotRemovedGoppiDocumentVersion(input)
   const policy = MeasurementPolicySchema.parse(input)
+  if (policy.schema === COMPARISON_POLICY_SCHEMA_V3) return canonicalJson(policy)
   const aa = { ...policy.aa }
   if (aa.max_false_fail_probability === undefined) delete aa.max_false_fail_probability
-  const confirmation =
-    policy.confirmation.mode === "disabled"
-      ? policy.confirmation
-      : {
-          ...policy.confirmation,
-          calibration_bundle_digests: [...policy.confirmation.calibration_bundle_digests].sort(),
-        }
   return canonicalJson({
     ...policy,
     aa,
     stable_claims: [...policy.stable_claims].sort(),
-    confirmation,
   })
 }
 
 export function calculateMeasurementPolicyDigest(input: unknown): string {
+  assertNotRemovedGoppiDocumentVersion(input)
   const policy = MeasurementPolicySchema.parse(input)
   return calculateLengthPrefixedSha256([
-    policy.schema === "goppi.measurement_policy.v2"
-      ? "goppi:measurement-policy-digest:v2"
-      : "goppi:measurement-policy-digest:v1",
+    policy.schema === COMPARISON_POLICY_SCHEMA_V3
+      ? "goppi:measurement-policy-digest:v3"
+      : "goppi:measurement-policy-digest:v2",
     canonicalMeasurementPolicy(policy),
   ])
 }
 
 export function parseMeasurementPolicy(input: unknown): MeasurementPolicy {
+  assertNotRemovedGoppiDocumentVersion(input)
   const parsed = MeasurementPolicySchema.safeParse(input)
-  if (!parsed.success) {
-    const budgetFields = new Set(["max_observations", "max_cost_usd", "timeout_ms"])
-    const v1Parsed = MeasurementPolicyV1Schema.safeParse(input)
-    const missingBudget =
-      !v1Parsed.success &&
-      v1Parsed.error.issues.some(
-        (issue) => issue.code === "invalid_type" && budgetFields.has(String(issue.path.at(-1))),
-      )
-    throw measurementContractError(
-      parsed.error,
-      missingBudget ? "sequential_budget_required" : undefined,
-    )
-  }
-  return parsed.data
-}
-
-export function parseMeasurementRequest(input: unknown): MeasurementRequest {
-  const parsed = MeasurementRequestSchema.safeParse(input)
   if (!parsed.success) {
     throw measurementContractError(parsed.error)
   }
   return parsed.data
 }
 
-function assertConfirmationMarginMatches(
-  policy: {
-    readonly fixed_horizon: { readonly non_inferiority_margin: number }
-    readonly confirmation:
-      | Readonly<{ readonly mode: "disabled" }>
-      | Readonly<{
-          readonly mode: "enabled"
-          readonly human_approved_non_inferiority_margin: number
-        }>
-  },
-  context: z.RefinementCtx,
-): void {
+export function parseMeasurementRequest(input: unknown): MeasurementRequest {
   if (
-    policy.confirmation.mode === "enabled" &&
-    policy.confirmation.human_approved_non_inferiority_margin !==
-      policy.fixed_horizon.non_inferiority_margin
+    typeof input === "object" &&
+    input !== null &&
+    !Array.isArray(input) &&
+    Object.hasOwn(input, "policy")
   ) {
-    context.addIssue({ code: "custom", message: "confirmation margin must match fixed horizon" })
+    assertNotRemovedGoppiDocumentVersion((input as Readonly<Record<string, unknown>>)["policy"])
   }
+  const parsed = MeasurementRequestSchema.safeParse(input)
+  if (!parsed.success) {
+    throw measurementContractError(parsed.error)
+  }
+  return parsed.data
 }

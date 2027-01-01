@@ -123,34 +123,48 @@ describe("Docker image preflight cancellation", () => {
     expect(existsSync(namespace)).toBe(false)
   })
 
-  it("aborts a hung daemon version check before reserving an attempt", async () => {
-    const root = await mkdtemp(join(tmpdir(), "goppi-docker-preflight-abort-"))
-    roots.add(root)
-    const marker = join(root, "version-started")
-    const docker = join(root, "docker-wrapper.mjs")
-    await writeFile(
-      docker,
-      [
-        "#!/usr/bin/env node",
-        'import { writeFileSync } from "node:fs"',
-        `writeFileSync(${JSON.stringify(marker)}, "started")`,
-        "setInterval(() => {}, 1_000)",
-      ].join("\n"),
-    )
-    await chmod(docker, 0o700)
-    const base = processRequest("preflight-abort")
-    // On a busy host the fake Docker can take seconds to start: neither the wait below nor the
-    // request's own CLI limit may end before it has.
-    const request = { ...base, limits: { ...base.limits, docker_cli_timeout_ms: 60_000 } }
-    const controller = new AbortController()
-    const executor = createLocalDockerExecutor({ projectRoot: root, dockerExecutable: docker })
-    const operation = executor.execute(request, { signal: controller.signal })
-    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 30_000 })
-    controller.abort()
+  it.each([
+    { call: "context show", argv: ["context", "show"] },
+    { call: "version", argv: ["version", "--format", "{{.Server.Version}}"] },
+  ])(
+    "aborts a hung docker $call before reserving an attempt",
+    async ({ argv }) => {
+      const root = await mkdtemp(join(tmpdir(), "goppi-docker-preflight-abort-"))
+      roots.add(root)
+      const marker = join(root, "hung-call")
+      const docker = join(root, "docker-wrapper.mjs")
+      // It answers the calls before the one under test, then hangs in exactly that call.
+      await writeFile(
+        docker,
+        [
+          "#!/usr/bin/env node",
+          'import { writeFileSync } from "node:fs"',
+          "const argv = process.argv.slice(2)",
+          'if (argv[0] === "--context") argv.splice(0, 2)',
+          `if (JSON.stringify(argv) === ${JSON.stringify(JSON.stringify(argv))}) {`,
+          `  writeFileSync(${JSON.stringify(marker)}, "started")`,
+          "  setInterval(() => {}, 1_000)",
+          '} else if (argv[0] === "context") console.log("default")',
+          'else if (argv[0] === "info") console.log(JSON.stringify("ENGINE"))',
+          "else process.exitCode = 1",
+        ].join("\n"),
+      )
+      await chmod(docker, 0o700)
+      const base = processRequest("preflight-abort")
+      // On a busy host the fake Docker can take seconds to start: neither the wait below nor the
+      // request's own CLI limit may end before it has.
+      const request = { ...base, limits: { ...base.limits, docker_cli_timeout_ms: 60_000 } }
+      const controller = new AbortController()
+      const executor = createLocalDockerExecutor({ projectRoot: root, dockerExecutable: docker })
+      const operation = executor.execute(request, { signal: controller.signal })
+      await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 30_000 })
+      controller.abort()
 
-    expect(await operation).toEqual({ kind: "unavailable", code: "ABORTED", retryable: false })
-    expect(await hasDockerAttemptState(root, request.attempt_id)).toBe(false)
-  }, 60_000)
+      expect(await operation).toEqual({ kind: "unavailable", code: "ABORTED", retryable: false })
+      expect(await hasDockerAttemptState(root, request.attempt_id)).toBe(false)
+    },
+    60_000,
+  )
 })
 
 function processRequest(attemptId: string): DockerProcessRequestV1 {

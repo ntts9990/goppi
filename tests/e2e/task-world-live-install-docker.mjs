@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
+import { readTaskHumanError } from "../support/task-human-error.mjs"
 import { installConsumerDependencies } from "./consumer-install.mjs"
 import { releaseTarballIn } from "./release-tarball.mjs"
 
@@ -79,7 +80,8 @@ try {
   installConsumerDependencies(consumer)
   const bin = join(consumer, "node_modules/.bin/goppi")
   // No credential reaches the installed CLI from this process's environment.
-  const environment = { ...process.env }
+  // `task run --human` keeps its record in the temporary directory, so that is this test's own.
+  const environment = { ...process.env, TMPDIR: temporary }
   for (const name of ["EXAMPLE_PROVIDER_API_KEY"]) delete environment[name]
   const argvs = []
   const goppi = (args, env = environment) => {
@@ -317,30 +319,19 @@ try {
   assert.equal(refusal.grant_consumed, false)
   assert.deepEqual(refusal.provider_contact, { state: "not_contacted" })
   assert.equal(refusal.next_action, "configure_credential")
-  // --human prints three lines and keeps the full text in a private record file. Its temporary
-  // folder is inside this test's own folder, so no record stays behind.
+  // For an error, --human prints four lines, the last with the remedy, and keeps the full text in a
+  // private record file. Its temporary folder is inside this test's own folder, so no record stays
+  // behind.
   const records = join(temporary, "records")
   await mkdir(records, { mode: 0o700 })
   const refusedHuman = async (code, env = environment) => {
     const output = goppi([...runDocker, "--human"], { ...env, TMPDIR: records })
-    assert.equal(output.status, 3, output.stderr)
-    assert.equal(output.stdout, "")
-    const lines = output.stderr.trimEnd().split("\n")
-    assert.equal(lines.length, 3, output.stderr)
-    assert.equal(lines[0], `ERROR: ${code}`)
-    assert.equal(
-      lines[1],
-      "Cases: 0; passed: 0; failed: 0; unknown: 0; grant not_consumed; provider not_contacted; next configure_credential",
-    )
-    const path = lines[2].replace(/^Record: /u, "")
-    assert.ok(path.startsWith(join(records, "goppi-task-output-")), lines[2])
-    assert.equal((await stat(path)).mode & 0o777, 0o600)
-    const saved = await readFile(path, "utf8")
-    const record = JSON.parse(saved)
-    assert.equal(record.exit_code, 3)
-    assert.equal(record.reason, code)
-    assert.equal(JSON.parse(record.stderr).error.code, code)
-    return { output, saved, fullText: record.full_text }
+    const screen = await readTaskHumanError(output, {
+      code,
+      records,
+      next: "configure_credential",
+    })
+    return { output, ...screen }
   }
   const missingHuman = await refusedHuman("credential_missing")
   assert.match(

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-
 import { initializeProject } from "../../src/application/init.js"
+import type { ArmScheduleStageCases } from "../../src/application/live-execution/arm-schedule.js"
 import { baselineFailureSource } from "../../src/application/live-execution/baseline-failure-source-binding.js"
 import { initLocalExample } from "../../src/application/live-execution/example.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
@@ -21,6 +21,7 @@ import {
 } from "../../src/application/live-execution/run-store.js"
 import type { TaskWorldTaskResult } from "../../src/contracts/task-world-task-result.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../src/evalset/local-authoring.js"
+import { developmentStageCaseIds } from "../../src/evalset/stage-partition.js"
 import { enrollProjectDataIdentity } from "../../src/project/project-identity-store.js"
 import {
   sealDockerProcessReceipt,
@@ -32,6 +33,7 @@ import {
   createDockerAttemptStore,
   sealTaskWorldMountCheckpoint,
 } from "../../src/runtime/docker-store.js"
+import { recordFixtureGate } from "../application/live-execution/plan-version-fixtures.js"
 import { COMPAT_SELECTION, exampleDeclaredModel } from "../support/provider-selection.js"
 import { syntheticTaskResult } from "../task-world/task-result-fixture.js"
 
@@ -116,6 +118,7 @@ export async function storeUnfinishedRun(root: string): Promise<string> {
   const digest = `sha256:${"a".repeat(64)}`
   const reserved = createLocalRunReservation({
     schema: "goppi.local_run_reservation.v3",
+    for_self_improvement_gate: true,
     backend: "docker",
     alias: UNFINISHED_RUN,
     plan_digest: digest,
@@ -127,6 +130,7 @@ export async function storeUnfinishedRun(root: string): Promise<string> {
     result_contract: { schema: "goppi.local_run_result.v4", holdout_exposure: "prohibited" },
   })
   const key = await loadLocalIntegrityKey(root, { create: true })
+  await recordFixtureGate(root, "docker", digest)
   await reserveLocalRun(root, reserved, key, null)
   return reserved.plan_digest
 }
@@ -138,7 +142,11 @@ async function storeExampleSources(
 ): Promise<
   Readonly<{
     paths: Awaited<ReturnType<typeof initLocalExample>>["paths"]
-    bindings: Readonly<{ approvedDraftDigest: string; proposalDigest: string }>
+    bindings: Readonly<{
+      approvedDraftDigest: string
+      proposalDigest: string
+      stageCases: ArmScheduleStageCases
+    }>
   }>
 > {
   const paths = (await initLocalExample(root, { scenario: "better" })).paths
@@ -177,6 +185,7 @@ async function storeExampleSources(
     bindings: {
       approvedDraftDigest: authored.draft.content_digest,
       proposalDigest: proposal.artifact.content_digest,
+      stageCases: developmentStageCaseIds(approved.partition),
     },
   }
 }
@@ -188,8 +197,8 @@ export async function storeValidPlan(root: string): Promise<string> {
     (assignments) => assignments.length * 2,
   )
   const authoring = JSON.parse(await readFile(join(root, paths.docker_plan_authoring), "utf8"))
-  const plan = createLocalDockerCyclePlan(authoring, bindings)
-  await storeLocalDockerCyclePlan(root, plan)
+  const plan = createLocalDockerCyclePlan(authoring, { ...bindings, forSelfImprovementGate: true })
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
   return plan.content_digest
 }
 
@@ -226,9 +235,9 @@ export async function storeNativePiPlans(
           ...runner,
         },
       },
-      bindings,
+      { ...bindings, forSelfImprovementGate: true },
     )
-    await storeLocalNativeCyclePlan(root, plan)
+    await storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
     return plan.content_digest
   }
 }

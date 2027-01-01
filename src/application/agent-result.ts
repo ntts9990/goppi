@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
+import { COMPARISON_LOCK_INPUT_CODES } from "../contracts/comparison-refusals.js"
 import { TaskWorldAttemptEvaluationReasonSchema } from "../contracts/task-world-attempt-evaluation.js"
 import {
   TaskWorldAcceptanceRunSchema,
@@ -10,7 +11,7 @@ import {
 } from "../contracts/task-world-task.js"
 import { printableJson } from "../project/display-text.js"
 import { PI_INSTALLATION_CODES } from "../runtime/pi-installation.js"
-import { LocalRunClassificationSchema } from "./local-run-classification.js"
+import { RunOutcomeSchema } from "./local-run-classification.js"
 import { ReadReasonCodeSchema } from "./read-reasons.js"
 
 /**
@@ -34,6 +35,8 @@ const AgentToolNameSchema = z.enum([
   "goppi_list_runs",
   "goppi_get_run",
   "goppi_get_execution_state",
+  "goppi_list_external",
+  "goppi_get_external",
   "goppi_evaluate_plan",
 ])
 export type AgentToolName = z.infer<typeof AgentToolNameSchema>
@@ -49,6 +52,8 @@ const VERDICT_KINDS = {
   "task.list": null,
   "task.result": "task_acceptance",
   "world.check": null,
+  "external.list": null,
+  "external.get": null,
 } as const
 export type AgentOperation = keyof typeof VERDICT_KINDS
 const AGENT_OPERATIONS = Object.keys(VERDICT_KINDS) as [AgentOperation, ...AgentOperation[]]
@@ -71,9 +76,9 @@ const VERDICTS = {
     reasons: ReadReasonCodeSchema.options,
   },
   run_classification: {
-    values: [...LocalRunClassificationSchema.options, "unfinished"],
+    values: [...RunOutcomeSchema.options, "unfinished"],
     authorities: ["local_result_authenticated", "local_run_recorded", "not_established"],
-    reasons: ["run_fixed_program_changed", "run_unfinished"],
+    reasons: ["gate_lock_missing", "run_fixed_program_changed", "run_unfinished"],
   },
   task_acceptance: {
     values: TaskWorldAcceptanceRunSchema.options,
@@ -247,8 +252,12 @@ export const AGENT_ACTIONS = {
       { arg: "plan" },
       "--run",
       runAlias,
+      { flag: "--for-self-improvement-gate", arg: "for_self_improvement_gate" },
     ]),
-    tool: { name: "goppi_evaluate_plan", takes: ["plan", "run_alias"] },
+    tool: {
+      name: "goppi_evaluate_plan",
+      takes: ["plan", "run_alias", "for_self_improvement_gate"],
+    },
   },
   evaluate_attempt: operatorRuns(
     "starts_docker",
@@ -259,6 +268,11 @@ export const AGENT_ACTIONS = {
     "goppi_get_execution_state",
     ["run_alias"],
     ["goppi", "run", "state", "--run", runAlias],
+  ),
+  get_external: agentReads(
+    "goppi_get_external",
+    ["import_alias"],
+    ["goppi", "external", "show", "--import", { arg: "import_alias" }, "--json"],
   ),
   get_run: agentReads(
     "goppi_get_run",
@@ -289,6 +303,7 @@ export const AGENT_ACTIONS = {
       { flag: "--cursor", arg: "cursor" },
     ],
   ),
+  list_external: agentReads("goppi_list_external", [], ["goppi", "external", "list", "--json"]),
   list_tasks: agentReads(
     "goppi_list_tasks",
     ["limit", "cursor"],
@@ -438,6 +453,22 @@ const PI_INSTALLATION_ERROR = {
   actions: ["install_pi"],
 } as const satisfies AgentErrorTraits
 
+const comparisonInputError = {
+  category: "input_invalid",
+  retryable: "after_change",
+  status: "refused",
+  actions: ["edit_input"],
+} as const satisfies AgentErrorTraits
+const comparisonInputErrors = Object.fromEntries(
+  COMPARISON_LOCK_INPUT_CODES.map((code) => [code, comparisonInputError]),
+) as Record<(typeof COMPARISON_LOCK_INPUT_CODES)[number], typeof comparisonInputError>
+
+export function isComparisonInputError(
+  value: unknown,
+): value is keyof typeof comparisonInputErrors {
+  return typeof value === "string" && Object.hasOwn(comparisonInputErrors, value)
+}
+
 /** The one error code registry of the agent surface. */
 export const AGENT_ERRORS = {
   COMMAND_FAILED: {
@@ -585,11 +616,32 @@ export const AGENT_ERRORS = {
     status: "refused",
     actions: ["run_doctor"],
   },
+  ...comparisonInputErrors,
+  VERSION_ONLY_FOR_THE_GATE: {
+    category: "input_invalid",
+    retryable: "after_change",
+    status: "refused",
+    actions: ["edit_input"],
+  },
+  VERSION_NOT_READ: {
+    category: "input_invalid",
+    retryable: "no",
+    status: "refused",
+    actions: ["preserve_evidence"],
+  },
   run_not_found: {
     category: "not_found",
     retryable: "after_change",
     status: "not_found",
     actions: ["list_runs"],
+  },
+  external_import_not_found: {
+    category: "not_found",
+    retryable: "after_change",
+    status: "not_found",
+    actions: ["list_external"],
+    sentence:
+      "This external import alias is not stored in the project. List the stored external imports first.",
   },
   run_read_failed: {
     category: "integrity_unverifiable",
@@ -671,12 +723,20 @@ const OPERATION_ERRORS = {
     "MCP_EVALUATION_IN_PROGRESS",
     "NATIVE_PI_PROFILE_IDENTITY_MISMATCH",
     "PROJECT_UNTRUSTED",
+    "VERSION_NOT_READ",
+    "VERSION_ONLY_FOR_THE_GATE",
   ],
-  "plan.validate": [...CALL_ERRORS, ...PI_INSTALLATION_CODES],
+  "plan.validate": [
+    ...COMPARISON_LOCK_INPUT_CODES,
+    ...CALL_ERRORS,
+    ...PI_INSTALLATION_CODES,
+    "VERSION_NOT_READ",
+    "VERSION_ONLY_FOR_THE_GATE",
+  ],
   "project.inspect": CALL_ERRORS,
-  "run.get": [...CALL_ERRORS, "run_not_found", "run_read_failed"],
+  "run.get": [...CALL_ERRORS, "VERSION_NOT_READ", "run_not_found", "run_read_failed"],
   "run.list": CALL_ERRORS,
-  "run.state": [...CALL_ERRORS, "run_not_found"],
+  "run.state": [...CALL_ERRORS, "VERSION_NOT_READ", "run_not_found"],
   "task.list": [...CALL_ERRORS, "task_list_failed"],
   "task.result": [...CALL_ERRORS, "task_not_found", "task_read_failed"],
   "world.check": [
@@ -686,6 +746,8 @@ const OPERATION_ERRORS = {
     "WORLD_CHECK_INCOMPLETE",
     "world_observation_read_failed",
   ],
+  "external.list": CALL_ERRORS,
+  "external.get": [...CALL_ERRORS, "external_import_not_found"],
 } as const satisfies Record<AgentOperation, readonly AgentErrorCode[]>
 
 // One JSON value schema for every field that holds one: Zod writes a `$defs` entry for each

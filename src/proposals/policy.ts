@@ -78,7 +78,13 @@ function containsDestructiveShell(value: string): boolean {
   for (const line of normalizedCommandLines(value)) {
     const tokens = line.trim().split(/\s+/u)
     if (tokens.some((token) => token === "rm" || token.endsWith("/rm"))) return true
-    const shellIndex = tokens.findIndex((token) => shells.has(token) || token.endsWith("/sh"))
+    const shellIndex = tokens.findIndex(
+      (token) =>
+        shells.has(token) ||
+        token.endsWith("/sh") ||
+        token.endsWith("/bash") ||
+        token.endsWith("/zsh"),
+    )
     if (
       shellIndex >= 0 &&
       tokens.slice(shellIndex + 1).some((token) => token.startsWith("-") && token.includes("c"))

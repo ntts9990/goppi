@@ -98,6 +98,7 @@ describe("a provider error that quotes a part of the API key", () => {
       })
       const plan = await loopbackFaultPlan(root, fixture.plan)
       const result = await runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: root,
         plan,
         runAlias: "provider-text",

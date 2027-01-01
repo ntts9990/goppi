@@ -96,6 +96,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses an incomplete authenticated stage closure without repairing source files", async () => {
     const project = await nativeFixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-missing-stage",
@@ -125,6 +126,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses an attempted process omitted from the sealed result", async () => {
     const project = await nativeFixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-orphan-source",
@@ -145,9 +147,9 @@ describe("legacy terminal evidence closure", () => {
           ? {}
           : { transport_waits: result.transport_waits }),
         ...(result.resume_replays === undefined ? {} : { resume_replays: result.resume_replays }),
-        ...(result.schema === "goppi.local_run_result.v3"
-          ? { holdout_exposure: result.holdout_exposure }
-          : {}),
+        ...(result.holdout_exposure === undefined
+          ? {}
+          : { holdout_exposure: result.holdout_exposure }),
       },
       key,
     )
@@ -167,6 +169,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses an unrelated active attempt anywhere in the project", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-active-project",
@@ -209,6 +212,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses an active attempt added after the first project-wide scan", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-late-attempt",
@@ -243,6 +247,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses an attempt namespace created after the first project-wide scan", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-late-namespace",
@@ -271,6 +276,7 @@ describe("legacy terminal evidence closure", () => {
   it("reports a late native key loss as a closure failure", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-late-key-loss",
@@ -296,6 +302,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses a project-wide attempt root lost after positive path inspection", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-lost-docker-root",
@@ -330,6 +337,7 @@ describe("legacy terminal evidence closure", () => {
   it("detects source changes between collection and final publication", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-changing",
@@ -357,6 +365,7 @@ describe("legacy terminal evidence closure", () => {
   it("refuses a file added to a collected snapshot after enumeration", async () => {
     const project = await nativeFixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-late-snapshot-file",
@@ -387,6 +396,7 @@ describe("legacy terminal evidence closure", () => {
   it("reports a collected child lost after its parent was enumerated", async () => {
     const project = await nativeFixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-lost-snapshot-child",

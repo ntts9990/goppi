@@ -74,7 +74,10 @@
       "id": "dir-application-offline-assessment",
       "module": "application/offline-assessment",
       "role": "application",
-      "directories": ["application/offline-assessment"]
+      "directories": [
+        "application/offline-assessment",
+        "application/offline-assessment/external-run"
+      ]
     },
     {
       "id": "dir-application-task-world",
@@ -241,6 +244,7 @@
       "role": "composition",
       "files": [
         "application/assembly/local-aa.ts",
+        "application/assembly/task-output-record.ts",
         "application/assembly/task-world.ts",
         "application/assembly/try.ts",
         "application/live-execution/baseline-failure-source-binding.ts",
@@ -258,6 +262,7 @@
         "application/command-contracts.ts",
         "application/config.ts",
         "application/errors.ts",
+        "application/field-paths.ts",
         "application/local-command.ts",
         "application/local-run-classification.ts",
         "application/package-measurement.ts",
@@ -283,7 +288,10 @@
         "application/orchestration/command-service.ts",
         "application/command-usage.ts",
         "application/common-paired-command.ts",
+        "application/cost-score-command.ts",
+        "application/doctor-git-tracking.ts",
         "application/doctor.ts",
+        "application/eosa-check.ts",
         "application/evalset-inspection.ts",
         "application/evalset-inventory.ts",
         "application/execution-state.ts",
@@ -292,11 +300,13 @@
         "application/live-command.ts",
         "application/observation-command.ts",
         "application/observation-store-command.ts",
+        "application/paired-result-schema.ts",
         "application/paired-run-exchange.ts",
         "application/paired-run-export.ts",
         "application/paired-run-handoff.ts",
         "application/paired-run-verify.ts",
         "application/paired-trajectory-exchange.ts",
+        "application/project-absence.ts",
         "application/project-adoption.ts",
         "application/run-query.ts",
         "application/terminal-command.ts",
@@ -327,9 +337,12 @@
       "module": "application/run-views",
       "role": "query",
       "files": [
+        "application/comparison-view.ts",
+        "application/live-execution/arm-order-view.ts",
         "application/live-execution/local-evidence-scope-presentation.ts",
         "application/live-execution/local-evidence-source.ts",
-        "application/live-execution/run-view.ts"
+        "application/live-execution/run-view.ts",
+        "application/live-execution/stopped-stage-presentation.ts"
       ]
     },
     {
@@ -351,6 +364,7 @@
         "application/live-execution/arm-requests.ts",
         "application/live-execution/arm-unit-terminal.ts",
         "application/live-execution/arm-verifier-preflight.ts",
+        "application/live-execution/bundled-requires.ts",
         "application/live-execution/cancellation.ts",
         "application/live-execution/candidate-output-script.ts",
         "application/live-execution/case-images.ts",
@@ -365,6 +379,7 @@
         "application/live-execution/isolated-scorer-program.ts",
         "application/live-execution/isolated-source-validation.ts",
         "application/live-execution/native-claude-account.ts",
+        "application/live-execution/native-claude-start-command.ts",
         "application/live-execution/native-claude-preview.ts",
         "application/live-execution/native-harness-imports.ts",
         "application/live-execution/native-pi-identity.ts",
@@ -407,10 +422,12 @@
       "role": "domain",
       "files": [
         "application/live-execution/arm-execution-contracts.ts",
+        "application/live-execution/arm-schedule.ts",
         "application/live-execution/attempt-accounting-contracts.ts",
         "application/live-execution/attempt-identity.ts",
         "application/live-execution/cost-coverage.ts",
         "application/live-execution/criteria.ts",
+        "application/live-execution/early-stop.ts",
         "application/live-execution/execution-port.ts",
         "application/live-execution/holdout-exposure-contracts.ts",
         "application/live-execution/local-plan.ts",
@@ -424,6 +441,7 @@
         "application/live-execution/pi-model-options.ts",
         "application/live-execution/pi-profile-descriptor.ts",
         "application/live-execution/pi-profile.ts",
+        "application/live-execution/plan-policy.ts",
         "application/live-execution/plan.ts",
         "application/live-execution/run-alias.ts",
         "application/live-execution/transport-wait-contracts.ts"
@@ -441,12 +459,14 @@
         "application/live-execution/fixed-program-version.ts",
         "application/live-execution/holdout-exposure-view.ts",
         "application/live-execution/holdout-exposure.ts",
+        "application/live-execution/image-delivery.ts",
         "application/live-execution/inventory-file-names.ts",
         "application/live-execution/inventory-presence.ts",
         "application/live-execution/limit-stops.ts",
         "application/live-execution/local-evidence-scope-contract.ts",
         "application/live-execution/observation-store.ts",
         "application/live-execution/observation.ts",
+        "application/live-execution/comparison-run.ts",
         "application/live-execution/paired-run-projection.ts",
         "application/live-execution/paired-trajectory-context.ts",
         "application/live-execution/paired-trajectory-source.ts",
@@ -461,7 +481,9 @@
         "application/live-execution/run-response-model.ts",
         "application/live-execution/run-store.ts",
         "application/live-execution/stage-store.ts",
-        "application/live-execution/transport-wait-store.ts"
+        "application/live-execution/stopped-stage-grades.ts",
+        "application/live-execution/transport-wait-store.ts",
+        "application/live-execution/unplanned-image-failures.ts"
       ]
     },
     {

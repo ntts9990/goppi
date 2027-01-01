@@ -48,6 +48,7 @@ describe("terminal closure and the split salt", () => {
   it("keeps the salt inside closure objects only and names what the closure holds", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "salt-canary",

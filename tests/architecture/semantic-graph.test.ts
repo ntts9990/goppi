@@ -525,6 +525,112 @@ describe("semantic module graph", () => {
       ]),
     )
   })
+
+  test("expands Node builtin namespace exports", async () => {
+    const root = await createFixture({
+      "consumer.ts": 'import * as mod from "node:module"\nvoid mod\n',
+    })
+    const graph = await buildModuleGraph(root)
+    expect(graph.bindings.find((binding) => binding.local === "mod")?.origins).toEqual(
+      expect.arrayContaining([
+        { module: "node:module", name: "*" },
+        { module: "node:module", name: "createRequire" },
+      ]),
+    )
+  })
+
+  test("keeps declaration and alias origins at the source-root boundary", async () => {
+    const declaration = "src/node_modules/local-probe/index.d.ts"
+    const fixture = await createFixture({
+      "src/node_modules/local-probe/package.json":
+        '{"name":"local-probe","exports":"./index.d.ts"}',
+      [declaration]: "export declare function external(): void; export interface TypeOnly {}",
+      "outside/origin.ts": "const origin = 1; export { origin as named }",
+      "outside/barrel.ts":
+        'import { named as bound } from "./origin.js"; export { bound as present }',
+      "outside/external.d.ts": "export declare function provided(): void",
+      "src/consumer.ts": `
+        import { present } from "../outside/barrel.js"
+        import * as declaration from "../outside/external.js"
+        import * as pack from "local-probe"
+      `,
+    })
+
+    const { bindings } = await buildModuleGraph(join(fixture, "src"))
+
+    expect(Object.fromEntries(bindings.map(({ local, origins }) => [local, origins]))).toEqual({
+      present: [{ module: "../outside/barrel.js", name: "origin" }],
+      declaration: [
+        { module: "../outside/external.d.ts", name: "*" },
+        { module: "../outside/external.d.ts", name: "provided" },
+      ],
+      pack: [
+        { module: "local-probe", name: "*" },
+        { module: "node_modules/local-probe/index.d.ts", name: "external" },
+      ],
+    })
+
+    await writeFile(join(fixture, declaration), "export declare function changed(): void")
+    const rebuilt = await buildModuleGraph(join(fixture, "src"))
+    expect(rebuilt.bindings.find(({ local }) => local === "pack")?.origins).toEqual([
+      { module: "local-probe", name: "*" },
+      { module: "node_modules/local-probe/index.d.ts", name: "changed" },
+    ])
+  })
+
+  test("preserves type and value origins without finding a default through a wildcard", async () => {
+    const root = await createFixture({
+      "shape.ts": "export type shared = { ok: true }",
+      "value.ts": "export const shared = 1; export default 0",
+      "barrel.ts": 'export type * from "./shape.js"; export * from "./value.js"',
+      "consumer.ts": `
+        import missing, * as all from "./barrel.js"
+        import { shared } from "./barrel.js"
+        import type { shared as shape } from "./barrel.js"
+      `,
+    })
+
+    const { bindings } = await buildModuleGraph(root)
+
+    expect(Object.fromEntries(bindings.map(({ local, origins }) => [local, origins]))).toEqual({
+      missing: [{ module: "./barrel.js", name: "default" }],
+      all: [
+        { module: "barrel.ts", name: "*" },
+        { module: "value.ts", name: "shared" },
+      ],
+      shared: [{ module: "shape.ts", name: "shared" }],
+      shape: [{ module: "shape.ts", name: "shared" }],
+    })
+  })
+
+  test("preserves named and namespace origins independently across a wildcard cycle", async () => {
+    const root = await createFixture({
+      "seed.ts": "export const origin = 1",
+      "alpha.ts": 'export { origin as alias } from "./seed.js"; export * from "./beta.js"',
+      "beta.ts": 'export * from "./alpha.js"; export const other = 2',
+      "consumer.ts": `
+        import * as all from "./beta.js"
+        import { alias, other } from "./beta.js"
+        import * as direct from "./alpha.js"
+      `,
+    })
+
+    const { bindings } = await buildModuleGraph(root)
+    const consumer = bindings.filter(({ source }) => source === "consumer.ts")
+
+    expect(Object.fromEntries(consumer.map(({ local, origins }) => [local, origins]))).toEqual({
+      all: [
+        { module: "beta.ts", name: "*" },
+        { module: "beta.ts", name: "other" },
+      ],
+      alias: [{ module: "seed.ts", name: "origin" }],
+      other: [{ module: "beta.ts", name: "other" }],
+      direct: [
+        { module: "alpha.ts", name: "*" },
+        { module: "seed.ts", name: "origin" },
+      ],
+    })
+  })
 })
 
 async function createFixture(files: Readonly<Record<string, string>>): Promise<string> {

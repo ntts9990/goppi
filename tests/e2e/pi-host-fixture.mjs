@@ -215,8 +215,8 @@ ${witnessPath === undefined ? "" : `    const {spawn}=await import('node:child_p
         ...plan,
         schema:
           backend === "native"
-            ? "goppi.local_native_cycle_plan_authoring.v1"
-            : "goppi.local_docker_cycle_plan_authoring.v4",
+            ? "goppi.local_native_cycle_plan_authoring.v2"
+            : "goppi.local_docker_cycle_plan_authoring.v5",
         holdout_exposure: { mode: "local_receipt_v1" },
       }),
     )
@@ -303,6 +303,7 @@ ${witnessPath === undefined ? "" : `    const {spawn}=await import('node:child_p
       "config",
       backend === "native" ? "plan" : "docker-plan",
       "seal",
+      "--for-self-improvement-gate",
       "--spec",
       backend === "native"
         ? example.paths.native_plan_authoring

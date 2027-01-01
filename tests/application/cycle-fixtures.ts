@@ -75,7 +75,7 @@ export function createFixture(root: string, evalset: FixtureEvalset = DEFAULT_EV
         projectFile: join(root, ".goppi", "config.json"),
         projectConfigDigest: DIGEST_A,
         measurementPolicy: {
-          schema: "goppi.measurement_policy.v1" as const,
+          schema: "goppi.measurement_policy.v2" as const,
           profile: "stable" as const,
           expected_repeats: 1,
           stable_claims: [
@@ -87,9 +87,20 @@ export function createFixture(root: string, evalset: FixtureEvalset = DEFAULT_EV
             "data_completeness",
             "selection_validity",
           ] as const,
+          primary_metric: {
+            kind: "paired_binary_task_success_rate" as const,
+            success_source: "independent_verifier" as const,
+            analysis_unit: "case" as const,
+            contrast: "candidate_minus_baseline" as const,
+          },
           primary_inference_repeat_index: 0 as const,
           confirmation: { mode: "disabled" as const },
-          fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.99, minimum_pairs: 1 },
+          fixed_horizon: {
+            alpha: 0.05,
+            minimum_meaningful_improvement: 0.05,
+            non_inferiority_margin: 0.99,
+            minimum_pairs: 1,
+          },
           completeness: { maximum_case_drop_rate: 0 },
           aa: { alpha: 0.05, minimum_splits: 20, minimum_agreement: 0.8 },
         },

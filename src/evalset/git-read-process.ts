@@ -1,10 +1,16 @@
 import { execFileSync } from "node:child_process"
 import { performance } from "node:perf_hooks"
 
-import { findTrustedGitExecutable, readOnlyGitEnvironment } from "./git-executable.js"
+import {
+  findInstalledGitExecutable,
+  findTrustedGitExecutable,
+  readOnlyGitEnvironment,
+} from "./git-executable.js"
 
 const DEFAULT_GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024
 const DEFAULT_GIT_READ_TIMEOUT_MILLISECONDS = 15_000
+/** A repository setting can name a FIFO that Git then waits on, so a list of names ends soon. */
+const NAME_LIST_TIMEOUT_MILLISECONDS = 5_000
 const DEFAULT_INVENTORY_TIMEOUT_MILLISECONDS = 60_000
 const INVENTORY_OUTPUT_BUDGET_BYTES = 64 * 1024 * 1024
 const GIT_OBJECT_ID_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
@@ -125,10 +131,14 @@ export function executeReadOnlyGitProcess(
 ): string {
   const output = executeReadOnlyGitBufferProcess(repositoryPath, arguments_, context)
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(output)
+    return strictUtf8(output)
   } catch {
     throw new GitHistoryImportError(GitHistoryImportErrorCode.object_read_failed, arguments_)
   }
+}
+
+function strictUtf8(output: Buffer): string {
+  return new TextDecoder("utf-8", { fatal: true }).decode(output)
 }
 
 export function executeReadOnlyGitBufferProcess(
@@ -138,6 +148,52 @@ export function executeReadOnlyGitBufferProcess(
   input?: string,
 ): Buffer {
   return executeReadOnlyGitBufferProcessWithBudget(repositoryPath, arguments_, context, input)
+}
+
+/**
+ * The paths under `directory` that Git tracks (`cached`), or that a plain `git add` would add
+ * (`others`), relative to `directory`. It reads names, not content, and not the user's global
+ * ignore file. Undefined if Git is missing or cannot read the repository.
+ */
+export function listGitPaths(
+  directory: string,
+  pathspec: string,
+  kind: "cached" | "others",
+): readonly string[] | undefined {
+  const executable = findInstalledGitExecutable()
+  if (executable === undefined) return undefined
+  try {
+    const output = execFileSync(
+      executable,
+      [
+        // Before Git 2.31 the environment's `GIT_CONFIG_COUNT` pairs do nothing, and `ls-files` runs
+        // the program that the repository names here. The other pairs do not concern `ls-files`.
+        "-c",
+        "core.fsmonitor=false",
+        "--no-optional-locks",
+        "-C",
+        directory,
+        "ls-files",
+        "-z",
+        `--${kind}`,
+        "--exclude-standard",
+        "--",
+        pathspec,
+      ],
+      {
+        env: readOnlyGitEnvironment(),
+        killSignal: "SIGKILL",
+        maxBuffer: INVENTORY_OUTPUT_BUDGET_BYTES,
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: NAME_LIST_TIMEOUT_MILLISECONDS,
+      },
+    )
+    // An unmerged path is listed once for each stage.
+    const paths = strictUtf8(output).split("\0")
+    return [...new Set(paths.filter((path) => path !== ""))]
+  } catch {
+    return undefined
+  }
 }
 
 type OutputBudgetAccounting = Readonly<{

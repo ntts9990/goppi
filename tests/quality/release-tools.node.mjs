@@ -3,8 +3,13 @@
 // check of 0.0.6 would have: the Ubuntu 24.04 and 26.04 images list no uv. This follows each
 // release job from its commands to the scripts they run and requires a uv install before the first
 // use.
+//
+// It does not find uv behind a path built from shell variables, `cd x && uv ...`, `uvx`, a `.sh`
+// or `.py` script, or a script that another script starts. No release workflow needs uv in these
+// ways now. A workflow that adds one also needs a check here.
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, posix } from "node:path"
@@ -247,16 +252,16 @@ test("both release guides check every pair of the new packages before eosa is pu
 })
 
 /**
- * Runs `block` of a release guide with bash from `cwd`, in `home`, with `tools` (name to sh script)
+ * Runs `block` of a release guide with `shell` from `cwd`, in `home`, with `tools` (name to sh script)
  * first on PATH. A Git hook's variables would point git at this repository, so none is passed.
  */
-async function runBlock(block, { cwd, home, tools, env }) {
+async function runBlock(block, { cwd, home, tools, env, shell = "bash" }) {
   const bin = join(home, "bin")
   await mkdir(bin, { recursive: true })
   for (const [name, script] of Object.entries(tools))
     await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
   const inherited = Object.entries(process.env).filter(([name]) => !/^(?:GIT|GOPPI)_/.test(name))
-  return spawnSync("bash", ["-c", block], {
+  return spawnSync(shell, [...(shell === "zsh" ? ["-f", "-o", "hashdirs"] : []), "-c", block], {
     cwd,
     encoding: "utf8",
     env: {
@@ -291,14 +296,58 @@ const git = async (home, cwd, script) => {
   return result.stdout.trim()
 }
 
+// zsh, the shell of macOS, looks for a new command only in the directories of PATH that it has not
+// read yet, so without `hash -r` it runs the uv of the computer. That is the option hashdirs, which
+// only an interactive zsh sets by itself, so runBlock sets it. bash empties its table when PATH
+// changes; there `activate` puts the old path back into the table, as a shell that kept it would.
+test("the guide's tools block runs the uv that it installed, not one the shell remembers", async (t) => {
+  const [prepare, ...others] = releaseBlocks.filter((block) => block.includes("uv venv"))
+  assert.deepEqual(others, [])
+  const shells = [["bash", 'hash -p "$OLD_UV" uv']]
+  if (spawnSync("zsh", ["-c", "exit 0"]).status === 0) shells.push(["zsh", ""])
+  else t.diagnostic("zsh is not installed, so only bash ran the block")
+  for (const [shell, remember] of shells)
+    await withHome(async (home) => {
+      const oldUv = join(home, "bin", "uv")
+      const result = await runBlock(prepare, {
+        cwd: home,
+        home,
+        shell,
+        env: { OLD_UV: oldUv },
+        tools: {
+          // macOS's `mktemp -d` prefers the user's temporary folder to TMPDIR.
+          mktemp: 'exec /usr/bin/mktemp -d "$TMPDIR/tools.XXXXXXXX"',
+          // `uv venv` makes the environment. Its python3 installs the pinned uv beside itself.
+          uv: `[ "$1" = venv ] || { echo "uv 0.0.1 (the computer's)"; exit; }
+for dir; do :; done
+mkdir -p "$dir/bin"
+cat > "$dir/bin/activate" <<END
+PATH="$dir/bin:\\$PATH"
+${remember}
+END
+cat > "$dir/bin/python3" <<END
+#!/bin/sh
+case "\\$*" in
+"-m pip install uv==0.13.13") printf '#!/bin/sh\\necho uv 0.13.13\\n' > "$dir/bin/uv"; chmod +x "$dir/bin/uv" ;;
+*) echo "python \\$*" ;;
+esac
+END
+chmod +x "$dir/bin/python3"`,
+        },
+      })
+      assert.equal(result.status, 0, `${shell}: ${result.stderr}`)
+      assert.equal(result.stdout, "python --version\npython -m pip --version\nuv 0.13.13\n", shell)
+    })
+})
+
 /**
  * eosa's scripts/pypi_release.py for the guide's build block: `check-tag` reads the changelog of the
  * checked-out commit, and `hashes` would print the SHA-256 values.
  */
 const PYPI_RELEASE = `case "$2 $3 $4" in
-"check-tag --tag v0.0.6")
-  grep -q '^## 0\\.0\\.6$' "\${1%/scripts/pypi_release.py}/CHANGELOG.md" && echo 0.0.6 && exit
-  echo "pypi_release: CHANGELOG.md has no section for 0.0.6" >&2; exit 1 ;;
+"check-tag --tag v0.0.7")
+  grep -q '^## 0\\.0\\.7$' "\${1%/scripts/pypi_release.py}/CHANGELOG.md" && echo 0.0.7 && exit
+  echo "pypi_release: CHANGELOG.md has no section for 0.0.7" >&2; exit 1 ;;
 "hashes --dist "*) echo hashes ;;
 *) exit 9 ;;
 esac`
@@ -310,54 +359,105 @@ const eosaAt = (path) => ({
   GIT_CONFIG_VALUE_0: "https://github.com/ntts9990/eosa.git",
 })
 
-test("the guide builds wheels only from an eosa commit on main with the changelog section and goppi's contract", async () => {
+test("the guide builds wheels only from an eosa commit on main with the changelog section and a containing contract copy", async () => {
   await withHome(async (home) => {
     const eosa = join(home, "origin")
-    const contract = "fixtures/conformance/goppi-exchange-contract/exchange-contract/contract.json"
-    await mkdir(dirname(join(eosa, contract)), { recursive: true })
-    await cp(join(root, "fixtures/exchange-contract/contract.json"), join(eosa, contract))
-    await writeFile(join(eosa, "CHANGELOG.md"), "## 0.0.6\n")
+    const copyRoot = "fixtures/conformance/goppi-exchange-contract"
+    const contractRel = `${copyRoot}/exchange-contract/contract.json`
+    const pinsRel = `${copyRoot}/pins.json`
+    const rawContract = await readFile(join(root, "fixtures/exchange-contract/contract.json"))
+    const parsedContract = JSON.parse(rawContract)
+    const sha = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`
+    for (const relPath of Object.keys(parsedContract.files)) {
+      await mkdir(dirname(join(eosa, copyRoot, relPath)), { recursive: true })
+      await cp(join(root, "fixtures", relPath), join(eosa, copyRoot, relPath))
+    }
+    await mkdir(dirname(join(eosa, contractRel)), { recursive: true })
+    await writeFile(join(eosa, contractRel), rawContract)
+    await writeFile(
+      join(eosa, pinsRel),
+      `${JSON.stringify(
+        {
+          schema: "eosa.goppi_exchange_contract_pins.v1",
+          source_commit: "a".repeat(40),
+          contract_version: parsedContract.contract_version,
+          contract_sha256: sha(rawContract),
+        },
+        null,
+        2,
+      )}\n`,
+    )
+    await writeFile(join(eosa, "CHANGELOG.md"), "## 0.0.7\n")
     // goppi at the gate's commit has the contract; its working folder has another file.
     const goppi = join(home, "goppi")
     const own = join(goppi, "fixtures/exchange-contract/contract.json")
     await mkdir(dirname(own), { recursive: true })
     await cp(join(root, "fixtures/exchange-contract/contract.json"), own)
+    await mkdir(join(goppi, "scripts"), { recursive: true })
+    for (const scriptName of ["exchange-contract.mjs", "direct-run.mjs"])
+      await cp(join(root, "scripts", scriptName), join(goppi, "scripts", scriptName))
     const gateCommit = await git(
       home,
       goppi,
       "git init --quiet && git add . && git commit --quiet -m G && git rev-parse HEAD",
     )
     await writeFile(own, "{}\n")
+    const bumpedContract = structuredClone(parsedContract)
+    bumpedContract.contract_version = "2.0.0"
+    const bumpedRaw = Buffer.from(`${JSON.stringify(bumpedContract, null, 2)}\n`)
+    const bumpedPins = JSON.stringify(
+      {
+        schema: "eosa.goppi_exchange_contract_pins.v1",
+        source_commit: "a".repeat(40),
+        contract_version: "2.0.0",
+        contract_sha256: sha(bumpedRaw),
+      },
+      null,
+      2,
+    )
     const commits = await git(
       home,
       eosa,
       `git init --quiet --initial-branch=main && git add . && git commit --quiet -m base
 git switch --quiet -c tested && git commit --quiet --allow-empty -m tested && git rev-parse HEAD
 git switch --quiet main && git merge --quiet --no-ff -m merged tested
-echo >> ${contract} && git commit --quiet -a -m changed && git rev-parse HEAD
-git rm --quiet ${contract} && git commit --quiet -m missing && git rev-parse HEAD
-git checkout --quiet tested -- ${contract} && echo '## Unreleased' > CHANGELOG.md && git commit --quiet -a -m unlisted && git rev-parse HEAD
+echo >> ${contractRel} && git commit --quiet -a -m changed && git rev-parse HEAD
+git rm --quiet ${contractRel} && git commit --quiet -m missing && git rev-parse HEAD
+git checkout --quiet tested -- ${contractRel} && echo '## Unreleased' > CHANGELOG.md && git commit --quiet -a -m unlisted && git rev-parse HEAD
 git checkout --quiet tested -- CHANGELOG.md && git commit --quiet -m restored && git rev-parse HEAD
 git switch --quiet -c squashed && git commit --quiet --allow-empty -m squashed && git rev-parse HEAD
 git switch --quiet -c deleted main && git commit --quiet --allow-empty -m deleted && git rev-parse HEAD
 git switch --quiet main && git branch --quiet -D deleted`,
+    )
+    await writeFile(join(eosa, contractRel), bumpedRaw)
+    await writeFile(join(eosa, pinsRel), `${bumpedPins}\n`)
+    const newerValid = await git(
+      home,
+      eosa,
+      "git commit --quiet -a -m newer-valid && git rev-parse HEAD",
     )
     const [tested, changed, missing, unlisted, tip, squashed, deleted] = commits.split("\n")
     const [values, build] = pairBlocks
     for (const [name, gate, reason, goppiCommit = gateCommit] of [
       ["a commit before the tip of main", tested],
       ["the tip of main", tip],
+      ["a newer eosa contract that still contains goppi's contract", newerValid],
       [
         "a squashed pull request with its branch",
         squashed,
         /stop: eosa main does not contain the gate eosa commit/,
       ],
       ["a squashed pull request without its branch", deleted, /^fatal: /m],
-      ["no changelog section", unlisted, /pypi_release: CHANGELOG\.md has no section for 0\.0\.6/],
-      ["another contract", changed, /^cmp: EOF on /m],
-      ["no contract", missing, /contract\.json/],
+      ["no changelog section", unlisted, /pypi_release: CHANGELOG\.md has no section for 0\.0\.7/],
+      ["another contract", changed, /not pins\.json's/],
+      ["no contract", missing, /contract\.json: missing/],
       ["no gate commit", "", /Use the gate eosa commit/],
-      ["a goppi commit that git cannot read", tested, /^fatal: /m, "e".repeat(40)],
+      [
+        "a goppi commit that git cannot read",
+        tested,
+        /cannot read fixtures\/exchange-contract\/contract\.json at commit/,
+        "e".repeat(40),
+      ],
       ["no goppi commit", tested, /Use the gate commit/, ""],
     ]) {
       const work = join(home, name.replaceAll(" ", "-"))
@@ -382,7 +482,8 @@ git switch --quiet main && git branch --quiet -D deleted`,
       const built = files.some((path) => /\.whl$/.test(path))
       assert.equal(built, reason === undefined, `${name}: ${result.stderr}`)
       if (reason === undefined) {
-        assert.deepEqual([result.status, result.stdout], [0, "0.0.6\nhashes\n"], name)
+        assert.equal(result.status, 0, `${name}: ${result.stderr}`)
+        assert.match(result.stdout, /^0\.0\.7\nExchange contract .*\nhashes\n$/m, name)
         const clone = join(
           work,
           files.find((path) => /^pair\.\w+$/.test(path)),

@@ -265,6 +265,8 @@ export function parseAssessmentReviewMaterialCommandOutput(
 
 export type AssessmentCommandOptions = Readonly<{
   signal?: AbortSignal
+  /** The configured Docker CLI. Only the grading of a `repo_head` case uses Docker. */
+  dockerExecutable?: string
 }>
 
 export async function executeAssessmentCommand(
@@ -281,12 +283,15 @@ export async function executeAssessmentCommand(
     }
     case "paired-submit": {
       if (request.host.kind !== "cli") return invalidInput("paired assessment host")
+      // `--bundle` goes with a `repo_head` artifact only, so it is the one optional option.
+      const bundle = request.args.filter((value) => value === "--bundle").length === 1
       const options = assessmentOptions(request.args, "paired-submit", [
         "--assessment",
         "--case",
         "--arm",
         "--repeat",
         "--input",
+        ...(bundle ? ["--bundle"] : []),
       ])
       const arm = requiredOption(options, "--arm")
       if (arm !== "baseline" && arm !== "candidate") return invalidInput("--arm value")
@@ -300,14 +305,19 @@ export async function executeAssessmentCommand(
           arm,
           repeat: Number(repeatText),
           inputPath: requiredOption(options, "--input"),
+          ...(bundle ? { bundlePath: requiredOption(options, "--bundle") } : {}),
         }),
       )
     }
     case "paired-grade": {
       if (request.host.kind !== "cli") return invalidInput("paired assessment host")
-      const options = assessmentOptions(request.args, "paired-grade", ["--assessment"])
+      const parsed = assessmentOptions(request.args, "paired-grade", ["--assessment"])
       return success(
-        await gradeExternalPaired(request.system.cwd, requiredOption(options, "--assessment")),
+        await gradeExternalPaired(
+          request.system.cwd,
+          requiredOption(parsed, "--assessment"),
+          options,
+        ),
       )
     }
     case "paired-show": {

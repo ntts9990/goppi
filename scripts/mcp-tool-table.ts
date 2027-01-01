@@ -1,10 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises"
-import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { z } from "zod"
 
 import { agentTools } from "../src/application/agent-surface/tools.js"
+import { isDirectRun } from "./direct-run.mjs"
 
 export const MCP_TOOL_TABLE_START = "<!-- goppi:mcp-tools:start -->"
 export const MCP_TOOL_TABLE_END = "<!-- goppi:mcp-tools:end -->"
@@ -42,7 +42,7 @@ export function replaceMcpToolTable(document: string): string {
   return `${document.slice(0, start + MCP_TOOL_TABLE_START.length)}\n${renderMcpToolTable()}\n${document.slice(end)}`
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   if (process.argv[2] !== "--write") throw new TypeError("Use --write to update docs/MCP.md")
   const path = fileURLToPath(new URL("../docs/MCP.md", import.meta.url))
   await writeFile(path, replaceMcpToolTable(await readFile(path, "utf8")))

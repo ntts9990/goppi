@@ -39,6 +39,14 @@ export class NativeMaterialError extends Error {
     super(message)
   }
 }
+
+/** Identifies which of the two open files failed without changing its I/O error. */
+export class NativeSnapshotReadError extends Error {
+  constructor(readonly original: unknown) {
+    super("NATIVE_SNAPSHOT_READ_FAILED")
+  }
+}
+
 /** A file that goppi hashed but does not hold. A later copy of it must have the same digest. */
 export type NativeFileMaterial = Readonly<{
   sourcePath: string
@@ -76,8 +84,9 @@ export async function inspectNativeExecutable(
 export async function readNativeExecutable(
   request: Pick<NativeProcessRequest, "executable">,
   maxBytes: number = MAX_EXECUTABLE_BYTES,
+  snapshot?: FileHandle,
 ): Promise<NativeExecutableMaterial> {
-  const captured = await captureNativeExecutable(request.executable.path, maxBytes)
+  const captured = await captureNativeExecutable(request.executable.path, maxBytes, true, snapshot)
   const libraries = await captureLibraryClosure(captured.realPath)
   const contentDigest = calculateNativeExecutableClosureDigest(captured.contentDigest, libraries)
   if (contentDigest !== request.executable.content_digest)
@@ -295,6 +304,18 @@ async function readLoadCommandsFile(path: string) {
   }
 }
 
+// Two ordinary reads of identical files can return different short counts. Fill each
+// chunk up to EOF so their boundaries depend only on the requested length.
+async function readChunk(handle: FileHandle, buffer: Buffer, length: number, position: number) {
+  let count = 0
+  while (count < length) {
+    const { bytesRead } = await handle.read(buffer, count, length - count, position + count)
+    if (bytesRead === 0) break
+    count += bytesRead
+  }
+  return count
+}
+
 /**
  * The SHA-256 digest of an open file that has exactly `sizeBytes` bytes, or `undefined` when it has
  * fewer or more. It reads one chunk at a time, so a large file does not need more memory.
@@ -303,14 +324,32 @@ export async function digestOpenFile(
   handle: FileHandle,
   sizeBytes: number,
   onChunk?: (chunk: Uint8Array) => Promise<void>,
+  snapshot?: FileHandle,
 ): Promise<string | undefined> {
   const hash = createHash("sha256")
   // One byte more than expected shows a file that grew.
   const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, sizeBytes + 1))
+  const copy = snapshot && Buffer.allocUnsafe(chunk.length)
   let position = 0
   while (position <= sizeBytes) {
     const length = Math.min(chunk.byteLength, sizeBytes + 1 - position)
-    const { bytesRead } = await handle.read(chunk, 0, length, position)
+    let bytesRead: number
+    if (snapshot && copy) {
+      // Compare the exact bytes entering SHA-256, including the extra read for growth.
+      // Wait for both reads even on error before either descriptor can be closed.
+      const [source, cached] = await Promise.allSettled([
+        readChunk(handle, chunk, length, position),
+        readChunk(snapshot, copy, length, position),
+      ])
+      if (source.status === "rejected") throw source.reason
+      if (cached.status === "rejected") throw new NativeSnapshotReadError(cached.reason)
+      bytesRead = source.value
+      if (
+        bytesRead !== cached.value ||
+        !chunk.subarray(0, bytesRead).equals(copy.subarray(0, bytesRead))
+      )
+        throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+    } else bytesRead = (await handle.read(chunk, 0, length, position)).bytesRead
     if (bytesRead === 0) break
     const bytes = chunk.subarray(0, bytesRead)
     hash.update(bytes)
@@ -324,6 +363,7 @@ async function captureNativeExecutable(
   path: string,
   maxBytes: number,
   requireExecutable = true,
+  snapshot?: FileHandle,
 ): Promise<
   Readonly<{
     realPath: string
@@ -348,7 +388,7 @@ async function captureNativeExecutable(
         `The file ${basename(realPath)} has ${before.size} bytes. Goppi runs an executable of at most ${maxBytes} bytes here.`,
       )
     const sizeBytes = Number(before.size)
-    const contentDigest = await digestOpenFile(handle, sizeBytes)
+    const contentDigest = await digestOpenFile(handle, sizeBytes, undefined, snapshot)
     if (contentDigest === undefined) throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
     const [after, current, executed] = await Promise.all([
       handle.stat({ bigint: true }),
@@ -364,6 +404,8 @@ async function captureNativeExecutable(
       before.ino !== after.ino ||
       before.size !== after.size ||
       before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs ||
+      after.ctimeNs !== current.ctimeNs ||
       after.dev !== current.dev ||
       after.ino !== current.ino ||
       current.isSymbolicLink() ||

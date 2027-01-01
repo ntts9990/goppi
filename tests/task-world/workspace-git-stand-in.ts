@@ -16,6 +16,7 @@ export function withGitSeam(actual: GitExecutableModule): GitExecutableModule {
       configured === undefined && gitSeam.git !== undefined
         ? gitSeam.git
         : actual.findTrustedGitExecutable(configured),
+    findInstalledGitExecutable: () => gitSeam.git ?? actual.findInstalledGitExecutable(),
   }
 }
 

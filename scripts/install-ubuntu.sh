@@ -8,7 +8,8 @@
 #   bash install-ubuntu.sh --node 24     # for goppi, use a Node.js 24 on PATH, or install one
 #   bash install-ubuntu.sh --node 26     # the same with 26; both are supported, see step 2
 #
-# In order, it does these steps. --only goppi leaves out step 5; --only eosa does only 5 and 6.
+# In order, it does these steps. --only goppi leaves out step 5; --only eosa does only 5 and 6,
+# and 7 when goppi is already installed.
 #   1. installs Ubuntu's libatomic1 package with `sudo apt-get` when it is missing. nodejs.org's
 #      Node.js 26 does not start without it.
 #   2. uses the Node.js 24 or 26 on your PATH as it is; with --node, only one of that major. A
@@ -29,11 +30,14 @@
 #      It uses the uv on your PATH when that is 0.4.0 or newer. If uv is missing or too old, it
 #      downloads the release pinned below, checked against the pinned SHA-256, into
 #      ~/.local/share/goppi-eosa. It does not put that uv on your PATH, and does not change yours.
-#      eosa runs on a Python 3.12 or newer that uv finds. Only when uv finds none, the installer
-#      installs Ubuntu's python3 package with `sudo apt-get`. It downloads no other Python.
+#      eosa runs on a Python 3.12 or newer that uv finds. Only when uv finds none, or one without
+#      uuid, ctypes or zlib, which eosa needs to start, the installer uses Ubuntu's python3
+#      package, and installs it with `sudo apt-get` when it is missing. Ubuntu's python3-minimal
+#      alone is such a Python. The installer downloads no other Python.
 #      An eosa of the pinned version is kept as it is. An eosa that an earlier run of this
-#      installer installed is replaced with the pinned version. Any other eosa is left as it is:
-#      the installer then stops and says how to replace it.
+#      installer installed is replaced with the pinned version, also when it does not start. Any
+#      other eosa is left as it is: the installer then stops and says how to replace it. The same
+#      holds for a file or link of your own in the place of the command eosa or eosa-mcp.
 #   6. checks that your PATH finds the installed commands, and the Node.js it used before any other
 #      node, since goppi starts with the first node on PATH. If not, it prints the line to run.
 #   7. says how to install Pi. goppi runs the Pi or Claude Code that you install; this installer
@@ -58,9 +62,12 @@
 set -euo pipefail
 
 # The goppi release this installer belongs to; the README links it under the tag v<this version>.
-GOPPI_VERSION=0.0.6
+GOPPI_VERSION=0.0.7
 # The eosa release it installs: the same major.minor as goppi; the patch can differ.
-EOSA_VERSION=0.0.6
+EOSA_VERSION=0.0.7
+# The commands that this eosa has, for a new EOSA_VERSION too: the entry points of its package. uv
+# puts a link to each in one directory.
+EOSA_COMMANDS="eosa eosa-mcp"
 # The Pi version that goppi supports. A quality test compares it with package.json.
 PI_VERSION=1.8.0
 # nodejs.org releases this installer installs, with the SHA-256 of each Linux archive. The default
@@ -82,6 +89,8 @@ UV_VERSION=0.13.17
 UV_SHA256_x86_64=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c
 UV_SHA256_aarch64=2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4
 PYTHON_MINIMUM=3.12
+# The Python of Ubuntu's python3 package.
+UBUNTU_PYTHON=/usr/bin/python3
 
 say() { printf 'goppi installer: %s\n' "$*"; }
 stop() {
@@ -281,59 +290,243 @@ uv_python() {
       --system --no-project ">=$PYTHON_MINIMUM"
 }
 
-# Sets python to the one that uv finds, after installing Ubuntu's when there is none.
+# Whether eosa can start on the Python $1. These are the modules it always imports that a Python can
+# lack: Ubuntu's python3-minimal has no uuid and no ctypes, and a Python built without the
+# development files of libffi or zlib has no ctypes or no zlib. Such a build often lacks sqlite3,
+# ssl, bz2 or lzma too. eosa starts without those, so they are not asked for here.
+python_usable() {
+  "$1" -I -c "import ctypes, sys, uuid, zlib; sys.exit(sys.version_info < (${PYTHON_MINIMUM/./, }))"
+}
+
+# Sets python to the one that uv finds. When there is none, or one that eosa cannot run on, it
+# installs Ubuntu's python3 if that is missing.
 find_python() {
   if ! python=$(uv_python 2>/dev/null); then
     say "uv found no Python $PYTHON_MINIMUM or newer."
+  elif ! python_usable "$python" 2>/dev/null; then
+    say "The Python that uv found, $python, is not used: it lacks uuid, ctypes or zlib, and eosa does not start without them."
+    python=""
+  fi
+  if [ -z "$python" ]; then
     install_package 9 python3
     python=$(uv_python) ||
       stop 9 "Ubuntu's python3 is installed, but uv still finds no Python $PYTHON_MINIMUM or newer. The cause is in the lines above."
+    # uv can still find the other Python before Ubuntu's.
+    if ! python_usable "$python" 2>/dev/null; then
+      python=$UBUNTU_PYTHON
+      python_usable "$python" ||
+        stop 9 "Ubuntu's python3 is installed, but eosa cannot run on $python: it needs Python $PYTHON_MINIMUM or newer with uuid, ctypes and zlib. The cause is in the lines above." \
+          "Repair that Python, or put a complete Python $PYTHON_MINIMUM or newer first on your PATH. Then run this installer again."
+    fi
   fi
   say "Using $("$python" --version 2>&1) at $python."
 }
 
+# Prints the path $1 without symbolic links in its directories, also when the last ones are gone.
+physical() {
+  local directory=$1 rest=""
+  case "$directory" in /*) ;; *) directory="$PWD/$directory" ;; esac
+  until [ -d "${directory:-/}" ]; do
+    rest="/${directory##*/}$rest"
+    directory=${directory%/*}
+  done
+  directory=$(cd "${directory:-/}" >/dev/null && pwd -P) && printf '%s%s' "${directory%/}" "$rest"
+}
+
+# Prints the directory that `uv tool dir $1` names. uv puts colour codes in it when the user has set
+# FORCE_COLOR or CLICOLOR_FORCE; uv 0.4.0 does that also with --color never, but not with NO_COLOR.
+uv_directory() {
+  local directory rest
+  directory=$(NO_COLOR=1 "$uv" tool dir "$@") || return 1
+  # uv can print a relative UV_TOOL_BIN_DIR or UV_TOOL_DIR as it is.
+  case "$directory" in /*) ;; *) directory="$PWD/$directory" ;; esac
+  # Without colours uv leaves out control characters, so what it makes the path of counts too.
+  case "$directory$PWD$HOME${UV_TOOL_BIN_DIR-}${UV_TOOL_DIR-}${XDG_BIN_HOME-}${XDG_DATA_HOME-}" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
+  # From XDG_DATA_HOME uv makes <that>/../bin, which leads nowhere until uv has made what is missing.
+  case "$directory/" in */../*) rest="$directory/" && mkdir -p "${rest%/../*}" || return 1 ;; esac
+  printf '%s' "$directory"
+}
+
+# Whether $1 is a link to the command of the same name in uv's directory of eosa, $eosa_tool. uv
+# 0.4.0 writes the link without the symbolic links in its path, and the pinned uv with them. Only the
+# link itself counts: one of the user's can lead there through another place.
+is_uv_link() {
+  local target directory tool
+  [ -L "$1" ] && target=$(readlink "$1") && [ "${target##*/}" = "${1##*/}" ] || return 1
+  case "$target" in /*) ;; *) target="${1%/*}/$target" ;; esac
+  directory=$(physical "${target%/*}") && tool=$(physical "$eosa_tool") || return 1
+  [ "$directory" = "$tool/bin" ]
+}
+
+# Whether $1 looks like a command that uv put there, where uv itself is not known.
+like_uv_link() {
+  case "$(readlink "$1")" in */eosa/bin/"${1##*/}") return 0 ;; *) return 1 ;; esac
+}
+
+# Prints the command that moves $1 to a name that is free, for the user to paste.
+move_line() {
+  local to="$1.mine" n=2
+  while is_there "$to"; do
+    to="$1.mine-$n"
+    n=$((n + 1))
+  done
+  printf "  mv '%s' '%s'\n" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" "$(printf '%s' "$to" | sed "s/'/'\\\\''/g")"
+}
+
+# Whether something is at $1, also a link to nothing.
+is_there() { [ -e "$1" ] || [ -L "$1" ]; }
+
+# Stops when something that uv did not put there is where uv puts a command of eosa now, or where it
+# put one before. uv replaces the first without a word when it has installed eosa before, and a link
+# to nothing always. It deletes what is at the second, which its receipt names.
+keep_users_commands() {
+  local name path line seen="" list="" places=() paths=() receipt="$eosa_tool/uv-receipt.toml"
+  physical "$eosa_tool/bin" >/dev/null ||
+    stop 10 "$eosa_package was not installed, because $eosa_tool/bin cannot be opened. uv keeps eosa there." \
+      "Give yourself access to it. Then run this installer again."
+  # uv deletes the whole directory with --force, and uv 0.4.0 also without it.
+  if is_there "$eosa_tool" && ! is_there "$eosa_tool/bin/python" &&
+    [ ! -e "$receipt" ] && [ ! -e "$eosa_tool/pyvenv.cfg" ]; then
+    {
+      say "$eosa_package was not installed, because uv would delete $eosa_tool. That has nothing that uv makes there, so it can be your own. To keep it, run:"
+      move_line "$eosa_tool"
+    } >&2
+    stop 10 "Then run this installer again."
+  fi
+  for name in $EOSA_COMMANDS; do places+=("$eosa_dir/$name"); done
+  if [ -e "$receipt" ]; then
+    while IFS= read -r line; do
+      # TOML has a path between " when it has no " and no \, and otherwise mostly between '. uv
+      # writes one on each line.
+      [[ "$line" != *install-path*install-path* ]] || line=""
+      if [[ "$line" =~ install-path\ =\ \"([^\"\\]+)\" ]] || [[ "$line" =~ install-path\ =\ \'([^\']+)\' ]]; then
+        places+=("${BASH_REMATCH[1]}")
+      else
+        {
+          say "$eosa_package was not installed, because $receipt does not say in a known way where uv put the commands of eosa."
+          say "uv would delete what is there now, also when it is your own, so nothing was changed. To let uv start without it, run:"
+          move_line "$eosa_tool"
+        } >&2
+        stop 10 "Then run this installer again."
+      fi
+    done < <(grep install-path "$receipt" || [ -r "$receipt" ] || echo "install-path unreadable")
+  fi
+  for path in "${places[@]}"; do
+    if is_there "$path" && ! is_uv_link "$path"; then
+      # The two can be the same place through a symbolic link.
+      line="$(physical "${path%/*}")/${path##*/}"
+      case "$seen" in *"<$line>"*) continue ;; esac
+      seen="$seen<$line>"
+      paths+=("$path")
+      list="${list:+$list and }$path"
+    fi
+  done
+  [ -n "$list" ] || return 0
+  {
+    say "$eosa_package was not installed, because uv would replace or delete what this installer does not know as uv's: $list."
+    say "It is not a link to the command of the same name in $eosa_tool/bin, as uv makes it, so it was left as it is. To keep it under another name, run:"
+    for path in "${paths[@]}"; do move_line "$path"; done
+  } >&2
+  stop 10 "Then run this installer again."
+}
+
+# The output $1 of `eosa --version` without the code number that eosa releases after 0.0.6 add. Any
+# other text stays, also a line break or a second space before the number, so that it matches no version.
+without_code() {
+  if [[ "$1" =~ [^[:space:]]\ \(code\ ([0-9a-f]{12}|unknown)\)$ ]]; then echo "${1% (code *}"; else echo "$1"; fi
+}
+
 # Whether PATH has an eosa to keep. Stops at one that is neither the pinned version nor the one in
-# the record this installer writes: the version and the path of the eosa it installed.
+# the record this installer writes: the version and the path of the eosa it installed. Sets own to
+# what that one is, when it is there.
 keep_eosa() {
-  local found version record
+  local found version record name path moves=()
   # --eosa-package asks for that package, whatever is there.
   [ "$eosa_package" = "eosa==$EOSA_VERSION" ] && found=$(command -v eosa) || return 1
   version=$("$found" --version 2>/dev/null) || version=""
-  record=$(cat "$eosa_home/installed" 2>/dev/null) || record=""
+  version=$(without_code "$version")
+  # The installer of 0.0.6 keeps the code number in its record.
+  record=$(sed -E 's/^(eosa [^ ]+) \(code ([0-9a-f]{12}|unknown)\) /\1 /' "$eosa_home/installed" 2>/dev/null) || record=""
+  # The installer of 0.0.6 left the version out when its eosa did not start. It was the first one
+  # to install eosa, and installed only eosa 0.0.6.
+  case "$record" in " /"*) record="eosa 0.0.6$record" ;; esac
   if [ "$version" = "eosa $EOSA_VERSION" ]; then
     say "$version is already installed at $found, and is kept as it is."
-  # Its own can also have stopped starting, for example when its Python was removed.
+  # Its own can also be one that does not start, for example when its Python was removed.
   elif [ "${record#eosa * }" = "$found" ] && [ "${version:-${record% "$found"}} $found" = "$record" ]; then
-    [ -n "$replaced" ] ||
-      say "${record% "$found"} at $found is from an earlier run of this installer$([ -n "$version" ] || echo " and no longer starts"). Replacing it with eosa $EOSA_VERSION."
-    replaced=$found
+    own_path=$found
+    own="${record% "$found"} at $found is from an earlier run of this installer$([ -n "$version" ] || echo " and does not start")."
     return 1
   else
     [[ "$version" =~ ^eosa\ [0-9]+\.[0-9.]+$ ]] || version="An eosa that does not state its version"
-    stop 10 "$version is already at $found. This installer did not install it, so it was left as it is." \
-      "To replace it, run this if uv installed it: uv tool install 'eosa==$EOSA_VERSION'" \
-      "If another tool installed it, remove it with that tool. Then run this installer again."
+    say "$version is already at $found. This installer did not install it, so it was left as it is." >&2
+    # uv could overwrite what is not its own, so that has to move first.
+    for name in $EOSA_COMMANDS; do
+      path="${found%/*}/$name"
+      ! is_there "$path" || like_uv_link "$path" || moves+=("$path")
+    done
+    if [ ${#moves[@]} -gt 0 ]; then
+      say "If you made what is there yourself, run this first to keep it under another name:" >&2
+      for path in "${moves[@]}"; do move_line "$path" >&2; done
+    fi
+    ! like_uv_link "$found" ||
+      say "To replace it, run this if uv installed it: uv tool install 'eosa==$EOSA_VERSION'" >&2
+    stop 10 "If another tool installed it, remove it with that tool. Then run this installer again."
   fi
 }
 
 install_eosa() {
-  local eosa_dir check replaced=""
+  local eosa_dir eosa_tool check version name path own="" own_path="" options=()
   # uv must not download a Python by itself: find_python installs Ubuntu's when there is none.
   export UV_PYTHON_DOWNLOADS=never
+  # uv would take a relative path from there, and this script from the current directory.
+  unset UV_WORKING_DIR UV_WORKING_DIRECTORY
   if ! keep_eosa; then
     find_uv
-    eosa_dir=$("$uv" tool dir --bin) || stop 10 "uv does not say where it installs commands."
+    eosa_dir=$(uv_directory --bin) && eosa_tool=$(uv_directory) ||
+      stop 10 "uv does not say where it installs commands and tools, or the path has a control character, such as a line break." \
+        "Check the paths that '$uv tool dir --bin' and '$uv tool dir' print. Then run this installer again."
+    eosa_tool="${eosa_tool%/}/eosa"
     # uv can have an eosa in a directory that PATH does not include.
     PATH="$PATH:$eosa_dir"
     if ! keep_eosa; then
+      # Before find_python, so that nothing is installed for an eosa that cannot be.
+      keep_users_commands
       find_python
+      [ -z "$own" ] || [ "$(physical "${own_path%/*}")" != "$(physical "$eosa_dir")" ] ||
+        say "$own Replacing it with eosa $EOSA_VERSION."
+      # Of an eosa that does not start or has no receipt, uv can say that it is already installed, or
+      # that its own links are in the way. With both options it makes everything new, also in the place
+      # of a file of the user, so this comes only after the check, which is made again here. --force
+      # deletes also what the user put in uv's directory of eosa, so it is left out when --reinstall
+      # is enough: with a receipt, and a Python that runs in its virtual environment.
+      if [ ! -e "$eosa_tool/uv-receipt.toml" ] || ! "$eosa_dir/eosa" --version >/dev/null 2>&1; then
+        [ ! -e "$eosa_tool" ] || options=(--force --reinstall)
+        for name in $EOSA_COMMANDS; do [ ! -L "$eosa_dir/$name" ] || options=(--force --reinstall); done
+        [ ! -e "$eosa_tool/uv-receipt.toml" ] ||
+          ! "$eosa_tool/bin/python" -I -c 'import sys; sys.exit(sys.prefix == sys.base_prefix)' 2>/dev/null ||
+          options=(--reinstall)
+      fi
       say "Running uv tool install $eosa_package."
-      "$uv" tool install --python "$python" "$eosa_package" ||
-        stop 10 "uv could not install $eosa_package. The cause is in the lines above."
+      keep_users_commands
+      "$uv" tool install ${options[@]+"${options[@]}"} --python "$python" "$eosa_package" || {
+        say "uv could not install $eosa_package. The cause is in the lines above." >&2
+        [ ${#options[@]} -gt 0 ] && is_there "$eosa_tool" || exit 10
+        say "If the cause is in $eosa_tool, run this to let uv start without that:" >&2
+        move_line "$eosa_tool" >&2
+        stop 10 "Then run this installer again."
+      }
       hash -r
       command -v eosa >/dev/null 2>&1 || stop 10 "uv installed $eosa_package, but $eosa_dir has no eosa."
       mkdir -p "$eosa_home"
-      printf '%s %s\n' "$(eosa --version 2>/dev/null)" "$(command -v eosa)" > "$eosa_home/installed"
+      # An eosa that does not start does not say its version. The record has one all the same, so
+      # that the next run knows this eosa as its own.
+      if ! version=$(eosa --version 2>/dev/null) || [ -z "$version" ]; then
+        case "$eosa_package" in eosa==*) version="eosa ${eosa_package#eosa==}" ;; *) version="eosa unknown" ;; esac
+      fi
+      printf '%s %s\n' "$(without_code "$version")" "$(command -v eosa)" > "$eosa_home/installed"
     fi
   fi
   eosa_state="is installed, but its first check did not pass"
@@ -342,6 +535,12 @@ install_eosa() {
   say "Running eosa capabilities --json."
   if ! eosa capabilities --json >"$check/out.txt" 2>&1; then
     tail -n 20 "$check/out.txt" >&2
+    path=$(command -v eosa)
+    if ! like_uv_link "$path"; then
+      say "eosa capabilities failed, and $path is not a link that uv made, so it can be the cause. If you made it yourself, run this to keep it under another name:" >&2
+      move_line "$path" >&2
+      stop 11 "Then run this installer again."
+    fi
     stop 11 "eosa capabilities failed. The cause is in the lines above."
   fi
   eosa_state="is installed"
@@ -436,9 +635,17 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# --- Pi, for step 7 ----------------------------------------------------------------------------
+pi_advice() {
+  say "goppi does not include Pi. To evaluate with Pi, install Pi $PI_VERSION:"
+  printf '  npm install -g --ignore-scripts @earendil-works/pi-coding-agent@%s\n' "$PI_VERSION"
+}
+
 if [ "$only" = eosa ]; then
   install_eosa
   path_advice
+  # The run that installed goppi can have stopped at eosa, before step 7.
+  if command -v goppi >/dev/null 2>&1; then pi_advice; fi
   exit 0
 fi
 
@@ -620,5 +827,4 @@ say "$(goppi --version 2>/dev/null | head -n 1) is installed at $(command -v gop
 path_advice || exit $?
 
 # --- 7. Pi -------------------------------------------------------------------------------------
-say "goppi does not include Pi. To evaluate with Pi, install Pi $PI_VERSION:"
-printf '  npm install -g --ignore-scripts @earendil-works/pi-coding-agent@%s\n' "$PI_VERSION"
+pi_advice

@@ -5,10 +5,15 @@ import { printableJson } from "../project/display-text.js"
 
 type KoreanGuidance = Readonly<{ message: string; remediation: string }>
 
+/** The one locale rule for operator text: LC_ALL, then LC_MESSAGES, then LANG names Korean. */
+export function isKoreanLocale(): boolean {
+  const locale = process.env["LC_ALL"] || process.env["LC_MESSAGES"] || process.env["LANG"] || ""
+  return /^ko(?:[_\-.]|$)/iu.test(locale)
+}
+
 /** Korean guidance is selected by the operator's locale; default output stays unchanged. */
 export function koreanCliGuidance(code: string, nextAction?: string): KoreanGuidance | null {
-  const locale = process.env["LC_ALL"] || process.env["LC_MESSAGES"] || process.env["LANG"] || ""
-  if (!/^ko(?:[_\-.]|$)/iu.test(locale)) return null
+  if (!isKoreanLocale()) return null
   switch (code) {
     case "task_test_usage_invalid":
       return {
@@ -110,7 +115,7 @@ function refusalGuidance(code: string, nextAction?: string): string {
   if (code === "MCP_INPUT_INVALID")
     return "Run goppi world show-check --help and pass a valid attempt ID."
   if (code === "WORLD_CHECK_INCOMPLETE")
-    return "Recheck the Docker attempt after its observation is recorded. Preserve the project if it remains incomplete."
+    return "Run the same command again in a moment. Preserve the project if the check remains incomplete."
   if (code === "task_not_found")
     return "Run goppi task list --project <evidence-directory> to find a stored task ID."
   if (code === "task_retry_id_not_found")
@@ -169,6 +174,8 @@ function refusalGuidance(code: string, nextAction?: string): string {
     return "Inspect the partial workspace and preserve its evidence before another attempt."
   if (nextAction === "review_file_selection")
     return "Run goppi world select-files --help, review the selected files, and use the new scope digest."
+  if (code === "fixture_attempt_changed" || code === "world_attempt_changed")
+    return "A folder changed while Goppi was looking for this attempt. Run the same command again."
   if (code === "world_attempt_not_found")
     return "Start a new goppi world check-docker attempt with a new attempt ID."
   if (code === "world_observation_not_found")

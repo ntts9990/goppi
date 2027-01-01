@@ -14,25 +14,49 @@ import {
   ProviderCredentialEnvNameSchema,
 } from "../../contracts/pi-provider.js"
 import {
-  GateClaimPolicyPayloadSchema,
-  GateClaimPolicySchema,
+  ComparisonGatePayloadSchema,
+  ComparisonGateSchema,
   sealGateClaimPolicy,
 } from "../../evidence/gate-claim-policy.js"
 import {
+  assertNotRemovedGoppiDocumentWithPolicy,
+  COMPARISON_POLICY_SCHEMA_V2,
+  COMPARISON_POLICY_SCHEMA_V3,
+} from "../../measurement/document-version.js"
+import {
   calculateMeasurementPolicyDigest,
-  MeasurementPolicyV1Schema,
-  MeasurementPolicyV2Schema,
+  MeasurementPolicySchema,
 } from "../../measurement/policy.js"
 import { type ReadProjectFileOptions, readProjectFile } from "../../project/artifacts.js"
-import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { DOCKER_LIMIT_CEILINGS } from "../../runtime/docker-contracts.js"
+import {
+  ArmScheduleError,
+  ArmScheduleSchema,
+  type ArmScheduleStageCases,
+  calculateArmScheduleSeed,
+  createArmSchedule,
+} from "./arm-schedule.js"
 import type { LocalDockerCycleCaseImage } from "./case-images.js"
-import { assertPiModelDeclaration, PI_THINKING_LEVELS } from "./pi-declared-model.js"
+import {
+  acceptsPlanThinkingLevel,
+  assertPiModelDeclaration,
+  BUILT_IN_LEVEL_MESSAGE,
+  PI_THINKING_LEVELS,
+} from "./pi-declared-model.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
   PI_1_3_0_PROFILE_DESCRIPTOR,
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
+import {
+  AuthoringMeasurementPolicySchema,
+  checkComparisonLock,
+  checkPolicyAuthoring,
+  type GateStatement,
+  normalizeComparisonDeclaration,
+  storePlanLock,
+  validatePlanPolicy,
+} from "./plan-policy.js"
 
 export type { LocalDockerCycleCaseImage } from "./case-images.js"
 
@@ -96,7 +120,6 @@ const CaseImagesSchema = z
       .readonly(),
   )
   .min(1)
-  .max(200)
   .readonly()
   .superRefine((images, context) => {
     if (new Set(images.map((image) => image.case_id)).size !== images.length)
@@ -185,6 +208,12 @@ function validatePiRunnerOptionals(
       path: ["endpoint"],
     })
   }
+  const { provider, thinking_level: level } = runner
+  if (
+    typeof level === "string" &&
+    !acceptsPlanThinkingLevel(typeof provider === "string" ? provider : undefined, level)
+  )
+    context.addIssue({ code: "custom", message: BUILT_IN_LEVEL_MESSAGE, path: ["thinking_level"] })
   if (runner["declared_model"] !== undefined && runner["provider"] !== OPENAI_COMPATIBLE_PROVIDER) {
     context.addIssue({
       code: "custom",
@@ -277,9 +306,8 @@ const ResourcesSchema = z
   .strict()
   .readonly()
 
-const AuthoringObjectSchema = z
+const AuthoringBaseSchema = z
   .object({
-    schema: z.literal("goppi.local_docker_cycle_plan_authoring.v1"),
     plan_id: LocalAliasSchema,
     approved_draft: z.string().min(1),
     proposal: z.string().min(1),
@@ -304,37 +332,12 @@ const AuthoringObjectSchema = z
       .strict()
       .readonly(),
     resources: ResourcesSchema,
-    repeats: z.literal(1),
-    measurement_policy: MeasurementPolicyV1Schema.refine(
-      (policy) => policy.profile === "stable" && policy.expected_repeats === 1,
-      { message: "local Docker cycle currently requires stable single-repeat measurement" },
-    ),
-    gate_policy: GateClaimPolicyPayloadSchema.refine(
-      (policy) =>
-        policy.required_claims.held_out.some(
-          (claim) => claim.claim_id === "confirmation_readiness" && claim.effect === "validity",
-        ),
-      { message: "held-out confirmation readiness must remain a validity requirement" },
-    ),
+    repeats: z.number().int().min(1).max(100),
+    measurement_policy: AuthoringMeasurementPolicySchema,
+    independence_declared: z.boolean().nullish(),
+    gate_policy: ComparisonGatePayloadSchema,
   })
   .strict()
-
-const RepeatedMeasurementPolicySchema = MeasurementPolicyV1Schema.refine(
-  (policy) => policy.profile === "stable",
-  { message: "local Docker cycle requires stable measurement" },
-)
-
-const RepeatedAuthoringObjectSchema = AuthoringObjectSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan_authoring.v2"),
-  repeats: z.number().int().min(2).max(100),
-  measurement_policy: RepeatedMeasurementPolicySchema,
-}).superRefine(validateRepeatCount)
-
-const DeclaredAuthoringObjectSchema = AuthoringObjectSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan_authoring.v3"),
-  repeats: z.number().int().min(1).max(100),
-  measurement_policy: MeasurementPolicyV2Schema,
-}).superRefine(validateRepeatCount)
 
 /** Opt-in held-out exposure receipts; the only accepted mode is project-local receipts. */
 const HoldoutExposurePlanSchema = z
@@ -342,171 +345,122 @@ const HoldoutExposurePlanSchema = z
   .strict()
   .readonly()
 
-const ReceiptAuthoringObjectSchema = AuthoringObjectSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan_authoring.v4"),
-  repeats: z.number().int().min(1).max(100),
-  measurement_policy: MeasurementPolicyV2Schema,
-  holdout_exposure: HoldoutExposurePlanSchema,
-}).superRefine(validateRepeatCount)
+/** The authoring version that seals a per-case arm order. */
+export const SCHEDULED_DOCKER_PLAN_AUTHORING_SCHEMA = "goppi.local_docker_cycle_plan_authoring.v5"
 
-export const LocalDockerCyclePlanAuthoringSchema = z
-  .discriminatedUnion("schema", [
-    AuthoringObjectSchema.readonly(),
-    RepeatedAuthoringObjectSchema.readonly(),
-    DeclaredAuthoringObjectSchema.readonly(),
-    ReceiptAuthoringObjectSchema.readonly(),
-  ])
-  .superRefine(validateCaseImageDeclaration)
+/**
+ * The version whose sealed plan carries `arm_schedule`: the two sessions of a case run one after
+ * the other and the sealed schedule decides which arm starts. The author writes no order; held-out
+ * exposure receipts are optional.
+ */
+export const LocalDockerCyclePlanAuthoringSchema = AuthoringBaseSchema.extend({
+  schema: z.literal(SCHEDULED_DOCKER_PLAN_AUTHORING_SCHEMA),
+  holdout_exposure: HoldoutExposurePlanSchema.optional(),
+})
+  .transform((plan) => normalizeComparisonDeclaration(plan))
+  .readonly()
+  .superRefine((plan, context) => {
+    validatePlanPolicy(plan, context)
+    validateHoldoutExposureDeclaration(plan, context)
+    validateCaseImageDeclaration(plan, context)
+  })
 export type LocalDockerCyclePlanAuthoring = z.infer<typeof LocalDockerCyclePlanAuthoringSchema>
 
-const SealedPayloadSchema = AuthoringObjectSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan.v1"),
+const SealedPayloadBaseSchema = AuthoringBaseSchema.extend({
   approved_draft: DigestSchema,
   proposal: DigestSchema,
   runner: LocalDockerRunnerSchema,
-  gate_policy: GateClaimPolicySchema,
+  measurement_policy: MeasurementPolicySchema,
+  gate_policy: ComparisonGateSchema,
   measurement_policy_digest: DigestSchema,
   gate_policy_digest: DigestSchema,
 }).strict()
 
-export const LocalDockerCyclePlanV1Schema = SealedPayloadSchema.extend({
+/** Everything a v5 plan seals except its schedule: the content the schedule seed is taken from. */
+const ScheduledContentSchema = SealedPayloadBaseSchema.extend({
+  schema: z.literal("goppi.local_docker_cycle_plan.v5"),
+  holdout_exposure: HoldoutExposurePlanSchema.optional(),
+})
+
+const ScheduledSealedPayloadSchema = ScheduledContentSchema.extend({
+  arm_schedule: ArmScheduleSchema,
+})
+
+export const LocalDockerCyclePlanV5Schema = ScheduledSealedPayloadSchema.extend({
   content_digest: DigestSchema,
 })
   .strict()
   .readonly()
   .superRefine((plan, context) => {
+    validatePlanPolicy(plan, context)
+    validateHoldoutExposureDeclaration(plan, context)
+    validateArmScheduleBinding(plan, context)
     validatePlanIdentity(plan, context)
   })
 
-const RepeatedSealedPayloadSchema = SealedPayloadSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan.v2"),
-  repeats: z.number().int().min(2).max(100),
-  measurement_policy: RepeatedMeasurementPolicySchema,
-})
-
-export const LocalDockerCyclePlanV2Schema = RepeatedSealedPayloadSchema.extend({
-  content_digest: DigestSchema,
-})
-  .strict()
-  .readonly()
-  .superRefine((plan, context) => {
-    validateRepeatCount(plan, context)
-    validatePlanIdentity(plan, context)
-  })
-
-const DeclaredSealedPayloadSchema = SealedPayloadSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan.v3"),
-  repeats: z.number().int().min(1).max(100),
-  measurement_policy: MeasurementPolicyV2Schema,
-})
-
-export const LocalDockerCyclePlanV3Schema = DeclaredSealedPayloadSchema.extend({
-  content_digest: DigestSchema,
-})
-  .strict()
-  .readonly()
-  .superRefine((plan, context) => {
-    validateRepeatCount(plan, context)
-    validatePlanIdentity(plan, context)
-  })
-
-const ReceiptSealedPayloadSchema = SealedPayloadSchema.extend({
-  schema: z.literal("goppi.local_docker_cycle_plan.v4"),
-  repeats: z.number().int().min(1).max(100),
-  measurement_policy: MeasurementPolicyV2Schema,
-  holdout_exposure: HoldoutExposurePlanSchema,
-})
-
-export const LocalDockerCyclePlanV4Schema = ReceiptSealedPayloadSchema.extend({
-  content_digest: DigestSchema,
-})
-  .strict()
-  .readonly()
-  .superRefine((plan, context) => {
-    validateRepeatCount(plan, context)
-    validatePlanIdentity(plan, context)
-  })
-
-export const LocalDockerCyclePlanSchema = z.discriminatedUnion("schema", [
-  LocalDockerCyclePlanV1Schema,
-  LocalDockerCyclePlanV2Schema,
-  LocalDockerCyclePlanV3Schema,
-  LocalDockerCyclePlanV4Schema,
-])
+export const LocalDockerCyclePlanSchema = LocalDockerCyclePlanV5Schema
 export type LocalDockerCyclePlan = z.infer<typeof LocalDockerCyclePlanSchema>
-export type LocalDockerCyclePlanV4 = z.infer<typeof LocalDockerCyclePlanV4Schema>
+export type LocalDockerCyclePlanV5 = LocalDockerCyclePlan
 
 /** Plans whose held-out release must be preceded by a durable exposure receipt. */
 export function requiresHoldoutExposureReceipt(
   plan: LocalDockerCyclePlan,
-): plan is LocalDockerCyclePlanV4 {
-  return plan.schema === "goppi.local_docker_cycle_plan.v4"
+): plan is LocalDockerCyclePlan & Readonly<{ holdout_exposure: { mode: "local_receipt_v1" } }> {
+  return plan.holdout_exposure !== undefined
 }
 
 /** Plans that seal project-declared evaluation criteria (measurement policy v2). */
 export function declaresEvaluationCriteria(
   plan: LocalDockerCyclePlan,
-): plan is Extract<
-  LocalDockerCyclePlan,
-  { schema: "goppi.local_docker_cycle_plan.v3" | "goppi.local_docker_cycle_plan.v4" }
-> {
-  return (
-    plan.schema === "goppi.local_docker_cycle_plan.v3" ||
-    plan.schema === "goppi.local_docker_cycle_plan.v4"
-  )
+): plan is LocalDockerCyclePlan {
+  return plan.measurement_policy.schema === COMPARISON_POLICY_SCHEMA_V2
 }
 
-const SEALED_PAYLOAD_BY_AUTHORING = {
-  "goppi.local_docker_cycle_plan_authoring.v1": {
-    schema: "goppi.local_docker_cycle_plan.v1",
-    payload: SealedPayloadSchema,
-  },
-  "goppi.local_docker_cycle_plan_authoring.v2": {
-    schema: "goppi.local_docker_cycle_plan.v2",
-    payload: RepeatedSealedPayloadSchema,
-  },
-  "goppi.local_docker_cycle_plan_authoring.v3": {
-    schema: "goppi.local_docker_cycle_plan.v3",
-    payload: DeclaredSealedPayloadSchema,
-  },
-  "goppi.local_docker_cycle_plan_authoring.v4": {
-    schema: "goppi.local_docker_cycle_plan.v4",
-    payload: ReceiptSealedPayloadSchema,
-  },
-} as const satisfies Readonly<
-  Record<
-    LocalDockerCyclePlanAuthoring["schema"],
-    Readonly<{ schema: LocalDockerCyclePlan["schema"]; payload: z.ZodType }>
-  >
->
-
 const PLAN_DIGEST_DOMAINS = {
-  "goppi.local_docker_cycle_plan.v1": "goppi:local-docker-cycle-plan:v1",
-  "goppi.local_docker_cycle_plan.v2": "goppi:local-docker-cycle-plan:v2",
-  "goppi.local_docker_cycle_plan.v3": "goppi:local-docker-cycle-plan:v3",
-  "goppi.local_docker_cycle_plan.v4": "goppi:local-docker-cycle-plan:v4",
+  "goppi.local_docker_cycle_plan.v5": "goppi:local-docker-cycle-plan:v5",
 } as const satisfies Readonly<Record<LocalDockerCyclePlan["schema"], string>>
 
-/** The caller resolves and verifies approval, proposal and image availability before publication. */
+/**
+ * The caller resolves and verifies approval, proposal and image availability before publication.
+ * Every Docker plan seals an arm schedule from the case IDs of each stage, in the run order of the
+ * approved partition, and from the other plan content.
+ */
 export function createLocalDockerCyclePlan(
   input: unknown,
-  resolved: {
+  resolved: GateStatement & {
     readonly approvedDraftDigest: string
     readonly proposalDigest: string
+    readonly stageCases?: ArmScheduleStageCases
   },
 ): LocalDockerCyclePlan {
+  assertDockerPlanDocumentVersions(input)
+  checkPolicyAuthoring(input, resolved)
   const authoring = LocalDockerCyclePlanAuthoringSchema.parse(input)
   assertPiModelDeclaration(authoring.runner)
-  const policy = sealGateClaimPolicy(authoring.gate_policy)
-  const sealed = SEALED_PAYLOAD_BY_AUTHORING[authoring.schema]
-  const payload = sealed.payload.parse({
+  if (resolved.stageCases === undefined) throw new ArmScheduleError("ARM_SCHEDULE_CASES_REQUIRED")
+  checkComparisonLock(authoring, resolved.stageCases)
+  const policy = sealGateClaimPolicy(
+    authoring.gate_policy,
+    authoring.measurement_policy.schema === COMPARISON_POLICY_SCHEMA_V3,
+  )
+  const unscheduled = {
     ...authoring,
-    schema: sealed.schema,
+    schema: "goppi.local_docker_cycle_plan.v5" as const,
     approved_draft: resolved.approvedDraftDigest,
     proposal: resolved.proposalDigest,
     gate_policy: policy,
     measurement_policy_digest: calculateMeasurementPolicyDigest(authoring.measurement_policy),
     gate_policy_digest: policy.content_digest,
+  }
+  // The seed covers the plan as it is stored, defaults included, so parse before hashing.
+  const content = ScheduledContentSchema.parse(unscheduled)
+  const payload = ScheduledSealedPayloadSchema.parse({
+    ...content,
+    arm_schedule: createArmSchedule({
+      seed: calculateArmScheduleSeed(content),
+      repeats: authoring.repeats,
+      stageCases: resolved.stageCases,
+    }),
   })
   return LocalDockerCyclePlanSchema.parse({ ...payload, content_digest: planDigest(payload) })
 }
@@ -514,9 +468,11 @@ export function createLocalDockerCyclePlan(
 export async function storeLocalDockerCyclePlan(
   root: string,
   input: unknown,
+  statement: GateStatement = {},
 ): Promise<LocalDockerCyclePlan> {
+  assertDockerPlanDocumentVersions(input)
   const plan = LocalDockerCyclePlanSchema.parse(input)
-  await writeImmutableProjectJson(root, planPath(plan.content_digest), plan)
+  await storePlanLock(root, planPath(plan.content_digest), plan, statement)
   return plan
 }
 
@@ -525,11 +481,15 @@ export async function loadLocalDockerCyclePlan(
   digest: string,
   options: ReadProjectFileOptions = {},
 ): Promise<LocalDockerCyclePlan> {
-  const plan = LocalDockerCyclePlanSchema.parse(
-    JSON.parse(await readProjectFile(root, planPath(digest), options)),
-  )
+  const raw: unknown = JSON.parse(await readProjectFile(root, planPath(digest), options))
+  assertDockerPlanDocumentVersions(raw)
+  const plan = LocalDockerCyclePlanSchema.parse(raw)
   if (plan.content_digest !== digest) throw new TypeError("DOCKER_PLAN_DIGEST_MISMATCH")
   return plan
+}
+
+export function assertDockerPlanDocumentVersions(document: unknown): void {
+  assertNotRemovedGoppiDocumentWithPolicy(document)
 }
 
 function planPath(digest: string): string {
@@ -543,24 +503,45 @@ function planDigest(payload: Readonly<{ schema: LocalDockerCyclePlan["schema"] }
   ])
 }
 
-function validateRepeatCount(
-  plan: {
-    readonly repeats: number
-    readonly measurement_policy: { readonly expected_repeats: number }
-  },
+function validateHoldoutExposureDeclaration(
+  plan: Readonly<{ holdout_exposure?: unknown }>,
   context: z.RefinementCtx,
 ): void {
-  if (plan.repeats !== plan.measurement_policy.expected_repeats) {
+  if ("holdout_exposure" in plan && plan.holdout_exposure === undefined)
     context.addIssue({
       code: "custom",
-      message: "repeat count must match measurement policy",
-      path: ["measurement_policy", "expected_repeats"],
+      message: "holdout exposure must be omitted entirely rather than set to undefined",
+      path: ["holdout_exposure"],
     })
+}
+
+/** The sealed seed must follow from the other plan content, and the table must cover each repeat. */
+function validateArmScheduleBinding(
+  plan: z.output<typeof ScheduledSealedPayloadSchema> & Readonly<{ content_digest: string }>,
+  context: z.RefinementCtx,
+): void {
+  const { content_digest: _digest, arm_schedule: schedule, ...content } = plan
+  let seed: string | undefined
+  try {
+    seed = calculateArmScheduleSeed(content)
+  } catch {
+    seed = undefined
   }
+  if (
+    seed === undefined ||
+    schedule.seed !== seed ||
+    schedule.stages.some((stage) => stage.repeats.length !== plan.repeats)
+  )
+    context.addIssue({
+      code: "custom",
+      message: "arm schedule does not follow from the plan content",
+      path: ["arm_schedule"],
+    })
 }
 
 function validateCaseImageDeclaration(
   plan: {
+    readonly measurement_policy: { readonly schema: string }
     readonly case_images?: readonly LocalDockerCycleCaseImage[] | undefined
     readonly runner: { readonly image_repo_digest: string }
     readonly verifier: { readonly image_repo_digest: string }
@@ -575,6 +556,15 @@ function validateCaseImageDeclaration(
     })
     return
   }
+  if (
+    plan.measurement_policy.schema === COMPARISON_POLICY_SCHEMA_V2 &&
+    (plan.case_images?.length ?? 0) > 200
+  )
+    context.addIssue({
+      code: "custom",
+      message: "A v2 gate allows at most 200 case images",
+      path: ["case_images"],
+    })
   const first = plan.case_images?.[0]
   if (
     first !== undefined &&
@@ -601,13 +591,7 @@ function canonicalPlanDigest(
 }
 
 function validatePlanIdentity(
-  plan: (
-    | z.output<typeof SealedPayloadSchema>
-    | z.output<typeof RepeatedSealedPayloadSchema>
-    | z.output<typeof DeclaredSealedPayloadSchema>
-    | z.output<typeof ReceiptSealedPayloadSchema>
-  ) &
-    Readonly<{ content_digest: string }>,
+  plan: z.output<typeof ScheduledSealedPayloadSchema> & Readonly<{ content_digest: string }>,
   context: z.RefinementCtx,
 ): void {
   validateCaseImageDeclaration(plan, context)
@@ -619,10 +603,7 @@ function validatePlanIdentity(
     expected === undefined ||
     content_digest !== expected ||
     plan.measurement_policy_digest !== calculateMeasurementPolicyDigest(plan.measurement_policy) ||
-    plan.gate_policy_digest !== plan.gate_policy.content_digest ||
-    !plan.gate_policy.required_claims.held_out.some(
-      (claim) => claim.claim_id === "confirmation_readiness" && claim.effect === "validity",
-    )
+    plan.gate_policy_digest !== plan.gate_policy.content_digest
   )
     context.addIssue({ code: "custom", message: "local Docker plan identity or policy mismatch" })
 }

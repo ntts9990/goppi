@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isDirectRun } from "./direct-run.mjs"
 import {
   checkQualityReceipt,
   createVerificationSnapshot,
@@ -48,7 +48,7 @@ const commands = {
   "test:e2e:pi-host": 10 * 60_000,
 }
 
-const localProductShardCount = 9
+const localProductShardCount = 12
 const localProductReportRoot = "qa-evidence/local-vitest-shards"
 
 function pnpmScript(script) {
@@ -318,137 +318,156 @@ export async function runStages(stages, options = {}) {
     attemptGroupSignal = (child, signal) => process.kill(-child.pid, signal),
     attemptChildSignal = (child, signal) => child.kill(signal),
   } = options
-  for (const stage of stages) {
-    log(`→ ${stage.label} (${Math.ceil(stage.timeoutMs / 60_000)} min limit)`)
-    const started = Date.now()
-    await new Promise((resolve, reject) => {
-      let child
-      let timedOut = false
-      let interruptedBy
-      let forceKill
-      let timeout
-      let settled = false
-      let terminating = false
-      let signalAttemptActive = false
-      let signalAttemptError
-      const primarySignal = process.platform === "win32" ? attemptChildSignal : attemptGroupSignal
-      const onSigint = () => beginTermination("SIGINT", "SIGINT")
-      const onSigterm = () => beginTermination("SIGTERM", "SIGTERM")
-      const clear = () => {
-        clearTimeout(timeout)
-        clearTimeout(forceKill)
-        signalSource.off("SIGINT", onSigint)
-        signalSource.off("SIGTERM", onSigterm)
-      }
-      const rejectOnce = (error) => {
-        if (settled) return
-        settled = true
-        clear()
-        reject(error)
-      }
-      const resolveOnce = () => {
-        if (settled) return
-        settled = true
-        clear()
-        resolve()
-      }
-      const trySignal = (action, signal, falseMeansGone = false) => {
-        signalAttemptActive = true
-        signalAttemptError = undefined
-        const attempt = attemptSignal(action, child, signal, falseMeansGone)
-        signalAttemptActive = false
-        if (signalAttemptError !== undefined) {
-          return { status: "failed", error: signalAttemptError }
+  let interruptedBy
+  let stopStage
+  const interrupt = (signal) => {
+    interruptedBy ??= signal
+    stopStage?.(signal)
+  }
+  const onSigint = () => interrupt("SIGINT")
+  const onSigterm = () => interrupt("SIGTERM")
+  const nextTurn = () => new Promise((resolve) => setImmediate(resolve))
+  // Listen once for the whole run. Without a listener, a second signal would end this process
+  // alone and leave the detached stage running, and a signal between two stages would be lost.
+  signalSource.on("SIGINT", onSigint)
+  signalSource.on("SIGTERM", onSigterm)
+  try {
+    for (const stage of stages) {
+      log(`→ ${stage.label} (${Math.ceil(stage.timeoutMs / 60_000)} min limit)`)
+      const started = Date.now()
+      await new Promise((resolve, reject) => {
+        let child
+        let timedOut = false
+        let forceKill
+        let timeout
+        let settled = false
+        let terminating = false
+        let signalAttemptActive = false
+        let signalAttemptError
+        const primarySignal = process.platform === "win32" ? attemptChildSignal : attemptGroupSignal
+        const clear = () => {
+          clearTimeout(timeout)
+          clearTimeout(forceKill)
+          stopStage = undefined
         }
-        return attempt
-      }
-      const onChildError = (error) => {
-        if (signalAttemptActive) {
-          signalAttemptError ??=
-            error instanceof Error ? error : new Error(String(error), { cause: error })
-          return
-        }
-        if (settled) return
-        rejectOnce(new Error(`${stage.label} could not start: ${error.message}`, { cause: error }))
-      }
-      const failCleanup = (trigger, phase, attempt, allowFallback) => {
-        let fallback
-        if (allowFallback && process.platform !== "win32") {
-          fallback = trySignal(attemptChildSignal, "SIGKILL")
-        }
-        rejectOnce(cleanupFailure(stage, trigger, phase, attempt, fallback))
-      }
-      function beginTermination(trigger, signal) {
-        if (settled || terminating) return
-        terminating = true
-        if (trigger === "SIGINT" || trigger === "SIGTERM") interruptedBy = trigger
-        signalSource.off("SIGINT", onSigint)
-        signalSource.off("SIGTERM", onSigterm)
-        clearTimeout(timeout)
-        const initial = trySignal(primarySignal, signal)
-        if (initial.status === "failed") {
-          failCleanup(trigger, "initial", initial, true)
-          return
-        }
-        forceKill = setTimeout(() => {
+        const rejectOnce = (error) => {
           if (settled) return
-          const forced = trySignal(primarySignal, "SIGKILL")
-          if (forced.status === "failed") {
-            failCleanup(trigger, "delayed-force", forced, true)
+          settled = true
+          clear()
+          reject(error)
+        }
+        const resolveOnce = () => {
+          if (settled) return
+          settled = true
+          clear()
+          resolve()
+        }
+        const trySignal = (action, signal, falseMeansGone = false) => {
+          signalAttemptActive = true
+          signalAttemptError = undefined
+          const attempt = attemptSignal(action, child, signal, falseMeansGone)
+          signalAttemptActive = false
+          if (signalAttemptError !== undefined) {
+            return { status: "failed", error: signalAttemptError }
           }
-        }, forceDelayMs)
-        forceKill.unref?.()
-      }
-      // Listen before the stage exists. A signal that arrives while it starts would otherwise end
-      // this process alone and leave the detached stage running.
-      signalSource.once("SIGINT", onSigint)
-      signalSource.once("SIGTERM", onSigterm)
-      try {
-        child = spawn(stage.command, stage.args, {
-          cwd,
-          stdio,
-          shell: false,
-          detached: process.platform !== "win32",
-          ...(stage.environment === undefined
-            ? {}
-            : { env: { ...process.env, ...stage.environment } }),
-        })
-      } catch (error) {
-        rejectOnce(error)
-        return
-      }
-      child.on("error", onChildError)
-      timeout = setTimeout(() => {
-        timedOut = true
-        beginTermination("timeout", "SIGTERM")
-      }, stage.timeoutMs)
-      child.once("close", (code, signal) => {
-        try {
-          if (settled) return
-          if (timedOut) {
-            const final = trySignal(primarySignal, "SIGKILL", process.platform === "win32")
-            if (final.status === "failed") failCleanup("timeout", "final-close", final, false)
-            else rejectOnce(new Error(`${stage.label} timed out after ${stage.timeoutMs} ms`))
-          } else if (interruptedBy) {
-            const final = trySignal(primarySignal, "SIGKILL", process.platform === "win32")
-            if (final.status === "failed") {
-              failCleanup(interruptedBy, "final-close", final, false)
-              return
-            }
-            rejectOnce(
-              Object.assign(new Error(`${stage.label} interrupted by ${interruptedBy}`), {
-                signal: interruptedBy,
-              }),
-            )
-          } else if (code !== 0)
-            rejectOnce(new Error(`${stage.label} failed (${signal ?? `exit ${code}`})`))
-          else resolveOnce()
-        } finally {
-          child.off("error", onChildError)
+          return attempt
         }
+        const onChildError = (error) => {
+          if (signalAttemptActive) {
+            signalAttemptError ??=
+              error instanceof Error ? error : new Error(String(error), { cause: error })
+            return
+          }
+          if (settled) return
+          rejectOnce(
+            new Error(`${stage.label} could not start: ${error.message}`, { cause: error }),
+          )
+        }
+        const failCleanup = (trigger, phase, attempt, allowFallback) => {
+          let fallback
+          if (allowFallback && process.platform !== "win32") {
+            fallback = trySignal(attemptChildSignal, "SIGKILL")
+          }
+          rejectOnce(cleanupFailure(stage, trigger, phase, attempt, fallback))
+        }
+        function beginTermination(trigger, signal) {
+          if (settled || terminating) return
+          terminating = true
+          clearTimeout(timeout)
+          const initial = trySignal(primarySignal, signal)
+          if (initial.status === "failed") {
+            failCleanup(trigger, "initial", initial, true)
+            return
+          }
+          forceKill = setTimeout(() => {
+            if (settled) return
+            const forced = trySignal(primarySignal, "SIGKILL")
+            if (forced.status === "failed") {
+              failCleanup(trigger, "delayed-force", forced, true)
+            }
+          }, forceDelayMs)
+          forceKill.unref?.()
+        }
+        // Before the stage exists, so that a signal that arrives while it starts stops it too.
+        stopStage = (signal) => beginTermination(signal, signal)
+        try {
+          child = spawn(stage.command, stage.args, {
+            cwd,
+            stdio,
+            shell: false,
+            detached: process.platform !== "win32",
+            ...(stage.environment === undefined
+              ? {}
+              : { env: { ...process.env, ...stage.environment } }),
+          })
+        } catch (error) {
+          rejectOnce(error)
+          return
+        }
+        child.on("error", onChildError)
+        timeout = setTimeout(() => {
+          timedOut = true
+          beginTermination("timeout", "SIGTERM")
+        }, stage.timeoutMs)
+        child.once("close", (code, signal) => {
+          try {
+            if (settled) return
+            if (timedOut) {
+              const final = trySignal(primarySignal, "SIGKILL", process.platform === "win32")
+              if (final.status === "failed") failCleanup("timeout", "final-close", final, false)
+              else rejectOnce(new Error(`${stage.label} timed out after ${stage.timeoutMs} ms`))
+            } else if (interruptedBy) {
+              const final = trySignal(primarySignal, "SIGKILL", process.platform === "win32")
+              if (final.status === "failed") {
+                failCleanup(interruptedBy, "final-close", final, false)
+                return
+              }
+              rejectOnce(
+                Object.assign(new Error(`${stage.label} interrupted by ${interruptedBy}`), {
+                  signal: interruptedBy,
+                }),
+              )
+            } else if (code !== 0)
+              rejectOnce(new Error(`${stage.label} failed (${signal ?? `exit ${code}`})`))
+            else resolveOnce()
+          } finally {
+            child.off("error", onChildError)
+          }
+        })
       })
-    })
-    log(`✓ ${stage.label} (${((Date.now() - started) / 1000).toFixed(1)} s)`)
+      log(`✓ ${stage.label} (${((Date.now() - started) / 1000).toFixed(1)} s)`)
+      // A signal that arrived as the stage ended reaches its listener in a later turn of the event
+      // loop. The first wait ends this turn; between it and the second, Node delivers the signal.
+      await nextTurn()
+      await nextTurn()
+      if (interruptedBy !== undefined)
+        throw Object.assign(new Error(`interrupted by ${interruptedBy} after ${stage.label}`), {
+          signal: interruptedBy,
+        })
+    }
+  } finally {
+    signalSource.off("SIGINT", onSigint)
+    signalSource.off("SIGTERM", onSigterm)
   }
 }
 
@@ -555,7 +574,7 @@ async function main(args) {
   await runQualityGate(gate, stages, { reuseFull })
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error.message)
     process.exitCode = error.signal === "SIGINT" ? 130 : error.signal === "SIGTERM" ? 143 : 1

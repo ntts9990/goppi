@@ -9,11 +9,12 @@ function ioFailure(syscall: string): Error {
 
 it("lets a caller retry only what its code or its cause says may clear, never a verdict", () => {
   const scan = new ProjectError("PUBLICATION_SCAN_BUDGET_EXHAUSTED", { artifact: "25" })
-  // An I/O failure, a bounded scan another process's publication outlasted, and a failed write
-  // whose cause is either.
+  // An I/O failure, a bounded scan another process's publication outlasted, a lookup whose path
+  // came back meanwhile, and a failed write whose cause may clear.
   for (const failure of [
     ioFailure("read"),
     scan,
+    new ProjectError("LOOKUP_PATH_CHANGED", { artifact: "attempt" }),
     new ProjectError("ATOMIC_WRITE_FAILED", { artifact: "60" }, { cause: ioFailure("write") }),
     new ProjectError("ATOMIC_WRITE_FAILED", { artifact: "60" }, { cause: scan }),
   ])

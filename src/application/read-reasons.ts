@@ -9,6 +9,7 @@ import { PI_INSTALLATION_CODES } from "../runtime/pi-installation.js"
 export const ReadReasonCodeSchema = z.enum([
   ...PI_INSTALLATION_CODES,
   "NATIVE_PI_PROFILE_IDENTITY_MISMATCH",
+  "VERSION_NOT_READ",
   "activity_unknown",
   "artifact_too_large",
   "execution_not_ready",
@@ -30,6 +31,7 @@ export const ReadReasonCodeSchema = z.enum([
   "query_read_budget_exceeded",
   "run_directory_entry_limit_exceeded",
   "run_directory_entry_invalid",
+  "gate_lock_missing",
   "run_fixed_program_changed",
   "run_inventory_unavailable",
   "run_inventory_scan_limit_exceeded",

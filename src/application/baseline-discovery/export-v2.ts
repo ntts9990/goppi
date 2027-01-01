@@ -9,6 +9,7 @@ import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import type { BaselineResponseModel } from "../../contracts/response-model.js"
 import { type SplitSaltView, splitSaltView } from "../../evalset/split-salt.js"
 import { readBaselineObservation } from "../observations/store.js"
+import { type BaselineExportedRun, baselineExportedRun } from "./command-output.js"
 import {
   type AuthenticatedBaselineExchangeSource,
   BaselineCaseExchangeError,
@@ -325,6 +326,7 @@ export async function exportBaselineDiscoveryV2(
     rows: number
     manifest: BaselineCaseExchangeManifestV2
     split_salt: SplitSaltView
+    run: BaselineExportedRun
     response_model?: BaselineResponseModel
   }>
 > {
@@ -428,8 +430,8 @@ export async function exportBaselineDiscoveryV2(
       `${destination.directory}/manifest.json`,
       manifest,
     )
-    // The manifest is the exchange file's own object; the split salt origin and the model names,
-    // for which the exchange has no field, stay beside it.
+    // The manifest is the exchange file's own object; the split salt origin, the state of the run and
+    // the model names, for which the exchange has no field, stay beside it.
     const responseModel =
       "response_model" in source.result ? source.result.response_model : undefined
     return {
@@ -437,6 +439,7 @@ export async function exportBaselineDiscoveryV2(
       rows: rows.length,
       manifest,
       split_salt: splitSalt,
+      run: baselineExportedRun(source.result),
       ...(responseModel === undefined ? {} : { response_model: responseModel }),
     }
   } catch (cause) {

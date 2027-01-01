@@ -3,14 +3,18 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 const script = fileURLToPath(new URL("../../scripts/check-published-pair.mjs", import.meta.url))
+const fixturesRoot = fileURLToPath(new URL("../../fixtures", import.meta.url))
+const currentContractBytes = await readFile(join(fixturesRoot, "exchange-contract/contract.json"))
+const currentContract = JSON.parse(currentContractBytes)
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
+const contractSha256 = (bytes) => `sha256:${sha256(bytes)}`
 const integrity = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`
 const EOSA_COMMIT = "e".repeat(40)
 const GOPPI_COMMIT = "1".repeat(40)
@@ -36,7 +40,7 @@ if (tool === "git") {
   fs.writeFileSync(path.join(bin, "version"), /(\d+\.\d+\.\d+)\.tgz$/.exec(last)[1])
   link("goppi", bin)
 } else if (tool === "goppi") {
-  console.log("@ntts9990/goppi " + fs.readFileSync(path.join(here, "version"), "utf8"))
+  console.log("@ntts9990/goppi " + fs.readFileSync(path.join(here, "version"), "utf8") + (fake.versionSuffix ?? ""))
 } else if (tool === "eosa") {
   console.log(JSON.stringify({
     schema: "goppi_trajectory_review.v3", state: "analyzed", populations: { paired_rows: 144 },
@@ -89,8 +93,8 @@ globalThis.fetch = async (url) => {
 }
 `
 
-/** eosa's release pins and candidate fixture for goppi `version`, as eosa's refresh writes them. */
-async function eosaSource(dir, version, tarballSha256) {
+/** eosa's release pins, candidate fixture and exchange contract copy for goppi `version`. */
+async function eosaSource(dir, version, tarballSha256, { mutateContract } = {}) {
   const pins = join(dir, "fixtures/conformance/goppi-execution-v2")
   const candidate = `${pins}-candidate-${version.split(".")[2].padStart(3, "0")}`
   await mkdir(pins, { recursive: true })
@@ -122,6 +126,22 @@ async function eosaSource(dir, version, tarballSha256) {
       goppi_tarball_sha256: tarballSha256,
     }),
   )
+  const contractCopy = join(dir, "fixtures/conformance/goppi-exchange-contract")
+  const dirs = new Set(["exchange-contract", ...Object.keys(currentContract.files).map(dirname)])
+  for (const relDir of dirs) await mkdir(join(contractCopy, relDir), { recursive: true })
+  for (const relPath of Object.keys(currentContract.files))
+    await cp(join(fixturesRoot, relPath), join(contractCopy, relPath))
+  await writeFile(join(contractCopy, "exchange-contract/contract.json"), currentContractBytes)
+  await writeFile(
+    join(contractCopy, "pins.json"),
+    JSON.stringify({
+      schema: "eosa.goppi_exchange_contract_pins.v1",
+      source_commit: GOPPI_COMMIT,
+      contract_version: currentContract.contract_version,
+      contract_sha256: contractSha256(currentContractBytes),
+    }),
+  )
+  if (mutateContract) await mutateContract(contractCopy)
 }
 
 // One set of fakes for the file: the operating system then checks each new program only once.
@@ -138,12 +158,20 @@ for (const tool of ["git", "npm", "python3"]) await symlink("tool", join(fakes, 
  */
 async function check(
   args,
-  { yanked = [], npm = {}, eosa = "0.0.6", wheelSha256, candidate = {} } = {},
+  {
+    yanked = [],
+    npm = {},
+    eosa = "0.0.6",
+    wheelSha256,
+    candidate = {},
+    versionSuffix,
+    mutateContract,
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "goppi-pair-cli-test-"))
   try {
     const source = join(dir, "eosa")
-    await eosaSource(source, eosa, sha256(packed(eosa)))
+    await eosaSource(source, eosa, sha256(packed(eosa)), { mutateContract })
     const tarball = join(dir, "ntts9990-goppi-0.0.6.tgz")
     await writeFile(tarball, packed("0.0.6"))
     const summary = join(dir, "summary.md")
@@ -173,6 +201,7 @@ async function check(
             yanked,
             wheelSha256,
             candidate,
+            versionSuffix,
           }),
         },
       },
@@ -191,6 +220,22 @@ test("an installed pair of published packages passes", async () => {
   const report = JSON.parse(stdout)
   assert.equal(report.status, "passed")
   assert.equal(report.tarball_sha256, sha256(packed("0.0.5")))
+})
+
+test("an installed goppi may print a code number, and nothing else after its version", async () => {
+  const coded = await check(PAIR, { versionSuffix: " (code 0123456789ab)" })
+  assert.equal(coded.status, 0, coded.stderr)
+  for (const versionSuffix of [
+    "1",
+    "1 (code 0123456789ab)",
+    " extra",
+    " (code unknown)",
+    " (code 0123456789ab) extra",
+  ]) {
+    const { status, stderr } = await check(PAIR, { versionSuffix })
+    assert.equal(status, 1, versionSuffix)
+    assert.match(stderr, /installed @ntts9990\/goppi 0\.0\.5/u)
+  }
 })
 
 for (const name of ["eosa", "eosa-core"])
@@ -299,7 +344,7 @@ test("after publication the pairs read the release from npm", async () => {
 
 test("a release without a pair list or a required value stops", async () => {
   for (const [args, reason] of [
-    [RELEASE.map((arg) => (arg === "v0.0.6" ? "v0.0.7" : arg)), /lists no installed pairs/],
+    [RELEASE.map((arg) => (arg === "v0.0.6" ? "v9.9.9" : arg)), /lists no installed pairs/],
     [RELEASE.map((arg) => (arg === "v0.0.6" ? "v0.0.6-rc.1" : arg)), /lists no installed pairs/],
     // Without the v the release's own SHA-256 would apply to none of the pairs.
     [RELEASE.map((arg) => (arg === "v0.0.6" ? "0.0.6" : arg)), /lists no installed pairs/],
@@ -349,3 +394,86 @@ for (const [name, report] of [
     assert.equal(status, 1)
     assert.match(stderr, /check_goppi_installed_pair\.py failed: Traceback: the disk is full/)
   })
+
+for (const [name, report] of [
+  ["no report", null],
+  ["a report cut short", '{"st'],
+  ["a report that is not an object", "null"],
+])
+  test(`a candidate check that exits 0 with ${name} says that the report is unreadable`, async () => {
+    const { status, stdout, stderr } = await check(CANDIDATE, { candidate: { report } })
+    assert.equal(status, 1)
+    assert.equal(stdout, "")
+    assert.match(stderr, /^eosa's candidate check exited 0, but its report cannot be read: /)
+  })
+
+test("pair check stops when eosa deleted or altered the exchange contract copy, and passes when eosa raises its version while keeping goppi's contract", async () => {
+  const deleted = await check(PAIR, {
+    mutateContract: (copy) => rm(copy, { recursive: true, force: true }),
+  })
+  assert.equal(deleted.status, 1)
+  assert.match(deleted.stderr, /eosa commit does not contain goppi's exchange contract/)
+
+  const droppedFile = await check(PAIR, {
+    mutateContract: (copy) => rm(join(copy, "exchange-contract/contract.json")),
+  })
+  assert.equal(droppedFile.status, 1)
+  assert.match(droppedFile.stderr, /contract\.json: missing/)
+
+  const changedByte = await check(PAIR, {
+    mutateContract: async (copy) => {
+      const target = join(
+        copy,
+        "exchange-contract/schemas/goppi.paired_run_exchange.v2.schema.json",
+      )
+      const bytes = Buffer.from(await readFile(target))
+      bytes[0] = bytes[0] === 0x20 ? 0x0a : 0x20
+      await writeFile(target, bytes)
+    },
+  })
+  assert.equal(changedByte.status, 1)
+  assert.match(changedByte.stderr, /bytes differ/)
+
+  const appendedByte = await check(PAIR, {
+    mutateContract: async (copy) => {
+      const target = join(
+        copy,
+        "exchange-contract/schemas/goppi.paired_run_exchange.v2.schema.json",
+      )
+      await writeFile(target, Buffer.concat([await readFile(target), Buffer.from(" ")]))
+    },
+  })
+  assert.equal(appendedByte.status, 1)
+  assert.match(appendedByte.stderr, /exceeds \d+ bytes/)
+
+  const bumpedOnly = await check(PAIR, {
+    mutateContract: async (copy) => {
+      const bumped = { ...currentContract, contract_version: "2.0.0" }
+      await writeFile(
+        join(copy, "exchange-contract/contract.json"),
+        `${JSON.stringify(bumped, null, 2)}\n`,
+      )
+    },
+  })
+  assert.equal(bumpedOnly.status, 1)
+  assert.match(bumpedOnly.stderr, /not pins\.json's/)
+
+  const bumpedValid = await check(PAIR, {
+    mutateContract: async (copy) => {
+      const bumped = structuredClone(currentContract)
+      bumped.contract_version = "2.0.0"
+      const raw = Buffer.from(`${JSON.stringify(bumped, null, 2)}\n`)
+      await writeFile(join(copy, "exchange-contract/contract.json"), raw)
+      await writeFile(
+        join(copy, "pins.json"),
+        JSON.stringify({
+          schema: "eosa.goppi_exchange_contract_pins.v1",
+          source_commit: GOPPI_COMMIT,
+          contract_version: "2.0.0",
+          contract_sha256: contractSha256(raw),
+        }),
+      )
+    },
+  })
+  assert.equal(bumpedValid.status, 0, bumpedValid.stderr)
+})

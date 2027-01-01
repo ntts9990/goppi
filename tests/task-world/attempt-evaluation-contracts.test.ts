@@ -288,13 +288,28 @@ describe("one classification of the patch receipt and acceptance run", () => {
       }),
     )
     expect(new Set(ids).size).toBe(3)
-    const generation = (index: number, state: TaskWorldAcceptanceGeneration["state"]) =>
+    const judgeTry = (
+      generationIndex: number,
+      index: number,
+      state: TaskWorldAcceptanceGeneration["state"],
+    ) =>
+      ({
+        judge_try: index,
+        attempt_id: `acc-${String(generationIndex)}${String(index).repeat(31)}`,
+        journal: {} as TaskWorldAcceptanceGeneration["journal"],
+        state,
+      }) as const
+    const generation = (
+      index: number,
+      state: TaskWorldAcceptanceGeneration["state"],
+      judges: TaskWorldAcceptanceGeneration["judges"] = [],
+    ) =>
       ({
         generation: index,
         attempt_id: ids[index] ?? "",
         journal: {} as TaskWorldAcceptanceGeneration["journal"],
         state,
-        judges: [],
+        judges,
       }) as const
     const classify = (input: Partial<Parameters<typeof classifyTaskWorldAttemptEvaluation>[0]>) =>
       classifyTaskWorldAttemptEvaluation({
@@ -324,11 +339,66 @@ describe("one classification of the patch receipt and acceptance run", () => {
     })
     expect(classify({ ...sealed, generations: [generation(0, "unfinished")] })).toMatchObject({
       acceptance_run: "in_progress",
+      evaluation_reason: null,
       evaluation_attempt_id: ids[0],
     })
     expect(classify({ ...sealed, generations: [generation(0, "concluded")] })).toMatchObject({
       acceptance_run: "in_progress",
+      evaluation_reason: null,
     })
+    // An unobserved judge start names evaluation_infrastructure_unobserved while keeping the
+    // generation's exercise ID; a running or concluded judge clears the infrastructure reason.
+    expect(
+      classify({
+        ...sealed,
+        generations: [generation(0, "concluded", [judgeTry(0, 0, "unobserved")])],
+      }),
+    ).toMatchObject({
+      acceptance_run: "in_progress",
+      evaluation_reason: "evaluation_infrastructure_unobserved",
+      evaluation_attempt_id: ids[0],
+    })
+    expect(
+      classify({
+        ...sealed,
+        generations: [
+          generation(0, "concluded", [judgeTry(0, 0, "unobserved"), judgeTry(0, 1, "unobserved")]),
+        ],
+      }),
+    ).toMatchObject({
+      acceptance_run: "in_progress",
+      evaluation_reason: "evaluation_infrastructure_unobserved",
+      evaluation_attempt_id: ids[0],
+    })
+    expect(
+      classify({
+        ...sealed,
+        generations: [
+          generation(0, "concluded", [
+            judgeTry(0, 0, "unobserved"),
+            judgeTry(0, 1, "unobserved"),
+            judgeTry(0, 2, "unobserved"),
+          ]),
+        ],
+      }),
+    ).toMatchObject({
+      acceptance_run: "in_progress",
+      evaluation_reason: "evaluation_infrastructure_unobserved",
+      evaluation_attempt_id: ids[0],
+    })
+    for (const judges of [
+      [judgeTry(0, 0, "unfinished")],
+      [judgeTry(0, 0, "unobserved"), judgeTry(0, 1, "unfinished")],
+      [judgeTry(0, 0, "concluded")],
+      [judgeTry(0, 0, "unobserved"), judgeTry(0, 1, "concluded")],
+    ])
+      expect(
+        classify({ ...sealed, generations: [generation(0, "concluded", judges)] }),
+      ).toMatchObject({
+        acceptance_run: "in_progress",
+        evaluation_reason: null,
+        evaluation_attempt_id: ids[0],
+      })
     // An unobserved start leaves another generation to run; the third leaves none.
     expect(classify({ ...sealed, generations: [generation(0, "unobserved")] })).toMatchObject({
       acceptance_run: "not_run",
@@ -344,7 +414,11 @@ describe("one classification of the patch receipt and acceptance run", () => {
           generation(2, "unobserved"),
         ],
       }),
-    ).toMatchObject({ acceptance_run: "in_progress", evaluation_attempt_id: ids[2] })
+    ).toMatchObject({
+      acceptance_run: "in_progress",
+      evaluation_reason: "evaluation_infrastructure_unobserved",
+      evaluation_attempt_id: ids[2],
+    })
     // A retired test starts no new run: what would start one names the retirement, and only a
     // journaled run that is not concluded as unobserved is still resumed by evaluating.
     const retired = { testProfileRetired: true }

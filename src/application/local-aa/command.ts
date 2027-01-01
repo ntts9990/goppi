@@ -36,7 +36,7 @@ export async function executeLocalAaCommand(input: CommandInput): Promise<LocalA
         if (cause instanceof Error) throw new LocalAaCommandInputError()
         throw cause
       }
-      return runLocalAaPair({ ...common, plan })
+      return runLocalAaPair({ ...common, plan, forSelfImprovementGate: options.gate })
     }
     default:
       return assertNever(options)
@@ -45,12 +45,18 @@ export async function executeLocalAaCommand(input: CommandInput): Promise<LocalA
 function parseOptions(
   args: readonly string[],
 ):
-  | Readonly<{ operation: "run"; alias: string; planPath: string }>
+  | Readonly<{ operation: "run"; alias: string; planPath: string; gate: boolean }>
   | Readonly<{ operation: "finalize"; alias: string }> {
   const options = new Map<string, string>()
+  let gate = false
   let finalize = false
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index]
+    if (flag === "--for-self-improvement-gate") {
+      if (gate) throw new LocalAaCommandInputError()
+      gate = true
+      continue
+    }
     if (flag === "--finalize-existing-result") {
       if (finalize) throw new LocalAaCommandInputError()
       finalize = true
@@ -69,7 +75,7 @@ function parseOptions(
     throw new LocalAaCommandInputError()
   if (finalize) return { operation: "finalize", alias: alias.data }
   if (plan === undefined) throw new LocalAaCommandInputError()
-  return { operation: "run", alias: alias.data, planPath: plan }
+  return { operation: "run", alias: alias.data, planPath: plan, gate }
 }
 function assertNever(value: never): never {
   throw new TypeError(`Unexpected A/A command: ${JSON.stringify(value)}`)

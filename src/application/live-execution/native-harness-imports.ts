@@ -2,6 +2,7 @@ import type { Stats } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { isBuiltin } from "node:module"
 import { dirname, join, posix } from "node:path"
+import { printableJsonString } from "../../project/display-text.js"
 import { isMissing } from "../../project/private-filesystem.js"
 import { CONFORMANCE_RUNNER_PATH } from "./fixed-programs.js"
 import { importedModules } from "./imported-modules.js"
@@ -11,6 +12,11 @@ const SNAPSHOT_FILE_MODE = 0o444
 export const IMPORTS_NAMED = 5
 const SCRIPT = /\.[cm]?[jt]sx?$/u
 const SKILLS = "skills/"
+const NOT_A_FILE: ReadonlySet<unknown> = new Set([
+  "ENOTDIR",
+  "ENAMETOOLONG",
+  "ERR_INVALID_ARG_VALUE",
+])
 const MANIFEST = "package.json"
 /** What a relative import can leave out of the file name. Pi's loader completes it, Node does not. */
 const COMPLETIONS = [
@@ -63,7 +69,10 @@ export class HarnessImportOutsideError extends Error {
     super("HARNESS_IMPORT_OUTSIDE")
     const named = imports
       .slice(0, IMPORTS_NAMED)
-      .map(({ file, specifier }) => `${JSON.stringify(specifier)} in harness/${file}`)
+      .map(
+        ({ file, specifier }) =>
+          `${printableJsonString(specifier)} in ${printableJsonString(`harness/${file}`).slice(1, -1)}`,
+      )
       .join(", ")
     const more = imports.length - IMPORTS_NAMED
     const directories = [
@@ -265,12 +274,13 @@ async function someIsFile(paths: readonly string[]): Promise<boolean> {
   return false
 }
 
+/** A text that is too long for a path, or that has a NUL, names no file. */
 export async function statOrNothing(path: string): Promise<Stats | undefined> {
   try {
     return await stat(path)
   } catch (cause) {
-    if (isMissing(cause) || (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR"))
-      return undefined
+    if (isMissing(cause)) return undefined
+    if (cause instanceof Error && "code" in cause && NOT_A_FILE.has(cause.code)) return undefined
     throw cause
   }
 }

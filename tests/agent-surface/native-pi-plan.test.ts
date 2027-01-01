@@ -83,7 +83,7 @@ const cycle = (planDigest: string, runAlias: string) =>
   })({
     schema: "goppi.command_request.v1",
     command: "cycle",
-    args: ["--plan", planDigest, "--run", runAlias],
+    args: ["--plan", planDigest, "--for-self-improvement-gate", "--run", runAlias],
     format: "json",
     host: { kind: "cli", trusted: true, has_ui: false },
     system: {

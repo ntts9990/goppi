@@ -1,0 +1,1499 @@
+{
+  "schema": "eosa.paired_decision_samples.v1",
+  "rule": "docs/contract/PAIRED_DECISION_V1.md",
+  "reference": {
+    "script": "scripts/paired_decision_reference.py",
+    "method": "Python standard library, decimal arithmetic with 50 digits, and 100 bisection steps on the binomial tail and on the divergence. The script does not import eosa. The limits are written with 17 significant digits."
+  },
+  "data": "Synthetic. A unit row stands for `count` equal units.",
+  "tolerance": {
+    "absolute": 1e-10,
+    "applies_to": [
+      "size_ratio",
+      "estimate",
+      "lower",
+      "upper"
+    ],
+    "note": "All other expected values must be equal. The tolerance never decides a state."
+  },
+  "samples": [
+    {
+      "name": "declared",
+      "description": "Independence is declared.",
+      "input": {
+        "units": [
+          {"count": 15, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 5, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 80, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 100,
+        "planned_cases": 100,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000001e-01,
+        "lower": -4.3496907328867566e-02,
+        "upper": 2.3432136167351103e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "not-declared",
+      "description": "Independence is declared as false.",
+      "input": {
+        "units": [
+          {"count": 15, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 5, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 80, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": false,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "independence_not_declared",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 100,
+        "planned_cases": 100,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000001e-01,
+        "lower": null,
+        "upper": null,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "unknown",
+      "description": "Independence is unknown.",
+      "input": {
+        "units": [
+          {"count": 15, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 5, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 80, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": null,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "independence_not_declared",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 100,
+        "planned_cases": 100,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000001e-01,
+        "lower": null,
+        "upper": null,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "all-improved",
+      "description": "Each case changes to pass.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": 0.0,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 20,
+        "planned_cases": 20,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": 6.0597921460275894e-01,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 7
+      }
+    },
+    {
+      "name": "all-worse",
+      "description": "Each case changes to fail.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": -1, "highest": -1}
+        ],
+        "independence_declared": true,
+        "threshold": 0.0,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 20,
+        "planned_cases": 20,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": -6.0597921460275894e-01,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 7
+      }
+    },
+    {
+      "name": "no-change",
+      "description": "No case changes.",
+      "input": {
+        "units": [
+          {"count": 60, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 0.0000000000000000e+00,
+        "lower": -7.0527294050419825e-02,
+        "upper": 7.0527294050419825e-02,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "one-case",
+      "description": "One unit of one case.",
+      "input": {
+        "units": [
+          {"count": 1, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 1,
+        "planned_cases": 1,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -9.7515560298776283e-01,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "one-group",
+      "description": "One unit of five cases.",
+      "input": {
+        "units": [
+          {"count": 1, "cases": 5, "lowest": 5, "highest": 5}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 1,
+        "planned_cases": 5,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -9.7515560298776283e-01,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "large",
+      "description": "A binomial tail with many terms.",
+      "input": {
+        "units": [
+          {"count": 130, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 90, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 780, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.0,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 1000,
+        "planned_cases": 1000,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 4.0000000000000001e-02,
+        "lower": -5.3122100253618328e-03,
+        "upper": 8.4994922977416967e-02,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 7
+      }
+    },
+    {
+      "name": "difference-equal",
+      "description": "The observed difference is equal to the threshold.",
+      "input": {
+        "units": [
+          {"count": 10, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 30, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.25,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 40,
+        "planned_cases": 40,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 2.5000000000000000e-01,
+        "lower": 1.0012945657156963e-02,
+        "upper": 4.3459575291215524e-01,
+        "minimum_units_at_or_above": 10,
+        "minimum_units_below": 5
+      }
+    },
+    {
+      "name": "difference-equal-groups",
+      "description": "The observed difference is equal to the threshold.",
+      "input": {
+        "units": [
+          {"count": 8, "cases": 4, "lowest": 2, "highest": 2},
+          {"count": 8, "cases": 4, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.25,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 16,
+        "planned_cases": 64,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 2.5000000000000000e-01,
+        "lower": -2.0010165341649552e-01,
+        "upper": 6.1447067278309153e-01,
+        "minimum_units_at_or_above": 10,
+        "minimum_units_below": 5
+      }
+    },
+    {
+      "name": "groups-equal",
+      "description": "Forty groups of ten cases with partial changes.",
+      "input": {
+        "units": [
+          {"count": 12, "cases": 10, "lowest": 10, "highest": 10},
+          {"count": 4, "cases": 10, "lowest": 3, "highest": 3},
+          {"count": 3, "cases": 10, "lowest": -5, "highest": -5},
+          {"count": 21, "cases": 10, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.03,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 40,
+        "planned_cases": 400,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 2.9249999999999998e-01,
+        "lower": -5.0667474980155142e-02,
+        "upper": 5.6187956769619496e-01,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 7
+      }
+    },
+    {
+      "name": "groups-look-like-cases",
+      "description": "Whole-group changes. The planned size chooses the method.",
+      "input": {
+        "units": [
+          {"count": 5, "cases": 10, "lowest": 10, "highest": 10},
+          {"count": 15, "cases": 10, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 20,
+        "planned_cases": 200,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 2.5000000000000000e-01,
+        "lower": -1.4564556674998622e-01,
+        "upper": 5.7623990738064557e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "one-larger-unit",
+      "description": "One unit has two cases, so the group method applies to all units.",
+      "input": {
+        "units": [
+          {"count": 1, "cases": 2, "lowest": 0, "highest": 0},
+          {"count": 59, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.2,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 60,
+        "planned_cases": 61,
+        "size_ratio": 1.9672131147540983e+00,
+        "estimate": 0.0000000000000000e+00,
+        "lower": -1.3874221780410456e-01,
+        "upper": 1.3874221780410456e-01,
+        "minimum_units_at_or_above": 15,
+        "minimum_units_below": 28
+      }
+    },
+    {
+      "name": "small-gains-large-loss",
+      "description": "Small groups gain and large groups lose.",
+      "input": {
+        "units": [
+          {"count": 14, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 2, "cases": 1, "lowest": 0, "highest": 0},
+          {"count": 2, "cases": 20, "lowest": -20, "highest": -20},
+          {"count": 2, "cases": 20, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 20,
+        "planned_cases": 96,
+        "size_ratio": 4.1666666666666670e+00,
+        "estimate": -2.7083333333333331e-01,
+        "lower": -9.9989649552204440e-01,
+        "upper": 9.8126359297120358e-01,
+        "minimum_units_at_or_above": 39,
+        "minimum_units_below": 55
+      }
+    },
+    {
+      "name": "sizes-differ-above",
+      "description": "Sizes one and three, and a finding at or above the threshold.",
+      "input": {
+        "units": [
+          {"count": 30, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 30, "cases": 3, "lowest": 3, "highest": 3}
+        ],
+        "independence_declared": true,
+        "threshold": 0.03,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 60,
+        "planned_cases": 120,
+        "size_ratio": 1.5000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": 6.0950879508623346e-01,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 15,
+        "minimum_units_below": 13
+      }
+    },
+    {
+      "name": "sizes-differ-below",
+      "description": "Sizes one and three, and a finding below the threshold.",
+      "input": {
+        "units": [
+          {"count": 30, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 30, "cases": 3, "lowest": -3, "highest": -3}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 60,
+        "planned_cases": 120,
+        "size_ratio": 1.5000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": -6.0950879508623346e-01,
+        "minimum_units_at_or_above": 12,
+        "minimum_units_below": 17
+      }
+    },
+    {
+      "name": "missing-none",
+      "description": "The complete cohort.",
+      "input": {
+        "units": [
+          {"count": 12, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 48, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 2.0000000000000001e-01,
+        "lower": 2.7320958331401628e-02,
+        "upper": 3.4117891853536281e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "missing-one",
+      "description": "One case passed in the baseline and has no candidate outcome.",
+      "input": {
+        "units": [
+          {"count": 12, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 47, "cases": 1, "lowest": 0, "highest": 0},
+          {"count": 1, "cases": 1, "lowest": -1, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": null,
+        "lower": -3.9635707519588984e-03,
+        "upper": 3.4117891853536281e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "missing-several",
+      "description": "Eight such cases.",
+      "input": {
+        "units": [
+          {"count": 12, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 40, "cases": 1, "lowest": 0, "highest": 0},
+          {"count": 8, "cases": 1, "lowest": -1, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": null,
+        "lower": -1.6494254420425611e-01,
+        "upper": 3.4117891853536281e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "missing-open-both-ways",
+      "description": "Two failed in the baseline. One case has no outcome.",
+      "input": {
+        "units": [
+          {"count": 12, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 45, "cases": 1, "lowest": 0, "highest": 0},
+          {"count": 2, "cases": 1, "lowest": 0, "highest": 1},
+          {"count": 1, "cases": 1, "lowest": -1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": null,
+        "lower": -3.9635707519588984e-03,
+        "upper": 3.9687076325284676e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "missing-in-groups",
+      "description": "One group has a partial range, and one group has no outcome.",
+      "input": {
+        "units": [
+          {"count": 10, "cases": 3, "lowest": 3, "highest": 3},
+          {"count": 1, "cases": 3, "lowest": 1, "highest": 2},
+          {"count": 1, "cases": 3, "lowest": -3, "highest": 3}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 12,
+        "planned_cases": 36,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": null,
+        "lower": -2.3680504584992074e-02,
+        "upper": 9.9999998113505684e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "missing-still-below",
+      "description": "The finding holds for each possible value of the open cases.",
+      "input": {
+        "units": [
+          {"count": 30, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 6, "cases": 1, "lowest": 0, "highest": 0},
+          {"count": 4, "cases": 1, "lowest": -1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 40,
+        "planned_cases": 40,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": null,
+        "lower": -9.5120198745713758e-01,
+        "upper": -3.0796207918091562e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-above-one-6",
+      "description": "6 cases, and each changes to pass. The smallest number is 6.",
+      "input": {
+        "units": [
+          {"count": 6, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 6,
+        "planned_cases": 6,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -3.7509589091486738e-02,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-above-one-5",
+      "description": "5 cases, and each changes to pass. The smallest number is 6.",
+      "input": {
+        "units": [
+          {"count": 5, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 5,
+        "planned_cases": 5,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -1.6848575324738457e-01,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-below-one-8",
+      "description": "8 cases, and each changes to fail. The smallest number is 8.",
+      "input": {
+        "units": [
+          {"count": 8, "cases": 1, "lowest": -1, "highest": -1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 8,
+        "planned_cases": 8,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": -1.5559274711439147e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-below-one-7",
+      "description": "7 cases, and each changes to fail. The smallest number is 8.",
+      "input": {
+        "units": [
+          {"count": 7, "cases": 1, "lowest": -1, "highest": -1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 7,
+        "planned_cases": 7,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": -6.8495352968047929e-02,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-above-half-7",
+      "description": "7 cases, and each changes to pass. The smallest number is 7.",
+      "input": {
+        "units": [
+          {"count": 7, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.0125
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 7,
+        "planned_cases": 7,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -3.1807016358798929e-02,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 9
+      }
+    },
+    {
+      "name": "smallest-above-half-6",
+      "description": "6 cases, and each changes to pass. The smallest number is 7.",
+      "input": {
+        "units": [
+          {"count": 6, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.0125
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 6,
+        "planned_cases": 6,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -1.4207250384127124e-01,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 9
+      }
+    },
+    {
+      "name": "smallest-below-half-9",
+      "description": "9 cases, and each changes to fail. The smallest number is 9.",
+      "input": {
+        "units": [
+          {"count": 9, "cases": 1, "lowest": -1, "highest": -1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.0125
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 9,
+        "planned_cases": 9,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": -1.3756718715767818e-01,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 9
+      }
+    },
+    {
+      "name": "smallest-below-half-8",
+      "description": "8 cases, and each changes to fail. The smallest number is 9.",
+      "input": {
+        "units": [
+          {"count": 8, "cases": 1, "lowest": -1, "highest": -1}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.0125
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 8,
+        "planned_cases": 8,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": -6.0096593822158678e-02,
+        "minimum_units_at_or_above": 7,
+        "minimum_units_below": 9
+      }
+    },
+    {
+      "name": "smallest-no-change-42",
+      "description": "42 cases without a change. The smallest number is 42.",
+      "input": {
+        "units": [
+          {"count": 42, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 42,
+        "planned_cases": 42,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 0.0000000000000000e+00,
+        "lower": -9.9209549798370406e-02,
+        "upper": 9.9209549798370406e-02,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-no-change-41",
+      "description": "41 cases without a change. The smallest number is 42.",
+      "input": {
+        "units": [
+          {"count": 41, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 41,
+        "planned_cases": 41,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 0.0000000000000000e+00,
+        "lower": -1.0150216268246945e-01,
+        "upper": 1.0150216268246945e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "smallest-sizes-differ-16",
+      "description": "16 units: half have one case and half have three. Each case changes to pass.",
+      "input": {
+        "units": [
+          {"count": 8, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 8, "cases": 3, "lowest": 3, "highest": 3}
+        ],
+        "independence_declared": true,
+        "threshold": 0.03,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 16,
+        "planned_cases": 32,
+        "size_ratio": 1.5000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": 9.9570980317995161e-02,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 15,
+        "minimum_units_below": 13
+      }
+    },
+    {
+      "name": "smallest-sizes-differ-14",
+      "description": "14 units: half have one case and half have three. Each case changes to pass.",
+      "input": {
+        "units": [
+          {"count": 7, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 7, "cases": 3, "lowest": 3, "highest": 3}
+        ],
+        "independence_declared": true,
+        "threshold": 0.03,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 14,
+        "planned_cases": 28,
+        "size_ratio": 1.5000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": 2.2849318198258244e-02,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 15,
+        "minimum_units_below": 13
+      }
+    },
+    {
+      "name": "family-one",
+      "description": "The same outcomes with the full error and with half of the error.",
+      "input": {
+        "units": [
+          {"count": 24, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 1, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 25, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.18,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 50,
+        "planned_cases": 50,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 4.6000000000000002e-01,
+        "lower": 1.9729518607310487e-01,
+        "upper": 6.4443965781451418e-01,
+        "minimum_units_at_or_above": 9,
+        "minimum_units_below": 5
+      }
+    },
+    {
+      "name": "family-half",
+      "description": "The same outcomes with the full error and with half of the error.",
+      "input": {
+        "units": [
+          {"count": 24, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 1, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 25, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.18,
+        "error_per_direction": 0.0125
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 50,
+        "planned_cases": 50,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 4.6000000000000002e-01,
+        "lower": 1.6731998082113186e-01,
+        "upper": 6.6120653488376313e-01,
+        "minimum_units_at_or_above": 10,
+        "minimum_units_below": 6
+      }
+    },
+    {
+      "name": "tie-above",
+      "description": "Each limit has the error 1/128, so the limits of seven units are 1/2. They tie with zero.",
+      "input": {
+        "units": [
+          {"count": 7, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": 0.0,
+        "error_per_direction": 0.015686354922051785
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 7,
+        "planned_cases": 7,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": -2.0000000050159704e-09,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 8,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "tie-below",
+      "description": "Each limit has the error 1/128, so the limits of seven units are 1/2. They tie with zero.",
+      "input": {
+        "units": [
+          {"count": 7, "cases": 1, "lowest": -1, "highest": -1}
+        ],
+        "independence_declared": true,
+        "threshold": 0.0,
+        "error_per_direction": 0.015686354922051785
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 7,
+        "planned_cases": 7,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": -1.0000000000000000e+00,
+        "lower": -1.0000000000000000e+00,
+        "upper": 2.0000000050159704e-09,
+        "minimum_units_at_or_above": 8,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "tie-resolved",
+      "description": "One more unit than the tie.",
+      "input": {
+        "units": [
+          {"count": 8, "cases": 1, "lowest": 1, "highest": 1}
+        ],
+        "independence_declared": true,
+        "threshold": 0.0,
+        "error_per_direction": 0.015686354922051785
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 8,
+        "planned_cases": 8,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.0000000000000000e+00,
+        "lower": 9.0507730665257649e-02,
+        "upper": 1.0000000000000000e+00,
+        "minimum_units_at_or_above": 8,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "edge-cases-lower-above",
+      "description": "The threshold is 1e-09 above the lower bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 10, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 30, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.09985498712410196,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.6666666666666666e-01,
+        "lower": -9.9854988124101957e-02,
+        "upper": 4.1103963207930205e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "edge-cases-lower-under",
+      "description": "The threshold is 1e-09 under the lower bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 10, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 30, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.09985498912410196,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.6666666666666666e-01,
+        "lower": -9.9854988124101957e-02,
+        "upper": 4.1103963207930205e-01,
+        "minimum_units_at_or_above": 6,
+        "minimum_units_below": 8
+      }
+    },
+    {
+      "name": "edge-cases-upper-above",
+      "description": "The threshold is 1e-09 above the upper bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 10, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 30, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.4110396330793021,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.6666666666666666e-01,
+        "lower": -9.9854988124101957e-02,
+        "upper": 4.1103963207930205e-01,
+        "minimum_units_at_or_above": 13,
+        "minimum_units_below": 4
+      }
+    },
+    {
+      "name": "edge-cases-upper-under",
+      "description": "The threshold is 1e-09 under the upper bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 10, "cases": 1, "lowest": -1, "highest": -1},
+          {"count": 30, "cases": 1, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.4110396310793021,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "clopper_pearson_paired_union.v1",
+        "independent_units": 60,
+        "planned_cases": 60,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.6666666666666666e-01,
+        "lower": -9.9854988124101957e-02,
+        "upper": 4.1103963207930205e-01,
+        "minimum_units_at_or_above": 13,
+        "minimum_units_below": 4
+      }
+    },
+    {
+      "name": "edge-groups-lower-above",
+      "description": "The threshold is 1e-09 above the lower bound.",
+      "input": {
+        "units": [
+          {"count": 6, "cases": 4, "lowest": 4, "highest": 4},
+          {"count": 4, "cases": 4, "lowest": -2, "highest": -2},
+          {"count": 20, "cases": 4, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.23175640632816608,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 30,
+        "planned_cases": 120,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.3333333333333333e-01,
+        "lower": -2.3175640732816608e-01,
+        "upper": 4.5554213267591792e-01,
+        "minimum_units_at_or_above": 5,
+        "minimum_units_below": 10
+      }
+    },
+    {
+      "name": "edge-groups-lower-under",
+      "description": "The threshold is 1e-09 under the lower bound.",
+      "input": {
+        "units": [
+          {"count": 6, "cases": 4, "lowest": 4, "highest": 4},
+          {"count": 4, "cases": 4, "lowest": -2, "highest": -2},
+          {"count": 20, "cases": 4, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.23175640832816607,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 30,
+        "planned_cases": 120,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.3333333333333333e-01,
+        "lower": -2.3175640732816608e-01,
+        "upper": 4.5554213267591792e-01,
+        "minimum_units_at_or_above": 5,
+        "minimum_units_below": 10
+      }
+    },
+    {
+      "name": "edge-groups-upper-above",
+      "description": "The threshold is 1e-09 above the upper bound.",
+      "input": {
+        "units": [
+          {"count": 6, "cases": 4, "lowest": 4, "highest": 4},
+          {"count": 4, "cases": 4, "lowest": -2, "highest": -2},
+          {"count": 20, "cases": 4, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.4555421336759179,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 30,
+        "planned_cases": 120,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.3333333333333333e-01,
+        "lower": -2.3175640732816608e-01,
+        "upper": 4.5554213267591792e-01,
+        "minimum_units_at_or_above": 14,
+        "minimum_units_below": 4
+      }
+    },
+    {
+      "name": "edge-groups-upper-under",
+      "description": "The threshold is 1e-09 under the upper bound.",
+      "input": {
+        "units": [
+          {"count": 6, "cases": 4, "lowest": 4, "highest": 4},
+          {"count": 4, "cases": 4, "lowest": -2, "highest": -2},
+          {"count": 20, "cases": 4, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.4555421316759179,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 30,
+        "planned_cases": 120,
+        "size_ratio": 1.0000000000000000e+00,
+        "estimate": 1.3333333333333333e-01,
+        "lower": -2.3175640732816608e-01,
+        "upper": 4.5554213267591792e-01,
+        "minimum_units_at_or_above": 14,
+        "minimum_units_below": 4
+      }
+    },
+    {
+      "name": "edge-sizes-differ-lower-above",
+      "description": "The threshold is 2e-09 above the lower bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 4, "cases": 6, "lowest": 6, "highest": 6},
+          {"count": 4, "cases": 6, "lowest": -3, "highest": -3},
+          {"count": 12, "cases": 6, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.2821833933843008,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 40,
+        "planned_cases": 140,
+        "size_ratio": 1.7142857142857142e+00,
+        "estimate": 2.2857142857142856e-01,
+        "lower": -2.8218339538430082e-01,
+        "upper": 6.8376825474124725e-01,
+        "minimum_units_at_or_above": 11,
+        "minimum_units_below": 28
+      }
+    },
+    {
+      "name": "edge-sizes-differ-lower-under",
+      "description": "The threshold is 2e-09 under the lower bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 4, "cases": 6, "lowest": 6, "highest": 6},
+          {"count": 4, "cases": 6, "lowest": -3, "highest": -3},
+          {"count": 12, "cases": 6, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.2821833973843008,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 40,
+        "planned_cases": 140,
+        "size_ratio": 1.7142857142857142e+00,
+        "estimate": 2.2857142857142856e-01,
+        "lower": -2.8218339538430082e-01,
+        "upper": 6.8376825474124725e-01,
+        "minimum_units_at_or_above": 11,
+        "minimum_units_below": 28
+      }
+    },
+    {
+      "name": "edge-sizes-differ-upper-above",
+      "description": "The threshold is 2e-09 above the upper bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 4, "cases": 6, "lowest": 6, "highest": 6},
+          {"count": 4, "cases": 6, "lowest": -3, "highest": -3},
+          {"count": 12, "cases": 6, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.6837682567412473,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 40,
+        "planned_cases": 140,
+        "size_ratio": 1.7142857142857142e+00,
+        "estimate": 2.2857142857142856e-01,
+        "lower": -2.8218339538430082e-01,
+        "upper": 6.8376825474124725e-01,
+        "minimum_units_at_or_above": 106,
+        "minimum_units_below": 7
+      }
+    },
+    {
+      "name": "edge-sizes-differ-upper-under",
+      "description": "The threshold is 2e-09 under the upper bound.",
+      "input": {
+        "units": [
+          {"count": 20, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 4, "cases": 6, "lowest": 6, "highest": 6},
+          {"count": 4, "cases": 6, "lowest": -3, "highest": -3},
+          {"count": 12, "cases": 6, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.6837682527412473,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 40,
+        "planned_cases": 140,
+        "size_ratio": 1.7142857142857142e+00,
+        "estimate": 2.2857142857142856e-01,
+        "lower": -2.8218339538430082e-01,
+        "upper": 6.8376825474124725e-01,
+        "minimum_units_at_or_above": 106,
+        "minimum_units_below": 7
+      }
+    },
+    {
+      "name": "edge-sizes-differ-more-lower-above",
+      "description": "The threshold is 2e-09 above the lower bound.",
+      "input": {
+        "units": [
+          {"count": 60, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 6, "cases": 8, "lowest": 8, "highest": 8},
+          {"count": 4, "cases": 8, "lowest": -8, "highest": -8},
+          {"count": 20, "cases": 8, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1843520454665257,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "interval_crosses_threshold",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 90,
+        "planned_cases": 300,
+        "size_ratio": 2.3999999999999999e+00,
+        "estimate": 2.5333333333333335e-01,
+        "lower": -1.8435204746652570e-01,
+        "upper": 6.6140468744050940e-01,
+        "minimum_units_at_or_above": 19,
+        "minimum_units_below": 35
+      }
+    },
+    {
+      "name": "edge-sizes-differ-more-lower-under",
+      "description": "The threshold is 2e-09 under the lower bound.",
+      "input": {
+        "units": [
+          {"count": 60, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 6, "cases": 8, "lowest": 8, "highest": 8},
+          {"count": 4, "cases": 8, "lowest": -8, "highest": -8},
+          {"count": 20, "cases": 8, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": -0.1843520494665257,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "at_or_above",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 90,
+        "planned_cases": 300,
+        "size_ratio": 2.3999999999999999e+00,
+        "estimate": 2.5333333333333335e-01,
+        "lower": -1.8435204746652570e-01,
+        "upper": 6.6140468744050940e-01,
+        "minimum_units_at_or_above": 19,
+        "minimum_units_below": 35
+      }
+    },
+    {
+      "name": "edge-sizes-differ-more-upper-above",
+      "description": "The threshold is 2e-09 above the upper bound.",
+      "input": {
+        "units": [
+          {"count": 60, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 6, "cases": 8, "lowest": 8, "highest": 8},
+          {"count": 4, "cases": 8, "lowest": -8, "highest": -8},
+          {"count": 20, "cases": 8, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.6614046894405093,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "below",
+        "reason": null,
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 90,
+        "planned_cases": 300,
+        "size_ratio": 2.3999999999999999e+00,
+        "estimate": 2.5333333333333335e-01,
+        "lower": -1.8435204746652570e-01,
+        "upper": 6.6140468744050940e-01,
+        "minimum_units_at_or_above": 154,
+        "minimum_units_below": 11
+      }
+    },
+    {
+      "name": "edge-sizes-differ-more-upper-under",
+      "description": "The threshold is 2e-09 under the upper bound.",
+      "input": {
+        "units": [
+          {"count": 60, "cases": 1, "lowest": 1, "highest": 1},
+          {"count": 6, "cases": 8, "lowest": 8, "highest": 8},
+          {"count": 4, "cases": 8, "lowest": -8, "highest": -8},
+          {"count": 20, "cases": 8, "lowest": 0, "highest": 0}
+        ],
+        "independence_declared": true,
+        "threshold": 0.6614046854405093,
+        "error_per_direction": 0.025
+      },
+      "expected": {
+        "state": "withheld",
+        "reason": "too_few_independent_units",
+        "method": "chernoff_kl_group_union.v1",
+        "independent_units": 90,
+        "planned_cases": 300,
+        "size_ratio": 2.3999999999999999e+00,
+        "estimate": 2.5333333333333335e-01,
+        "lower": -1.8435204746652570e-01,
+        "upper": 6.6140468744050940e-01,
+        "minimum_units_at_or_above": 154,
+        "minimum_units_below": 11
+      }
+    }
+  ]
+}

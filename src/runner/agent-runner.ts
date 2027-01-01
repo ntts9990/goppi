@@ -3,7 +3,11 @@ import { z } from "zod"
 import { isSecretShapedValue } from "../binding/safe-identifier.js"
 import { DigestSchema, HarnessManifestSchema } from "../contracts/common.js"
 import type { ProviderError } from "../contracts/provider-error.js"
-import type { ResponseModelRecord } from "../contracts/response-model.js"
+import type {
+  ResponseModelRecord,
+  SelectedModel,
+  SelectedModelRecord,
+} from "../contracts/response-model.js"
 import { TraceReportStageSchema } from "../contracts/stage.js"
 import type { EvalTrace } from "../contracts/trace.js"
 import type { RunnerReport } from "./runner-report.js"
@@ -39,8 +43,31 @@ export type AgentRunnerUsage = Readonly<{
   costFromProvider?: boolean
   /** Other model names in these messages; absent when the runner cannot report them. */
   responseModel?: ResponseModelRecord
+  /** Models that Pi named in these messages; absent when the runner cannot report them. */
+  selectedModel?: SelectedModelRecord
   /** Absent when no message was completed, or when the runner says nothing. */
   answerEnd?: AgentRunnerAnswerEnd
+  /** The images in the input messages; absent when there was none, or when the runner cannot tell. */
+  images?: AgentRunnerImages
+}>
+
+/** The images that the agent put into the messages of an attempt. */
+export type AgentRunnerImages = Readonly<{
+  count: number
+  /**
+   * Images that the read tool of Pi marked as not supported by the model, without the images from
+   * before a change of the model: Pi sends the complete conversation again, so the new model can get them.
+   */
+  unsupported: number
+  /** The model accepted images at some time, or its name changed. Absent when there is no sign of it. */
+  modelChanged?: true
+  /**
+   * The model of the first response, as Pi requested it. An extension can select another model than the
+   * plan before the first request. Absent when Pi names none.
+   */
+  firstModel?: Readonly<{ provider: string; model: string }>
+  /** Images that the read tool of Pi made smaller or compressed again. */
+  resized: number
 }>
 
 /** How the last model message of an attempt ended. */
@@ -201,6 +228,12 @@ export type AgentRunnerCapture = Readonly<{
   malformed: boolean
   rejection?: AgentRunnerOutputRejection
   turnStarts: number
+  /**
+   * Set only when the runner had printed its first request in full without a line error, with
+   * text-only message content (no image or other non-text block), and with no completed answer:
+   * the UTF-8 bytes of the printed messages. No other request of the attempt can have been sent.
+   */
+  onlyOpenRequestBytes?: number
 }>
 
 export type AgentRunnerCaptureController = Readonly<{
@@ -224,6 +257,13 @@ export type AgentRunnerAdapter = Readonly<{
   createCaptureController: (input: {
     maxSteps: number
     abortController: AbortController
+    /** As in `report`. */
+    hasOutcome?: boolean
+    /**
+     * When set, abort the attempt on the first assistant `message_end` whose raw provider or model
+     * differs from this planned selection, after keeping that message in the capture.
+     */
+    stopOnOtherModel?: SelectedModel
   }) => AgentRunnerCaptureController
   parse: (input: {
     context: unknown
@@ -233,11 +273,26 @@ export type AgentRunnerAdapter = Readonly<{
   }) => AgentRunnerResult
   estimateCompletedUsage: (capture: AgentRunnerCapture) => AgentRunnerUsage | undefined
   /**
+   * The models that Pi named in any assistant `message_end` of the attempt, including attempts
+   * that stopped or failed without completed usage. Compares raw names against `plan` when given.
+   */
+  selectedModel?: (
+    capture: AgentRunnerCapture,
+    plan?: SelectedModel,
+  ) => SelectedModelRecord | undefined
+  /**
    * What the runner said about itself, for a runner whose installed version Goppi does not ship.
    */
   report?: (input: {
     context: unknown
     capture: AgentRunnerCapture
     end: RunnerProcessEnd
+    /**
+     * The error output, or null when it is not UTF-8. It can contain a key, so a runner only
+     * compares it with sentences that it knows. No part of it goes into the report.
+     */
+    errorOutput: string | null
+    /** An earlier attempt of the run has an outcome that counts, so a stop can cost a result. */
+    hasOutcome?: boolean
   }) => RunnerReport
 }>

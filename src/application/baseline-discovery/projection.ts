@@ -3,7 +3,10 @@ import { z } from "zod"
 import { ExternalVerifierOutcomeSchema, VerifierEvidenceBundleSchema } from "../../binding/types.js"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
-import { ResponseModelRecordSchema } from "../../contracts/response-model.js"
+import {
+  ResponseModelRecordSchema,
+  SelectedModelRecordSchema,
+} from "../../contracts/response-model.js"
 import type { ReadProjectByteBudget } from "../../project/artifacts.js"
 import { NativeProcessReceiptSchema } from "../../runtime/native-contracts.js"
 import { AnswerStopSchema } from "../live-execution/answer-stop.js"
@@ -15,6 +18,7 @@ import {
   requireOneProviderError,
   UnknownAttemptCostSchema,
 } from "../live-execution/attempt-accounting-contracts.js"
+import { ImageDeliverySchema } from "../live-execution/image-delivery.js"
 import { LocalAaCaseIdSchema } from "../local-aa/identity-contracts.js"
 import {
   readBaselineObservationEvidence,
@@ -107,7 +111,9 @@ export const BaselineReceiptArtifactSchema = z
     runner_provider_outage: BaselineProviderOutageSchema.optional(),
     /** How the last model message ended. Never defaulted: a record without it was not checked. */
     answer_stop: AnswerStopSchema.optional(),
+    image_delivery: ImageDeliverySchema.optional(),
     runner_response_model: ResponseModelRecordSchema.optional(),
+    runner_selected_model: SelectedModelRecordSchema.optional(),
   })
   .strict()
   .readonly()
