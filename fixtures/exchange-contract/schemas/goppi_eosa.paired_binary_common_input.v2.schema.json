@@ -1,0 +1,228 @@
+{
+  "$defs": {
+    "arm": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "run": {
+              "description": "The run, the attempt, or the receipt of this slot. Null if there is none or if it is not known. The two slots of a case cannot name the same run.",
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "const": "observed"
+            },
+            "value": {
+              "enum": [
+                0,
+                1
+              ],
+              "type": "integer"
+            }
+          },
+          "required": [
+            "status",
+            "value",
+            "run"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "infra",
+                "verifier_infra",
+                "exhausted_retries",
+                "not_started",
+                "verifier",
+                "unknown",
+                "abstained",
+                "unplanned_image"
+              ]
+            },
+            "run": {
+              "description": "The run, the attempt, or the receipt of this slot. Null if there is none or if it is not known. The two slots of a case cannot name the same run.",
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "const": "missing"
+            }
+          },
+          "required": [
+            "status",
+            "reason",
+            "run"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "agent_timeout",
+                "agent_budget",
+                "agent_answer",
+                "agent_build"
+              ]
+            },
+            "run": {
+              "description": "The run, the attempt, or the receipt of this slot. Null if there is none or if it is not known. The two slots of a case cannot name the same run.",
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "const": "endpoint_failure"
+            }
+          },
+          "required": [
+            "status",
+            "reason",
+            "run"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "urn:eosa:contract:goppi_eosa.paired_binary_common_input.v2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "enum": [
+              "same_batch",
+              "held_in"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "split": {
+            "const": "explore"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "held_out"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "split": {
+            "const": "confirm"
+          }
+        }
+      }
+    }
+  ],
+  "description": "The planned cases of a test with two versions, with one slot for each version. It says what the value 1 is, who ran the test, and the run of each slot. docs/contract/COMPARISON_QUESTION_V1.md has the rules.",
+  "properties": {
+    "additional_repeat_slots_excluded": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "cases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "$ref": "#/$defs/arm"
+          },
+          "candidate": {
+            "$ref": "#/$defs/arm"
+          },
+          "case_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "baseline",
+          "candidate"
+        ],
+        "type": "object"
+      },
+      "maxItems": 10000,
+      "minItems": 1,
+      "type": "array"
+    },
+    "mixed_order_kept": {
+      "description": "If the test kept the registered mixed order of the two versions. Null if this is not known.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "one_means": {
+      "description": "What the value 1 is. `pass`: the task was done. `bad_event`: a bad event occurred. There is no default.",
+      "enum": [
+        "pass",
+        "bad_event"
+      ]
+    },
+    "primary_repeat_index": {
+      "const": 0
+    },
+    "schema": {
+      "const": "goppi_eosa.paired_binary_common_input.v2"
+    },
+    "source": {
+      "description": "`external`: a test that ran outside goppi. `eosa`: a file that only eosa reads. A sealed record of goppi does not have this format.",
+      "enum": [
+        "external",
+        "eosa"
+      ]
+    },
+    "split": {
+      "enum": [
+        "explore",
+        "confirm"
+      ]
+    },
+    "stage": {
+      "enum": [
+        "same_batch",
+        "held_in",
+        "held_out"
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "stage",
+    "split",
+    "primary_repeat_index",
+    "additional_repeat_slots_excluded",
+    "cases",
+    "one_means",
+    "mixed_order_kept",
+    "source"
+  ],
+  "title": "goppi_eosa.paired_binary_common_input.v2",
+  "type": "object"
+}

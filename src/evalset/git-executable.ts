@@ -21,6 +21,15 @@ export function findTrustedGitExecutable(configuredExecutable?: string): string 
   return undefined
 }
 
+/** The first installed Git, also one too old for `--no-lazy-fetch`: only for a read of the index. */
+export function findInstalledGitExecutable(): string | undefined {
+  for (const candidate of TRUSTED_GIT_EXECUTABLE_CANDIDATES) {
+    const executable = canonicalExecutable(candidate)
+    if (executable !== undefined) return executable
+  }
+  return undefined
+}
+
 // Every hook event name in githooks(5) at git/git 7fb6055e678f (29 names; v2.56.1's generated
 // hook-list.h has the same less receive-report). A configured hook (`hook.<name>.command`,
 // Git 2.54) fires only for such an event, and `hook.<event>.enabled=false` is documented to
@@ -112,6 +121,9 @@ const READ_ONLY_GIT_CONFIG_PAIRS: readonly (readonly [string, string])[] = [
 export function readOnlyGitEnvironment(): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {
     PATH: "/usr/bin:/bin",
+    // No transport has this name, so Git starts no transport helper or `core.sshCommand`. It takes
+    // precedence over the repository's `protocol.*` and also holds before Git 2.45.
+    GIT_ALLOW_PROTOCOL: "none",
     GIT_ASKPASS: devNull,
     GIT_CONFIG_COUNT: String(READ_ONLY_GIT_CONFIG_PAIRS.length),
     GIT_CONFIG_GLOBAL: devNull,

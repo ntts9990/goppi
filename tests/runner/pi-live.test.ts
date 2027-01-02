@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { type PiCaptureEnvelope, PiCaptureEnvelopeSchema } from "../../src/adapters/types.js"
 import { CanonicalJsonError } from "../../src/content-addressing/canonical-json.js"
 import {
+  capturedSelectedModel,
   completedAssistantReporting,
   createPiLiveCaptureController,
   createPiStdoutLines,
@@ -14,6 +15,7 @@ import {
   piLineRejection,
   piStreamEndRejection,
 } from "../../src/runner/pi-live.js"
+import { recordPiSelectedModel } from "../../src/runner/pi-response-model.js"
 import { capture, piAssistantMessage, piTraceContext, piUsage } from "../adapters/fixtures.js"
 
 describe("Pi live parsing", () => {
@@ -534,6 +536,29 @@ describe("completed assistant usage lower bound", () => {
     expect(reported(8)).toBe(false)
   })
 
+  it("trusts an output count of 0 only when the answer is empty", () => {
+    const reported = (content: readonly unknown[]) =>
+      completedAssistantReporting(
+        envelopes(turn({ ...piAssistantMessage(zeroOutputUsage(), ""), content }, 1n)),
+      ).tokensReported
+    expect(reported([{ type: "text", text: "answer" }])).toBe(false)
+    expect(reported([{ type: "thinking", thinking: "reasoning" }])).toBe(false)
+    expect(reported([])).toBe(true)
+  })
+
+  it("takes a cost as the provider's only when every answer of the attempt has one", () => {
+    const answer = (totalFromProvider: boolean) => {
+      const usage = piUsage(7)
+      const cost = { ...usage.cost, totalFromProvider }
+      return turn({ ...piAssistantMessage(usage, "answer"), usage: { ...usage, cost } }, 1n)
+    }
+    const fromProvider = (...answers: readonly boolean[]) =>
+      completedAssistantReporting(envelopes(answers.flatMap(answer))).costFromProvider
+    expect(fromProvider(true, true)).toBe(true)
+    expect(fromProvider(true, false)).toBe(false)
+    expect(fromProvider(false, true)).toBe(false)
+  })
+
   it("ignores a message_end that is not a terminal assistant message", () => {
     const assistant = piAssistantMessage(piUsage(2), "working")
 
@@ -611,6 +636,11 @@ function zeroUsage() {
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   }
+}
+
+/** The prompt was counted, and the answer has 0 tokens. */
+function zeroOutputUsage() {
+  return { ...zeroUsage(), input: 10, totalTokens: 10 }
 }
 
 function turn(message: unknown, start: bigint): readonly unknown[] {
@@ -766,5 +796,220 @@ describe("Pi stdout lines", () => {
     expect(finished.rejection).toMatchObject({ reason: "event_schema", line: 4 })
     expect(finished.rejection?.field).toMatch(/usage\.extra$/u)
     expect(finished.captures).toHaveLength(3)
+  })
+
+  it("aborts streaming immediately on an out-of-plan model and preserves the message without marking malformed", () => {
+    const plan = { provider: "openai_compatible", model: "example-model-1" }
+    const abortController = new AbortController()
+    const controller = createPiLiveCaptureController({
+      maxSteps: 5,
+      abortController,
+      stopOnOtherModel: plan,
+    })
+    const first = {
+      ...piAssistantMessage(piUsage(7), "first"),
+      provider: plan.provider,
+      model: plan.model,
+    }
+    const switched = {
+      ...piAssistantMessage(piUsage(0), ""),
+      provider: plan.provider,
+      model: "cheaper-model",
+      stopReason: "error",
+      errorMessage: "provider error on switched model",
+    }
+    controller.onStdoutChunk(
+      new TextEncoder().encode(
+        `${[
+          { type: "agent_start" },
+          { type: "turn_start" },
+          { type: "message_start", message: { role: "assistant" } },
+          { type: "message_end", message: first },
+          { type: "turn_end", message: first, toolResults: [] },
+          { type: "turn_start" },
+          { type: "message_start", message: { role: "assistant" } },
+          { type: "message_end", message: switched },
+          { type: "turn_end", message: switched, toolResults: [] },
+        ]
+          .map((event) => JSON.stringify(event))
+          .join("\n")}\n`,
+      ),
+      "1000",
+    )
+
+    expect(abortController.signal.aborted).toBe(true)
+    const finished = controller.finish()
+    expect(finished.malformed).toBe(false)
+    expect(finished.controllerCause).toBeUndefined()
+    expect(capturedSelectedModel(finished.captures, plan)).toEqual({
+      messages: 2,
+      model_count: 2,
+      models: [
+        {
+          provider: "openai_compatible",
+          model: "example-model-1",
+          messages: 1,
+          plan_match: "plan",
+        },
+        { provider: "openai_compatible", model: "cheaper-model", messages: 1, plan_match: "other" },
+      ],
+      other_than_plan: true,
+    })
+  })
+
+  it("does not abort when the assistant message matches the plan provider and model", () => {
+    const plan = { provider: "openai_compatible", model: "example-model-1" }
+    const abortController = new AbortController()
+    const controller = createPiLiveCaptureController({
+      maxSteps: 5,
+      abortController,
+      stopOnOtherModel: plan,
+    })
+    const message = {
+      ...piAssistantMessage(piUsage(7), "ok"),
+      provider: plan.provider,
+      model: plan.model,
+    }
+    controller.onStdoutChunk(
+      new TextEncoder().encode(
+        `${[
+          { type: "agent_start" },
+          { type: "turn_start" },
+          { type: "message_start", message: { role: "assistant" } },
+          { type: "message_end", message },
+          { type: "turn_end", message, toolResults: [] },
+          { type: "agent_end", messages: [], willRetry: false },
+          { type: "agent_settled" },
+        ]
+          .map((event) => JSON.stringify(event))
+          .join("\n")}\n`,
+      ),
+      "1000",
+    )
+    expect(abortController.signal.aborted).toBe(false)
+    const finished = controller.finish()
+    expect(finished.malformed).toBe(false)
+    expect(finished.controllerCause).toBeUndefined()
+    expect(capturedSelectedModel(finished.captures, plan)).toEqual({
+      messages: 1,
+      model_count: 1,
+      models: [
+        {
+          provider: "openai_compatible",
+          model: "example-model-1",
+          messages: 1,
+          plan_match: "plan",
+        },
+      ],
+    })
+  })
+
+  it("records per-entry plan_match for hidden-to-hidden mix and caps stored models at 16", () => {
+    expect(recordPiSelectedModel([])).toBeUndefined()
+    expect(
+      recordPiSelectedModel(
+        [
+          { provider: "openai_compatible", model: "token-plan-1" },
+          { provider: "openai_compatible", model: "token-other-2" },
+        ],
+        { provider: "openai_compatible", model: "token-plan-1" },
+      ),
+    ).toEqual({
+      messages: 2,
+      model_count: 2,
+      models: [
+        { provider: "openai_compatible", model: "redacted", messages: 1, plan_match: "plan" },
+        { provider: "openai_compatible", model: "redacted", messages: 1, plan_match: "other" },
+      ],
+      other_than_plan: true,
+    })
+    expect(
+      recordPiSelectedModel([{ provider: "openai_compatible", model: "token-plan-1" }], {
+        provider: "openai_compatible",
+        model: "token-plan-1",
+      }),
+    ).toEqual({
+      messages: 1,
+      model_count: 1,
+      models: [
+        { provider: "openai_compatible", model: "redacted", messages: 1, plan_match: "plan" },
+      ],
+    })
+    const many = Array.from({ length: 18 }, (_, index) => ({
+      provider: "openai_compatible",
+      model: `m-${index}`,
+    }))
+    const recorded = recordPiSelectedModel(many, {
+      provider: "openai_compatible",
+      model: "m-0",
+    })
+    expect(recorded).toMatchObject({
+      messages: 18,
+      model_count: 18,
+      other_than_plan: true,
+    })
+    expect(recorded?.models).toHaveLength(16)
+    expect(recorded?.models[0]?.plan_match).toBe("plan")
+    expect(recorded?.models[1]?.plan_match).toBe("other")
+  })
+
+  it("refuses to report plan_model when an assistant message_end lacks provider or model, while preserving confirmed other_model", () => {
+    const plan = { provider: "openai_compatible", model: "example-model-1" }
+    const wrap = (event: Record<string, unknown>, ts: string) =>
+      PiCaptureEnvelopeSchema.parse(capture(event, ts))
+    const matching = wrap(
+      {
+        type: "message_end",
+        message: {
+          ...piAssistantMessage(piUsage(7), "ok"),
+          provider: plan.provider,
+          model: plan.model,
+        },
+      },
+      "100",
+    )
+    const unnamed = wrap(
+      {
+        type: "message_end",
+        message: {
+          ...piAssistantMessage(piUsage(7), "ok"),
+          provider: "",
+          model: "",
+        },
+      },
+      "101",
+    )
+    const other = wrap(
+      {
+        type: "message_end",
+        message: {
+          ...piAssistantMessage(piUsage(7), "ok"),
+          provider: plan.provider,
+          model: "bigger-model",
+        },
+      },
+      "102",
+    )
+    expect(capturedSelectedModel([matching, unnamed], plan)).toBeUndefined()
+    expect(capturedSelectedModel([other, unnamed], plan)).toEqual({
+      messages: 1,
+      model_count: 1,
+      models: [
+        { provider: "openai_compatible", model: "bigger-model", messages: 1, plan_match: "other" },
+      ],
+      other_than_plan: true,
+    })
+    // A stream truncated mid-turn after an assistant message_start cannot claim plan_model,
+    // while a confirmed out-of-plan model from an earlier turn is still preserved.
+    const started = wrap({ type: "message_start", message: { role: "assistant" } }, "103")
+    expect(capturedSelectedModel([matching, started], plan)).toBeUndefined()
+    expect(capturedSelectedModel([other, started], plan)).toEqual({
+      messages: 1,
+      model_count: 1,
+      models: [
+        { provider: "openai_compatible", model: "bigger-model", messages: 1, plan_match: "other" },
+      ],
+      other_than_plan: true,
+    })
   })
 })

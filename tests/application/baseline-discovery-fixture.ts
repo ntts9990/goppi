@@ -167,7 +167,10 @@ export async function createPiBaseline(
   return { fixture, alias }
 }
 
-function baselinePlan(fixture: Awaited<ReturnType<typeof createNativeAaFixture>>, alias: string) {
+export function baselinePlan(
+  fixture: Awaited<ReturnType<typeof createNativeAaFixture>>,
+  alias: string,
+) {
   return {
     schema: "goppi.baseline_discovery_plan_authoring.v1" as const,
     plan_id: `${alias}-plan`,
@@ -185,7 +188,7 @@ function baselinePlan(fixture: Awaited<ReturnType<typeof createNativeAaFixture>>
   }
 }
 
-function baselineGrant(alias: string, binding: string, attempts: number, cost: number) {
+export function baselineGrant(alias: string, binding: string, attempts: number, cost: number) {
   return {
     schema: "goppi.baseline_execution_grant.v1" as const,
     authorization_id: `${alias}-grant`,

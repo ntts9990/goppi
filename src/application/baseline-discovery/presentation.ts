@@ -1,4 +1,8 @@
 import { VerifierEvidenceBundleSchema } from "../../binding/types.js"
+import {
+  type PrivateDataAccess,
+  privateDataAccessLine,
+} from "../../contracts/private-data-access.js"
 import { providerErrorLines } from "../../contracts/provider-error.js"
 import { plannedDisposition } from "../../measurement/planned-disposition.js"
 import { printableText } from "../../project/display-text.js"
@@ -10,10 +14,21 @@ import {
   stopsRun,
 } from "../../runner/runner-report.js"
 import { cutAnswerLines } from "../live-execution/answer-stop.js"
-import { costSourceText, costText, thinkingLevelText } from "../live-execution/cost-coverage.js"
+import {
+  costSourceText,
+  costText,
+  inputTypesText,
+  requestApiText,
+  thinkingLevelText,
+  type UnknownCostBudget,
+  uncheckedModelNameLines,
+  unknownCostBudgetLines,
+} from "../live-execution/cost-coverage.js"
+import { FINISHED_SESSIONS_GRADED_NOTE, gradingEndNote } from "../live-execution/early-stop.js"
+import { imageDeliveryLines } from "../live-execution/image-delivery.js"
 import { type LimitStops, limitStopLines } from "../live-execution/limit-stops.js"
 import { missingVerdictLines } from "../live-execution/missing-verdicts.js"
-import { baselineResponseModelLines } from "../response-model-text.js"
+import { baselineResponseModelLines, baselineSelectedModelLines } from "../response-model-text.js"
 import {
   BaselineActivityInspectionDataSchema,
   BaselineActivityReconciliationDataSchema,
@@ -22,7 +37,9 @@ import {
   BaselineExecutionOutputSchema,
   BaselineInspectionOutputSchema,
   BaselinePreparationOutputSchema,
+  baselineStopGuidance,
   baselineVerifierControlNextCommand,
+  PARTIAL_ROWS_NOTE,
 } from "./command-output.js"
 import type { BaselineDiscoveryResult } from "./contracts.js"
 import { validatedBaselineNextDiscovery } from "./next-discovery.js"
@@ -144,6 +161,8 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
         executed.data.runner_reading ?? readBaselineRunner(undefined, executed.data.result),
         executed.data.next_discovery,
         executed.data.limit_stops,
+        executed.data.unknown_cost_budget,
+        executed.data.private_data_access,
       ),
     )
   const inspected = BaselineInspectionOutputSchema.safeParse(data)
@@ -156,6 +175,8 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
         view.runner_reading ?? readBaselineRunner(undefined, view.result),
         view.next_discovery,
         view.limit_stops,
+        view.unknown_cost_budget,
+        view.private_data_access,
       ),
       "New attempts started by this inspection: 0.",
     ])
@@ -172,6 +193,7 @@ export function renderBaselineDiscovery(data: unknown): string | undefined {
     `Baseline activity unknown: ${view.alias}`,
     "Dispatch was recorded, but no final result is available. Prior calls may have incurred charges.",
     "New attempts started by this inspection: 0; automatic resume: unavailable.",
+    privateDataAccessLine(view.private_data_access, { command: "baseline" }),
     ...(pending === undefined
       ? []
       : pending.inventory_complete
@@ -189,25 +211,35 @@ function resultLines(
   reading: BaselineRunnerReading,
   proposedNext: unknown,
   limitStops: LimitStops | undefined,
+  unknownCostBudget: UnknownCostBudget | undefined,
+  access: PrivateDataAccess | undefined,
 ): string[] {
   const nextDiscovery = validatedBaselineNextDiscovery(proposedNext, result)
   const runnerReports =
     result.schema === "goppi.baseline_discovery_result.v2" ? (result.runner_reports ?? []) : []
   const cli = runCli(runnerReports)
   const cut = readBaselineCutAnswers(result)
+  // Read from the stored cause, never from the adjacent output field, which a caller could alter.
+  const { stop } = baselineStopGuidance(result)
   return [
     `Baseline ${result.status === "complete" ? "complete" : "partial"}: ${result.alias}`,
     ...(cli === undefined ? [] : [runCliLine(cli)]),
     `Cases: ${result.planned_cases} planned; ${result.observed_cases} observed; ${result.observed_true} passed; ${result.observed_false} failed; ${result.missing} missing.`,
     ...("response_model" in result ? baselineResponseModelLines(result.response_model) : []),
+    ...("selected_model" in result ? baselineSelectedModelLines(result.selected_model) : []),
+    ...uncheckedModelNameLines(reading.request_api),
     ...limitStopLines(limitStops),
     ...cutAnswerLines(cut, "screen"),
+    ...("image_delivery" in result
+      ? imageDeliveryLines(result.image_delivery, { limitStops, plan: reading })
+      : []),
     ...(result.schema === "goppi.baseline_discovery_result.v2"
-      ? providerErrorLines(result.provider_errors)
+      ? providerErrorLines(result.provider_errors, reading.request_api, reading.input_types)
       : []),
     ...(result.status === "partial"
       ? [
           `Stop reason: ${result.terminal_reason}. Missing outcomes are not passes or observed failures.`,
+          ...(result.observed_cases === 0 ? [] : [PARTIAL_ROWS_NOTE]),
           ...(cut.limit_unknown > 0 && result.fresh_runner_attempts_started < result.planned_cases
             ? [
                 "The provider reported a cut and sent no complete token usage. Goppi stopped because the cost is unknown.",
@@ -218,10 +250,25 @@ function resultLines(
           ),
         ]
       : []),
+    ...(stop === undefined
+      ? []
+      : [
+          `Why it stopped: ${stop.explanation}`,
+          `What you can do: ${stop.next_step}`,
+          ...(stop.grading_ended_by === undefined
+            ? []
+            : [`Grading ended early: ${gradingEndNote(stop.grading_ended_by)}`]),
+          FINISHED_SESSIONS_GRADED_NOTE,
+        ]),
     ...runnerErrorLines(runnerReports),
     `Recorded runner attempts: ${result.fresh_runner_attempts_started} (stored total, not a count of new calls from this command).`,
     ...runnerLines(reading),
+    ...unknownCostBudgetLines(unknownCostBudget),
     ...missingVerdictLines(countMissingVerdicts(result)),
+    privateDataAccessLine(access, {
+      command: "baseline",
+      profile: "runner_profile" in result ? result.runner_profile : undefined,
+    }),
     "This is baseline evidence; candidate improvement and held-out confirmation are not measured.",
     nextDiscovery?.state === "review_missingness"
       ? "Review missingness and execution causes before planning another run."
@@ -277,9 +324,11 @@ function runnerLines(reading: BaselineRunnerReading): string[] {
       : reading.cost_status === "lower_bound"
         ? `Reported cost: total unknown; recorded lower bound ${costText(reading.cost_usd)}.${suffix}`
         : `Reported cost estimate: ${costText(reading.cost_usd)}; provider billing is not verified.${suffix}`,
+    ...(reading.request_api === undefined ? [] : [`${requestApiText(reading.request_api)}.`]),
     ...(reading.thinking_level_sent === null
       ? []
       : [`${thinkingLevelText(reading.thinking_level_sent)}.`]),
+    ...(reading.input_types === undefined ? [] : [`${inputTypesText(reading.input_types)}.`]),
   ]
 }
 

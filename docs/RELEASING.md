@@ -115,16 +115,16 @@ release stops. `scripts/release-workflow.mjs` reads the message in this format:
 - The whole message is the GitHub Release body. A PGP or SSH signature after it is left out.
 
 ```text
-goppi 0.0.6
+goppi 0.0.7
 
-Package: @ntts9990/goppi 0.0.6 (ntts9990-goppi-0.0.6.tgz)
+Package: @ntts9990/goppi 0.0.7 (ntts9990-goppi-0.0.7.tgz)
 Tarball SHA-256: <package.sha256 from the merged result.json>
 
 Verification:
 - Release gate passed for the development commit.
 - CI on this commit passed: Quality / Linux, Full / Linux, Packed runtime / macOS.
 
-Companion release: eosa 0.0.6 and eosa-core 0.0.6 on PyPI.
+Companion release: eosa 0.0.7 and eosa-core 0.0.7 on PyPI.
 eosa commit: <eosa_pin.commit from the merged result.json>
 ```
 
@@ -146,9 +146,11 @@ names a commit that `main` does not contain: GitHub compares `main...<commit>`, 
 - The tag contains the eosa commit of the `eosa commit:` line, which the release gate tested.
 
 The job stops when the tag does not exist, does not contain one of the two commits or cannot be
-read. The tag may have later commits. The run summary shows how many, and the number does not stop
-the job. The command in step 2 of [Releasing](#releasing) is stricter: it pushes the goppi tag only if
-the eosa tag is on the commit that the gate tested. The tags before `v0.0.6` have no `eosa commit:`
+read. The tag may have later commits. Each comparison passes only for `identical` with zero later
+commits or `ahead` with a positive count. The count must be an integer that JavaScript can represent
+safely. The run summary shows both counts. The command in step 2 of [Releasing](#releasing) is
+stricter. It pushes the goppi tag only if the eosa tag is on the commit that the gate tested.
+The tags before `v0.0.6` have no `eosa commit:`
 line.
 
 ## Before the first release
@@ -181,7 +183,8 @@ before recording P in the final release decision. Use `check-commit` for the fir
 
 In the development repository, use a clean checkout of the reviewed commit. The manifest,
 changelog, support matrix, quickstart, native evaluation guide and security policy must agree on the
-intended version before packaging. Move the applicable unreleased notes into a versioned entry
+intended version before packaging. In the changelog of a version, name the plans, policies, records
+and commands that stop working. Move the applicable unreleased notes into a versioned entry
 and set its release date in an authorized final notes commit, then repeat verification on that
 commit before packaging.
 
@@ -237,17 +240,18 @@ are merged. The gate's `result.json` records the candidate commit and packed tar
 The gate installs eosa from the pinned source commit in [`ntts9990/eosa`](https://github.com/ntts9990/eosa).
 PyPI already serves earlier versions of eosa and eosa-core.
 
-#### The 0.0.3 baseline
+#### Compatibility and the 0.0.3 formats
 
-`0.0.3` is the first specification for which forward compatibility is maintained (maintainer
-decision (2026-12-14)); compatibility with and migration from earlier specifications and records
-(including `0.0.2` and Pi `1.5.0` records) are outside the compatibility guarantee. eosa `0.0.3`
-changes its input format identifiers, four digest domain tags
+Versions `0.0.x` do not keep backward compatibility; see
+[Versions and compatibility](../README.md#versions-and-compatibility).
+
+eosa `0.0.3` changed its input format identifiers, four digest domain tags
 (`eosa.measurement_semantics.v1`, `eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`
 and `eosa.regression_case.v1`), the canonical JSON identifier `eosa-canonical-json/v1`,
-and the receipt predicate URI `urn:eosa:contract:receipt.v1`, and aligns with goppi's `pi_1_8_0`
-runner profile and `native_pi_1_8_lifecycle.v1` capture profile. Regenerate any needed evidence
-from its source under `0.0.3`. Verify old-input refusals in eosa's companion conformance tests.
+and the receipt predicate URI `urn:eosa:contract:receipt.v1`, and aligned with goppi's `pi_1_8_0`
+runner profile and `native_pi_1_8_lifecycle.v1` capture profile. If you have evidence
+of eosa `0.0.2`, make it again from its source. Verify old-input refusals in eosa's companion
+conformance tests.
 
 #### Companion verification of a candidate
 
@@ -257,8 +261,9 @@ run. This commit must declare the same version for eosa. In
 `fixtures/conformance/goppi-execution-v2/pins.json`, its `release` must name the candidate version
 (`goppi_version`), the development commit (`source_commit`) and the exact SHA-256 of the candidate
 tarball (`tarball_sha256`). The gate fails if `release` is missing, and it does not use the top-level
-`goppi_tarball_sha256` instead. Record fresh eosa audit results for the paired export
-formats v1 and v2 and confirm acceptance of the Goppi verifier report.
+`goppi_tarball_sha256` instead. The gate's `eosa` check writes eosa's
+answers for the paired export formats v4, v1 and v2: `eosa-check-v4.json`, `eosa-audit-v1.json` and
+`eosa-audit-v2.json`. Keep them with the release evidence.
 Also verify the five-file answer exchange and inspect its common result with the matching
 companion version. Its historical UME-1 schema resource has its own byte pin.
 
@@ -286,13 +291,13 @@ the blocks below.
 
 1. Set the path of the candidate tarball that you kept, the version that goppi and eosa share, the
    older goppi version and the older eosa version. `RELEASE_PAIRS` in `scripts/release-workflow.mjs`
-   lists the older versions that pair with the new packages. For `0.0.6`, both are `0.0.5`.
+   lists the older versions that pair with the new packages. For `0.0.7`, both are `0.0.6`.
 
    ```sh
-   GOPPI_PAIR_TARBALL=/absolute/path/to/ntts9990-goppi-0.0.6.tgz
-   GOPPI_PAIR_VERSION=0.0.6
-   GOPPI_PAIR_OLDER_GOPPI=0.0.5
-   GOPPI_PAIR_OLDER_EOSA=0.0.5
+   GOPPI_PAIR_TARBALL=/absolute/path/to/ntts9990-goppi-0.0.7.tgz
+   GOPPI_PAIR_VERSION=0.0.7
+   GOPPI_PAIR_OLDER_GOPPI=0.0.6
+   GOPPI_PAIR_OLDER_EOSA=0.0.6
    ```
 
 2. Build the wheels from the eosa commit that the gate tested. The last command prints the SHA-256
@@ -306,13 +311,17 @@ the blocks below.
      result. Do the same to release a later commit of `main`.
    - Both eosa packages have the version `GOPPI_PAIR_VERSION`, and the `CHANGELOG.md` of that commit
      has a section for it. If not, the command prints a line that starts with `pypi_release:`, such
-     as `pypi_release: CHANGELOG.md has no section for 0.0.6`. The eosa release makes this check
+     as `pypi_release: CHANGELOG.md has no section for 0.0.7`. The eosa release makes this check
      only after the tag push, when the tag cannot be moved. Correct eosa through a pull request, and
      run the release gate again with the commit that has the correction.
-   - Its exchange contract is the same file as the contract of goppi at G. If not, `cmp` prints
-     where the files differ or which file is missing. Do not tag that commit. Update the contract in
-     eosa or in goppi, and run the release gate again. The pair check in step 3 does not see this
-     difference.
+   - Its exchange contract copy matches its own `pins.json` and contains every file, schema, format
+     and example of goppi's contract at G (`scripts/exchange-contract.mjs check-eosa-copy`). A
+     newer eosa contract that still contains goppi's contract passes; a deleted, altered or
+     incompatible copy stops before building wheels and says what differs and how to update eosa.
+     Step 3's `check-published-pair.mjs` and eosa's `publish.yml` also run this containment check
+     before publication. If `GOPPI_RELEASE_GATE_COMMIT` is missing or git cannot read it, the
+     command stops before building wheels; correct `GOPPI_RELEASE_GATE_COMMIT` or fetch the commit,
+     and run the command again.
 
    ```sh
    GOPPI_PAIR_DIR="$(mktemp -d)"
@@ -322,7 +331,7 @@ the blocks below.
      git -C "$GOPPI_PAIR_DIR/eosa" checkout --quiet --detach "${GOPPI_RELEASE_EOSA_COMMIT:?Use the gate eosa commit}" &&
      { git -C "$GOPPI_PAIR_DIR/eosa" merge-base --is-ancestor HEAD origin/main || { echo "stop: eosa main does not contain the gate eosa commit" >&2; false; }; } &&
      python3 "$GOPPI_PAIR_DIR/eosa/scripts/pypi_release.py" check-tag --tag "v$GOPPI_PAIR_VERSION" &&
-     git show "${GOPPI_RELEASE_GATE_COMMIT:?Use the gate commit}:fixtures/exchange-contract/contract.json" | cmp - "$GOPPI_PAIR_DIR/eosa/fixtures/conformance/goppi-exchange-contract/exchange-contract/contract.json" &&
+     node scripts/exchange-contract.mjs check-eosa-copy --commit "${GOPPI_RELEASE_GATE_COMMIT:?Use the gate commit}" --eosa "$GOPPI_PAIR_DIR/eosa" &&
      SOURCE_DATE_EPOCH="$(git -C "$GOPPI_PAIR_DIR/eosa" show -s --format=%ct HEAD)" uv build --directory "$GOPPI_PAIR_DIR/eosa" --all-packages --no-sources --out-dir "$GOPPI_PAIR_DIR/dist" &&
      python3 "$GOPPI_PAIR_DIR/eosa/scripts/pypi_release.py" hashes --dist "$GOPPI_PAIR_DIR/dist"
    ```
@@ -380,7 +389,7 @@ its two wheels, and repeat step 3. If you do not set them, step 3 checks the whe
 After eosa is on PyPI, the command in step 2 of [Releasing](#releasing) checks all pairs of the
 release again with the published eosa, and then pushes the goppi tag. This check does not replace
 that step. Only that step checks a pair of two versions that are already public, such as
-`0.0.4/0.0.5` for `0.0.6`.
+`0.0.5/0.0.6` for `0.0.7`.
 
 ### Confirm names and the companion release
 
@@ -392,7 +401,7 @@ Before the public repository is created:
   goppi version with that eosa version (the release gate's `docs` check).
 - `github.com/ntts9990/eosa` has the tag `v<version>` of that eosa version. The verify job reads it.
 - `RELEASE_PAIRS` in `scripts/release-workflow.mjs` lists the installed pairs of this version. For
-  `0.0.6` they are `0.0.6/0.0.6`, `0.0.5/0.0.6`, `0.0.6/0.0.5`, `0.0.4/0.0.5` and the exact
+  `0.0.7` they are `0.0.7/0.0.7`, `0.0.6/0.0.7`, `0.0.7/0.0.6`, `0.0.5/0.0.6` and the exact
   three-package candidate. Step 2 of [Releasing](#releasing) checks them before the tag push, and
   the Release workflow checks them again before the npm approval and after publication. See the
   [installed pair check](release/RELEASE_GATE.md#installed-pair-check).
@@ -634,16 +643,18 @@ rest.
 
    When all steps pass, git prints a line with `[new tag]`. If the command stops after it made the
    tag, the tag stays on this computer. Then the next run stops with
-   `fatal: tag 'v0.0.6' already exists` until you delete the tag on this computer with
+   `fatal: tag 'v0.0.7' already exists` until you delete the tag on this computer with
    `git tag -d "$GOPPI_RELEASE_TAG"`:
 
    - `stop: the tag message does not have the gate SHA-256 and the gate eosa commit`: nothing was
      pushed. Correct the tag message, delete the tag on this computer and run the command again.
    - The push failed: first look whether the tag arrived, with
      `git ls-remote "$GOPPI_RELEASE_PUBLIC_REMOTE" "refs/tags/$GOPPI_RELEASE_TAG"`. If this prints the
-     tag, the push succeeded: continue with step 3. If git prints a `fatal:` line, it could not read
-     GitHub: look again. Only if it prints nothing, delete the tag on this computer and run the
-     command again.
+     tag, compare its SHA with the output of `git rev-parse "refs/tags/$GOPPI_RELEASE_TAG"`. If they
+     are the same, the push succeeded: continue with step 3. If they are different, the remote has
+     another tag with this name: do not continue and do not move that tag; find out who pushed it.
+     If git prints a `fatal:` line, it could not read GitHub: look again. Only if it prints nothing,
+     delete the tag on this computer and run the command again.
 
 3. The push starts **Release** from the `release.yml` of the tagged commit, so P must carry this
    workflow. Follow it with `gh run watch` on the run that
@@ -655,9 +666,10 @@ rest.
    keeps it as the `npm-package` artifact for 30 days. For `0.0.2` this job took 81 minutes.
 
    **Plan npm and the GitHub Release** follows within a few minutes, before anyone is asked to
-   approve, with a read-only token. It stops when npm has other bytes for the version or removed
-   it, or when a published GitHub Release for the tag has another tarball attached, and it runs
-   `npm publish --dry-run` when the publish job would publish. Its token cannot see a draft
+   approve, with a read-only token. It stops if npm removed the version, serves other bytes or
+   lists the version without a tarball address (`dist.tarball`). A different tarball on a published
+   GitHub Release for the tag also stops the plan. It runs `npm publish --dry-run` when the
+   publish job would publish. Its token cannot see a draft
    Release; the publish job checks one before npm.
 
    **Check installed pairs before npm** runs beside the plan with read-only permission. It installs
@@ -691,11 +703,14 @@ rest.
    - It reads npm for that version. When npm does not have it, it runs `npm publish --access public`
      on the channel from [At a glance](#at-a-glance) with a short-lived OIDC credential. When npm
      already has the same bytes, from an earlier attempt of the run, it skips the publication. When
-     npm has other bytes for the version, it stops.
+     npm has other bytes or lists the version without a tarball address, it stops.
 6. **Verify npm and publish GitHub Release** starts after submission succeeds. It reads the
-   registry tarball for up to 20 minutes, and stops waiting when the version appears. The tarball
-   SHA-256 must equal the tag's SHA-256. A missing version or a mismatch leaves the Release as a
-   draft. A retry of this job does not call `npm publish`.
+   registry for up to 20 minutes and stops waiting when it gets the tarball. It reads again after
+   a 503 answer, a lost connection or a broken answer, including a version listed without a
+   tarball address. The tarball
+   SHA-256 must equal the tag's SHA-256; other bytes stop the job at once. A missing version, a
+   mismatch or an npm that cannot be read leaves the Release as a draft. A retry of this job does not
+   call `npm publish`.
    - After that match, it checks the Release's tarball again and makes the Release public, marked latest
      unless it is a prerelease or the latest GitHub Release is already a higher version.
    - An attached tarball in the state `uploaded` is checked by downloading it, with up to three
@@ -781,8 +796,18 @@ tarball hash.
 
   Never take the SHA-256 from a failed run's error message or step summary; take it only from
   `package.sha256` in the merged `result.json`.
+- **Read the release tag stopped with `cannot confirm that main`.** GitHub did not say whether `main`
+  contains the commit. The text after it gives the reason. The tag can be correct, so do not delete
+  it: for a network failure, an error at GitHub, a time limit, a rate limit or an unknown reason,
+  re-run the failed job.
+  - For `an answer of no known form`, here or for the eosa tag, re-run the failed job. If the same
+    answer comes again, stop and look for the cause in the workflow or at GitHub, not in the tag.
 - **Check the released eosa tag failed.** Nothing was published. The run summary gives the reason.
-  - GitHub could not be read: re-run the failed job.
+  - The reason starts with `cannot confirm`: GitHub did not answer the question. The text after it
+    says why. For a network failure, an error at GitHub, a time limit, a rate limit or an unknown
+    reason, re-run the failed job. For a login or a permission that GitHub refused, or a missing
+    `gh`, correct that first. Only `the tag or the commit may not exist` is about the tag: see the
+    next cases.
   - eosa is released but its tag `v<version>` is not on GitHub: push the eosa tag on the commit of the
     `eosa commit:` line, then re-run the failed job. The goppi tag stays.
   - The `eosa commit:` line names a wrong commit: correct the goppi tag as in the first case.
@@ -830,9 +855,9 @@ tarball hash.
     `npm already has this version with SHA-256 ...`: do not re-run; the same run fails the same way.
     Treat it as a mismatch before npm publication and fix the source.
 - **Verify npm and publish GitHub Release failed.** If readback timed out, or if it stopped for
-  another reason than other bytes, such as a 503 answer or a broken connection, re-run only the
-  failed job. It continues checking the published version without another npm command. If the
-  registry serves other bytes, stop. The Release stays a draft until exact bytes match the approved
+  another reason than other bytes, such as a 503 answer or a broken connection that did not end
+  within 20 minutes, re-run only the failed job. It continues checking the published version without
+  another npm command. If the registry serves other bytes, stop. The Release stays a draft until exact bytes match the approved
   hash.
 - **The version is already on npm with other bytes, or was removed.** The plan job stops before
   approval. npm never accepts a second publication of a name and version, even after an unpublish. Corrected bytes need a new version, together with eosa.

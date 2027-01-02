@@ -8,6 +8,7 @@ import { canonicalJson } from "../../../src/content-addressing/canonical-json.js
 import { calculateLengthPrefixedSha256 } from "../../../src/content-addressing/length-prefixed-sha256.js"
 import { publishHistoricalLocalRunResult } from "./historical-run-artifacts.js"
 import {
+  defaultFixtureStageCases,
   FIXTURE_KEY,
   type FixturePlanSchema,
   fixtureAuthoring,
@@ -16,14 +17,10 @@ import {
 } from "./stored-run-fixtures.js"
 
 export const LEGACY_CASES = [
-  { plan: "v1", repeats: 1, paused: true },
-  { plan: "v1", repeats: 1, paused: false },
-  { plan: "v2", repeats: 2, paused: true },
-  { plan: "v2", repeats: 2, paused: false },
-  { plan: "v3", repeats: 1, paused: true },
-  { plan: "v3", repeats: 1, paused: false },
-  { plan: "v3", repeats: 2, paused: true },
-  { plan: "v3", repeats: 2, paused: false },
+  { plan: "v5", repeats: 1, paused: true },
+  { plan: "v5", repeats: 1, paused: false },
+  { plan: "v5", repeats: 2, paused: true },
+  { plan: "v5", repeats: 2, paused: false },
 ] as const satisfies readonly {
   plan: FixturePlanSchema
   repeats: number
@@ -47,8 +44,10 @@ export function legacyCaseName(entry: (typeof LEGACY_CASES)[number]): string {
 
 export function sealedLegacyPlanDigest(plan: FixturePlanSchema, repeats: number): string {
   return createLocalDockerCyclePlan(fixtureAuthoring(plan, repeats), {
+    forSelfImprovementGate: true,
     approvedDraftDigest: `sha256:${"a".repeat(64)}`,
     proposalDigest: `sha256:${"b".repeat(64)}`,
+    stageCases: defaultFixtureStageCases(),
   }).content_digest
 }
 

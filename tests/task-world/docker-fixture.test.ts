@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -10,11 +11,15 @@ import {
   type TaskWorldDockerFixtureInput,
 } from "../../src/application/task-world/docker-fixture.js"
 import { createDockerAttemptStore } from "../../src/runtime/docker-store.js"
+import { type FolderMove, moveFolderDuring } from "../runtime/move-folder-fixture.js"
 
 const roots = new Set<string>()
+let move: FolderMove | undefined
 const nonRootHost = (process.getuid?.() ?? 0) > 0 && (process.getgid?.() ?? 0) > 0
 
 afterEach(async () => {
+  move?.restore()
+  move = undefined
   for (const root of roots) await rm(root, { recursive: true, force: true })
   roots.clear()
 })
@@ -113,6 +118,67 @@ describe.skipIf(!nonRootHost)("Goppi-owned model-free task-world preparation", (
     })
     expect(await readdir(fixture.workspaceRoot)).toEqual([])
   })
+
+  it("asks to run again when the attempt folder is away for a moment at the first lookup", async () => {
+    const fixture = await createFixture()
+    const store = await createDockerAttemptStore(fixture.input.project_root)
+    const attempt = join(fixture.input.project_root, ".goppi/docker-attempts/fixture-one")
+    await store.reserve({
+      attempt_id: "fixture-one",
+      request_digest: `sha256:${"1".repeat(64)}`,
+      image_repo_digest: `node@sha256:${"2".repeat(64)}`,
+      image_id: `sha256:${"3".repeat(64)}`,
+      platform: "linux",
+      architecture: "amd64",
+      container_name: "existing-attempt",
+      project_scope_id: store.projectScopeId,
+    })
+    move = moveFolderDuring({ folder: attempt, when: ({ path }) => path === attempt, span: 1 })
+    await expect(runTaskWorldDockerFixture(fixture.input)).rejects.toMatchObject({
+      code: "fixture_attempt_changed",
+      nextAction: undefined,
+    })
+    expect([move.moved(), move.inPlace()]).toEqual([true, true])
+    expect(await readdir(fixture.workspaceRoot)).toEqual([])
+    move.restore()
+    await expect(runTaskWorldDockerFixture(fixture.input)).rejects.toMatchObject({
+      code: "fixture_attempt_exists",
+    })
+  })
+
+  it("points to a recorded attempt whose folder is away for a moment at the last lookup", async () => {
+    const fixture = await createFixture()
+    const docker = join(fixture.workspaceRoot, "..", "docker")
+    // It accepts the image and refuses the container, so the attempt is recorded and then fails.
+    await writeFile(
+      docker,
+      [
+        "#!/bin/sh",
+        '[ "$1" = --context ] && shift 2',
+        'case "$1 $2" in',
+        '"context show") echo default ;;',
+        '"version --format") echo 29.9.2 ;;',
+        '"info --format") case "$3" in *Security*) echo "[]" ;; *) echo \'"ENGINE"\' ;; esac ;;',
+        `"image inspect") echo '[{"Id":"sha256:${"b".repeat(64)}","Os":"linux","Architecture":"amd64","RepoDigests":["${fixture.input.image_repo_digest}"]}]' ;;`,
+        "*) exit 125 ;;",
+        "esac",
+        "",
+      ].join("\n"),
+    )
+    await chmod(docker, 0o700)
+    const attempt = join(fixture.input.project_root, ".goppi/docker-attempts/fixture-one")
+    move = moveFolderDuring({
+      folder: attempt,
+      when: ({ path, stack }) =>
+        path === attempt &&
+        existsSync(join(attempt, "00-reserved.json")) &&
+        stack().includes("hasDockerAttemptState"),
+      span: 1,
+    })
+    const outcome = await runTaskWorldDockerFixture({ ...fixture.input, docker_executable: docker })
+    expect([move.moved(), move.inPlace()]).toEqual([true, true])
+    expect(outcome).toMatchObject({ kind: "unavailable", next_action: "inspect_docker_attempt" })
+  }, 30_000)
 
   it("refuses a base file whose diagnostic edit would exceed the scan limit", async () => {
     const fixture = await createFixture(false, 8 * 1024 * 1024)

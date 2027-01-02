@@ -147,6 +147,11 @@ describe("semantic architecture policy", () => {
       'spawnSync("git", [], { cwd, env: { ...readOnlyGitEnvironment(), GIT_AUTHOR_NAME: "a" } })',
       false,
     ],
+    [
+      "an allocation limit",
+      'spawnSync("git", [], { cwd, env: { ...readOnlyGitEnvironment(), GIT_ALLOC_LIMIT: "1" } })',
+      false,
+    ],
     ["no options", 'spawnSync("git", [])', true],
     ["no environment", 'spawnSync("git", [], { cwd })', true],
     ["an empty environment", 'spawnSync("git", [], { cwd, env: {} })', true],
@@ -369,6 +374,44 @@ export const text = spawn();`,
     async (_label, files, expectedRule, expected) => {
       const { findings } = await inspect(files)
       expect(findings.some(({ rule }) => rule === expectedRule)).toBe(expected)
+    },
+  )
+
+  it.each([
+    ['export * from "node:module"', "node:module", true],
+    [
+      'export * from "node:module"; export { createRequire } from "./unrelated.js"',
+      "application/task-world/unrelated.ts",
+      false,
+    ],
+    ['export type * from "node:module"', undefined, false],
+  ] as const)(
+    "checks the createRequire origin through a barrel with %s",
+    async (reexport, origin, forbidden) => {
+      const source = "application/task-world/materialize.ts"
+      const barrel = "application/task-world/barrel.ts"
+      const { graph, findings } = await inspect({
+        [source]: 'import * as entry from "./barrel.js"; void entry.createRequire',
+        [barrel]: reexport,
+        "application/task-world/unrelated.ts": "export const createRequire = () => 1",
+      })
+      const binding = graph.bindings.find(({ local }) => local === "entry")
+      if (origin === undefined) {
+        expect(binding?.origins).toEqual([{ module: barrel, name: "*" }])
+      } else {
+        expect(binding?.origins).toContainEqual({ module: origin, name: "createRequire" })
+      }
+      expect(findings.filter(({ rule }) => rule === "TASK_WORLD_UNSUPPORTED_SYNTAX")).toEqual(
+        forbidden
+          ? [
+              {
+                rule: "TASK_WORLD_UNSUPPORTED_SYNTAX",
+                path: [source, barrel, "node:module"],
+                message: "Do not acquire a dynamic CommonJS loader in task-world code.",
+              },
+            ]
+          : [],
+      )
     },
   )
 

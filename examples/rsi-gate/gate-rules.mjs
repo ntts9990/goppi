@@ -15,7 +15,7 @@ import { readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "nod
 import { basename, dirname, join, resolve } from "node:path"
 
 export const CONTRACT_SCHEMA_URL = new URL(
-  "../../resources/rsi-gate/rsi_gate_result.v1.schema.json",
+  "../../resources/rsi-gate/rsi_gate_result.v2.schema.json",
   import.meta.url,
 )
 
@@ -44,6 +44,14 @@ export const COMPARISON_REASONS = definitions.comparison_reasons.const
 export const CONCLUSION_TABLE = definitions.conclusion_table.const
 /** The required conditions and the rejection codes of each. */
 export const CONDITION_RULES = definitions.condition_rules.const
+/** What a person or the gate runner does after each baseline code. */
+export const BASELINE_NEXT_STEPS = definitions.baseline_next_steps.const
+/** The table that maps one output of Eosa to an independent check status and reasons. */
+export const EOSA_OUTPUT_TABLE = definitions.eosa_output_table.const
+/** The only measurement policy schema that the RSI gate accepts. */
+export const REQUIRED_MEASUREMENT_POLICY_SCHEMA = "goppi.measurement_policy.v2"
+/** Typed pre-call refusal code when a plan does not use `goppi.measurement_policy.v2`. */
+export const PLAN_POLICY_UNSUPPORTED_CODE = "RSI_GATE_MEASUREMENT_POLICY_UNSUPPORTED"
 /** The facts that add a review reason for the reviewer. No fact changes a verdict. */
 export const REVIEW_FACTS = definitions.review_facts.const
 export const INDEPENDENT_CHECK_ITEMS = constants("independent_check_item")
@@ -77,10 +85,7 @@ export function evaluateRsiGate({ registrationText, callText }) {
   const call = parse(callText)
   const reasons = new Set()
   if (holdsQuickCheckResult(call.value)) reasons.add("quick_check_not_evidence")
-  const validRegistration =
-    registration.ok &&
-    conforms(definitions.registration, registration.value) &&
-    sealedSetConsistent(registration.value)
+  const validRegistration = registrationValid(registration)
   const validCall = call.ok && conforms(definitions.call, call.value)
   if (!validRegistration || !validCall) reasons.add("gate_input_invalid")
 
@@ -118,7 +123,7 @@ export function evaluateRsiGate({ registrationText, callText }) {
   const rejections = REJECTION_REASONS.filter((reason) => reasons.has(reason))
   const verdict = rejections.length > 0 ? "rejected" : "human_review_required"
   const result = {
-    schema: "goppi.rsi_gate_result.v1",
+    schema: "goppi.rsi_gate_result.v2",
     loop_id: validRegistration ? registration.value.loop_id : null,
     verdict,
     exit_code: VERDICT_EXIT_CODES[verdict],
@@ -129,6 +134,7 @@ export function evaluateRsiGate({ registrationText, callText }) {
     registration_digest: digestText(registrationText),
     call_digest: digestText(callText),
     candidate_change_digest: validCall ? call.value.candidate.change_digest : null,
+    baseline: setup?.baseline ?? null,
     conditions,
     comparison_run: sealed?.comparison_run ?? null,
     comparison_result: sealed?.comparison_result ?? null,
@@ -152,6 +158,141 @@ export function evaluateRsiGate({ registrationText, callText }) {
   return result
 }
 
+/**
+ * Checks the measurement policy of a plan before the gate runner reads the version in use, takes a
+ * call from the call budget or starts a comparison. The RSI gate accepts only
+ * `goppi.measurement_policy.v2`; plans with `goppi.measurement_policy.v3` or any other/missing
+ * policy are refused immediately with zero calls.
+ */
+export function checkPlanPolicyBeforeComparison(plan) {
+  const record = isRecord(plan)
+  const rawPolicy =
+    record && Object.hasOwn(plan, "measurement_policy") ? plan.measurement_policy : undefined
+  const hasPolicyProp = rawPolicy !== undefined
+  const rawObjectSchema =
+    hasPolicyProp && isRecord(rawPolicy) && Object.hasOwn(rawPolicy, "schema")
+      ? rawPolicy.schema
+      : undefined
+  const policyObjectValid = rawObjectSchema !== undefined
+  const fromPolicyObject = policyObjectValid ? rawObjectSchema : undefined
+  const fromField =
+    record && Object.hasOwn(plan, "measurement_policy_schema")
+      ? plan.measurement_policy_schema
+      : undefined
+  const invalidPolicyProp = hasPolicyProp && !policyObjectValid
+  const conflict =
+    !invalidPolicyProp &&
+    fromPolicyObject !== undefined &&
+    fromField !== undefined &&
+    fromPolicyObject !== fromField
+  const policySchema =
+    invalidPolicyProp || conflict ? null : (fromPolicyObject ?? fromField ?? null)
+  if (policySchema === REQUIRED_MEASUREMENT_POLICY_SCHEMA)
+    return {
+      proceed: true,
+      exit_code: null,
+      code: null,
+      reason: null,
+      policy_schema: REQUIRED_MEASUREMENT_POLICY_SCHEMA,
+      loop_view: null,
+      next_steps: [],
+    }
+  const recordedSchema =
+    typeof policySchema === "string" && policySchema.length > 0 ? policySchema : null
+  const reason = conflict
+    ? `Plan declares conflicting measurement policies (${String(fromPolicyObject)} vs ${String(fromField)}); the RSI gate accepts only ${REQUIRED_MEASUREMENT_POLICY_SCHEMA}.`
+    : recordedSchema !== null
+      ? `Plan uses ${recordedSchema}; the RSI gate accepts only ${REQUIRED_MEASUREMENT_POLICY_SCHEMA}.`
+      : `Plan measurement policy schema is missing or invalid; the RSI gate accepts only ${REQUIRED_MEASUREMENT_POLICY_SCHEMA}.`
+  const nextSteps =
+    recordedSchema === "goppi.measurement_policy.v3"
+      ? [
+          `Lock a ${REQUIRED_MEASUREMENT_POLICY_SCHEMA} plan with --for-self-improvement-gate for the RSI gate, or run goppi cycle and goppi run show outside the RSI gate for goppi.measurement_policy.v3.`,
+        ]
+      : [
+          `Lock a ${REQUIRED_MEASUREMENT_POLICY_SCHEMA} plan with --for-self-improvement-gate before calling the RSI gate.`,
+        ]
+  return {
+    proceed: false,
+    exit_code: VERDICT_EXIT_CODES.rejected,
+    code: PLAN_POLICY_UNSUPPORTED_CODE,
+    reason,
+    policy_schema: recordedSchema,
+    loop_view: loopView({ verdict: "rejected", reason_codes: ["gate_input_invalid"] }),
+    next_steps: nextSteps,
+  }
+}
+
+/**
+ * The check that a gate runner makes before it takes a call from the call budget. So a baseline
+ * that is not the version in use costs no call and no comparison.
+ *
+ * `comparedDigest` is the baseline that the comparison will use, from the proposal record that the
+ * plan names. `inUseDigest` is the version in use now. The rules are those of the gate. When
+ * `proceed` is true, write `baseline` in the call as it is, and do not read the two values again.
+ * Without `proceed`, no call was made: the loop receives `loop_view`, and a person receives
+ * `next_steps`.
+ *
+ * A person can use the same check before they adopt a candidate that the gate sent to them.
+ */
+export function checkBaselineBeforeComparison({ registrationText, comparedDigest, inUseDigest }) {
+  const registration = parse(registrationText)
+  const baseline = {
+    compared_digest: digestOrNull(comparedDigest),
+    in_use_before_digest: digestOrNull(inUseDigest),
+  }
+  const reasons = registrationValid(registration)
+    ? baselineReasons(registration.value.baseline_digest, {
+        ...baseline,
+        in_use_after_digest: baseline.in_use_before_digest,
+      })
+    : ["gate_input_invalid"]
+  if (reasons.length === 0)
+    return { proceed: true, exit_code: null, loop_view: null, next_steps: [], baseline }
+  return {
+    proceed: false,
+    exit_code: VERDICT_EXIT_CODES.rejected,
+    loop_view: loopView({ verdict: "rejected", reason_codes: reasons }),
+    next_steps: baselineNextSteps(reasons),
+    baseline,
+  }
+}
+
+/** What to do after the baseline codes in a list of reason codes. */
+export function baselineNextSteps(reasons) {
+  return BASELINE_NEXT_STEPS.filter((entry) => reasons.includes(entry.reason_code)).map(
+    (entry) => entry.next_step,
+  )
+}
+
+/** A value that is not a digest is not known: null. The gate never reads it as a pass. */
+export function digestOrNull(value) {
+  return conforms(definitions.digest, value) ? value : null
+}
+
+function registrationValid({ ok, value }) {
+  return ok && conforms(definitions.registration, value) && sealedSetConsistent(value)
+}
+
+/**
+ * The baseline codes, in the order of the contract. No code means that the registered baseline,
+ * the baseline of the comparison and the version in use at the two times are one version.
+ */
+function baselineReasons(registered, baseline) {
+  const {
+    compared_digest: compared,
+    in_use_before_digest: before,
+    in_use_after_digest: after,
+  } = baseline
+  const { reasons, fail } = collector()
+  const known = (...values) => !values.includes(null)
+  fail(!known(compared, before, after), "baseline_not_recorded")
+  fail(known(compared) && compared !== registered, "baseline_mismatch")
+  fail(known(before) && before !== registered, "baseline_outdated")
+  fail(known(before, after) && after !== before, "baseline_changed_during_comparison")
+  return reasons
+}
+
 /** A condition without a code, or with a sealed code, needs the evidence part of the call. */
 function readsEvidence({ rejection_codes: codes }) {
   return codes.length === 0 || codes.some((code) => SEALED_REJECTION_REASONS.includes(code))
@@ -166,7 +307,7 @@ function readsEvidence({ rejection_codes: codes }) {
 export function loopView(result) {
   const setup = result.reason_codes.filter((reason) => SETUP_REJECTION_REASONS.includes(reason))
   const view = {
-    schema: "goppi.rsi_gate_loop_view.v1",
+    schema: "goppi.rsi_gate_loop_view.v2",
     verdict: result.verdict,
     reason_codes:
       result.verdict !== "rejected"
@@ -219,6 +360,9 @@ function judgeSetup(registration, call) {
   fail(measured.evaluator_digest !== registered.evaluator_digest, "evaluator_changed")
   fail(measured.gate_digest !== registered.gate_digest, "gate_changed")
 
+  // The baseline and the version in use. A person or the gate runner writes them, not the loop.
+  reasons.push(...baselineReasons(registration.baseline_digest, binding.baseline))
+
   // The call budget counts the calls that use the sealed set. It is not the significance budget.
   const budget = registration.call_budget
   const sealedCall = binding.sealed_call
@@ -235,6 +379,7 @@ function judgeSetup(registration, call) {
 
   return {
     reasons,
+    baseline: { registered_digest: registration.baseline_digest, ...binding.baseline },
     call_budget: { call_index: sealedCall.call_index, max_calls: budget.max_calls },
   }
 }
@@ -336,6 +481,15 @@ function judgeSealed(registration, call) {
     ),
     "independent_check_design_mismatch",
   )
+
+  // A test that failed after the model opened an image, with a plan that does not declare images, can
+  // fail because the model did not get the image. It then shows nothing about the harness.
+  const imageFailures = evidence.unplanned_image_failures ?? { status: "not_known" }
+  fail(
+    imageFailures.status === "counted" && imageFailures.baseline + imageFailures.candidate > 0,
+    "unplanned_image_failure",
+  )
+  fail(imageFailures.status === "not_known", "unplanned_image_failures_not_known")
 
   // Only `pass` passes. The gate reads a warning of Goppi as a regression.
   const regression = evidence.regression.read

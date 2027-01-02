@@ -3,6 +3,7 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { type ApprovedEvalsetBundle, loadApprovedEvalset } from "../../evalset/storage.js"
+import { assertNotRemovedGoppiDocumentWithPolicy } from "../../measurement/document-version.js"
 import {
   ensurePrivateProjectDirectory,
   type ReadProjectByteBudget,
@@ -43,6 +44,7 @@ import {
   LegacyPiRuntimeUnavailableError,
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
+import { checkExecutionPolicy } from "./plan-policy.js"
 
 type NativePiProfile = AnyNativePiProfileMaterialization
 type ProfileCases = readonly Readonly<{ case_id: string; budget: { max_tokens: number } }>[]
@@ -75,6 +77,15 @@ export function assertLocalNativeRolloutBudget(
   }
 }
 
+/** The checks of the local programs, which read no approved case. */
+export async function validateLocalNativePlanExecutables(
+  plan: Pick<LocalNativeCyclePlan, "runner" | "verifier">,
+  piRuntime?: NativePiRuntimePaths,
+): Promise<void> {
+  await verifyPiRuntime(plan, piRuntime)
+  await validateExecutables(plan)
+}
+
 export async function validateLocalNativePlanResources(
   projectRoot: string,
   planInput: LocalNativeCyclePlan,
@@ -84,12 +95,15 @@ export async function validateLocalNativePlanResources(
     piRuntime?: NativePiRuntimePaths
     approved?: ApprovedEvalsetBundle
     proposal?: ProposalArtifact
+    /** The caller has just run validateLocalNativePlanExecutables for this runner and verifier. */
+    executablesChecked?: boolean
   }> = {},
-): Promise<HarnessInventory> {
+): Promise<Readonly<{ inventory: HarnessInventory; approved: ApprovedEvalsetBundle }>> {
+  assertNotRemovedGoppiDocumentWithPolicy(planInput)
   const plan = LocalNativeCyclePlanSchema.parse(planInput)
   if (isLegacyPiRunnerProfile(plan.runner.profile)) throw new LegacyPiRuntimeUnavailableError()
-  await verifyPiRuntime(plan, options.piRuntime)
-  await validateExecutables(plan)
+  if (options.executablesChecked !== true)
+    await validateLocalNativePlanExecutables(plan, options.piRuntime)
   const readOptions = {
     ...(options.evalsetMaxBytes === undefined ? {} : { maxBytes: options.evalsetMaxBytes }),
     ...(options.readBudget === undefined ? {} : { budget: options.readBudget }),
@@ -120,18 +134,21 @@ export async function validateLocalNativePlanResources(
   if (plan.runner.profile === "claude_code_2_1_341_native")
     createClaudePreviewSystemPromptControl(inventory)
   nativeResourcePaths(plan, inventory)
-  return inventory
+  return { inventory, approved }
 }
 export async function prepareLocalNativeCycle(
   input: Readonly<{
+    forSelfImprovementGate?: boolean
     projectRoot: string
     plan: LocalNativeCyclePlan
     runAlias: string
     piRuntime?: NativePiRuntimePaths
   }>,
 ) {
+  assertNotRemovedGoppiDocumentWithPolicy(input.plan)
   const plan = LocalNativeCyclePlanSchema.parse(input.plan)
   if (isLegacyPiRunnerProfile(plan.runner.profile)) throw new LegacyPiRuntimeUnavailableError()
+  await checkExecutionPolicy(input.projectRoot, plan, input, "start")
   const authority = await readWorkspaceAuthority(input.projectRoot)
   const verifiedBase = await verifyPiRuntime(plan, input.piRuntime)
   await validateExecutables(plan)

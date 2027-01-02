@@ -3,7 +3,8 @@ import { hostname } from "node:os"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { NO_OUTPUT } from "./captured-stream.js"
 import type { LocalProcessExecutionOptions } from "./local-process-contracts.js"
-import { placeNativeExecutable } from "./native-cache.js"
+import { removeRunsOfDeadOwners } from "./native-abandoned-runs.js"
+import { placeNativeExecutable, reuseNativeExecutable } from "./native-cache.js"
 import {
   type AnyLocalNativeExecutor,
   type AnyNativeProcessRequest,
@@ -16,6 +17,7 @@ import {
   type NativeRecoveryResult,
   validateAnyNativeProcessRequest,
 } from "./native-contracts.js"
+import { isNoSpace, saysNoSpace, warnOfFullPlace } from "./native-full-place.js"
 import { runNativeProcess } from "./native-kernel.js"
 import { NativeMaterialError, readNativeExecutable } from "./native-material.js"
 import { isSupportedNativePlatform } from "./native-platform.js"
@@ -26,7 +28,6 @@ import {
   NativeRunDirectoryError,
   type OwnedNativeRunDirectory,
   projectPackageType,
-  removeAbandonedNativeRunDirectories,
   removeNativeRunDirectory,
 } from "./native-run-directory.js"
 import {
@@ -67,6 +68,8 @@ export function createLocalNativeExecutor(
     storePromise ??= createNativeAttemptStore(input.projectRoot)
     return storePromise
   }
+  // This hint selects a comparison strategy only. Each launch reads both files in full.
+  let previous: AnyNativeProcessRequest["executable"] | undefined
   const active = new Set<string>()
   // Before the first run below a root, the directories that dead runs of this project left there are
   // removed. The root itself is prepared for each run: the system or the user can remove it while
@@ -76,10 +79,10 @@ export function createLocalNativeExecutor(
     const root = await locateNativeRunRoot(storage.root)
     let sweep = swept.get(root)
     if (sweep === undefined) {
-      sweep = removeAbandonedNativeRunDirectories(storage, root, async (attemptId) => {
-        if (active.has(attemptId)) return false
+      sweep = removeRunsOfDeadOwners(storage, root, async (attemptId) => {
+        if (active.has(attemptId)) return true
         const snapshot = await storage.inspect(attemptId)
-        return snapshot !== null && !ownerMayBeAlive(snapshot)
+        return snapshot === null || ownerMayBeAlive(snapshot)
       })
       swept.set(root, sweep)
       // A failure can pass: the next run tries again.
@@ -103,26 +106,55 @@ export function createLocalNativeExecutor(
         if (cause instanceof Error) return unavailable("STORAGE_FAILED", true)
         throw cause
       }
+      /** Where Goppi writes now, to name the place when it is full. */
+      let writingTo = join(storage.root, ".goppi")
       try {
         const existing = await storage.inspect(request.attempt_id)
         if (existing !== null) return existingResult(existing, requestDigest)
-        const material = await readNativeExecutable(request, options?.maxExecutableBytes)
+        const repeated =
+          previous?.path === request.executable.path &&
+          previous.content_digest === request.executable.content_digest
+        const initial = repeated
+          ? undefined
+          : await readNativeExecutable(request, options?.maxExecutableBytes)
         // No attempt is reserved when no directory outside the project can hold the run.
-        const root = await runRoot(storage)
+        const root = await runRoot(storage).catch(async (cause: unknown) => {
+          // The paired read was deferred until placement. Preserve the original
+          // source-first error priority even when placement cannot be reached.
+          if (repeated) await readNativeExecutable(request, options?.maxExecutableBytes)
+          throw cause
+        })
+        const reused = repeated
+          ? await reuseNativeExecutable(
+              storage.root,
+              request,
+              options?.maxExecutableBytes,
+              request.operation === "verifier" && !(await isOwnNode(request)),
+            )
+          : undefined
+        const material =
+          initial ??
+          reused?.material ??
+          (await readNativeExecutable(request, options?.maxExecutableBytes))
         // An executable runs under its requested name, by which multi-call executables pick their
         // function (BusyBox reads argv[0], Ubuntu's Rust coreutils the kernel's AT_EXECFN): in
         // place when its whole link chain is protected, so the kernel follows the links itself,
         // and otherwise as a private copy that keeps the name (echo for /bin/echo, not busybox).
         // The copy stands outside the project, as the run directory does.
         const executable =
-          material.executionSource === "verified_host_system_path"
+          reused?.executable ??
+          (material.executionSource === "verified_host_system_path"
             ? request.executable.path
             : await placeNativeExecutable(storage.root, {
                 digest: request.executable.content_digest,
                 name: basename(request.executable.path),
                 material,
                 unlisted: request.operation === "verifier" && !(await isOwnNode(request)),
-              })
+              }))
+        previous =
+          material.executionSource === "private_content_snapshot" && material.libraries.length === 0
+            ? request.executable
+            : undefined
         await input.snapshotValidator(storage.root, request.harness_snapshot)
         const environment = await privateEnvironment(request, options)
         if (environment === null) return unavailable("PRIVATE_ENVIRONMENT_INVALID", false)
@@ -143,6 +175,7 @@ export function createLocalNativeExecutor(
         active.add(request.attempt_id)
         // The working directory, HOME, the temporary directory and the harness files of the
         // process all stand outside the project.
+        writingTo = root
         const run = await createNativeRunDirectory(
           storage,
           root,
@@ -227,14 +260,21 @@ export function createLocalNativeExecutor(
             throw new NativeSpawnAdmissionRejected(rejection)
           }
         } catch (cause) {
-          // No process started, so nothing uses the directory. If it cannot be removed now, the
-          // run that follows the end of this process removes it.
+          // No process started, so nothing uses the directory. If it cannot be removed now, a
+          // later run finds no record of a program and names the directory to the user.
           await removeNativeRunDirectory(run.owned).catch((removal: unknown) => {
             if (!(removal instanceof Error)) throw removal
           })
           throw cause
         }
         const observed = await runNativeProcess(launch)
+        writingTo = join(storage.root, ".goppi")
+        const failed = observed.process.kind !== "completed" || observed.process.exitCode !== 0
+        if (failed && saysNoSpace(observed.output.stderr.exactText()))
+          warnOfFullPlace(
+            root,
+            `A process of the run failed and wrote an error that says that a disk or a quota is full. Goppi does not know which one. Its working directory, HOME and TMPDIR were in ${root}.`,
+          )
         const receipt = receiptForObservation({
           request,
           requestDigest,
@@ -258,8 +298,12 @@ export function createLocalNativeExecutor(
         }
       } catch (cause) {
         if (cause instanceof NativeSpawnAdmissionRejected) throw cause.rejection
+        if (isNoSpace(cause))
+          warnOfFullPlace(writingTo, `Goppi could not write in ${writingTo}: no free space.`)
         if (cause instanceof NativeRunDirectoryError) {
           if (input.refuseWithoutPlace === true) throw cause
+          for (const place of cause.full)
+            warnOfFullPlace(place, `A run cannot use ${place}: no free space.`)
           return unavailable(cause.code, false)
         }
         if (cause instanceof NativeMaterialError)

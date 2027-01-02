@@ -15,6 +15,7 @@ import {
   ProjectReadBudgetExceededError,
   type ReadProjectByteBudget,
 } from "../../project/artifacts.js"
+import { printableJsonString } from "../../project/display-text.js"
 import { openNonBlockingNoFollow } from "../../project/file-descriptors.js"
 import { syncDirectory } from "../../project/private-filesystem.js"
 import type { ProposalArtifact } from "../../proposals/contracts.js"
@@ -36,6 +37,24 @@ import {
   serializeDockerHarnessSnapshotManifest,
   validateDockerHarnessSnapshot,
 } from "../../runtime/docker-snapshot.js"
+
+/**
+ * The harness has a link. A link can lead out of the harness, and its file can change under another
+ * name, so the harness has only regular files with one name. The message names the first link.
+ */
+export class HarnessLinkError extends TypeError {
+  readonly context: Readonly<{ remediation: string }>
+  constructor(code: "HARNESS_ENTRY_INVALID" | "HARNESS_FILE_INVALID", path: string) {
+    super(code)
+    const link =
+      code === "HARNESS_ENTRY_INVALID"
+        ? `${printableJsonString(path)} is a symbolic link`
+        : `${printableJsonString(path)} is a file with more than one name (a hard link)`
+    this.context = Object.freeze({
+      remediation: `The harness has a link: ${link}. Goppi accepts only regular files in the harness. Put a copy of the file or the directory there, or remove the link if the harness does not need it. Goppi names the first link that it finds, so there can be more. Then run the same command again.`,
+    })
+  }
+}
 
 export type HarnessInventoryFile = Readonly<{
   path: string
@@ -74,6 +93,8 @@ export async function inventoryHarness(
   if (relative(canonicalRoot, harnessRoot).split(sep).join("/") !== relativeHarnessRoot) {
     throw new TypeError("HARNESS_ROOT_INVALID")
   }
+  if ((await lstat(harnessRoot)).isSymbolicLink())
+    throw new HarnessLinkError("HARNESS_ENTRY_INVALID", relativeHarnessRoot)
   const files: HarnessInventoryFile[] = []
   let totalBytes = 0
   const walk = async (directory: string): Promise<void> => {
@@ -87,8 +108,9 @@ export async function inventoryHarness(
         await walk(child)
         continue
       }
-      if (!entry.isFile()) throw new TypeError("HARNESS_ENTRY_INVALID")
       const path = relative(canonicalRoot, child).split(sep).join("/")
+      if (entry.isSymbolicLink()) throw new HarnessLinkError("HARNESS_ENTRY_INVALID", path)
+      if (!entry.isFile()) throw new TypeError("HARNESS_ENTRY_INVALID")
       const component = componentForHarnessPath(path)
       if (component === null || !HarnessPathSchema.safeParse(path).success) {
         throw new TypeError("HARNESS_PATH_UNRECOGNIZED")
@@ -383,6 +405,8 @@ async function readInventoryFile(
   const handle = await openNonBlockingNoFollow(path)
   try {
     const before = await handle.stat({ bigint: true })
+    if (before.isFile() && before.nlink > 1n)
+      throw new HarnessLinkError("HARNESS_FILE_INVALID", harnessPath)
     if (
       !before.isFile() ||
       before.nlink !== 1n ||

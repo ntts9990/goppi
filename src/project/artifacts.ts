@@ -9,6 +9,7 @@ import { PROJECT_FILE_READ_MAX_BYTES, RelativeProjectPathSchema } from "./contra
 import { shellSingleQuote } from "./display-text.js"
 import { ProjectError, storageFailureMayClear } from "./errors.js"
 import { FileReadLimitError, openNonBlockingNoFollow, readFileAtMost } from "./file-descriptors.js"
+import { GOPPI_DIRECTORY, GOPPI_IGNORE_FILE } from "./layout.js"
 import {
   assertNoOrphanPrivateFilePublication,
   atomicReplaceCanonicalJson,
@@ -105,30 +106,53 @@ export async function readProjectFile(
   options: ReadProjectFileOptions = {},
 ): Promise<string> {
   return withPrivateProjectFile(root, input, async (handle, stats, artifact) => {
-    const maxBytes = parseMaxBytes(options.maxBytes)
-    if (maxBytes !== undefined && stats.size > maxBytes) {
-      throw new ProjectArtifactTooLargeError()
-    }
-    const budget = options.budget
-    consumeReadBudget(budget, stats.size)
-    const budgetLimit =
-      budget === undefined
-        ? undefined
-        : Math.min(maxBytes ?? Number.MAX_SAFE_INTEGER, stats.size + budget.remainingBytes)
-    const effectiveLimit = budgetLimit ?? maxBytes
-    const bytes =
-      effectiveLimit === undefined
-        ? await handle.readFile()
-        : await readAtMost(
-            handle,
-            effectiveLimit,
-            budgetLimit !== undefined && budgetLimit < (maxBytes ?? Number.MAX_SAFE_INTEGER),
-          )
-    if (bytes.length > stats.size) consumeReadBudget(budget, bytes.length - stats.size)
+    const bytes = await readPrivateFileBytes(handle, stats, options)
     if (!isUtf8(bytes))
       throw new ProjectError("PATH_INVALID", { artifact, reason: NOT_UTF8_REASON })
     return bytes.toString("utf8")
   })
+}
+
+/**
+ * The bytes of a private project file whose content is not text. The file passes the same access
+ * rule as `readProjectFile`; only the UTF-8 rule is absent. A size limit is necessary.
+ */
+export async function readProjectFileBytes(
+  root: string,
+  input: unknown,
+  options: Readonly<{ maxBytes: number }>,
+): Promise<Buffer> {
+  return withPrivateProjectFile(root, input, (handle, stats) =>
+    readPrivateFileBytes(handle, stats, options),
+  )
+}
+
+async function readPrivateFileBytes(
+  handle: FileHandle,
+  stats: Stats,
+  options: ReadProjectFileOptions,
+): Promise<Buffer> {
+  const maxBytes = parseMaxBytes(options.maxBytes)
+  if (maxBytes !== undefined && stats.size > maxBytes) {
+    throw new ProjectArtifactTooLargeError()
+  }
+  const budget = options.budget
+  consumeReadBudget(budget, stats.size)
+  const budgetLimit =
+    budget === undefined
+      ? undefined
+      : Math.min(maxBytes ?? Number.MAX_SAFE_INTEGER, stats.size + budget.remainingBytes)
+  const effectiveLimit = budgetLimit ?? maxBytes
+  const bytes =
+    effectiveLimit === undefined
+      ? await handle.readFile()
+      : await readAtMost(
+          handle,
+          effectiveLimit,
+          budgetLimit !== undefined && budgetLimit < (maxBytes ?? Number.MAX_SAFE_INTEGER),
+        )
+  if (bytes.length > stats.size) consumeReadBudget(budget, bytes.length - stats.size)
+  return bytes
 }
 
 /**
@@ -319,7 +343,7 @@ export async function ensurePrivateProjectDirectory(root: string, input: unknown
   const projectRelative = parseRelativeProjectPath(input)
   const canonicalRoot = await canonicalProjectRoot(root)
   let current = canonicalRoot
-  for (const segment of projectRelative.split("/")) {
+  for (const [index, segment] of projectRelative.split("/").entries()) {
     current = join(current, segment)
     try {
       await mkdir(current, { mode: PRIVATE_DIRECTORY_MODE })
@@ -330,9 +354,33 @@ export async function ensurePrivateProjectDirectory(root: string, input: unknown
     // Sync existing edges too: a prior attempt may have created the directory
     // but failed before synchronizing its parent.
     await syncDirectory(dirname(current))
+    if (index === 0) await ensureIgnoreFile(canonicalRoot, projectRelative)
   }
   await assertContained(canonicalRoot, current)
   return current
+}
+
+/**
+ * `.goppi/` holds signing keys and hidden cases, so its ignore file exists before anything else is
+ * written there. A project of an earlier version gets it with its next write: a writer that does not
+ * call `ensurePrivateProjectDirectory` calls this first, once it knows that `.goppi/` exists. For
+ * a path outside `.goppi/` this does nothing. Whatever already has the name belongs to the user
+ * and is not read, changed or replaced.
+ */
+export async function ensureIgnoreFile(root: string, projectRelative: string): Promise<void> {
+  if (projectRelative.split("/")[0] !== GOPPI_DIRECTORY) return
+  const target = join(await canonicalProjectRoot(root), GOPPI_IGNORE_FILE.path)
+  try {
+    await lstat(target)
+    return
+  } catch (cause) {
+    if (!isMissing(cause)) throw cause
+  }
+  await publishPrivateFileNoReplace({
+    target,
+    artifact: basename(target),
+    content: GOPPI_IGNORE_FILE.content,
+  })
 }
 
 export async function resolveProjectArtifactPath(root: string, input: unknown): Promise<string> {
@@ -352,7 +400,7 @@ async function inspectProjectArtifactPath(
   let privateNamespace = false
   for (const [index, segment] of segments.entries()) {
     current = join(current, segment)
-    privateNamespace ||= index === 0 && segment === ".goppi"
+    privateNamespace ||= index === 0 && segment === GOPPI_DIRECTORY
     try {
       await verifyCanonicalEntry(current, segment)
       if (privateNamespace && index < segments.length - 1) {
@@ -404,7 +452,7 @@ async function verifyPrivateNamespaceDirectory(
  * a refusal it already made, so a wrong guess here can only under-explain (fall through to the
  * generic remediation) and never soften or repeat the refusal itself.
  *
- * Names the project-relative path, never the private absolute filesystem path (see
+ * Names the path relative to `base`, never the private absolute filesystem path (see
  * PRODUCT_CONTRACT.md: an error must not include a private absolute path), and only proposes
  * `chmod 700` when a fresh lstat shows exactly that condition: a directory, owned by this
  * process, whose mode is not 0700. Each of the following instead gets its own honest text,
@@ -414,9 +462,10 @@ async function verifyPrivateNamespaceDirectory(
  * else entirely (e.g. an ACL denying `open`) and repeating "found mode 0700, required 0700"
  * would be nonsensical and would never let the refusal be resolved.
  */
-async function privateDirectoryRemediation(
+export async function privateDirectoryRemediation(
   path: string,
   relativePath: string,
+  base = "the project root",
 ): Promise<Record<string, string> | undefined> {
   let stats: Awaited<ReturnType<typeof lstat>>
   try {
@@ -442,7 +491,7 @@ async function privateDirectoryRemediation(
     path: relativePath,
     mode,
     required_mode: requiredMode,
-    remediation: `${quoted} is not private: found mode ${mode}, required ${requiredMode}. From the project root, run: chmod ${requiredMode.slice(1)} ${quoted}`,
+    remediation: `${quoted} is not private: found mode ${mode}, required ${requiredMode}. From ${base}, run: chmod ${requiredMode.slice(1)} ${quoted}`,
   }
 }
 

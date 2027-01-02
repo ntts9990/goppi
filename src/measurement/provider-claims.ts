@@ -8,10 +8,10 @@ import {
   parseMeasurementOutput,
   type StableMeasurementClaim,
 } from "./contracts.js"
-import { exactMcNemar, minimumDiscordanceForMidP, tangoScoreInterval } from "./fixed-horizon.js"
+import { tangoScoreInterval } from "./fixed-horizon.js"
 import type { MissingnessSensitivityResult } from "./missingness-sensitivity.js"
 import type { PairedBinarySample } from "./paired.js"
-import type { MeasurementPolicy } from "./policy.js"
+import type { MeasurementPolicyV2 } from "./policy.js"
 
 export const PAIRED_BINARY_SCORE_METHOD = "paired_binary_score_v1" as const
 
@@ -24,19 +24,14 @@ type ClaimContext = Readonly<{
 export function buildCompleteMeasurement(
   context: ClaimContext,
   sample: PairedBinarySample,
-  policy: MeasurementPolicy,
+  policy: MeasurementPolicyV2,
   audit: ConditionAudit,
   sensitivity: MissingnessSensitivityResult,
   readiness: ConfirmationReadinessResult,
 ): MeasurementOutput {
   const fixedPolicy = policy.fixed_horizon
   const informationReady = sample.observed_pairs >= fixedPolicy.minimum_pairs
-  const interval = tangoScoreInterval(
-    sample.counts,
-    policy.schema === "goppi.measurement_policy.v2"
-      ? 2 * fixedPolicy.alpha
-      : Math.min(2 * fixedPolicy.alpha, 0.999_999),
-  )
+  const interval = tangoScoreInterval(sample.counts, 2 * fixedPolicy.alpha)
   const target = targetImprovement(context.stage, sample, policy)
   const nonRegressionRead = nonRegressionClaimRead(
     context.stage,
@@ -45,10 +40,7 @@ export function buildCompleteMeasurement(
     fixedPolicy.non_inferiority_margin,
     sensitivity.confirmation_eligible,
   )
-  const informationLimit =
-    policy.schema === "goppi.measurement_policy.v2"
-      ? `at least ${fixedPolicy.minimum_pairs} complete primary pairs are required`
-      : `at least ${fixedPolicy.minimum_pairs} complete primary pairs and sufficient discordance are required`
+  const informationLimit = `at least ${fixedPolicy.minimum_pairs} complete primary pairs are required`
   const stageLimit = "this claim is not evaluated at the current stage"
   return measurement(audit, [
     claim("catastrophe_absence", context.hard_failures.length === 0 ? "pass" : "fail", {
@@ -171,7 +163,7 @@ export function claimsToSignals(output: MeasurementOutput): readonly EvidenceSig
  */
 export function readImprovementRule(
   sample: Pick<PairedBinarySample, "counts" | "observed_pairs">,
-  policy: MeasurementPolicy,
+  policy: MeasurementPolicyV2,
 ): MeasurementRead {
   return targetImprovement("held_in", sample, policy).read
 }
@@ -179,11 +171,9 @@ export function readImprovementRule(
 function targetImprovement(
   stage: DevelopmentStage,
   sample: Pick<PairedBinarySample, "counts" | "observed_pairs">,
-  policy: MeasurementPolicy,
+  policy: MeasurementPolicyV2,
 ) {
   const informationReady = sample.observed_pairs >= policy.fixed_horizon.minimum_pairs
-  if (policy.schema !== "goppi.measurement_policy.v2")
-    return legacyTargetImprovement(stage, informationReady, sample, policy.fixed_horizon.alpha)
   const interval = tangoScoreInterval(sample.counts, 2 * policy.fixed_horizon.alpha)
   return {
     read: declaredTargetImprovementRead(
@@ -193,34 +183,6 @@ function targetImprovement(
       policy.fixed_horizon.minimum_meaningful_improvement,
     ),
     evidence: { kind: "interval" as const, ...interval },
-  }
-}
-
-function targetImprovementRead(
-  stage: DevelopmentStage,
-  informationReady: boolean,
-  midPValue: number,
-  alpha: number,
-): MeasurementRead {
-  if (stage !== "held_in" || !informationReady) return "not_measured"
-  return midPValue <= alpha ? "pass" : "fail"
-}
-
-function legacyTargetImprovement(
-  stage: DevelopmentStage,
-  informationReady: boolean,
-  sample: Pick<PairedBinarySample, "counts">,
-  alpha: number,
-) {
-  const mcnemar = exactMcNemar(sample.counts)
-  return {
-    read: targetImprovementRead(
-      stage,
-      informationReady && mcnemar.discordant >= minimumDiscordanceForMidP(alpha),
-      mcnemar.mid_p_value,
-      alpha,
-    ),
-    evidence: { kind: "reliability" as const, score: 1 - mcnemar.mid_p_value },
   }
 }
 

@@ -121,14 +121,30 @@ async function prepareCycle(
     ["evalset", ["draft", "--spec", `${base}/evalset-authoring.json`]],
     ["evalset", ["approve", "--draft", draft, "--spec", `${base}/evalset-approval.json`]],
     ["propose", ["import", "--spec", `${base}/proposal-import.json`]],
-    ["config", ["plan", "seal", "--spec", `${base}/native-plan-authoring.json`]],
+    [
+      "config",
+      [
+        "plan",
+        "seal",
+        "--for-self-improvement-gate",
+        "--spec",
+        `${base}/native-plan-authoring.json`,
+      ],
+    ],
   ] as const)
     expect(await run(command, args)).toMatchObject({ status: "success" })
   const plan_id = "synthetic-local-better-proposal-v1-native-plan"
   return {
     root,
     cycle: (...options: readonly string[]) =>
-      run("cycle", ["--plan", plan_id, "--run", "imports", ...options]),
+      run("cycle", [
+        "--plan",
+        plan_id,
+        "--for-self-improvement-gate",
+        "--run",
+        "imports",
+        ...options,
+      ]),
   }
 }
 
@@ -165,7 +181,13 @@ describe("a harness that imports a package of the project", () => {
     roots.push(root)
     await importInRunner(root)
     await expect(
-      runLocalAaPair({ projectRoot: root, plan, alias: "imports", dockerExecutable: "/none" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan,
+        alias: "imports",
+        dockerExecutable: "/none",
+      }),
     ).rejects.toMatchObject(REFUSED)
     await expectNoAttempt(root)
   }, 60_000)
@@ -234,7 +256,13 @@ describe("a verifier that uses a package of the project", () => {
     await installInProject(root)
     const changed = withVerifierCode(plan, importInVerifier)
     await expect(
-      runLocalAaPair({ projectRoot: root, plan: changed, alias: "v", dockerExecutable: "/none" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan: changed,
+        alias: "v",
+        dockerExecutable: "/none",
+      }),
     ).rejects.toMatchObject(VERIFIER_REFUSED)
     await expectNoAttempt(root)
   }, 60_000)

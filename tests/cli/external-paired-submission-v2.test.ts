@@ -126,7 +126,7 @@ describe("external paired submission v2 through the CLI", () => {
     expect((await submit("one")).exit).toBe(0)
   })
 
-  it("refuses repo_head, which this release cannot grade, and keeps the slot open", async () => {
+  it("refuses repo_head for a case that takes a text, and keeps the slot open", async () => {
     const example = JSON.parse(
       await readFile(
         new URL("../../examples/external-submission/repo-head.submission.json", import.meta.url),
@@ -135,7 +135,7 @@ describe("external paired submission v2 through the CLI", () => {
     )
     const refused = await submit("one", { artifact: example.artifact })
     expect(refused.exit).toBe(3)
-    expect(refused.data.failure_code).toBe("EXTERNAL_PAIRED_REPO_HEAD_NOT_GRADED")
+    expect(refused.data.failure_code).toBe("EXTERNAL_PAIRED_ARTIFACT_KIND_MISMATCH")
     expect((await submit("one")).exit).toBe(0)
   })
 

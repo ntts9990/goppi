@@ -23,6 +23,8 @@ import {
 } from "../../src/cli/cycle-progress.js"
 import { runCli } from "../../src/cli/run.js"
 import { withLocalExecutionSignalHandlers } from "../../src/cli/signal-cancellation.js"
+import { developmentStageCaseIds } from "../../src/evalset/stage-partition.js"
+import { loadApprovedEvalset } from "../../src/evalset/storage.js"
 import {
   type DockerProcessRequest,
   type LocalDockerExecutor,
@@ -515,7 +517,15 @@ describe("cycle progress through the CLI", () => {
     })
     const output = { stdout: "", stderr: "" }
     const exitCode = await runCli(
-      ["cycle", "--docker-plan", project.plan.plan_id, "--run", runAlias, "--json"],
+      [
+        "cycle",
+        "--docker-plan",
+        project.plan.plan_id,
+        "--for-self-improvement-gate",
+        "--run",
+        runAlias,
+        "--json",
+      ],
       {
         cwd: project.root,
         env: {},
@@ -615,11 +625,18 @@ describe("cycle progress through the CLI", () => {
         }),
       },
     }
+    const approvedDraftDigest = await resolveLocalReference(root, "draft", spec.approved_draft)
+    const approved = await loadApprovedEvalset(
+      join(root, "goppi.project.json"),
+      approvedDraftDigest,
+    )
     const plan = createLocalDockerCyclePlan(spec, {
-      approvedDraftDigest: await resolveLocalReference(root, "draft", spec.approved_draft),
+      forSelfImprovementGate: true,
+      approvedDraftDigest,
       proposalDigest: await resolveLocalReference(root, "proposal", spec.proposal),
+      stageCases: developmentStageCaseIds(approved.partition),
     })
-    const stored = await storeLocalDockerCyclePlan(root, plan)
+    const stored = await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
     await storeLocalReference(root, "plan", stored.plan_id, stored.content_digest)
     return { root, docker, plan: stored }
   }

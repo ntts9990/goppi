@@ -24,6 +24,7 @@ import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
 import type { TaskWorldExecutionPolicy } from "../../src/contracts/task-world-execution.js"
 import * as immutableArtifacts from "../../src/project/immutable-artifacts.js"
+import { GOPPI_IGNORE_FILE } from "../../src/project/layout.js"
 import type { CapturedOutput } from "../../src/runtime/captured-stream.js"
 import {
   type DockerProcessReceipt,
@@ -2322,7 +2323,10 @@ describe("Docker recovery generation store", () => {
       project_scope_id: first.projectScopeId,
     })
 
+    // A project of an earlier version has no ignore file: the recovery reservation adds it.
+    await rm(join(root, GOPPI_IGNORE_FILE.path))
     await expect(first.reserveRecovery(attemptId)).resolves.toBe("reserved")
+    expect(await readFile(join(root, GOPPI_IGNORE_FILE.path), "utf8")).toBe("*\n")
     await expect(first.releaseRecovery(attemptId)).rejects.toThrow(
       "fault after release publication",
     )

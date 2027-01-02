@@ -3,8 +3,15 @@ import { z } from "zod"
 export const COMMON_PAIRED_INPUT_SCHEMA = "goppi_eosa.paired_binary_common_input.v1" as const
 export const COMMON_PAIRED_POLICY_SCHEMA = "goppi_eosa.paired_binary_common_policy.v1" as const
 export const COMMON_PAIRED_RESULT_SCHEMA = "goppi_eosa.paired_binary_common_result.v1" as const
+/** Only a result with two or more reasons has this version. Eosa uses v2 for another option. */
+export const COMMON_PAIRED_REASONS_RESULT_SCHEMA =
+  "goppi_eosa.paired_binary_common_result.v3" as const
 export const COMMON_PAIRED_METHOD = "paired_case_mean_percentile_sign_flip.v1" as const
 
+const identifier = z
+  .string()
+  .min(1)
+  .refine((value) => value.isWellFormed())
 const Observed = z
   .object({ status: z.literal("observed"), value: z.union([z.literal(0), z.literal(1)]) })
   .strict()
@@ -38,11 +45,40 @@ export const CommonPairedInputSchema = z
     primary_repeat_index: z.literal(0),
     additional_repeat_slots_excluded: z.number().int().nonnegative().safe(),
     cases: z
-      .array(z.object({ case_id: z.string().min(1), baseline: Arm, candidate: Arm }).strict())
+      .array(z.object({ case_id: identifier, baseline: Arm, candidate: Arm }).strict())
       .min(1)
       .max(10_000),
   })
   .strict()
+
+const run = identifier.nullable()
+const ExternalArm = z.discriminatedUnion("status", [
+  Observed.extend({ run }),
+  Missing.extend({ run, reason: Missing.shape.reason.or(z.literal("unplanned_image")) }),
+  EndpointFailure.extend({
+    run,
+    reason: EndpointFailure.shape.reason.or(z.literal("agent_build")),
+  }),
+])
+
+/** External grades have no sealed session order or independently identified runner. */
+export const ExternalPairedInputSchema = CommonPairedInputSchema.extend({
+  schema: z.literal("goppi_eosa.paired_binary_common_input.v2"),
+  source: z.literal("external"),
+  one_means: z.literal("pass"),
+  mixed_order_kept: z.boolean().nullable(),
+  cases: z
+    .array(z.strictObject({ case_id: identifier, baseline: ExternalArm, candidate: ExternalArm }))
+    .min(1)
+    .max(10000),
+}).refine(
+  (input) =>
+    input.split === (input.stage === "held_out" ? "confirm" : "explore") &&
+    new Set(input.cases.map((item) => item.case_id)).size === input.cases.length &&
+    input.cases.every(
+      ({ baseline, candidate }) => baseline.run === null || baseline.run !== candidate.run,
+    ),
+)
 
 export const CommonPairedPolicySchema = z
   .object({
@@ -72,9 +108,12 @@ export type CommonPairedPolicy = z.infer<typeof CommonPairedPolicySchema>
 
 export class CommonPairedInputError extends Error {
   readonly name = "CommonPairedInputError"
-  readonly code = "COMMON_PAIRED_INPUT_INVALID"
-  constructor() {
-    super("COMMON_PAIRED_INPUT_INVALID")
+  constructor(
+    readonly code:
+      | "COMMON_PAIRED_INPUT_INVALID"
+      | "COMMON_PAIRED_RESULT_UNSUPPORTED" = "COMMON_PAIRED_INPUT_INVALID",
+  ) {
+    super(code)
   }
 }
 
@@ -83,7 +122,9 @@ function requireValid(condition: boolean): void {
 }
 
 export function calculateCommonPaired(inputValue: unknown, policyValue: unknown) {
-  const inputParsed = CommonPairedInputSchema.safeParse(inputValue)
+  const inputParsed = z
+    .union([CommonPairedInputSchema, ExternalPairedInputSchema])
+    .safeParse(inputValue)
   const policyParsed = CommonPairedPolicySchema.safeParse(policyValue)
   if (!inputParsed.success || !policyParsed.success) throw new CommonPairedInputError()
   const input = inputParsed.data
@@ -94,6 +135,14 @@ export function calculateCommonPaired(inputValue: unknown, policyValue: unknown)
   for (const item of input.cases) {
     requireValid(!seen.has(item.case_id))
     seen.add(item.case_id)
+    // These v2 reasons cannot be carried by either v1 or v3 statistics reports.
+    for (const arm of [item.baseline, item.candidate]) {
+      if (
+        arm.status !== "observed" &&
+        (arm.reason === "agent_build" || arm.reason === "unplanned_image")
+      )
+        throw new CommonPairedInputError("COMMON_PAIRED_RESULT_UNSUPPORTED")
+    }
   }
   requireValid(policy.bootstrap_indices.length === policy.bootstrap_replicates)
   requireValid(
@@ -146,20 +195,8 @@ export function calculateCommonPaired(inputValue: unknown, policyValue: unknown)
     differences.push(item.candidate.value - item.baseline.value)
   }
   const complete = differences.length
-  const reason =
-    n === 1
-      ? "insufficient_cases"
-      : complete !== n
-        ? "primary_unavailable"
-        : !policy.independent_units
-          ? "independent_units_unasserted"
-          : !policy.sign_flip_invariance
-            ? "sign_flip_invariance_unasserted"
-            : !policy.fixed_sample
-              ? "fixed_sample_unasserted"
-              : !policy.pre_outcome_uniform_sampling
-                ? "pre_outcome_uniform_sampling_unasserted"
-                : null
+  const reasons = blockingReasons(n, complete, policy)
+  const reason = reasons[0] ?? null
   const measured = reason === null
   const orderedUnavailable = [...unavailable.values()].sort((a, b) => {
     const status = Buffer.compare(Buffer.from(a.source_status), Buffer.from(b.source_status))
@@ -177,10 +214,11 @@ export function calculateCommonPaired(inputValue: unknown, policyValue: unknown)
   const interval = measured ? percentileInterval(differences, policy) : null
   const test = measured ? signFlipTest(differences, policy) : null
   return {
-    schema: COMMON_PAIRED_RESULT_SCHEMA,
+    schema: reasons.length > 1 ? COMMON_PAIRED_REASONS_RESULT_SCHEMA : COMMON_PAIRED_RESULT_SCHEMA,
     method: COMMON_PAIRED_METHOD,
     state: measured ? "measured" : "not_measured",
     reason,
+    ...(reasons.length > 1 ? { reasons } : {}),
     stage: input.stage,
     split: input.split,
     primary_repeat_index: 0,
@@ -205,6 +243,19 @@ export function calculateCommonPaired(inputValue: unknown, policyValue: unknown)
     merge_authorized: false,
     execution_authorized: false,
   } as const
+}
+
+/** Every reason that blocks the result, in the priority order of the common policy. */
+function blockingReasons(planned: number, complete: number, policy: CommonPairedPolicy) {
+  const checks = [
+    ["insufficient_cases", planned === 1],
+    ["primary_unavailable", complete !== planned],
+    ["independent_units_unasserted", !policy.independent_units],
+    ["sign_flip_invariance_unasserted", !policy.sign_flip_invariance],
+    ["fixed_sample_unasserted", !policy.fixed_sample],
+    ["pre_outcome_uniform_sampling_unasserted", !policy.pre_outcome_uniform_sampling],
+  ] as const
+  return checks.filter(([, blocks]) => blocks).map(([reason]) => reason)
 }
 
 function percentileInterval(differences: readonly number[], policy: CommonPairedPolicy) {

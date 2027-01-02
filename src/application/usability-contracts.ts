@@ -1,14 +1,11 @@
 import { z } from "zod"
-
 import { DigestSchema } from "../contracts/common.js"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
+import { V2_CONTINUE_UNSTATED_LOCK_ADVICE } from "../measurement/document-version.js"
 import { RelativeProjectPathSchema } from "../project/contracts.js"
 import { RunAttemptDiagnosticsSchema } from "./live-execution/attempt-diagnostics.js"
 import { LocalEvidenceScopeSchema } from "./live-execution/local-evidence-scope-contract.js"
-import {
-  LocalRunClassificationSchema,
-  LocalRunQualityExitCodeSchema,
-} from "./local-run-classification.js"
+import { LocalRunQualityExitCodeSchema, RunOutcomeSchema } from "./local-run-classification.js"
 import { ReadReasonCodeSchema } from "./read-reasons.js"
 
 export const EvalsetInspectionDataSchema = z
@@ -97,6 +94,7 @@ const EvaluateNextActionSchema = z
       .object({
         plan: z.union([LocalAliasSchema, DigestSchema]),
         run_alias: LocalAliasSchema,
+        for_self_improvement_gate: z.literal(false).optional(),
       })
       .strict()
       .readonly(),
@@ -246,8 +244,9 @@ export const RunListItemSchema = z
     assessment_status: ReadQueryAssessmentStatusSchema,
     activity: z.literal("unknown"),
     result_schema: z.string().min(1).max(128).optional(),
-    classification: LocalRunClassificationSchema.optional(),
+    classification: RunOutcomeSchema.optional(),
     reason_codes: ReasonCodesSchema,
+    remediation: z.string().min(1).max(16_384).optional(),
   })
   .strict()
   .readonly()
@@ -276,19 +275,12 @@ const ReservationSummarySchema = z
 
 export const ExistingLocalRunViewSchema = z
   .object({
-    schema: z.enum([
-      "goppi.local_run_view.v1",
-      "goppi.local_run_view.v2",
-      "goppi.local_run_view.v3",
-      "goppi.local_run_view.v4",
-      "goppi.local_run_view.v5",
-      "goppi.local_run_view.v6",
-    ]),
+    schema: z.enum(["goppi.local_run_view.v6", "goppi.local_run_view.v7"]),
     action: z.enum(["cycle", "report", "measure", "gate"]),
     run_id: DigestSchema,
     run_alias: LocalAliasSchema,
     command_completed: z.literal(true),
-    classification: LocalRunClassificationSchema,
+    classification: RunOutcomeSchema,
     quality_exit_code: LocalRunQualityExitCodeSchema,
     human_review: z.never().optional(),
     merge_authorized: z.never().optional(),
@@ -298,9 +290,7 @@ export const ExistingLocalRunViewSchema = z
   // Existing run views predate this adapter and carry versioned nested report fields.
   .passthrough()
   .refine(
-    (view) =>
-      (view.schema === "goppi.local_run_view.v5" || view.schema === "goppi.local_run_view.v6") ===
-      (view.evidence_scope !== undefined),
+    (view) => view.evidence_scope !== undefined,
     "only the current local view carries typed evidence scope",
   )
   .readonly()
@@ -309,6 +299,7 @@ const GetRunResultShape = {
   schema: z.literal("goppi.run_get_result.v1"),
   action: z.literal("get_run"),
   ...CommonResultShape,
+  remediation: z.literal(V2_CONTINUE_UNSTATED_LOCK_ADVICE).optional(),
   reservation: ReservationSummarySchema.optional(),
   storage_state: z.enum(["reserved", "complete", "missing", "invalid"]),
   activity: z.literal("unknown"),
@@ -402,13 +393,8 @@ const DiagnosticReservationSchema = z
 
 const DiagnosticOutcomeSchema = z
   .object({
-    result_schema: z.enum([
-      "goppi.local_run_result.v1",
-      "goppi.local_run_result.v2",
-      "goppi.local_run_result.v3",
-      "goppi.local_run_result.v4",
-    ]),
-    classification: LocalRunClassificationSchema,
+    result_schema: z.literal("goppi.local_run_result.v4"),
+    classification: RunOutcomeSchema,
   })
   .strict()
   .readonly()
@@ -418,6 +404,7 @@ export const DiagnoseRunResultDataSchema = z
     schema: z.literal("goppi.diagnostic_bundle.v1"),
     action: z.literal("diagnose_run"),
     ...CommonResultShape,
+    remediation: z.literal(V2_CONTINUE_UNSTATED_LOCK_ADVICE).optional(),
     tool: DiagnosticToolSchema,
     project_config_digest: DigestSchema.optional(),
     run_alias: LocalAliasSchema,

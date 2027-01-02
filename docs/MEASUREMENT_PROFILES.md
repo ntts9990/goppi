@@ -4,6 +4,94 @@ The source repository also contains theoretical policy-v1 directional and policy
 diagnostics. They require development-checkout scripts and are not included in the installed
 package. Their modeled rejection probabilities are not empirical A/A or full-gate evidence.
 
+## Comparison policy v3
+
+Native plan v2 and Docker plan v5 accept this policy for a comparison. Keep the repeat count
+on the plan. Give decimal values as shortest decimal strings, with at most six fractional digits.
+
+```json
+{
+  "measurement_policy": {
+    "schema": "goppi.measurement_policy.v3",
+    "one_means": "pass",
+    "question": "improvement",
+    "improvement_threshold": "0.05"
+  },
+  "gate_policy": {
+    "schema": "goppi.gate_claim_policy.v1",
+    "required_claims": { "same_batch": [], "held_in": [], "held_out": [] }
+  }
+}
+```
+
+Seal with `goppi config plan seal --spec <file> --json` or `config docker-plan seal`.
+The defaults are `error_per_direction: "0.05"`, `missing_outcomes: "count_against_candidate"`
+and, for improvement only, `minimum_pairs: 1`. Only improvement can require a held-in claim.
+Use the usual claim objects with `claim_id` of `target_improvement` or `data_completeness`.
+The latter requires `maximum_case_drop_rate` in the policy. Leave held-out claims empty.
+Goppi derives `screen_requires` from held-in claims. For v3, set `independence_declared` on
+the plan alongside `measurement_policy`. Both `true` and `false` are sealed as written. Omission
+or `null` seals as `null` (no declaration).
+
+For `non_regression`, supply `margin` from `"0"` through `"0.2"` and a threshold no higher than
+`"0.05"`. The lock refuses an unreachable decline. A stage over 200 cases uses the group rule.
+The 10,000-row limit counts both arms and all repeats of all three stages.
+
+If you declared independence, seal also tells you when the plan has too few cases. For
+`improvement`, it checks if the held-in cases can give `better` when every case improves. For
+`non_regression`, it checks if the held-out cases can give `not_worse` when no case changes. The
+`explore` cases of the evaluation set are the held-in cases, and the `confirm` cases are the
+held-out cases. Seal does not refuse such a plan. This is the line for `improvement` with three
+held-in cases:
+
+```text
+Limitation: This plan has 3 held_in cases. This number cannot give better, even if every case improves. That needs at least 5 held_in cases. This is a minimum, not a recommended number. More repeats do not replace cases.
+```
+
+This is the line for `non_regression` with margin `"0.016"` and 12 held-out cases:
+
+```text
+Limitation: This plan has 12 held_out cases. If no case changes, this number cannot give not_worse. With no change, not_worse needs 196 to 200 held_out cases, or 230 or more. This is a minimum, not a recommended number. More repeats do not replace cases.
+```
+
+Here 201 to 229 cases are not enough, because the group rule applies above 200 cases and needs more
+of them. The line gives no number if no number within the row limit is enough. With margin `"0"`, the
+line says that only improved cases can give `not_worse`. No line means only that the result is
+possible. It does not say how probable the result is. JSON output has the same text in
+`limitations`, and `notices` does not change.
+
+Run the sealed plan with `goppi cycle --plan <alias> --run <run> --human` (Docker uses
+`--docker-plan`). Omit the gate flag. Only a passed held-in screen opens held-out.
+Use `goppi run show --run <run> --human` or `goppi report --run <run> --human` to read
+the result and reason, failed requirements, stops, blanks, locked rules and notices. Only repeat
+zero counts. The view shows how many other outcomes it excluded. Unknown or reversed mixed
+order gives `order_not_kept`. A small sample or `unchanged` cannot establish equivalence.
+If a comparison ends `unchanged` or `inconclusive` because an improvement or margin was not met,
+the `Next:` line and `next_action` say that too few cases can be the cause. They first name missing
+outcomes and stops of the new version. They name stops of the old version if a `blocked_by_stopped`
+notice applies. They do not calculate the cause. A critical failure or a margin of 0 has its own text,
+without advice to use more cases. To
+test again, seal a new plan. Do not add cases to a test after its result, because that breaks the
+locked error limit. `goppi gate` and `goppi try` give the same advice as `goppi report`, if the
+Eosa check agrees or did not run.
+A missing independence declaration prevents a comparison. Preserve the original evidence and
+integrity key. Missing or invalid evidence blocks the read. Removed versions give
+`VERSION_NOT_READ`. Use the original reader or start a new reviewed plan.
+
+For an independent check, [export a completed native comparison](PAIRED_EXPORT.md#v4-exchange-format).
+The local gate refuses a comparison without an Eosa check. A favorable answer alone never authorizes
+a change. A true `other_claims_passed` only means the stage has no recorded critical failure.
+
+Use policy v2 only for the self-improvement gate. State `--for-self-improvement-gate` on
+both seal and cycle, including resume. Seal writes a separate `<digest hex>.gate.json`
+beside the plan. Preserve both files. The run reservation also records the statement at
+start. Resealing cannot add a missing statement to either record. Completed results of this
+version remain readable without either statement. This version refuses each comparison run of
+`0.0.6` or earlier, finished or not, with `VERSION_NOT_READ`. Read such a run with the version
+that made it. For an unfinished v2 test without these records, finish
+it with the version that started it or start a new test with a new plan ID. A missing
+statement gives `VERSION_ONLY_FOR_THE_GATE`.
+
 ## Project-declared criteria
 
 Policy v2 is an explicit stable-only declaration for independent-verifier paired binary task success.
@@ -16,15 +104,16 @@ For v2 held-in target improvement, the nominal Tango score interval uses two-sid
 Equality fails. Alpha must be in `(0, 0.5)` with representable confidence tails. Minimum pairs remain
 an information floor, not a power guarantee. Held-out NI keeps its distinct lower-bound comparison
 against negative NI margin. Unsupported cost/scalar/time estimands are rejected rather than relabeled.
-Existing policy v1 retains its exact mid-p screen, parser and digest; explicit Docker plan v3 or v4 or native plan v1 is required to opt
-into policy v2. The local run view discloses the declaration. Empirical A/A and broader finite-sample
-calibration remain pending.
+Policy v2 remains executable only for the self-improvement gate. Removed policy v1 and earlier fixed-order plan versions
+(native v1, Docker v1–v4) are refused with `VERSION_NOT_READ`. The local run view discloses the
+declaration. Empirical A/A and broader finite-sample calibration remain pending.
 
 ### Worst-case pass probability
 
 Alpha is a nominal value in policy v2. The Tango interval is an approximation, so a criterion can
 pass more often than alpha although the true difference does not meet it. The effect is largest
-when there are few pairs.
+when there are few pairs. A pair is the two results of one case: one result of the baseline and one
+result of the candidate. A complete pair has the two results.
 
 Goppi calculates the worst case for one pair count, one alpha and one criterion. The worst case is
 the highest pass probability when the true difference does not meet the criterion. The calculation
@@ -33,6 +122,9 @@ uses the interval of the verdict. It does not change a verdict, a gate or an exi
 The calculation assumes that the cases are a random sample from one large population. Then all pairs
 are independent and have the same outcome probabilities. Within this assumption, the worst case
 covers every rate at which the two arms disagree.
+
+The value is right only when the number of pairs does not depend on the results. If a person stops a
+run or removes cases because of their results, the pass probability can be higher.
 
 **For a fixed set of cases, the pass probability can be higher than the worst case.** When you run
 the same cases again, each case has its own probabilities. Some cases change from run to run, and
@@ -64,50 +156,132 @@ This table gives the worst case for a random sample of cases at alpha 0.05, roun
 | 30 | 6.08% | 8.70% | 7.14% | 5.50% | 5.50% |
 | 80 | 6.26% | 5.69% | 5.19% | 5.34% | 5.65% |
 
-- In this table, the highest values occur with 2 to 5 pairs. From 6 pairs, each value is below 10%.
+- In this table, the highest values occur with 2 to 5 pairs. The value rises and falls between the
+  rows. For example, it is 10.06% for improvement 0.05 and 63 pairs.
 - More pairs do not always decrease the value to 5% or less, because alpha is nominal.
 - A value of 0% means that no result can pass with that pair count. The design cannot show success.
 - If cases are related, for example in one task family, the pairs are not independent. The actual
   probability can then be higher.
 
-Goppi shows a line only when the worst case is above alpha:
+Goppi shows one line when a worst case is above alpha:
 
-- `goppi config plan seal` and `goppi config docker-plan seal` check two pair counts for each stage:
-  `minimum_pairs` and the number of approved cases.
-- `goppi cycle`, `goppi measure`, `goppi gate` and `goppi report` check the complete pairs of each
-  evaluated stage.
+- `goppi config plan seal` and `goppi config docker-plan seal` do not know how many pairs will be
+  complete. For improvement, they check each number from `minimum_pairs` to the approved held-in
+  cases, with a maximum of 200. The line names the number with the highest worst case. If the two
+  stages have enough approved cases for a higher `minimum_pairs`, the line gives this range. A higher
+  minimum lowers the risk, but the risk can stay above alpha.
+- `goppi cycle`, `goppi measure`, `goppi gate` and `goppi report` use the complete held-in pairs of
+  the run that ended.
+- For non-inferiority, all these commands use the approved held-out cases. There, a missing outcome
+  counts against the candidate. A run that passes with missing outcomes also passes with all
+  outcomes. Thus, missing outcomes do not increase the pass probability.
+
+This is the line for a plan with `minimum_pairs` 2 and 12 approved cases in each stage:
 
 ```text
-Limitation: With 3 pairs from a random sample of cases, the improvement criterion can pass in up to 14.5% of evaluations when the true improvement is not more than 0.05. The target is 5%.
+Limitation: A criterion can pass by chance more often than the 5% that this plan allows (alpha). For improvement, the risk is highest if the run ends with 3 complete pairs from its 12 held-in cases. If the true improvement is 5 percentage points or less, this criterion passes by chance in up to 14.5% of runs with 3 pairs. If a held-in outcome is missing, a run that is not paused answers incomplete or rejected, also when this criterion passes. In a new plan, a minimum_pairs above 3 and up to 12 lowers this risk, but not necessarily to 5% or less. If the true decrease is 10 percentage points or more, non-inferiority passes by chance in up to 6.18% of runs with 12 held-out cases. These values assume that the cases are a random sample. With a fixed set of cases, they can be higher.
 ```
 
-The line rounds the probability up to three significant digits. JSON output has the same text in
-`limitations`. The run view schema does not change. In the seal output, `limitations` is an optional
-field of `goppi.local_command_output.v1`. Goppi does not calculate the value above 200 pairs. In that
-case, the line says that the value was not calculated.
+The line rounds each probability up to three significant digits, and the calculation adds one part in
+10^9. Thus, an exact value shows one step larger. For 2 pairs and NI margin 0.20, the exact worst case
+is 16%, and the line shows 16.1%.
+
+The line is about the criteria only, and not about the answer of the run. If an outcome is missing in the
+first repeat, a run that is not paused answers `incomplete` or `rejected`, also when its improvement
+criterion passes. For a plan with more than one repeat, the line names the first repeat, because outcomes
+that are missing only in later repeats do not change the answer, unless they stop the run. For example,
+if connection failures reach a limit of the plan before the last runner attempt, goppi starts no more
+attempts. Then the answer is `incomplete`. A run that pauses with `--pause-after held_in` can answer
+`screened`, also with missing outcomes and an improvement that passed by chance. A gate policy can also
+have more conditions, for example `data_completeness`.
+
+JSON output has the same text in `limitations`. The run view schema does not change. In the seal
+output, `limitations` is an optional field of `goppi.local_command_output.v1`.
+
+Goppi does not calculate the worst case above 200 pairs. There, it can be higher than each value that
+the line names. The line then says that goppi does not calculate this part. With more than 200 approved
+held-in cases, the line does not advise a higher `minimum_pairs`.
 
 No line appears when the worst case for a random sample is at most alpha. This does not show that the
 pass probability of a fixed set of cases is at most alpha.
 
-Goppi does not do this calculation for policy v1. Thus, no line appears with policy v1, and this does
-not show that the pass probability is at most alpha. The default `goppi try` example uses policy v1.
+Goppi does this calculation only for policy v2. Thus, no line about it appears with policy v3, and
+this does not show that the pass probability is at most alpha. The default `goppi try` example uses
+policy v3.
 
 To choose a pair count:
 
 1. Declare alpha and the two margins before you see a result.
-2. Find the lowest pair count that you accept. Declare it as `minimum_pairs`.
-3. Read the worst case for that count and for the planned count. For other counts and margins, use the
-   design diagnostics in a development checkout. `docs/TANGO_DESIGN_DIAGNOSTICS.md` in the source
-   repository describes them.
-4. If the worst case is too high for your decision, add approved cases and increase `minimum_pairs`.
-   Then do step 3 again, because the value does not decrease at each count.
-5. Check separately that the design can find a real improvement. The worst case does not show power.
+2. Approve enough held-out cases for the NI margin. [Too few approved cases](#too-few-approved-cases)
+   gives the numbers.
+3. Find the lowest pair count that you accept. Declare it as `minimum_pairs`.
+4. Seal the plan and read its lines. For other counts and margins, use the design diagnostics in a
+   development checkout. `docs/TANGO_DESIGN_DIAGNOSTICS.md` in the source repository describes them.
+5. If the worst case is too high for your decision, approve more cases and increase `minimum_pairs`.
+   Then do step 4 again with a new plan, because the value does not decrease at each count.
+6. Check separately that the design can find a real improvement. The worst case does not show power.
 
 These steps use the assumption of a random sample. For a fixed set of cases, the worst case is a
 guide and not a limit.
 
 Policy v2 still accepts each positive `minimum_pairs`. The worst case informs a person. It does not
 refuse a plan.
+
+### Too few approved cases
+
+The two seal commands also say when a plan has too few approved cases. This section is about policy v2.
+[Policy v3](#comparison-policy-v3) has its own line. For policy v2, the commands look at the two
+criteria, also when the gate policy does not require them. They do not refuse the plan, and the exit
+code stays 0. A seal shows at most two lines: one from this section, and
+one with the worst case.
+
+**A criterion can never pass.** A criterion needs `minimum_pairs` complete pairs. The interval also
+needs some pairs: for improvement 0.05, two pairs are too few even with the best result. If a stage has
+fewer approved cases than a criterion needs, no result can pass. The line also says what a run with
+perfect results cannot show. This is the line for `minimum_pairs` 12 and 6 approved cases in each stage:
+
+```text
+Limitation: The improvement criterion can never pass: minimum_pairs is 12, but only 6 held-in cases are approved. The non-inferiority criterion can never pass: minimum_pairs is 12, but only 6 held-out cases are approved. With equal results, goppi's rule needs at least 25 held-out cases for non-inferiority. Even with perfect results, a run of this plan cannot show that the candidate is better, so the run answers indeterminate. Approve more cases and seal a new plan. A new plan with minimum_pairs 6 or lower can also pass, but its evidence is weaker.
+```
+
+If the gate policy requires improvement, and improvement can never pass, the line also names the answer
+of the run. The answer is `indeterminate` or `rejected`. With `indeterminate`, the evidence is not
+sufficient. With `rejected`, the gate refuses the candidate, also when all its results are perfect. The
+[report schema](REPORT_SCHEMA.md#exit-code-mapping-and-renderer-versions) describes each answer. Such a
+run ends before the held-out cases, so the seal does not show the worst case of non-inferiority.
+
+In some plans, a run with perfect results gives the same answer with more cases. Then the line does not
+name the answer. Two examples:
+
+- Only the held-out cases are too few. The run can still answer `improvement_observed`, but it does not
+  measure non-inferiority.
+- The gate policy requires a claim that a local run never measures, for example `evaluation_reliability`.
+  The answer stays `indeterminate`.
+
+**No pair changes.** The two results of each held-out pair can be equal. Then Goppi still cannot exclude
+a small drop. With `n` pairs, it can only say that the drop is not more than `z^2 / (n + z^2)`. Here,
+`z` is the one-sided critical value of alpha, for example 1.645 for alpha 0.05. The NI criterion passes
+only if this value is below the margin. The line appears when the approved held-out cases are too few.
+If a criterion can never pass, the line above gives the necessary number of cases, and this line does not
+appear.
+
+```text
+Limitation: If no held-out pair changes and no outcome is missing, goppi can say at most: not worse by more than 18.4 percentage points. This plan allows a drop of 10 percentage points (non_inferiority_margin), so 12 held-out cases with equal results cannot pass the non-inferiority criterion. For this margin, goppi's rule needs at least 25 such cases. With better results, 12 cases can be enough.
+```
+
+This table gives the smallest number of pairs with equal results for alpha 0.05:
+
+| NI margin | Pairs |
+| ---: | ---: |
+| 0.05 | 52 |
+| 0.10 | 25 |
+| 0.20 | 11 |
+
+- If a pair changes from pass to fail, the same margin needs more pairs. If the candidate is better in
+  some pairs, fewer pairs can be enough.
+- No number of pairs is enough for a margin of 0. A plan cannot declare it.
+- These numbers come from the rule of Goppi. Eosa uses a different rule and needs other numbers for the
+  same margin. This does not show that one of the two is wrong.
 
 ## Repeated local execution
 
@@ -287,9 +461,11 @@ either arm. Its cost is unknown with a lower bound of zero, never a measured zer
 failure costs wall time and a unit, not a silent zero.
 
 This rule covers transport failures only. A timeout that a slow provider causes stays a `false`
-for the arm that was running, and the baseline arm always runs first. A failed baseline unit makes
-the candidate look better. The limits of the fixed order and the steps for a baseline failure are
-in [Run order and its limit](LOCAL_NATIVE_EVALUATION.md#run-order-and-its-limit).
+for the arm that was running. Every supported paired plan seals a
+[per-case arm order](LOCAL_NATIVE_EVALUATION.md#seal-the-order-of-the-two-arms), which spreads
+prolonged slowdowns across both arms, though a failed baseline unit still makes the candidate look
+better. The steps for checking a baseline failure are in
+[Run order and its limit](LOCAL_NATIVE_EVALUATION.md#run-order-and-its-limit).
 
 The stable profile accepts only `{ kind: "binary", value: boolean }`. Scalar observations are rejected,
 not coerced, thresholded, or counted as failures. Experimental bounded outcomes may use scalar values
@@ -309,12 +485,12 @@ must be serialized and digest-bound before the run.
 
 | Claim | Estimand | Null | Margin | Alpha | Minimum information | Missingness | Stop rule | Permitted gate effect | Limitation |
 |---|---|---|---|---|---|---|---|---|---|
-| `catastrophe_absence` | Predeclared hard failures in the candidate condition | At least one candidate hard failure occurs | Zero tolerated hard failures | Not used; this is an exact screen | Condition audit and declared candidate execution | Missing units are reported and may block other validity reads, but do not become hard failures | Fixed horizon after the declared run | Disqualifying only; it may fail a candidate, never establish improvement | Absence in a finite evaluation is not proof that a catastrophe cannot occur |
+| `catastrophe_absence` (not measured) | Predeclared hard failures in the candidate condition | At least one candidate hard failure occurs | Zero tolerated hard failures | Not used; this is an exact screen | Condition audit and declared candidate execution | Missing units are reported and may block other validity reads, but do not become hard failures | Fixed horizon after the declared run | Disqualifying only; it may fail a candidate, never establish improvement | Absence in a finite evaluation is not proof that a catastrophe cannot occur |
 | `target_improvement` | Primary-repeat paired candidate-minus-baseline binary success difference | Improvement is at most zero | Zero unless a versioned policy later declares a positive target | Serialized fixed-horizon alpha | `minimum_pairs` complete, condition-matched **primary** pairs and the minimum discordance required by the directional screen | Complete-case primary inference; missing units are separately counted and can fail completeness | Fixed horizon; no early success | Validity evidence at `held_in` only; never merge authority | Same-batch screening is descriptive, and observed delta alone cannot confirm improvement |
 | `non_regression` | Primary-repeat paired candidate-minus-baseline binary success difference | Difference is less than or equal to negative `non_inferiority_margin` | Serialized positive non-inferiority margin | Serialized fixed-horizon alpha | `minimum_pairs` complete primary pairs, a lower interval endpoint above `-margin`, and active missingness sensitivity | Complete-case primary inference plus worst/best-case sensitivity; endpoint failures remain observed false | Fixed horizon; no early success | Validity evidence at `held_out`; a passing interval supplies evidence only | A finite evaluation does not establish universal generalization; confirmation is separately gated |
 | `evaluation_reliability` | Repeat agreement plus actual true A/A and pseudo-A/A decision behavior | Agreement is below `minimum_agreement`, a true A/A tolerance is exceeded, or reliability input is incomplete | `minimum_agreement`, predeclared split count, and exact-binomial false-positive tolerance | Serialized A/A alpha | At least two repeats, a passing condition audit, and the declared true A/A split inventory | Incomplete repeat groups or A/A splits yield `not_measured`; no synthetic agreement value is inserted | Fixed repeat and A/A budgets | Validity: failure or insufficiency blocks stable confirmation | Agreement can miss shared verifier bias and does not establish task representativeness |
 | `data_completeness` | Complete primary pairs divided by planned primary pairs | Case-drop rate exceeds `maximum_case_drop_rate` | Serialized maximum case-drop rate | Not used; this is an audited count | One primary pair per declared task | Only declared missing dispositions count as missing; endpoint failures remain observed failures | Fixed horizon after reconciliation by pair key | Validity: excess drop prevents an all-clear result | Completeness does not show that included cases are representative or conditions are valid |
-| `selection_validity` | Whether the reported candidate belongs to the predeclared selection set and correction family | Selection was adaptive without a declared correction family | Single-candidate selection or a serialized maximum family size | Family alpha when multiple selection is experimental; otherwise not used | One predeclared candidate, or complete family membership and stopped-family provenance | Missing candidate/family membership produces `not_measured` | Fixed selection declaration before outcome access | Conditional validity only; never positive acceptance evidence on its own | Multiple selection remains experimental and cannot satisfy stable confirmation |
+| `selection_validity` (not measured) | Whether the reported candidate belongs to the predeclared selection set and correction family | Selection was adaptive without a declared correction family | Single-candidate selection or a serialized maximum family size | Family alpha when multiple selection is experimental; otherwise not used | One predeclared candidate, or complete family membership and stopped-family provenance | Missing candidate/family membership produces `not_measured` | Fixed selection declaration before outcome access | Conditional validity only; never positive acceptance evidence on its own | Multiple selection remains experimental and cannot satisfy stable confirmation |
 
 For `evaluation_reliability`, the serialized A/A policy binds `alpha` as the nominal true-A/A
 false-positive rate and, when supplied, `max_false_fail_probability` as the allowed false-fail
@@ -377,7 +553,7 @@ budgets. Sequential enablement requires `max_observations`, `max_cost_usd`, and 
 stop is not a success. Each e-process binds its null identifier, alpha, observation count, cost, and
 stop reason. Family enablement requires the declared global-filtration precondition.
 
-Experimental evidence may enrich `target_improvement` or conditional `selection_validity`, but its
+Experimental evidence may enrich `target_improvement` or conditional `selection_validity` (not measured by the local gate), but its
 permitted gate effect is advisory and its stable read remains `not_measured`. Calibration must be
 demonstrated before a future version can widen that authority.
 

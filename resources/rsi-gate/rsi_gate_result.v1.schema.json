@@ -880,12 +880,22 @@
           "classifications": ["indeterminate", "rejected"]
         },
         {
+          "comparison_result_reason": "observed_better_too_few_pairs",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
           "comparison_result_reason": "observed_better_held_in_not_evaluated",
           "comparison_result": "unchanged",
           "classifications": ["indeterminate", "rejected"]
         },
         {
           "comparison_result_reason": "observed_worse_rule_not_met",
+          "comparison_result": "unchanged",
+          "classifications": ["indeterminate", "rejected"]
+        },
+        {
+          "comparison_result_reason": "observed_worse_too_few_pairs",
           "comparison_result": "unchanged",
           "classifications": ["indeterminate", "rejected"]
         },
@@ -988,7 +998,7 @@
         },
         {
           "const": "check_not_supported",
-          "description": "The installed tool does not make this check, or its output has a value that this contract does not know. Update the tool."
+          "description": "The installed tool does not make this check, its output has a value that this contract does not know, or the check did not end normally: it stopped, ran out of time or ended with an exit code other than 0 and 2. When the check did not end normally, find the cause and run the check again before you write the call. In each other case, update the tool or correct its command. A value that is not known can also mean that this contract is older than the tool."
         },
         {
           "const": "arms_not_compared",

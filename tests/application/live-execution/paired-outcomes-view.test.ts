@@ -82,8 +82,13 @@ describe("pair outcomes of held-out", () => {
 
     for (const screen of [first, second]) {
       expect(screen).toContain("Observed change: unchanged\n")
-      // Totals only: no case ID of any stage.
-      expect(screen).not.toContain("case-0")
+      // Totals only on pair-outcome lines, and never any held-out case ID anywhere in the output.
+      expect(screen).not.toContain("case-002")
+      expect(screen).not.toContain("case-005")
+      for (const line of screen
+        .split("\n")
+        .filter((l) => l.startsWith("held_out:") || l.startsWith("held_in:")))
+        expect(line).not.toContain("case-0")
     }
     expect(first).toContain("held_out: 2 of 2 pairs complete. Both failed: 0. Both passed: 2. ")
     expect(second).toContain("held_out: 2 of 2 pairs complete. Both failed: 1. Both passed: 1. ")
@@ -261,7 +266,7 @@ describe("what the pair outcomes count", () => {
 
 describe("a view without pair outcomes", () => {
   it("reads a v6 view without the field as before, with the same exit code", async () => {
-    const view = await (await stored(TWO_BOTH_FAIL)).read("gate")
+    const view = await (await stored(TWO_BOTH_FAIL, { minimumPairs: 4 })).read("gate")
     const { pair_outcomes: _absent, ...accounting } = view.accounting
     const screen = renderView({ ...view, accounting })
 
@@ -287,7 +292,39 @@ describe("a view without pair outcomes", () => {
       "the four pair outcomes must add up to the complete pairs of the stage",
     )
   })
+
+  it("refuses more complete pairs than planned pairs, with exit code 3", async () => {
+    const refused = await exitWithFirstEntry((entry) => ({ ...entry, planned_pairs: 2 }))
+
+    expect(refused.exitCode).toBe(3)
+    expect(refused.stderr).toContain("accounting.pair_outcomes.0: ")
+  })
+
+  it("refuses a stage without a complete pair, with exit code 3", async () => {
+    // The four outcomes are 0 too, so they add up. Only the smallest value of the field refuses it.
+    const refused = await exitWithFirstEntry((entry) => ({
+      ...entry,
+      complete_pairs: 0,
+      both_failed: 0,
+      both_passed: 0,
+      fail_to_pass: 0,
+      pass_to_fail: 0,
+    }))
+
+    expect(refused.exitCode).toBe(3)
+    expect(refused.stderr).toContain("accounting.pair_outcomes.0.complete_pairs: ")
+  })
 })
+
+type Entry = Readonly<Record<string, unknown>>
+
+/** Runs `goppi gate --json` on a view that is good except for its first pair outcomes entry. */
+async function exitWithFirstEntry(change: (entry: Entry) => Entry) {
+  const view = await (await stored(TWO_BOTH_FAIL)).read("gate")
+  const [first = {}, ...rest] = view.accounting.pair_outcomes ?? []
+  const accounting = { ...view.accounting, pair_outcomes: [change(first), ...rest] }
+  return await gateExit({ ...view, accounting })
+}
 
 async function gateExit(view: unknown) {
   let stderr = ""

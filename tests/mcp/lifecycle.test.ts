@@ -1,7 +1,7 @@
 import { PassThrough } from "node:stream"
 
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { sealApplicationCommandResult } from "../../src/application/command-contracts.js"
 import { DELEGATION_CONDUCT_EVIDENCE_LIMITATION } from "../../src/application/live-execution/run-view.js"
@@ -195,6 +195,22 @@ describe("MCP attached execution lifecycle", () => {
     const pending = new Set<Promise<unknown>>([new Promise(() => undefined)])
     await expect(drainActiveOperations(pending, 10)).resolves.toBe(false)
   })
+
+  it("clears the shutdown timer when work settles before the timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const work = Promise.withResolvers<void>()
+      const active = new Set<Promise<unknown>>([work.promise])
+      void work.promise.then(() => active.delete(work.promise))
+      const drained = drainActiveOperations(active, 100)
+      expect(vi.getTimerCount()).toBe(1)
+      work.resolve()
+      await expect(drained).resolves.toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 function successResult(command: "run" | "cycle", data: unknown) {
@@ -212,14 +228,45 @@ function successResult(command: "run" | "cycle", data: unknown) {
 }
 
 function localRunView() {
+  const runId = `sha256:${"a".repeat(64)}`
   return {
-    schema: "goppi.local_run_view.v1",
+    schema: "goppi.local_run_view.v6",
     action: "cycle",
-    run_id: `sha256:${"a".repeat(64)}`,
+    run_id: runId,
     run_alias: "run-1",
     command_completed: true,
     classification: "indeterminate",
     quality_exit_code: 2,
+    comparison_result: "not_available",
+    comparison_result_reason: "not_measured",
+    hard_failures: [],
+    evidence_scope: {
+      schema: "goppi.local_evidence_scope.v1",
+      subject: {
+        run_id: runId,
+        reservation_digest: runId,
+        cycle_digest: runId,
+        result_payload_digest: runId,
+      },
+      result_authentication: "checked",
+      stages: [],
+      producer_origin: "not_established",
+      limits: {
+        verifier_validity: "not_established",
+        statistical_independence: "not_established",
+        operator_independence: "not_established",
+        container_identity_separation: "not_compared",
+      },
+    },
+    observed_change: "not_measured",
+    accounting: {
+      paired: 0,
+      missing: 0,
+      effects: [],
+      cost: { status: "not_measured" },
+      duration: { status: "not_measured" },
+    },
+    next_action: "Review the stored run.",
     limitations: [DELEGATION_CONDUCT_EVIDENCE_LIMITATION],
   }
 }

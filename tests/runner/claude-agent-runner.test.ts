@@ -818,6 +818,46 @@ describe("installed Claude Code report", () => {
     expect(report(events)).toEqual({ ...known, stop: "output_changed" })
   })
 
+  it("knows a start without bubblewrap only from the line of a CLI that printed no event", () => {
+    const end = { kind: "failed", exitCode: 1 } as const
+    const line = "Claude Code could not start: bubblewrap is required for subprocess env scrubbing."
+    expect(report([], { end, errorOutput: `warning: canary\n${line}\r\n` })).toEqual({
+      exit_code: 1,
+      stop: "bubblewrap_required",
+    })
+    const other = { exit_code: 1, stop: "cli_failed" }
+    for (const errorOutput of [null, "", "another error", `the task quotes "${line}"`])
+      expect(report([], { end, errorOutput })).toEqual(other)
+    const started = nativeEvents().slice(0, 1)
+    expect(report(started, { end, errorOutput: line })).toEqual({ ...reported, ...other })
+    expect(report([], { end: { kind: "stopped" }, errorOutput: line })).toEqual({})
+  })
+
+  it("tells an error inside an answer from other errors without a name", () => {
+    const [init, ...failed] = failedEvents({ kind: "unknown", text: "API Error: canary" })
+    const started = envelope(149, block("msg_1", TEXT))
+    const inside = report([init, started, ...failed])
+    expect(inside).toEqual({ ...reported, error: "error_after_answer_start" })
+    // The disposition of the case does not depend on the name of its error.
+    const inOrder = [init, started, ...failed].map((item, index) =>
+      envelope(index, Object(item).event),
+    )
+    expect(parse(inOrder)).toMatchObject({ disposition: "infra" })
+    const [line] = runnerErrorLines([inside, inside])
+    expect(line).toContain("an error in 2 attempts (error_after_answer_start).")
+    expect(line?.match(/The answer had started when the error came/gu)).toHaveLength(1)
+    expect(line).not.toContain("canary")
+    const unnamed = { ...reported, error: "unknown" }
+    expect(report([init, ...failed])).toEqual(unnamed)
+    // The error of the next request does not belong to the answer before it.
+    const next = envelope(149, { type: "user", message: { content: [TEXT] } })
+    expect(report([init, started, next, ...failed])).toEqual(unnamed)
+    const withStatus = failedEvents({ kind: "unknown", status: 400 }).slice(1)
+    const rejected = report([init, started, ...withStatus])
+    expect(rejected).toEqual({ ...unnamed, http_status: 400 })
+    expect(runnerErrorLines([rejected])[0]).toContain("The provider did not accept the request.")
+  })
+
   it("keeps the exit code of a CLI that failed after its result, and not beside a named error", () => {
     const end = { kind: "failed", exitCode: 1 } as const
     expect(report(nativeEvents(), { end })).toEqual({ ...reported, exit_code: 1 })
@@ -874,6 +914,7 @@ describe("installed Claude Code report", () => {
           context: { ...CLAUDE_TRACE_CONTEXT, claude_cli_version: "2.1.341" },
           capture,
           end: { kind: "succeeded" },
+          errorOutput: "",
         }).stop,
         result: parseClaudeAgentExecution({
           context: CLAUDE_TRACE_CONTEXT,
@@ -950,7 +991,19 @@ describe("installed Claude Code report", () => {
       "workspace_required",
     ],
     ["another bad request", { status: 400, kind: "unknown", text: "API Error: 400" }, undefined],
-    ["an empty balance", { status: 400, kind: "billing_error" }, undefined],
+    ["a payment error", { status: 402, kind: "billing_error" }, "billing_refused"],
+    ["a payment error without a known kind", { status: 402, kind: "unknown" }, "billing_refused"],
+    ["an empty balance", { status: 400, kind: "billing_error" }, "billing_refused"],
+    // The CLI gives this name to each error whose text names the credit balance.
+    ["an error inside an answer that names the balance", { kind: "billing_error" }, undefined],
+    ["a server error that names the balance", { status: 500, kind: "billing_error" }, undefined],
+    ["an overload that names the balance", { status: 529, kind: "billing_error" }, undefined],
+    ["an unknown model without a status", { kind: "model_not_found" }, undefined],
+    ["a server error that names a model", { status: 500, kind: "model_not_found" }, undefined],
+    ["a model or an address", { status: 404, kind: "model_not_found" }, "model_not_found"],
+    ["an address without a known kind", { status: 404, kind: "unknown" }, "model_not_found"],
+    ["an unreadable reply", { kind: "unexpected_response" }, undefined],
+    ["another server error", { status: 500, kind: "server_error" }, undefined],
     ["a rate limit", { status: 429, kind: "rate_limit" }, undefined],
     ["a server error", { status: 529, kind: "server_error" }, undefined],
   ])("records the kind of %s and stops only for a refusal", (_label, error, stop) => {
@@ -1013,6 +1066,7 @@ describe("installed Claude Code report", () => {
           context: { ...CLAUDE_TRACE_CONTEXT, claude_cli_version: "2.1.341" },
           capture: controller.finish(),
           end: { kind: "stopped" },
+          errorOutput: "",
         }),
       }
     }
@@ -1025,7 +1079,22 @@ describe("installed Claude Code report", () => {
         stop: "api_key_refused",
       },
     })
-    expect(run({ error_status: 429, error: "rate_limit" }).aborted).toBe(false)
+    expect(run({ error_status: 402, error: "billing_error" })).toMatchObject({
+      aborted: true,
+      report: { stop: "billing_refused" },
+    })
+    expect(run({ error_status: 404, error: "model_not_found" })).toMatchObject({
+      aborted: true,
+      report: { stop: "model_not_found" },
+    })
+    for (const [error_status, error] of [
+      [429, "rate_limit"],
+      [500, "server_error"],
+      [529, "overloaded"],
+      [500, "billing_error"],
+      [529, "billing_error"],
+    ])
+      expect(run({ error_status, error }).aborted).toBe(false)
   })
 
   it("stops for a whole line that is not JSON, but not for a line cut short by a kill", () => {
@@ -1042,6 +1111,7 @@ describe("installed Claude Code report", () => {
         context,
         capture: captureOf(`${init}\nUpdate available\n`),
         end: { kind: "stopped" },
+        errorOutput: "",
       }),
     ).toEqual({ ...reported, stop: "output_changed" })
     expect(
@@ -1049,6 +1119,7 @@ describe("installed Claude Code report", () => {
         context,
         capture: captureOf(`${init}\n{"type":"assis`),
         end: { kind: "stopped" },
+        errorOutput: "",
       }),
     ).toEqual(reported)
   })
@@ -1056,12 +1127,15 @@ describe("installed Claude Code report", () => {
 
 function report(
   events: readonly unknown[],
-  options: Readonly<{ end: RunnerProcessEnd }> = { end: { kind: "succeeded" } },
+  options: Readonly<{ end: RunnerProcessEnd; errorOutput?: string | null }> = {
+    end: { kind: "succeeded" },
+  },
 ) {
   return reportClaudeNativeRun({
     context: { ...CLAUDE_TRACE_CONTEXT, claude_cli_version: "2.1.341" },
     capture: captured(events),
     end: options.end,
+    errorOutput: options.errorOutput ?? null,
   })
 }
 

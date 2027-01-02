@@ -3,9 +3,16 @@ import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
 import type { DevelopmentStage } from "../contracts/stage.js"
 import type { EvidenceSignal } from "../evidence/measurement.js"
+import { countBinaryMissingness } from "./missingness-sensitivity.js"
+import { countBinaryPairs } from "./paired.js"
 import { plannedDisposition } from "./planned-disposition.js"
-import { calculateMeasurementPolicyDigest, type MeasurementPolicy } from "./policy.js"
+import {
+  calculateMeasurementPolicyDigest,
+  type MeasurementPolicyV2,
+  type MeasurementPolicyV3,
+} from "./policy.js"
 import { measureStableBinary } from "./provider.js"
+import { accountingFromSample } from "./provider-result.js"
 import { type MeasurementReceipt, sealMeasurementReceipt } from "./receipts.js"
 import {
   buildStageRepeatRegistry,
@@ -26,8 +33,9 @@ export type SealedMeasurementRequest = Readonly<{
   readonly expectedCaseIds: readonly string[]
   readonly baseline: VerifierEvidenceBundle
   readonly candidate: VerifierEvidenceBundle
-  readonly policy: MeasurementPolicy
+  readonly policy: MeasurementPolicyV2 | MeasurementPolicyV3
   readonly requiredClaimIds: ReadonlySet<string>
+  readonly unplannedImage?: (id: string, arm: "baseline" | "candidate", index: number) => boolean
 }>
 
 export type RepeatedSealedMeasurementRequest = Readonly<{
@@ -37,14 +45,22 @@ export type RepeatedSealedMeasurementRequest = Readonly<{
   readonly projectConfigDigest: string
   readonly expectedCaseIds: readonly string[]
   readonly repeats: readonly CompletedRepeatEvidence[]
-  readonly policy: MeasurementPolicy
+  readonly policy: MeasurementPolicyV2 | MeasurementPolicyV3
   readonly requiredClaimIds: ReadonlySet<string>
+  readonly unplannedImage?: (id: string, arm: "baseline" | "candidate", index: number) => boolean
 }>
 
 export function measureSealedStage(
   request: SealedMeasurementRequest | RepeatedSealedMeasurementRequest,
 ): MeasurementReceipt {
-  if ("repeats" in request && request.repeats.length !== request.policy.expected_repeats) {
+  const comparison = request.policy.schema === "goppi.measurement_policy.v3"
+  const expected =
+    request.policy.schema === "goppi.measurement_policy.v2"
+      ? request.policy.expected_repeats
+      : "repeats" in request
+        ? request.repeats.length
+        : 1
+  if ("repeats" in request && request.repeats.length !== expected) {
     throw new TypeError("repeated evidence count must match the sealed measurement policy")
   }
   if (
@@ -53,19 +69,21 @@ export function measureSealedStage(
       runId: request.runId,
       stage: request.stage,
       stageInputDigest: request.stageInputDigest,
-      expectedRepeats: request.policy.expected_repeats,
+      expectedRepeats: expected,
     })
   ) {
     throw new TypeError("repeated evidence identity does not match the sealed stage")
   }
   const measurementRequest = buildMeasurementRequest(request)
-  const result = measureStableBinary({
-    stage: request.stage,
-    expected_case_ids: request.expectedCaseIds,
-    hard_failures: [],
-    candidate_predeclared: true,
-    request: measurementRequest,
-  })
+  const result = comparison
+    ? comparisonFacts(measurementRequest.input, request.expectedCaseIds)
+    : measureStableBinary({
+        stage: request.stage,
+        expected_case_ids: request.expectedCaseIds,
+        hard_failures: [],
+        candidate_predeclared: true,
+        request: measurementRequest,
+      })
   const requestDigest = digest(REQUEST_DOMAIN, measurementRequest)
   const outputDigest = digest(OUTPUT_DOMAIN, result.measurement)
   const primary = "repeats" in request ? request.repeats[0] : request
@@ -104,6 +122,39 @@ export function measureSealedStage(
   })
 }
 
+function comparisonFacts(
+  input: ReturnType<typeof buildMeasurementRequest>["input"],
+  cases: readonly string[],
+) {
+  const pairing = countBinaryPairs(input, cases)
+  if (pairing.kind !== "complete") throw new TypeError("COMPARISON_NEEDS_PASS_OUTCOMES")
+  const accounting = accountingFromSample(pairing.sample)
+  const observations = {
+    tasks: cases.length,
+    runs_per_task: input.expected_repeats,
+    paired: accounting.primary_complete_pairs,
+    missing: cases.length - accounting.primary_complete_pairs,
+  }
+  const measurement = {
+    observations,
+    accounting,
+    missingness_sensitivity: {
+      ...countBinaryMissingness(pairing.sample.primary_tasks),
+      worst_case_interval: null,
+      confirmation_eligible: false,
+      reasons: [],
+    },
+    confirmation_readiness: {
+      read: "not_measured" as const,
+      power_guaranteed: false as const,
+      reasons: [],
+    },
+    signals: [],
+    limitations: pairing.limitations,
+  }
+  return { measurement, ...measurement }
+}
+
 function buildMeasurementRequest(
   request: SealedMeasurementRequest | RepeatedSealedMeasurementRequest,
 ) {
@@ -136,6 +187,7 @@ function buildMeasurementRequest(
           baseline,
           conditionDigest,
           repeat.baseline.content_digest,
+          request.unplannedImage?.(caseId, "baseline", repeat.repeat_index),
         ),
         observation(
           "candidate",
@@ -143,6 +195,7 @@ function buildMeasurementRequest(
           candidate,
           conditionDigest,
           repeat.candidate.content_digest,
+          request.unplannedImage?.(caseId, "candidate", repeat.repeat_index),
         ),
       ]
     })
@@ -171,6 +224,7 @@ function observation(
   outcome: VerifierEvidenceBundle["outcomes"][number],
   conditionDigest: string,
   sourceReceiptDigest: string,
+  unplannedImage = false,
 ) {
   return {
     case_id: outcome.case_id,
@@ -178,7 +232,7 @@ function observation(
     variant,
     config_digest: outcome.agent.version,
     condition_digest: conditionDigest,
-    outcome: plannedDisposition(outcome.outcome, sourceReceiptDigest),
+    outcome: plannedDisposition(outcome.outcome, sourceReceiptDigest, unplannedImage),
   }
 }
 

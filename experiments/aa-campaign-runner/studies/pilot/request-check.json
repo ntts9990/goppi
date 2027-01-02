@@ -1,0 +1,223 @@
+{
+  "schema": "goppi.aa_campaign_request_check.v1",
+  "checked_at": "2026-12-22T07:34:09.267Z",
+  "evidence": "fake_provider",
+  "runner": "2fa8e662b82ce554367b863797f9b9cd2c303da4",
+  "goppi_revision": "094ed76671572b7fe4731565d7b9a37ba8a3fc37",
+  "harness_digest": "sha256:78f736a41e99ac59f3cd56edb764fc0fd9076e2e279ce1ed82a761fd022f3ce8",
+  "requests_for_each_arm": [40, 40],
+  "same_condition": true,
+  "tasks": [
+    {
+      "task_id": "tracking-three-83",
+      "same": true,
+      "request_sha256": "sha256:cd493c62a967a5f9f03ce43f33bfa634bdef491ad8d45b2d1f3c62325ea2a160"
+    },
+    {
+      "task_id": "tracking-three-132",
+      "same": true,
+      "request_sha256": "sha256:f37a2c6c8b03d8189b529ef4f2121400fd5975e07160b2aa3b8bac65b908a1ca"
+    },
+    {
+      "task_id": "tracking-three-149",
+      "same": true,
+      "request_sha256": "sha256:7710131ed013926eb0401a487aa48fea70d4d70fac275dcfdc65abe2a9ed8238"
+    },
+    {
+      "task_id": "tracking-three-5",
+      "same": true,
+      "request_sha256": "sha256:6b764f4803dd0eb6befe7e94066c0e1294f6f9605c9e45da7bac984991a2bf7c"
+    },
+    {
+      "task_id": "tracking-three-10",
+      "same": true,
+      "request_sha256": "sha256:79ab2bd610db6ce65379f594d8d6be07b9e56cc9d1f53ca6dc787ee855e57055"
+    },
+    {
+      "task_id": "tracking-three-20",
+      "same": true,
+      "request_sha256": "sha256:43a55af6a97992a01017d8d78667eaf923c074a64647b622808a24c0b9b2e512"
+    },
+    {
+      "task_id": "tracking-five-108",
+      "same": true,
+      "request_sha256": "sha256:a6fdf0734bc7213c58013153c3fa66adc9f351a6e0ffdf06c7d6c833f4c56488"
+    },
+    {
+      "task_id": "tracking-five-240",
+      "same": true,
+      "request_sha256": "sha256:1d8a78c81c507da41ea894db82133141a35046cbd3aab3dddc4489bd9cafbff1"
+    },
+    {
+      "task_id": "ordering-five-77",
+      "same": true,
+      "request_sha256": "sha256:35815251482bcbf5523c4ccae2e421e0cbb1cc1aefbe01b57b3dd81a00ea5678"
+    },
+    {
+      "task_id": "ordering-five-96",
+      "same": true,
+      "request_sha256": "sha256:f79ad4d44e5eb4ea3eaff69c9d11035a72545cdbbb9b39778dd8e48612b4ca29"
+    },
+    {
+      "task_id": "ordering-five-22",
+      "same": true,
+      "request_sha256": "sha256:f815fc8b29892720c4499d90fd80f3deb4149441840003716d929e26d217f0cf"
+    },
+    {
+      "task_id": "ordering-five-168",
+      "same": true,
+      "request_sha256": "sha256:4e20e5f73a0ac4f873edd2ac5e242b02121641e9a9c12ade9b0becf0ef001138"
+    },
+    {
+      "task_id": "ordering-five-10",
+      "same": true,
+      "request_sha256": "sha256:e7b72c52ba275eb213c7f3cbebf6793df6049bcbd69b2c4f86e6067409b900e5"
+    },
+    {
+      "task_id": "ordering-seven-127",
+      "same": true,
+      "request_sha256": "sha256:0edf66c59759173113919160e3c0635f3c539f4e0e5714156503a2879eb0849b"
+    },
+    {
+      "task_id": "counting-118",
+      "same": true,
+      "request_sha256": "sha256:bfb537f3ba906331ac23424bb2ed8f7d388700829bbccf1cfc52a1f03307e387"
+    },
+    {
+      "task_id": "counting-194",
+      "same": true,
+      "request_sha256": "sha256:2cf26cdaec75447a23af3706eeae4d8ce27e657d535147ca17464b082bd60148"
+    },
+    {
+      "task_id": "counting-56",
+      "same": true,
+      "request_sha256": "sha256:ef73db664f9e080f0328199e997150b857fdde442a143e7a22740b9ef0c6806b"
+    },
+    {
+      "task_id": "counting-70",
+      "same": true,
+      "request_sha256": "sha256:8fbdbc7477fa3f37c179dbdb5ca25d13c176a12bdffaaaba20e0d14dd8923ced"
+    },
+    {
+      "task_id": "counting-197",
+      "same": true,
+      "request_sha256": "sha256:9a52cad39289f39eae46e6d781010d08f3056598e05f7668744a7d1d034e836a"
+    },
+    {
+      "task_id": "counting-232",
+      "same": true,
+      "request_sha256": "sha256:cc28c63389f300c497e7925ba3ef355b86cb0ef5df9878721fe7383c94aa66d6"
+    },
+    {
+      "task_id": "navigate-69",
+      "same": true,
+      "request_sha256": "sha256:108a114871f226645b5da28cb262611c276b351ee1aaea75184acbce0e5e4c84"
+    },
+    {
+      "task_id": "navigate-82",
+      "same": true,
+      "request_sha256": "sha256:0686bfb75d3e738af596f367531bf7aa4392912d3a5e8abc0ba9a998573cd5ff"
+    },
+    {
+      "task_id": "navigate-81",
+      "same": true,
+      "request_sha256": "sha256:3da8aedbacb3464cc8a7ab106c33804bdc3cb317d3a4008ef29c618b708a4e0c"
+    },
+    {
+      "task_id": "navigate-68",
+      "same": true,
+      "request_sha256": "sha256:b181cca3f4d304b1cd8e7c5ff846af9d315a3d34aa1e3df99dbbd0643992e2d7"
+    },
+    {
+      "task_id": "navigate-240",
+      "same": true,
+      "request_sha256": "sha256:d11303a5d8bba42ad594f8bf5f1ab204f3d814143098c787fb7fa33a9e52a788"
+    },
+    {
+      "task_id": "truth-chain-249",
+      "same": true,
+      "request_sha256": "sha256:5fc8736372bd951149cafab74b759b165d15c7a66ea2004f1d967cd29793b45d"
+    },
+    {
+      "task_id": "truth-chain-168",
+      "same": true,
+      "request_sha256": "sha256:2b6ca78ec6822be79bef7efd02f5ef74bc4f47012e7640d7e98be2a0a55f2b5d"
+    },
+    {
+      "task_id": "truth-chain-175",
+      "same": true,
+      "request_sha256": "sha256:e76253c15c54d55ab03def0bc1ce776841d132e703cccc7e6f11bdd4914488b2"
+    },
+    {
+      "task_id": "truth-chain-7",
+      "same": true,
+      "request_sha256": "sha256:f42f526f33a9c4a99f4a7888cab1ed689138405c2824db25aa9c215098c83c92"
+    },
+    {
+      "task_id": "truth-chain-135",
+      "same": true,
+      "request_sha256": "sha256:745d902996de953cdda21ed19b824b4be2135016d66e995e8ba310f6bbdbd03e"
+    },
+    {
+      "task_id": "sorting-59",
+      "same": true,
+      "request_sha256": "sha256:6f6baa514117ece63f02f5133609124ea44a8c8ec9abe9a3c365b9664746c84d"
+    },
+    {
+      "task_id": "sorting-40",
+      "same": true,
+      "request_sha256": "sha256:86ea42b3afd50bea22a5d7da95a8377082433e1de2069d95a1d1ae79af70550b"
+    },
+    {
+      "task_id": "sorting-214",
+      "same": true,
+      "request_sha256": "sha256:ea788e81ca8f397791db575d0f6a094dc0c85d4796d141be6b9b0a1ff4fccb94"
+    },
+    {
+      "task_id": "sorting-6",
+      "same": true,
+      "request_sha256": "sha256:bea64c474c711d7d4195ee2c2426779189178b774e6e9152946544a57702f1dd"
+    },
+    {
+      "task_id": "sorting-49",
+      "same": true,
+      "request_sha256": "sha256:dc46efa112fec5d77c91b16788d7cf99daf94b0938aaa85fcc0e11db51bd2874"
+    },
+    {
+      "task_id": "multiplication-699",
+      "same": true,
+      "request_sha256": "sha256:602e53d26b52cf3675f3646edaee6bde6df0edd52e87de1031e5a821ecf3aa70"
+    },
+    {
+      "task_id": "multiplication-475",
+      "same": true,
+      "request_sha256": "sha256:194e73258dbd51cf14f86d1b87ee67cd7c9d0d59f7490bf46351a777cc13cce8"
+    },
+    {
+      "task_id": "multiplication-612",
+      "same": true,
+      "request_sha256": "sha256:bcf5187e1b426657c58dd3bb4ed837b6e34a8cf5f985078e655a23ba711e5e50"
+    },
+    {
+      "task_id": "multiplication-204",
+      "same": true,
+      "request_sha256": "sha256:bd3208fcbc1249eaaf0666b0a4369c15625fb0fedaaf65c570b0137bf860b958"
+    },
+    {
+      "task_id": "multiplication-519",
+      "same": true,
+      "request_sha256": "sha256:34731a4ced9c5d64c4c3b00de903e83ac5dd2864b475e4249a1e79935e919561"
+    }
+  ],
+  "system_texts": ["sha256:fc4dbf2c5e377b264333622fcf24461815d82ad33d64ba9bd87c193627032f2b"],
+  "paths": [
+    "/goppi/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.8.0_@smithy+signature-v4@5.7.4_google-auth-library@10.9.1_ws@8.23.2_zod@4.6.6/node_modules/@earendil-works/pi-coding-agent/README.md",
+    "/goppi/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.8.0_@smithy+signature-v4@5.7.4_google-auth-library@10.9.1_ws@8.23.2_zod@4.6.6/node_modules/@earendil-works/pi-coding-agent/docs",
+    "/goppi/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.8.0_@smithy+signature-v4@5.7.4_google-auth-library@10.9.1_ws@8.23.2_zod@4.6.6/node_modules/@earendil-works/pi-coding-agent/examples",
+    "/project/.goppi/native-attempts/<identifier>/work"
+  ],
+  "telling_words": {
+    "searched": ["arm", "baseline", "candidate", "incumbent", "first", "second"],
+    "found": []
+  }
+}

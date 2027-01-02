@@ -105,6 +105,12 @@ export async function installedDirHash(root, limits = {}) {
   return dirHash(files)
 }
 
+/** What `goppi --version` of the package installed at `root` must print. */
+export async function installedVersionLine(root) {
+  const { name, version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"))
+  return `${name} ${version} (code ${(await installedDirHash(root)).slice(0, 12)})\n`
+}
+
 function validateTarballMembers(members, maxFiles, maxBytes) {
   const paths = new Map()
   const validated = []

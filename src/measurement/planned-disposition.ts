@@ -13,7 +13,10 @@ import {
 export function plannedDisposition(
   outcome: VerifierEvidenceBundle["outcomes"][number]["outcome"],
   sourceReceiptDigest: string,
+  unplannedImage = false,
 ): PlannedUnitDispositionV1 {
+  if (unplannedImage && outcome.kind === "binary" && !outcome.value)
+    return unresolvedDisposition("unplanned_image", sourceReceiptDigest)
   switch (outcome.kind) {
     case "binary":
     case "scalar":
@@ -38,6 +41,7 @@ export function unresolvedDisposition(
   detail?: string,
 ): PlannedUnitDispositionV1 {
   switch (reason) {
+    case "agent_build":
     case "agent_timeout":
     case "agent_budget":
       return {
@@ -92,6 +96,8 @@ export function unresolvedDisposition(
         source_receipt_digest: sourceReceiptDigest,
       }
     case "infra":
+    case "unplanned_image":
+    case "abstained":
     case "exhausted_retries":
       return {
         schema: "goppi.planned_unit_disposition.v1",

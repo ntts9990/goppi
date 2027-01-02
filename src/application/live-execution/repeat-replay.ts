@@ -13,6 +13,7 @@ import { verifyStageProvenance } from "../cycle/boundaries.js"
 import { verifyExecutionAttestation } from "../cycle/execution-attestation.js"
 import { calculateLocalAttemptId } from "./attempt-identity.js"
 import {
+  isLocalNativeCyclePlan,
   type LocalCyclePlan,
   loadLocalCyclePlan,
   localPlanRequiresHoldoutReceipt,
@@ -34,6 +35,9 @@ export type AuthenticatedPairedStageEvidence = Readonly<{
   plannedCaseIds: readonly string[]
   repeats: readonly AuthenticatedPairedStageRepeat[]
 }>
+
+/** Receives each stage that the replay authenticated, so that a caller reads no file a second time. */
+type VisitStage = (evidence: AuthenticatedPairedStageEvidence) => void
 
 /** Whether authenticated stage bundles, including non-primary repeats, claim candidate failure. */
 export function hasCandidateCodeFailureClaimInRepeatedEvidence(
@@ -62,6 +66,7 @@ export async function findCandidateCodeFailureClaimInLocalRunEvidence(input: {
   readonly readOptions?: ReadProjectFileOptions
   readonly loadedPlan?: LocalCyclePlan
   readonly deadline?: number
+  readonly visitStage?: VisitStage | undefined
 }): Promise<boolean> {
   const options = input.readOptions ?? {}
   checkDeadline(input.deadline)
@@ -88,6 +93,7 @@ export async function findCandidateCodeFailureClaimInLocalRunEvidence(input: {
     context,
     options,
     input.deadline,
+    input.visitStage,
   )
 }
 
@@ -97,10 +103,17 @@ export async function verifyLocalRepeatedEvidence(
   result: LocalRunResult,
   options: ReadProjectFileOptions = {},
   loadedPlan?: LocalCyclePlan,
+  visitStage?: VisitStage,
 ): Promise<void> {
   const plan = await loadAndVerifyRunPlan(root, result, options, loadedPlan)
   if (result.cycle.schema === "goppi.manual_cycle_result.v2") {
-    await verifyLocalRepeatedEvidenceAndFindCandidateFailureClaim(root, result, options, plan)
+    await verifyLocalRepeatedEvidenceAndFindCandidateFailureClaim(
+      root,
+      result,
+      options,
+      plan,
+      visitStage,
+    )
     return
   }
   await findCandidateCodeFailureClaimInLocalRunEvidence({
@@ -110,6 +123,7 @@ export async function verifyLocalRepeatedEvidence(
     cycle: result.cycle,
     readOptions: options,
     loadedPlan: plan,
+    visitStage,
   })
 }
 
@@ -119,6 +133,7 @@ export async function verifyLocalRepeatedEvidenceAndFindCandidateFailureClaim(
   result: LocalRunResult,
   options: ReadProjectFileOptions = {},
   loadedPlan?: LocalCyclePlan,
+  visitStage?: VisitStage,
 ): Promise<boolean> {
   const repeated = result.cycle.schema === "goppi.manual_cycle_result.v2"
   const receiptPlan = await loadAndVerifyRunPlan(root, result, options, loadedPlan)
@@ -137,6 +152,8 @@ export async function verifyLocalRepeatedEvidenceAndFindCandidateFailureClaim(
     result.cycle,
     context,
     options,
+    undefined,
+    visitStage,
   )
   if (!repeated) return hasCandidateFailureClaim
   for (const observation of result.observations) {
@@ -193,17 +210,9 @@ async function loadAndVerifyRunPlan(
     throw new Error("LOCAL_REPEAT_PLAN_MISMATCH")
   const plan =
     loadedPlan ?? (await loadLocalCyclePlan(root, result.reservation.plan_digest, backend, options))
-  if (
-    result.schema === "goppi.local_run_result.v3" ||
-    result.schema === "goppi.local_run_result.v4"
-  ) {
-    const planRequiresHoldout = localPlanRequiresHoldoutReceipt(plan)
-    const resultRequiresHoldout =
-      result.schema === "goppi.local_run_result.v3"
-        ? true
-        : result.reservation.result_contract.holdout_exposure === "required"
-    if (planRequiresHoldout !== resultRequiresHoldout) throw new Error("LOCAL_REPEAT_PLAN_MISMATCH")
-  }
+  const planRequiresHoldout = localPlanRequiresHoldoutReceipt(plan)
+  const resultRequiresHoldout = result.reservation.result_contract.holdout_exposure === "required"
+  if (planRequiresHoldout !== resultRequiresHoldout) throw new Error("LOCAL_REPEAT_PLAN_MISMATCH")
   const repeated = result.cycle.schema === "goppi.manual_cycle_result.v2"
   const expectedRepeats = repeated ? result.cycle.expected_repeats : 1
   if (plan.repeats > 1 !== repeated || expectedRepeats !== plan.repeats)
@@ -217,6 +226,7 @@ async function scanCandidateCodeFailureClaims(
   context: PairedStageEvidenceContext,
   options: ReadProjectFileOptions,
   deadline?: number,
+  visitStage?: VisitStage,
 ): Promise<boolean> {
   let hasCandidateFailureClaim = false
   for (const stage of cycle.stage_artifacts) {
@@ -228,15 +238,14 @@ async function scanCandidateCodeFailureClaims(
       readOptions: options,
       ...(deadline === undefined ? {} : { deadline }),
     })
+    visitStage?.(evidence)
     hasCandidateFailureClaim ||= hasCandidateCodeFailureClaimInRepeatedEvidence(evidence.repeats)
   }
   return hasCandidateFailureClaim
 }
 
 function localPlanMatchesBackend(plan: LocalCyclePlan, backend: "native" | "docker"): boolean {
-  return backend === "native"
-    ? plan.schema === "goppi.local_native_cycle_plan.v1"
-    : plan.schema !== "goppi.local_native_cycle_plan.v1"
+  return isLocalNativeCyclePlan(plan) === (backend === "native")
 }
 
 async function readBundle(root: string, digest: string, options: ReadProjectFileOptions = {}) {
@@ -362,6 +371,8 @@ export async function readAuthenticatedPairedStageEvidence(input: {
     ),
   )
   if (
+    (plan.measurement_policy.schema === "goppi.measurement_policy.v2" &&
+      receipt.missingness_sensitivity?.worst_case_interval === null) ||
     receipt.content_digest !== digest ||
     canonicalJson(receipt) !== canonicalJson(stage.measurement_receipt)
   )

@@ -10,7 +10,6 @@ import {
   readProjectFile,
   resolveProjectArtifactPath,
 } from "../../project/artifacts.js"
-import { isMissing } from "../../project/private-filesystem.js"
 
 const ReferenceKindSchema = z.enum(["draft", "proposal", "plan"])
 type ReferenceKind = z.infer<typeof ReferenceKindSchema>
@@ -100,11 +99,6 @@ export async function resolveLocalPlanReference(
     return { digest: value.digest, backend: value.backend ?? "docker" }
   }
   const digest = DigestSchema.parse(reference)
-  try {
-    await readProjectFile(root, `.goppi/native-plans/${digest.slice(7)}.json`, options)
-    return { digest, backend: "native" }
-  } catch (cause) {
-    if (!isMissing(cause)) throw cause
-    return { digest, backend: "docker" }
-  }
+  const native = await projectFileExists(root, `.goppi/native-plans/${digest.slice(7)}.json`)
+  return { digest, backend: native ? "native" : "docker" }
 }

@@ -147,7 +147,7 @@ describe("declared tool comparison through the CLI", () => {
       expect(`${canonicalJson(JSON.parse(stdout).data)}\n`).toBe(bytes)
       const human = await cli(root, command, "--assessment", "pair-a", "--human")
       expect(human.stdout).not.toContain("Declared")
-      expect(human.stdout.trimEnd().split("\n")).toHaveLength(1)
+      expect(human.stdout).toContain("\n  Baseline: 4 planned; passed 0; failed 1; missing 3; ")
     }
     expect(await stored(root, "report.json")).toBe(bytes)
   })

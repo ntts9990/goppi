@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { classifyEvidence } from "../../src/gates/classify-evidence.js"
 import { AcceptanceDecisionSchema } from "../../src/gates/decision-contract.js"
 import { GateEvaluationError, InvalidGateLifecycleCause } from "../../src/gates/errors.js"
 import { evaluateAcceptance } from "../../src/gates/evaluate-acceptance.js"
@@ -12,6 +13,18 @@ import {
 } from "./acceptance-fixtures.js"
 
 describe("evaluateAcceptance", () => {
+  it("keeps every native classification equal through the narrow internal read", () => {
+    for (const scenario of acceptanceScenarios) {
+      const request = createAcceptanceRequest(scenario)
+      expect(
+        classifyEvidence(request.policy, {
+          basis: request.evidence.basis,
+          signals: request.evidence.signals,
+          hard_failures: request.evidence.hard_failures,
+        }),
+      ).toEqual(classifyEvidence(request.policy, request.evidence))
+    }
+  })
   it.each(acceptanceScenarios)(
     "classifies $stage $effect/$read with hard=$hardFailure from $state",
     ({ stage, effect, read, hardFailure, state }) => {

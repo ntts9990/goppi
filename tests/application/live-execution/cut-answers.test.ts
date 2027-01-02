@@ -130,23 +130,42 @@ describe("cut answers of a baseline run, with a real Pi and a fake provider", ()
   )
 
   it(
-    "counts a cut without token usage and does not say which limit it reached",
+    "grades a cut without token usage, starts no further session and does not name the limit",
     async () => {
       const { result, view, text } = await baseline({
         usage: () => undefined,
         finish: () => "length",
       })
-      expect(result).toMatchObject({ fresh_runner_attempts_started: 1, observed_cases: 0 })
+      const missing = result.planned_cases - 1
+      // The session ended with an answer, so its grade counts. Only its cost is unknown.
+      expect(result).toMatchObject({
+        status: "partial",
+        stop: { cause: "cost_unknown" },
+        fresh_runner_attempts_started: 1,
+        observed_cases: 1,
+        observed_true: 0,
+        observed_false: 1,
+        missing,
+      })
       expect(view).toMatchObject({
         cut_answers: {
           checked: 1,
-          not_checked: result.planned_cases - 1,
+          not_checked: missing,
           ...NO_CUT,
           limit_unknown: 1,
         },
       })
-      expect(text).toMatch(
-        /^Stop reason: partial\..*\nThe provider reported a cut and sent no complete token usage\. Goppi stopped because the cost is unknown\.$/mu,
+      expect(text).toContain("Cases: 4 planned; 1 observed; 0 passed; 1 failed; 3 missing.")
+      expect(text).toContain(
+        "Cut answers: 1 of 1. Not checked: 3. A cut answer is scored as it is.",
+      )
+      expect(text).toContain(
+        [
+          "\nStop reason: partial. Missing outcomes are not passes or observed failures.",
+          "Do not assume that the missing cases are missing by chance: do not compute a rate from the observed rows, and do not compare them with a complete run.",
+          "The provider reported a cut and sent no complete token usage. Goppi stopped because the cost is unknown.",
+          "Why it stopped: A session ended without a usable cost report, so its cost is unknown.",
+        ].join("\n"),
       )
       expect(text).not.toContain("output limit of the plan")
     },

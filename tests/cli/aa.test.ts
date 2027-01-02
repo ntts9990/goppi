@@ -18,14 +18,20 @@ const SUMMARY_BYTES =
 const SUMMARY = JSON.parse(SUMMARY_BYTES) as Awaited<ReturnType<typeof executeLocalAaCommand>>
 const ENVELOPE_BYTES = `{"data":${SUMMARY_BYTES.slice(0, -1)},"schema":"goppi.local_aa_command_result.v1","status":"success"}\n`
 const HUMAN_BYTES =
-  "A/A conformance: complete (1/1 pairs).\nSame harness on both arms; this does not measure model improvement.\n"
+  "A/A conformance: complete (1/1 pairs).\nSame harness on both arms; this does not measure model improvement.\nPrivate data access: unknown. The record does not show whether the evaluated program could read the hidden answers and the signing key. Read this as possible. Look for copied private data in the answers before you rely on this result.\n"
 const HELP_BYTES =
-  "goppi aa --plan <project-relative-private.json> --run <safe-alias> [--json|--human|--json-envelope]\ngoppi aa --run <safe-alias> --finalize-existing-result [--json|--human|--json-envelope]\nRuns same-harness A/A conformance with native processes by default. This checks execution conformance and does not measure model improvement.\n"
+  "goppi aa --plan <project-relative-private.json> --run <safe-alias> --for-self-improvement-gate [--json|--human|--json-envelope]\ngoppi aa --run <safe-alias> --finalize-existing-result [--json|--human|--json-envelope]\nRuns same-harness A/A conformance with native processes by default. This checks execution conformance and does not measure model improvement.\n"
 const INPUT_REFUSAL_BYTES =
   '{"code":"LOCAL_AA_INPUT_INVALID","schema":"goppi.local_aa_command_result.v1","status":"refused"}\n'
 const COMMAND_FAILED_BYTES =
   '{"code":"LOCAL_AA_COMMAND_FAILED","schema":"goppi.local_aa_command_result.v1","status":"refused"}\n'
-const COMMAND_ARGS = ["--plan", ".goppi/private.json", "--run", "golden"] as const
+const COMMAND_ARGS = [
+  "--plan",
+  ".goppi/private.json",
+  "--run",
+  "golden",
+  "--for-self-improvement-gate",
+] as const
 const execute = vi.mocked(executeLocalAaCommand)
 
 beforeEach(() => {

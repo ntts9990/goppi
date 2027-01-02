@@ -40,7 +40,12 @@ describe("native A/A project automation policy", () => {
         })
       // When a fresh pair is requested, policy refuses without creating state.
       await expect(
-        runLocalAaPair({ projectRoot: value.root, plan: value.plan, alias: "denied" }),
+        runLocalAaPair({
+          forSelfImprovementGate: true,
+          projectRoot: value.root,
+          plan: value.plan,
+          alias: "denied",
+        }),
       ).rejects.toMatchObject(policyRefusal(policy))
       expect(executor).not.toHaveBeenCalled()
       expect(await projectBytes(value.root)).toEqual(before)
@@ -59,14 +64,16 @@ describe("native A/A project automation policy", () => {
           throw new Error("execution constructor must not be reached")
         })
       const input = { projectRoot: value.root, plan: value.plan, alias: "pending" }
-      await expect(runLocalAaPair(input)).rejects.toThrow(
+      await expect(runLocalAaPair({ ...input, forSelfImprovementGate: true })).rejects.toThrow(
         "execution constructor must not be reached",
       )
       executor.mockClear()
       await disallowNative(value.root, policy)
       const before = await projectBytes(value.root)
       // When current policy no longer authorizes native execution, resume is read-only.
-      await expect(runLocalAaPair(input)).rejects.toMatchObject(policyRefusal(policy))
+      await expect(
+        runLocalAaPair({ ...input, forSelfImprovementGate: true }),
+      ).rejects.toMatchObject(policyRefusal(policy))
       expect(executor).not.toHaveBeenCalled()
       expect(await projectBytes(value.root)).toEqual(before)
     },

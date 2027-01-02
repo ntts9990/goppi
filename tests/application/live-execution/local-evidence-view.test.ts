@@ -119,7 +119,7 @@ describe("local evidence view authentication boundary", () => {
         }),
       )
       expect(text).toContain("Local result authentication: checked (local integrity check only).")
-      expect(text).toContain("source binding not_captured")
+      expect(text).toContain("source binding unavailable")
       expect(text).toContain("Producer origin, verifier correctness")
     }
   })
@@ -135,7 +135,7 @@ async function storedHistoricalRun(): Promise<
   const root = await mkdtemp(join(tmpdir(), "goppi-local-evidence-view-"))
   roots.add(root)
   const key = await loadLocalIntegrityKey(root, { create: true })
-  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v3", 1))
+  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1))
   const alias = "local-evidence-view"
   const reservation = await reserveFixtureRun(root, plan, cycle, alias)
   const result = await publishHistoricalLocalRunResult(

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
+import { assertNotRemovedGoppiDocumentWithPolicy } from "../../measurement/document-version.js"
 import * as docker from "./contracts.js"
 import { LocalAaError } from "./errors.js"
 import { nativeAaDigest } from "./native-authentication.js"
@@ -51,6 +52,7 @@ export type LocalAaExecutionAssurance =
   | docker.LocalAaExecutionAssuranceV1
   | result.LocalAaExecutionAssuranceV2
 export function verifyLocalAaPairPlan(input: unknown, key: Uint8Array): LocalAaPairPlan {
+  assertNotRemovedGoppiDocumentWithPolicy(input)
   const value = LocalAaPairPlanSchema.parse(input)
   switch (value.schema) {
     case "goppi.local_aa_pair_plan.v1":
@@ -126,6 +128,7 @@ export function verifyLocalAaPairCompletion(
   }
 }
 export function calculateLocalAaAuthoringDigest(input: unknown): string {
+  assertNotRemovedGoppiDocumentWithPolicy(input)
   const value = LocalAaPairPlanAuthoringSchema.parse(input)
   switch (value.schema) {
     case "goppi.local_aa_pair_plan_authoring.v1":
@@ -139,6 +142,7 @@ export function calculateLocalAaAuthoringDigest(input: unknown): string {
 export function createLocalAaPairPlan(
   input: Parameters<typeof docker.createLocalAaPairPlan>[0],
 ): LocalAaPairPlan {
+  assertNotRemovedGoppiDocumentWithPolicy(input.authoring)
   const value = LocalAaPairPlanAuthoringSchema.parse(input.authoring)
   switch (value.schema) {
     case "goppi.local_aa_pair_plan_authoring.v1":
@@ -194,6 +198,7 @@ export function createLocalAaPairSummary(
         },
         execution_assurance: value.execution_assurance,
         limitations: value.limitations,
+        private_data_access: "possible",
         artifacts: {
           plan: `${root}/plan.json`,
           enrollment: `${root}/enrollment.json`,

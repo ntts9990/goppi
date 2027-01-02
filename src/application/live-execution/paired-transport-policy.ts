@@ -9,7 +9,14 @@ import {
   PI_DEFAULT_TRANSPORT_WAIT_SECONDS,
   PI_DEFAULT_TRANSPORT_WAIT_TOTAL_SECONDS,
 } from "./plan.js"
-import type { TransportWaitRecord } from "./transport-wait.js"
+
+/** The limitation texts have one owner, beside the causes they name. */
+export {
+  transportCeilingLimitation,
+  transportOutageLimitation,
+  transportStreakLimitation,
+  transportTotalLimitation,
+} from "./early-stop.js"
 
 export type RolloutRefusal = "budget" | "cost_unknown" | "transport_streak" | "transport_total"
 
@@ -31,10 +38,13 @@ type RolloutPolicyInput = Readonly<{
     | "piReportedCostUsd"
     | "attemptIds"
     | "costUnknown"
+    | "assumedCostUsd"
     | "consecutiveTransportFailures"
     | "transportFailures"
   >
   runner: Runner
+  /** The cost limit of the case that would start next. */
+  nextCaseMaxCostUsd?: number
 }>
 
 /**
@@ -67,6 +77,20 @@ export function rolloutRefusal(input: RolloutPolicyInput): RolloutRefusal | unde
       !(ledger.piReportedCostUsd === 0 && declaresFreeTokens(input.runner)))
   ) {
     return "budget"
+  }
+  // After an unknown cost, when reported cost and attempt count still fit, the run continues only
+  // when the most the unknown sessions can have cost plus the next case's limit fits in the budget.
+  // Exactly equal fits.
+  if (
+    input.runner.profile !== "deterministic_node_conformance" &&
+    ledger.assumedCostUsd !== undefined &&
+    ledger.assumedCostUsd > 0 &&
+    compareCostWithLimit(
+      ledger.piReportedCostUsd + ledger.assumedCostUsd + (input.nextCaseMaxCostUsd ?? 0),
+      input.budget.maxCostUsd,
+    ) === "above"
+  ) {
+    return "cost_unknown"
   }
   return undefined
 }
@@ -121,20 +145,4 @@ export function maxTransportFailures(runner: Runner): number {
   )
     return PI_DEFAULT_MAX_TRANSPORT_FAILURES
   return runner.max_transport_failures ?? PI_DEFAULT_MAX_TRANSPORT_FAILURES
-}
-
-export function transportStreakLimitation(limit: number): string {
-  return `The runner endpoint answered connectivity probes but still failed at transport level on ${limit} consecutive attempts (agent_transport); waiting cannot clear a fault the probe does not see, so no fresh attempt started.`
-}
-
-export function transportTotalLimitation(limit: number): string {
-  return `The run reached the plan's limit of ${limit} transport failures in total (agent_transport); each one is an attempt whose real spend may be unreported, so no fresh attempt started.`
-}
-
-export function transportOutageLimitation(wait: TransportWaitRecord): string {
-  return `The runner endpoint stayed unreachable after a transport failure (agent_transport): ${wait.probes.length} connectivity probes over ${wait.waited_seconds}s of wall time exhausted the plan's per-outage transport wait budget of ${wait.budget_seconds}s, so no fresh attempt started.`
-}
-
-export function transportCeilingLimitation(waitedSeconds: number, ceilingSeconds: number): string {
-  return `The run spent ${waitedSeconds}s of wall time waiting for the runner endpoint across its transport failures (agent_transport), which reached the plan's whole-run transport wait ceiling of ${ceilingSeconds}s, so no fresh attempt started.`
 }

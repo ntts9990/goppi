@@ -89,6 +89,7 @@ async function runScenario(bin, scenario) {
     const concurrent = await Promise.all([
       invokeAsync(bin, root, environment, [
         "cycle",
+        "--for-self-improvement-gate",
         "--docker-plan",
         sealed.alias,
         "--run",
@@ -97,6 +98,7 @@ async function runScenario(bin, scenario) {
       ]),
       invokeAsync(bin, root, environment, [
         "cycle",
+        "--for-self-improvement-gate",
         "--docker-plan",
         sealed.alias,
         "--run",
@@ -122,6 +124,7 @@ async function runScenario(bin, scenario) {
   } else {
     cycleInvocation = invoke(bin, root, environment, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       sealed.alias,
       "--run",
@@ -228,6 +231,7 @@ async function runScenario(bin, scenario) {
   const replay = successful(
     invoke(bin, root, { ...environment, GOPPI_DOCKER_EXECUTABLE: "/missing-docker" }, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       sealed.plan_digest,
       "--run",
@@ -245,6 +249,7 @@ async function runScenario(bin, scenario) {
       fresh = successful(
         invoke(bin, root, environment, [
           "cycle",
+          "--for-self-improvement-gate",
           "--docker-plan",
           sealed.plan_digest,
           "--run",
@@ -268,6 +273,7 @@ async function runScenario(bin, scenario) {
         "config",
         "docker-plan",
         "seal",
+        "--for-self-improvement-gate",
         "--spec",
         changedPlanPath,
         "--json",
@@ -276,6 +282,7 @@ async function runScenario(bin, scenario) {
     assert.notEqual(changedSeal.plan_digest, sealed.plan_digest)
     const conflict = invoke(bin, root, environment, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       changedSeal.alias,
       "--run",
@@ -341,7 +348,15 @@ async function runScenario(bin, scenario) {
     await rm(path)
     for (const args of [
       ["report", "--run", alias, "--json"],
-      ["cycle", "--docker-plan", sealed.plan_digest, "--run", alias, "--json"],
+      [
+        "cycle",
+        "--for-self-improvement-gate",
+        "--docker-plan",
+        sealed.plan_digest,
+        "--run",
+        alias,
+        "--json",
+      ],
     ]) {
       const missingRead = invoke(bin, root, viewEnvironment, args)
       assert.equal(missingRead.status, 3, "missing repeat evidence must not initiate execution")
@@ -349,6 +364,7 @@ async function runScenario(bin, scenario) {
     await rm(resultPath)
     const resumeMissing = invoke(bin, root, viewEnvironment, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       sealed.plan_digest,
       "--run",
@@ -414,10 +430,7 @@ async function prepareExample(bin, root, environment, scenario, transformPlan, t
     spec.rollout_budget.max_runs *= repeats
     await writeFile(proposalPath, JSON.stringify(spec))
     const plan = JSON.parse(await readFile(planPath, "utf8"))
-    plan.schema =
-      scenario === "policy-better"
-        ? "goppi.local_docker_cycle_plan_authoring.v3"
-        : "goppi.local_docker_cycle_plan_authoring.v2"
+    plan.schema = "goppi.local_docker_cycle_plan_authoring.v5"
     plan.repeats = repeats
     plan.measurement_policy.expected_repeats = repeats
     await writeFile(planPath, JSON.stringify(plan))
@@ -504,6 +517,7 @@ async function prepareExample(bin, root, environment, scenario, transformPlan, t
       "config",
       "docker-plan",
       "seal",
+      "--for-self-improvement-gate",
       "--spec",
       example.json.paths.docker_plan_authoring,
       "--json",
@@ -540,7 +554,7 @@ async function runHoldoutReceiptScenario(bin) {
     "policy-better",
     (plan) => ({
       ...plan,
-      schema: "goppi.local_docker_cycle_plan_authoring.v4",
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       holdout_exposure: { mode: "local_receipt_v1" },
     }),
   )
@@ -548,6 +562,7 @@ async function runHoldoutReceiptScenario(bin) {
   const first = successful(
     invoke(bin, root, environment, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       sealed.alias,
       "--run",
@@ -605,6 +620,7 @@ async function runHoldoutReceiptScenario(bin) {
   const replay = successful(
     invoke(bin, root, viewEnvironment, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       sealed.plan_digest,
       "--run",
@@ -660,6 +676,7 @@ async function runHoldoutReceiptScenario(bin) {
       "config",
       "docker-plan",
       "seal",
+      "--for-self-improvement-gate",
       "--spec",
       renamedPlanPath,
       "--json",
@@ -668,6 +685,7 @@ async function runHoldoutReceiptScenario(bin) {
   const second = successful(
     invoke(bin, root, environment, [
       "cycle",
+      "--for-self-improvement-gate",
       "--docker-plan",
       renamedSeal.alias,
       "--run",
@@ -703,7 +721,15 @@ async function runHoldoutReceiptScenario(bin) {
     for (const [args, env] of [
       [["report", "--run", "holdout-first", "--json"], viewEnvironment],
       [
-        ["cycle", "--docker-plan", sealed.plan_digest, "--run", "holdout-first", "--json"],
+        [
+          "cycle",
+          "--for-self-improvement-gate",
+          "--docker-plan",
+          sealed.plan_digest,
+          "--run",
+          "holdout-first",
+          "--json",
+        ],
         environment,
       ],
     ]) {
@@ -773,7 +799,15 @@ async function runSignalScenario(bin, scenario) {
       ].join("\n"),
     ),
   )
-  const args = ["cycle", "--docker-plan", sealed.plan_digest, "--run", alias, format]
+  const args = [
+    "cycle",
+    "--for-self-improvement-gate",
+    "--docker-plan",
+    sealed.plan_digest,
+    "--run",
+    alias,
+    format,
+  ]
   const attemptsRoot = join(root, ".goppi/docker-attempts")
   const child = spawn(bin, args, { cwd: root, env: environment, stdio: ["ignore", "pipe", "pipe"] })
   let stdout = ""
@@ -855,6 +889,7 @@ async function runSignalScenario(bin, scenario) {
     const recovered = finishedCycle(
       invoke(bin, root, environment, [
         "cycle",
+        "--for-self-improvement-gate",
         "--docker-plan",
         sealed.plan_digest,
         "--run",
@@ -868,6 +903,7 @@ async function runSignalScenario(bin, scenario) {
     const replayed = finishedCycle(
       invoke(bin, root, { ...environment, GOPPI_DOCKER_EXECUTABLE: "/missing-docker" }, [
         "cycle",
+        "--for-self-improvement-gate",
         "--docker-plan",
         sealed.plan_digest,
         "--run",
@@ -959,7 +995,15 @@ async function interruptAndRecover(bin, root, environment, planDigest) {
   const alias = "better-interrupted"
   const attemptRoot = join(root, ".goppi/docker-attempts")
   const existing = new Set(await readdir(attemptRoot))
-  const args = ["cycle", "--docker-plan", planDigest, "--run", alias, "--json"]
+  const args = [
+    "cycle",
+    "--for-self-improvement-gate",
+    "--docker-plan",
+    planDigest,
+    "--run",
+    alias,
+    "--json",
+  ]
   const child = spawn(bin, args, { cwd: root, env: environment, stdio: ["ignore", "pipe", "pipe"] })
   child.stdout.resume()
   child.stderr.resume()

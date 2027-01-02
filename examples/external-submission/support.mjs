@@ -7,6 +7,19 @@ const STARTS_MAX = 10
 /** A reason to stop that the user can act on. The example prints its message without a stack. */
 export class ExampleError extends Error {}
 
+/**
+ * The text without characters that can change the terminal or hide other text. Each one becomes its
+ * escape, for example `\u001b`. The joiners U+200C and U+200D stay, because usual words and emoji have
+ * them.
+ */
+export const showText = (text) =>
+  text
+    .replaceAll("\r\n", "\n")
+    .replace(/[^\P{C}\n\t\u200c\u200d]|[\p{Zl}\p{Zp}]/gu, (character) => {
+      const code = character.codePointAt(0).toString(16)
+      return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`
+    })
+
 /** The variables with these names that are set. The others, for example a key, stay out. */
 export const pickEnvironment = (names) =>
   Object.fromEntries(

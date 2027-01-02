@@ -1,9 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { afterEach, describe, expect, it } from "vitest"
-
 import { AgentResultSchema } from "../../src/application/agent-result.js"
 import { ApplicationCommandResultSchema } from "../../src/application/command-contracts.js"
 import { initializeProject } from "../../src/application/init.js"
@@ -15,6 +13,7 @@ import {
 } from "../../src/application/live-execution/run-store.js"
 import { runCli } from "../../src/cli/run.js"
 import { writeImmutableProjectJson } from "../../src/project/immutable-artifacts.js"
+import { recordFixtureGate } from "../application/live-execution/plan-version-fixtures.js"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -72,6 +71,7 @@ describe("stored run CLI", () => {
     const digest = `sha256:${"a".repeat(64)}`
     const reserved = createLocalRunReservation({
       schema: "goppi.local_run_reservation.v3",
+      for_self_improvement_gate: true,
       backend: "docker",
       alias: "resumable-v3",
       plan_digest: digest,
@@ -83,6 +83,7 @@ describe("stored run CLI", () => {
       result_contract: { schema: "goppi.local_run_result.v4", holdout_exposure: "prohibited" },
     })
     const key = await loadLocalIntegrityKey(root, { create: true })
+    await recordFixtureGate(root, "docker", digest)
     await reserveLocalRun(root, reserved, key, null)
 
     const human = { stdout: "", stderr: "" }
@@ -96,7 +97,7 @@ describe("stored run CLI", () => {
       "Command authority: human review required; merge and revert not authorized.",
     )
     expect(human.stdout).toContain(
-      `Next: goppi cycle --docker-plan ${reserved.plan_digest} --run ${reserved.alias} --human`,
+      `Next: goppi cycle --docker-plan ${reserved.plan_digest} --run ${reserved.alias} --for-self-improvement-gate --human`,
     )
     expect(human.stdout).toContain("confirm it is not still executing")
 
@@ -126,6 +127,7 @@ describe("stored run CLI", () => {
     const digest = `sha256:${"a".repeat(64)}`
     const reserved = createLocalRunReservation({
       schema: "goppi.local_run_reservation.v3",
+      for_self_improvement_gate: true,
       backend: "docker",
       alias: "retired-program",
       plan_digest: digest,
@@ -137,6 +139,7 @@ describe("stored run CLI", () => {
       result_contract: { schema: "goppi.local_run_result.v4", holdout_exposure: "prohibited" },
     })
     const key = await loadLocalIntegrityKey(root, { create: true })
+    await recordFixtureGate(root, "docker", digest)
     await reserveLocalRun(root, reserved, key, FIXED_PROGRAM_VERSION + 1)
 
     const human = { stdout: "", stderr: "" }

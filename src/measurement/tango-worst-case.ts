@@ -22,21 +22,59 @@ type TangoCriterion = Readonly<{ pairs: number; alpha: number; threshold: number
  * method, the proof and an example outside the assumption.
  */
 export function worstCasePassProbability(criterion: TangoCriterion): number {
-  const { pairs, threshold } = criterion
+  const { pairs, alpha, threshold } = criterion
   if (!Number.isInteger(pairs) || pairs < 1 || pairs > WORST_CASE_MAXIMUM_PAIRS)
     throw new RangeError(`pairs must be an integer from 1 to ${WORST_CASE_MAXIMUM_PAIRS}`)
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 0.5)
+    throw new RangeError("alpha must be above 0 and below 0.5")
+  if (!Number.isFinite(threshold) || Math.abs(threshold) >= 1)
+    throw new RangeError("threshold must be above -1 and below 1")
+  return Math.min(
+    1,
+    bernsteinMaximum(bernsteinCoefficients(pairs, threshold, leastPassingFavorable(criterion))),
+  )
+}
 
+/**
+ * The pair count with the highest worst case. The value rises and falls with the count, so the
+ * ends of a range do not show it. Each count has its own calculation. No count has no value.
+ */
+export function highestWorstCase(
+  counts: readonly number[],
+  criterion: Omit<TangoCriterion, "pairs">,
+): Readonly<{ pairs: number; probability: number }> | undefined {
+  let highest: Readonly<{ pairs: number; probability: number }> | undefined
+  for (const pairs of counts) {
+    const probability = worstCasePassProbability({ ...criterion, pairs })
+    if (highest === undefined || probability > highest.probability) highest = { pairs, probability }
+  }
+  return highest
+}
+
+/**
+ * Upper bound on the maximum of a polynomial from 0 to 1. Its Bernstein coefficients must not be
+ * negative. No known design reaches the segment limit, so only a test gives a lower one.
+ */
+export function bernsteinMaximum(
+  coefficients: readonly number[],
+  maximumSegments: number = MAXIMUM_SEGMENTS,
+): number {
   // No value inside a segment exceeds its largest coefficient. Its end coefficients are values
-  // that the pass probability reaches, so the largest end is a lower bound on the maximum.
+  // that the polynomial reaches, so the largest end is a lower bound on the maximum.
   let reached = 0
-  const open = [bernsteinCoefficients(pairs, threshold, leastPassingFavorable(criterion))]
-  for (let examined = 0; examined < MAXIMUM_SEGMENTS; examined += 1) {
+  const open = [coefficients]
+  for (let examined = 0; examined < maximumSegments; examined += 1) {
     const segment = open.pop()
     if (segment === undefined) break
     reached = Math.max(reached, segment[0] ?? 0, segment.at(-1) ?? 0)
-    if (Math.max(...segment) > reached * (1 + MARGIN / 2)) open.push(...splitInHalf(segment))
+    if (largest(segment) > reached * (1 + MARGIN / 2)) open.push(...splitInHalf(segment))
   }
-  return Math.min(1, Math.max(reached, ...open.flat()) * (1 + MARGIN))
+  return Math.max(reached, largest(open.map(largest))) * (1 + MARGIN)
+}
+
+/** `Math.max(...values)` throws when there are too many values for the arguments of one call. */
+function largest(values: readonly number[]): number {
+  return values.reduce((highest, value) => Math.max(highest, value), 0)
 }
 
 /**

@@ -6,7 +6,7 @@ import {
   claudeCodeVersionOutput,
 } from "../../runner/claude-code-native-versions.js"
 import { inspectNativeExecutable } from "../../runtime/native-material.js"
-import { thinkingLevelText } from "./cost-coverage.js"
+import { inputTypesText, requestApiText, thinkingLevelText } from "./cost-coverage.js"
 import {
   ClaudeAccountRunnerSchema,
   createClaudeAccountRunner,
@@ -20,7 +20,13 @@ import {
 } from "./native-claude-preview.js"
 import { readNativePiBaseIdentityForProfile } from "./native-pi-identity.js"
 import { NativeAuthoringPiRunnerSchema } from "./native-plan-profiles.js"
-import { assertPiModelDeclaration, sentThinkingLevel } from "./pi-declared-model.js"
+import {
+  assertInputTypesUsable,
+  assertPiModelDeclaration,
+  declaredInputTypes,
+  sentRequestApi,
+  sentThinkingLevel,
+} from "./pi-declared-model.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "./pi-profile-descriptor.js"
 
 export const NativeProfileInfoSchema = z
@@ -135,6 +141,9 @@ export async function readNativeBaselineProfileInfo(input: {
   thinkingLevel?: NativePiRunnerInput["thinking_level"] | undefined
   declaredModel?: NativePiRunnerInput["declared_model"] | undefined
 }): Promise<z.infer<typeof NativeBaselineProfileInfoSchema>> {
+  assertInputTypesUsable({
+    runner: { provider: input.provider, declared_model: input.declaredModel },
+  })
   const profile = await readNativeProfileInfo()
   const runner = NativeAuthoringPiRunnerSchema.parse({
     profile: profile.pi.runner_profile,
@@ -279,6 +288,8 @@ export function renderNativeBaselineProfileInfo(
   data: z.infer<typeof NativeBaselineProfileInfoSchema>,
 ): string {
   const runner = data.runner
+  const api = sentRequestApi(runner)
+  const inputTypes = declaredInputTypes(runner)
   const level = sentThinkingLevel(runner)
   return [
     "goppi config plan profile --context baseline-no-extensions: success (read-only)",
@@ -288,7 +299,9 @@ export function renderNativeBaselineProfileInfo(
     ...(runner.declared_model === undefined
       ? []
       : [`Declared model: ${JSON.stringify(runner.declared_model)}`]),
+    ...(api === undefined ? [] : [`${requestApiText(api)}.`]),
     ...(level === undefined ? [] : [`${thinkingLevelText(level)}.`]),
+    ...(inputTypes === undefined ? [] : [`${inputTypesText(inputTypes)}.`]),
     `Pi base profile digest: ${runner.profile_identity_digest}`,
     "No explicit extension entrypoints; baseline prepare may still bind reviewed system prompt, memory, and skill material.",
     "Credentials loaded: false; model contacted: false.",

@@ -1832,6 +1832,9 @@ describeFake("v1-v4 start event watcher (fake Docker CLI)", () => {
       { encoding: "utf8" },
     ).trim()
     const operations = new URL("../../src/runtime/docker-container-ops.ts", import.meta.url).href
+    // `--until` is 31 s after the creation time the executor gives. It gives one 20 s before its own
+    // look, or Docker's if that is earlier. A look within 20 s of the creation leaves the watcher
+    // 11 s; a later one leaves it less. The two waits before the start take at most 2 s each.
     const executor = spawn(
       process.execPath,
       [
@@ -1841,7 +1844,8 @@ describeFake("v1-v4 start event watcher (fake Docker CLI)", () => {
         "--eval",
         `import { inspectContainer, runAttachedStart } from ${JSON.stringify(operations)}
 const look = await inspectContainer(process.argv[1], process.argv[2], 2000)
-await runAttachedStart({ executable: process.argv[1], containerId: process.argv[2], createdAt: look.state.createdAt, dockerCallsBeforeStart: 1, beforeStart: async () => {}, stdin: "", outputLimitBytes: 1024, workloadTimeoutMs: 1000, cliTimeoutMs: 2000 })`,
+const createdAt = new Date(Math.min(Date.parse(look.state.createdAt), Date.now() - 20_000)).toISOString()
+await runAttachedStart({ executable: process.argv[1], containerId: process.argv[2], createdAt, dockerCallsBeforeStart: 1, beforeStart: async () => {}, stdin: "", outputLimitBytes: 1024, workloadTimeoutMs: 1000, cliTimeoutMs: 2000 })`,
         fake.executable,
         id,
       ],

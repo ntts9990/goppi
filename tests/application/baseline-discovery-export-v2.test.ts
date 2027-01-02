@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import * as eosaMapper from "../../experiments/product-baseline-exchange/eosa-mapper.mjs"
 // @ts-expect-error Standalone executable consumer intentionally has no declaration surface.
 import * as neutralConsumer from "../../experiments/product-baseline-exchange/neutral-consumer.mjs"
+import { createBaselineInspectOutput } from "../../src/application/baseline-discovery/command-output.js"
 import {
   BaselineCaseExchangeRowSchema,
   exportBaselineDiscovery,
@@ -22,12 +23,27 @@ import {
   BaselineCaseExchangeRowV2Schema,
   exportBaselineDiscoveryV2,
 } from "../../src/application/baseline-discovery/export-v2.js"
+import { renderBaselineDiscovery } from "../../src/application/baseline-discovery/presentation.js"
 import { BaselineCaseExchangeScopeSchema } from "../../src/application/baseline-discovery/scope.js"
+import {
+  executeBaselineDiscovery,
+  inspectBaselineDiscovery,
+  prepareBaselineDiscovery,
+} from "../../src/application/baseline-discovery/service.js"
+import { sealApplicationCommandResult } from "../../src/application/command-contracts.js"
+import { renderApplicationCommand } from "../../src/application/command-presentation.js"
+import { LocalDockerStageError } from "../../src/application/live-execution/stage.js"
 import { executeApplicationCommand } from "../../src/application/orchestration/command-service.js"
 import { VerifierEvidenceBundleSchema } from "../../src/binding/types.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
-import { createDeterministicBaseline } from "./baseline-discovery-fixture.js"
+import { createLocalNativeExecutor } from "../../src/runtime/native-executor.js"
+import {
+  baselineGrant,
+  baselinePlan,
+  createDeterministicBaseline,
+} from "./baseline-discovery-fixture.js"
+import { createNativeAaFixture } from "./local-aa/native-fixtures.js"
 
 const roots = new Set<string>()
 const eosa = resolve(import.meta.dirname, "../../../eosa")
@@ -205,6 +221,8 @@ describe("baseline case exchange v2", () => {
           row.arm === "candidate" && row.missing_reason === "not_started",
       ),
     ).toHaveLength(rows.length)
+    // Every planned case was observed, so no stop chose the sample.
+    expect(mapping.policy.assumptions.fixed_sample).toBe(true)
     const neutralCli = spawnSync(
       process.execPath,
       [
@@ -275,6 +293,251 @@ describe("baseline case exchange v2", () => {
     await expect(mapProductBaselineExchangeToEosa(leakedMaterial)).rejects.toThrow(
       "NEUTRAL_EXCHANGE_SHAPE_INVALID",
     )
+  }, 120_000)
+
+  /**
+   * The runner becomes unavailable at the third of six tasks. The two sessions that
+   * finished are graded and exported; the rest stay missing. Both consumers read the export, and
+   * its format is the one they already read.
+   */
+  it("exports the sessions graded before an early stop to two actual consumers", async () => {
+    const fixture = await createNativeAaFixture({ exploreCases: 6 })
+    roots.add(fixture.root)
+    const alias = "exchange-v2-stopped"
+    const preparation = await prepareBaselineDiscovery({
+      projectRoot: fixture.root,
+      alias,
+      plan: baselinePlan(fixture, alias),
+    })
+    let sessions = 0
+    const result = await executeBaselineDiscovery({
+      projectRoot: fixture.root,
+      alias,
+      authorization: baselineGrant(alias, preparation.input_binding_digest, 6, 0),
+      now: new Date("2026-10-11T01:00:00.000Z"),
+      createExecutor: (config) => {
+        const executor = createLocalNativeExecutor(config)
+        return {
+          ...executor,
+          execute: async (request, options) => {
+            if (request.operation === "conformance" && ++sessions === 3)
+              return { kind: "unavailable", code: "STORAGE_FAILED", retryable: false }
+            return executor.execute(request, options)
+          },
+        }
+      },
+    })
+    expect(result).toMatchObject({
+      status: "partial",
+      terminal_reason: "partial",
+      stop: { cause: "runner_unavailable" },
+      planned_cases: 6,
+      observed_cases: 2,
+      observed_true: 2,
+      observed_false: 0,
+      missing: 4,
+    })
+
+    const output = await freshOutput("exchange-v2-stopped")
+    const receipt = await exportBaselineDiscoveryV2({
+      projectRoot: fixture.root,
+      alias,
+      outputRoot: output,
+      generatedAt: "2026-10-11T12:00:00.000Z",
+    })
+    // The exchange files say "complete" about the export. The command result says beside the
+    // manifest that the run behind the rows stopped, for a program and for a person.
+    expect(receipt.manifest.status).toBe("complete")
+    expect(receipt.run).toMatchObject({
+      status: "partial",
+      terminal_reason: "partial",
+      planned_cases: 6,
+      observed_cases: 2,
+      missing: 4,
+      stop: { cause: "runner_unavailable" },
+    })
+    const human = renderApplicationCommand(
+      sealApplicationCommandResult({
+        schema: "goppi.command_result.v1",
+        command: "run",
+        status: "success",
+        code: "COMMAND_COMPLETED",
+        exit_code: 0,
+        data: receipt,
+        human_review: "required",
+        merge_authorized: false,
+        revert_authorized: false,
+      }),
+    )
+    expect(human).toContain(
+      "Baseline run: partial (partial, runner_unavailable); 2 of 6 planned cases observed, 4 missing. Do not assume that the missing cases are missing by chance: do not compute a rate from the observed rows, and do not compare them with a complete run.",
+    )
+    const manifest = BaselineCaseExchangeManifestV2Schema.parse(
+      JSON.parse(await readFile(join(output, "manifest.json"), "utf8")),
+    )
+    expect(manifest.schema).toBe("goppi.baseline_case_exchange.manifest.v2")
+    const rows = (await readFile(join(output, "rows.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => BaselineCaseExchangeRowV2Schema.parse(JSON.parse(line)))
+    expect(rows.map((row) => row.case_id)).toEqual(preparation.approved.explore_case_ids)
+    expect(rows.map((row) => row.outcome.primary_status)).toEqual([
+      "observed_true",
+      "observed_true",
+      "missing",
+      "missing",
+      "missing",
+      "missing",
+    ])
+
+    const neutral = interpretProductBaselineExchangeV2(await readProductBaselineExchangeV2(output))
+    expect(neutral).toMatchObject({ row_count: 6 })
+    const mapping = await mapProductBaselineExchangeToEosa(output)
+    expect(mapping).toMatchObject({
+      status: "mapped_not_analyzed",
+      counts: { primary_cases: 6, planned_slots: 12, baseline_records: 6 },
+      claims: { candidate_executed: false, paired_effect_claimed: false },
+    })
+    const baselineSlots = mapping.paired_input.slot_records.filter(
+      (slot: { arm: string }) => slot.arm === "baseline",
+    )
+    expect(
+      baselineSlots.map((slot: { outcome?: number; missing_reason?: string }) =>
+        slot.outcome === undefined ? `missing:${slot.missing_reason}` : slot.outcome,
+      ),
+    ).toEqual([1, 1, "missing:unknown", "missing:unknown", "missing:unknown", "missing:unknown"])
+    // The stop chose which values are observed, so the sample is not a fixed one.
+    expect(mapping.policy.assumptions.fixed_sample).toBe(false)
+    if (existsSync(join(eosa, "pyproject.toml")))
+      expect(validateWithEosa(mapping)).toMatchObject({
+        status: "not_measured",
+        planned_slot_count: 12,
+        primary_case_count: 6,
+      })
+  }, 120_000)
+
+  /**
+   * The run has stopped at the third of six tasks and its two finished sessions are being graded.
+   * What arrives then ends only the grading: the partial result is stored, and the same alias
+   * returns it without a new session.
+   */
+  async function stoppedWhileGrading(
+    alias: string,
+    during: { verifier: number; arrive: (controller: AbortController) => void },
+  ) {
+    const fixture = await createNativeAaFixture({ exploreCases: 6 })
+    roots.add(fixture.root)
+    const preparation = await prepareBaselineDiscovery({
+      projectRoot: fixture.root,
+      alias,
+      plan: baselinePlan(fixture, alias),
+    })
+    const operations: string[] = []
+    const controller = new AbortController()
+    const execute = (signal?: AbortSignal) =>
+      executeBaselineDiscovery({
+        projectRoot: fixture.root,
+        alias,
+        authorization: baselineGrant(alias, preparation.input_binding_digest, 6, 0),
+        now: new Date("2026-10-11T01:00:00.000Z"),
+        createExecutor: (config) => {
+          const executor = createLocalNativeExecutor(config)
+          return {
+            ...executor,
+            execute: async (request, options) => {
+              operations.push(request.operation)
+              const count = operations.filter((item) => item === request.operation).length
+              if (request.operation === "conformance" && count === 3)
+                return { kind: "unavailable", code: "STORAGE_FAILED", retryable: false }
+              if (request.operation === "verifier" && count === during.verifier)
+                during.arrive(controller)
+              return executor.execute(request, options)
+            },
+          }
+        },
+        ...(signal === undefined ? {} : { signal }),
+      })
+    return { fixture, controller, operations, execute, alias }
+  }
+
+  it.each([
+    {
+      event: "signal",
+      endedBy: "cancelled",
+      arrive: (controller: AbortController) => controller.abort("SIGINT"),
+    },
+    {
+      event: "thrown error",
+      endedBy: "grader_error",
+      arrive: () => {
+        throw new Error("synthetic grader error")
+      },
+    },
+  ])(
+    "stores a stopped run after a $event while grading, and the same alias starts nothing",
+    async ({ event, endedBy, arrive }) => {
+      for (const verifier of [1, 2]) {
+        const alias = `stopped-grading-${event.replace(" ", "-")}-${verifier}`
+        const run = await stoppedWhileGrading(alias, { verifier, arrive })
+        const result = await run.execute(run.controller.signal)
+        const graded = verifier - 1
+        expect(result).toMatchObject({
+          status: "partial",
+          terminal_reason: "partial",
+          stop: { cause: "runner_unavailable", grading_ended_by: endedBy },
+          planned_cases: 6,
+          observed_cases: graded,
+          observed_true: graded,
+          observed_false: 0,
+          missing: 6 - graded,
+          fresh_runner_attempts_started: 3,
+        })
+        expect(run.operations).toEqual([
+          ...Array(3).fill("conformance"),
+          ...Array(verifier).fill("verifier"),
+        ])
+
+        const view = await inspectBaselineDiscovery({ projectRoot: run.fixture.root, alias })
+        expect(view).toMatchObject({ state: "partial", result })
+        const human = renderBaselineDiscovery(createBaselineInspectOutput(view))
+        expect(human).toContain("Grading ended early: ")
+
+        const started = run.operations.length
+        await expect(run.execute()).resolves.toEqual(result)
+        expect(run.operations).toHaveLength(started)
+
+        const output = await freshOutput(alias)
+        const receipt = await exportBaselineDiscoveryV2({
+          projectRoot: run.fixture.root,
+          alias,
+          outputRoot: output,
+        })
+        expect(receipt).toMatchObject({
+          rows: 6,
+          run: { status: "partial", observed_cases: graded, stop: { grading_ended_by: endedBy } },
+        })
+      }
+    },
+    120_000,
+  )
+
+  it("still stores no result when a credential leak is detected while grading", async () => {
+    const alias = "stopped-grading-leak"
+    const run = await stoppedWhileGrading(alias, {
+      verifier: 1,
+      arrive: () => {
+        throw new LocalDockerStageError("CREDENTIAL_LEAK_DETECTED")
+      },
+    })
+    await expect(run.execute()).rejects.toMatchObject({ code: "CREDENTIAL_LEAK_DETECTED" })
+    const view = await inspectBaselineDiscovery({ projectRoot: run.fixture.root, alias })
+    expect(view.state).toBe("dispatch_recorded_activity_unknown")
+    expect(view.result).toBeUndefined()
+    const started = run.operations.length
+    await expect(run.execute()).rejects.toMatchObject({
+      code: "BASELINE_DISCOVERY_ALREADY_CONSUMED",
+    })
+    expect(run.operations).toHaveLength(started)
   }, 120_000)
 
   it("reads historical Claude cost provenance without starting a model", async () => {

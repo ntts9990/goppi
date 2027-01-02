@@ -39,6 +39,7 @@ describeDocker("real local A/A pair", () => {
     const fixture = await createFixture()
     const alias = "docker-positive"
     const first = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: fixture.root,
       plan: fixture.plan,
       alias,
@@ -82,6 +83,7 @@ describeDocker("real local A/A pair", () => {
       "throw new Error('current harness must not be read during replay')\n",
     )
     const replay = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: fixture.root,
       plan: fixture.plan,
       alias,
@@ -97,6 +99,7 @@ describeDocker("real local A/A pair", () => {
     await rm(observationPath)
     await expect(
       runLocalAaPair({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         alias,
@@ -112,6 +115,7 @@ describeDocker("real local A/A pair", () => {
     await writeFile(outcomePath, `${canonicalJson(outcome)}\n`, { mode: 0o600 })
     await expect(
       runLocalAaPair({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         alias,
@@ -151,6 +155,7 @@ describeDocker("real local A/A pair", () => {
     await new Promise((resolve) => setTimeout(resolve, 5_500))
 
     const result = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: fixture.root,
       plan: fixture.plan,
       alias,
@@ -211,7 +216,7 @@ describeDocker("real local A/A pair", () => {
     const relativePlan = ".goppi/inputs/local-aa-plan.json"
     await writeImmutableProjectText(fixture.root, relativePlan, `${canonicalJson(fixture.plan)}\n`)
     expect((await stat(join(fixture.root, relativePlan))).mode & 0o777).toBe(0o600)
-    const args = ["--plan", relativePlan, "--run", "docker-script"]
+    const args = ["--for-self-improvement-gate", "--plan", relativePlan, "--run", "docker-script"]
     const first = await invokeScript(fixture.root, args)
     expect(first).toMatchObject({ code: 0, stderr: "" })
     expect(`${canonicalJson(JSON.parse(first.stdout))}\n`).toBe(first.stdout)

@@ -73,6 +73,7 @@ export async function runTaskRunCli(
   context: WorldCliContext & {
     fullText?: (text: string) => void
     failureReason?: (reason: string) => void
+    providerError?: (error: string) => void
   },
   values: Values,
   human: boolean,
@@ -95,6 +96,7 @@ export async function runTaskRunCli(
   const write = report.stream === "stdout" ? context.stdout : context.stderr
   context.fullText?.(report.text)
   if (report.failure_reason !== undefined) context.failureReason?.(report.failure_reason)
+  if (report.provider_error !== undefined) context.providerError?.(report.provider_error)
   write(`${human ? report.text : report.json}\n`)
   return report.status
 }

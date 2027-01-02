@@ -1,18 +1,22 @@
 import { type ChildProcess, fork } from "node:child_process"
+import { once } from "node:events"
 import { appendFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import type { ServerResponse } from "node:http"
+import { createServer, request as httpRequest, type ServerResponse } from "node:http"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
+import * as dockerCli from "../../src/runtime/docker-cli.js"
 import { taskWorldPiLiveAttemptOutcome } from "../../src/runtime/docker-pi-live-journal.js"
 import {
   executeTaskWorldPiLivePod,
   recoverTaskWorldPiLivePod,
 } from "../../src/runtime/docker-pi-live-pod-owner.js"
 import { createDockerAttemptStore, dockerContainerName } from "../../src/runtime/docker-store.js"
+import { interruptAfterGatewayCreate } from "../runtime/interrupted-pi-gateway-create.js"
 import { authority, leakStatus, SYNTHETIC_KEY } from "../runtime/task-world-pi-live-harness.js"
+import { decodedLayers } from "../support/provider-text-scan.js"
 import {
   attemptResources,
   createLivePodFixture,
@@ -230,7 +234,12 @@ describe.skipIf(!enabled)("v6 live Pi pod on Docker (test profile, synthetic key
     scenario: string,
     replies: readonly Reply[],
   ): Promise<
-    Readonly<{ result: Result; snapshot: Awaited<ReturnType<typeof journalOf>>; route: string }>
+    Readonly<{
+      result: Result
+      snapshot: Awaited<ReturnType<typeof journalOf>>
+      files: readonly Uint8Array[]
+      route: string
+    }>
   > {
     const started = Date.now()
     const server = await upstream(replies)
@@ -243,9 +252,10 @@ describe.skipIf(!enabled)("v6 live Pi pod on Docker (test profile, synthetic key
     const snapshot = await journalOf(fixture)
     expect(snapshot.receipt, describeResult(result)).not.toBeNull()
     expect(await attemptResources(fixture.attemptId)).toEqual([])
-    expect(leakStatus([...(await hostBytes(fixture)), ...visibleBytes(result)])).toBe("clean")
+    const files = await hostBytes(fixture)
+    expect(leakStatus([...files, ...visibleBytes(result)])).toBe("clean")
     await measure(scenario, Date.now() - started, snapshot)
-    return { result, snapshot, route: server.route }
+    return { result, snapshot, files, route: server.route }
   }
 
   it("refuses an unconfirmed binding after the gateway started: not contacted, all removed", async () => {
@@ -312,6 +322,45 @@ describe.skipIf(!enabled)("v6 live Pi pod on Docker (test profile, synthetic key
       q5: { state: "clean" },
     })
   }, 600_000)
+
+  const quoted = `PROVIDER_ERROR_CANARY ${SYNTHETIC_KEY.slice(0, 20)}`
+  it.each([
+    ["401", 401, `{"error":{"message":"${quoted}"}}`],
+    ["403", 403, `{"error":{"message":"PROVIDER_ERROR_CANARY *****${SYNTHETIC_KEY.slice(-8)}"}}`],
+    ["429", 429, `PROVIDER_ERROR_CANARY ${SYNTHETIC_KEY.slice(0, 8)}*****`],
+    ["500", 500, quoted],
+    ["503", 503, ""],
+    ["an error inside a 200 answer", 200, `data: {"error":{"message":"${quoted}"}}\n\n`],
+  ])(
+    "keeps no text of the provider for %s",
+    async (name, status, body) => {
+      const { result, snapshot, files, route } = await runScenario(`error_text_${name}`, [
+        { status, body },
+      ])
+      expect(snapshot.journal.ledger?.provider_contact, route).toMatchObject({
+        state: "http_response_received",
+        status,
+      })
+      expect(snapshot.journal.exchange?.slots[0]).toMatchObject({
+        request_side: { state: "recorded" },
+        response_side: { state: "missing" },
+      })
+      expect(files.length).toBeGreaterThan(20)
+      const kept = [...files, ...visibleBytes(result)].map((bytes) =>
+        Buffer.from(bytes).toString("latin1"),
+      )
+      // The candidate's real Pi output is among the files, and it reports the gateway's fixed refusal.
+      const layers = kept.flatMap((text) => decodedLayers(text))
+      expect(layers.some((layer) => layer.includes("provider exchange incomplete"))).toBe(true)
+      for (const marker of [
+        "PROVIDER_ERROR_CANARY",
+        SYNTHETIC_KEY.slice(0, 20),
+        SYNTHETIC_KEY.slice(-8),
+      ])
+        expect(layers.filter((layer) => layer.includes(marker))).toEqual([])
+    },
+    600_000,
+  )
 
   it("keeps an upstream drop after the forward intent as contact unknown", async () => {
     const { snapshot, route } = await runScenario("contact_unknown", ["drop"])
@@ -537,6 +586,165 @@ describe.skipIf(!enabled)("v6 live Pi pod on Docker (test profile, synthetic key
     expect(result).toMatchObject({ kind: "unavailable", retryable: false })
     await expectNeverContacted(fixture, server.calls.length)
   }, 600_000)
+
+  it.each(["current", "legacy"] as const)(
+    "removes a real gateway after a timeout and one missing recovery from a %s journal",
+    verifyLateGatewayRecovery,
+    120_000,
+  )
+
+  async function verifyLateGatewayRecovery(version: "current" | "legacy") {
+    const fixture = await fixtureFor(9)
+    const context = livePodContext(fixture, { host: "127.0.0.1", port: 9 })
+    const engineId = await docker(["info", "--format", "{{.ID}}"])
+    const host = process.env["DOCKER_CONTEXT"] ? undefined : process.env["DOCKER_HOST"]
+    const endpoint =
+      host ?? (await docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]))
+    if (!endpoint.startsWith("unix:///"))
+      throw new Error("test requires a local Unix Docker socket")
+    const socket = join(fixture.root, "engine.sock")
+    const delayed = Promise.withResolvers<{ path: string; body: Buffer }>()
+    let payload: Buffer | undefined
+    let identityChecks = 0
+    const engine = createServer((incoming, response) => {
+      switch (incoming.url) {
+        case "/_ping":
+          response.end("OK")
+          break
+        case "/version":
+          response.end(JSON.stringify({ ApiVersion: "1.44", MinAPIVersion: "1.44" }))
+          break
+        case "/v1.44/info":
+          // Let the real relay and workspace setup use real timers. The second identity
+          // check immediately precedes the held Engine create.
+          if (++identityChecks === 2)
+            vi.useFakeTimers({
+              toFake: ["setTimeout", "clearTimeout"],
+              shouldClearNativeTimers: true,
+            })
+          response.end(JSON.stringify({ ID: engineId }))
+          break
+        default: {
+          const path = incoming.url
+          if (incoming.method !== "POST" || !path?.startsWith("/v1.44/containers/create?name=")) {
+            response.writeHead(404).end()
+            break
+          }
+          const chunks: Buffer[] = []
+          incoming.on("data", (chunk: Buffer) => chunks.push(chunk))
+          incoming.on("end", () => {
+            payload = Buffer.concat(chunks)
+            for (const chunk of chunks) chunk.fill(0)
+            delayed.resolve({ path, body: payload })
+          })
+        }
+      }
+    })
+    engine.listen(socket)
+    closers.push(async () => {
+      payload?.fill(0)
+      engine.closeAllConnections()
+      await new Promise<void>((resolve) => engine.close(() => resolve()))
+    })
+    await once(engine, "listening")
+    const redirected = vi
+      .spyOn(dockerCli, "readDockerContextEndpoint")
+      .mockResolvedValue(`unix://${socket}`)
+    let create: Awaited<typeof delayed.promise>
+    try {
+      const ownerContext =
+        version === "legacy"
+          ? {
+              ...context,
+              getStore: async () => interruptAfterGatewayCreate(await context.getStore(), true),
+            }
+          : context
+      const owner = executeTaskWorldPiLivePod(ownerContext, fixture.request, options)
+      create = await Promise.race([
+        delayed.promise,
+        owner.then(() => {
+          throw new Error("owner did not submit a gateway create")
+        }),
+      ])
+      expect(create.body.includes(SYNTHETIC_KEY)).toBe(true)
+      vi.advanceTimersByTime(fixture.request.limits.docker_cli_timeout_ms)
+      vi.useRealTimers()
+      const run = await owner
+      expect(run).toMatchObject(
+        version === "legacy"
+          ? { kind: "unavailable", code: "STORAGE_FAILED" }
+          : { kind: "unavailable", detail: "DOCKER_ENGINE_TIMEOUT" },
+      )
+    } finally {
+      vi.useRealTimers()
+      redirected.mockRestore()
+    }
+    const before = await journalOf(fixture)
+    expect(before.cleanup).toBe("pending")
+    if (version === "legacy") {
+      expect(before.receipt).toBeNull()
+      expect(before.gatewayCreateUnconfirmed).toBeUndefined()
+      expect(before.journal.gatewayCreated).toMatchObject({
+        create_outcome: "outcome_unconfirmed",
+        container_id: null,
+      })
+    }
+
+    const originalKill = process.kill
+    const ownerGone = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (pid === process.pid && signal === 0)
+        throw Object.assign(new Error("test owner exited"), { code: "ESRCH" })
+      return originalKill(pid, signal)
+    })
+    try {
+      const missing = await recoverTaskWorldPiLivePod(context, fixture.attemptId)
+      expect(missing).toMatchObject({
+        kind: "unavailable",
+        detail: "GATEWAY_CREATE_CLEANUP_UNCONFIRMED",
+      })
+      expect((await journalOf(fixture)).gatewayRecoveryMissing).toBe(true)
+
+      // Release exactly the held create to the bound real Engine. Discard the reply body.
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        const forwarded = httpRequest(
+          {
+            socketPath: endpoint.slice("unix://".length),
+            path: create.path,
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Content-Length": create.body.length },
+          },
+          (response) => {
+            response.resume()
+            response.on("end", () => resolve(response.statusCode))
+            response.on("error", () => reject(new Error("real Engine response failed")))
+          },
+        )
+        forwarded.setTimeout(30_000, () => forwarded.destroy())
+        forwarded.on("error", () => reject(new Error("real Engine create failed")))
+        forwarded.end(create.body)
+      }).finally(() => create.body.fill(0))
+      expect(status).toBe(201)
+      const gateway = (await journalOf(fixture)).reservation.names.gateway
+      expect(await docker(["container", "inspect", "--format", "{{.State.Status}}", gateway])).toBe(
+        "created",
+      )
+
+      expect(await recoverTaskWorldPiLivePod(context, fixture.attemptId)).toMatchObject({
+        kind: "recovered",
+        cleanup: "removed",
+      })
+      await expect(
+        docker(["container", "inspect", "--format", "{{.State.Status}}", gateway]),
+      ).rejects.toMatchObject({ stderr: expect.stringMatching(/No such (?:container|object)/iu) })
+      expect(await recoverTaskWorldPiLivePod(context, fixture.attemptId)).toMatchObject({
+        kind: "recorded",
+        cleanup: "removed",
+      })
+      await expectNeverContacted(fixture, 0)
+    } finally {
+      ownerGone.mockRestore()
+    }
+  }
 
   it("records an unconfirmed gateway create, never touches a foreign same-name container, and recovers once it is gone", async () => {
     const server = await upstream([])

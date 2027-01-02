@@ -90,19 +90,29 @@ Use this reason-code table when the input reports a listed code. Keep goal-speci
 
 | Code | Plain meaning |
 | --- | --- |
-| `HARM_PAIRED_DIFFERENCE_BELOW_MARGIN` | The paired difference breaches the version-comparison harm margin. |
-| `VIOLATIONS_ABOVE_LIMIT` | Observed violations exceed the allowed count. |
-| `LIMIT_CANNOT_BE_EXCEEDED` | The allowed count is equal to or larger than the number of planned cases, so no result can exceed it. |
+| `HARM_PAIRED_DIFFERENCE_BELOW_MARGIN` | The entire paired decision interval falls below the negative of the registered harm margin. |
+| `VIOLATIONS_ABOVE_LIMIT` | The candidate's observed violations exceed the registered count limit. |
+| `VIOLATIONS_AND_BLANKS_ABOVE_LIMIT` | Counting blank candidate outcomes as violations under the registered policy takes the count above the limit. For this code, keep the input finding `limit_exceeded`. This instruction takes precedence over the `undetermined` example in section 4. |
+| `COST_TIME_ABOVE_LIMIT` | A decision interval for the candidate's median elapsed time or median number of human touches lies entirely above its registered limit. |
+| `LIMIT_CANNOT_BE_EXCEEDED` | The allowed count is at least as large as the number of planned opportunities for a violation, so no result can exceed it. |
 | `NO_METHOD_SELECTED` | No eligible method was selected for this goal. |
-| `PRECONDITION_FAILED` | A method was refused or a declared precondition is missing. |
+| `PRECONDITION_FAILED` | The method was refused or the evidence fails to establish a required condition for the decision. |
+| `VIOLATION_ARM_NOT_CANDIDATE` | The violation result counts a version other than the candidate, so it cannot decide the candidate's count limit. |
+| `COST_ARM_NOT_CANDIDATE` | The registered cost or time criterion applies to a version other than the candidate. |
+| `GROUP_OUTCOMES_NOT_RECORDED` | The grouped comparison lacks the change for each group needed to decide against the harm margin. |
 | `METHOD_NOT_MEASURED` | The required method result is absent or not measured. |
-| `INTERVAL_CROSSES_MARGIN` | The paired interval crosses the harm margin, so the version comparison is undecided. |
-| `MISSINGNESS_CAN_FLIP` | The missing-unit bounds can change the finding. |
+| `INSUFFICIENT_INDEPENDENT_UNITS` | The version comparison is undecided. With so few independent cases, at least one finding is out of reach even with the strongest possible outcomes for it. |
+| `INTERVAL_LEVEL_BELOW_DECISION_LEVEL` | The interval's confidence level is too low for the cost or time decision. One registered limit requires 95% coverage and two require 97.5% for each. |
+| `INTERVAL_CROSSES_MARGIN` | The paired decision interval extends from below the negative of the registered harm margin to that value or higher, leaving the comparison undecided. |
+| `INTERVAL_CROSSES_LIMIT` | A decision interval for median elapsed time or median human touches reaches above its registered limit and includes values within it. |
+| `MISSINGNESS_CAN_FLIP` | For a version comparison, the range allowed by missing outcomes includes paired results below the negative of the registered harm margin and at or above it. For a violation count, missing outcomes could take the candidate above its limit. |
+| `BLANKS_WOULD_EXCEED_LIMIT` | The candidate's observed violations are within the limit. Counting its blank outcomes as violations would put the count above the limit. |
 | `MULTIVERSE_UNSTABLE` | The finding changes across declared analysis choices. |
 | `NO_CRITERION_REGISTERED` | No criterion was registered for this goal. |
+| `CRITERION_WITHOUT_GOAL` | The policy registers a criterion for a goal the declaration does not include. |
 | `HUMAN_DECISION_REQUIRED` | The tool does not approve a change; a person must decide. |
-| `INSUFFICIENT_PAIRS`, `INSUFFICIENT_RUNS`, `INSUFFICIENT_CASES` | This goal has too few pairs, runs, or cases. |
-| `NOT_INDEPENDENT_UNITS` | The declared comparison units are not independent. |
+| `INSUFFICIENT_PAIRS`, `INSUFFICIENT_RUNS`, `INSUFFICIENT_CASES` | The method needs more complete pairs, runs, or planned cases, respectively. |
+| `NOT_INDEPENDENT_UNITS` | The declaration does not establish the independence required for the comparison units. |
 | `UNIT_OF_ANALYSIS_MISMATCH`, `DESIGN_MISMATCH`, `MEASUREMENT_TYPE_MISMATCH` | The unit, design, or measurement type does not match the method. |
 | `NO_PLANNED_INVENTORY` | The declaration has no planned case inventory. |
 

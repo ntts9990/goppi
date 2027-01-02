@@ -11,8 +11,8 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { recordFixtureGate } from "./live-execution/plan-version-fixtures.js"
 
 const runDirectoryOpenRace = vi.hoisted(() => ({
   beforeOpen: undefined as undefined | ((path: string) => Promise<void>),
@@ -99,19 +99,49 @@ vi.mock("../../src/project/artifacts.js", async (importOriginal) => {
   }
 })
 
-vi.mock("../../src/application/live-execution/run-view.js", () => {
+vi.mock("../../src/application/live-execution/run-view.js", async () => {
+  const { LOCAL_RUN_QUALITY_EXIT_CODES } = await import(
+    "../../src/application/local-run-classification.js"
+  )
   const oldView = (
     result: import("../../src/application/live-execution/run-store.js").LocalRunResult,
   ) => ({
-    schema: "goppi.local_run_view.v1",
+    schema: "goppi.local_run_view.v6",
     action: "gate",
     run_id: result.cycle.run_id,
     run_alias: result.reservation.alias,
     command_completed: true,
     classification: result.cycle.classification,
-    quality_exit_code: 0,
+    quality_exit_code: LOCAL_RUN_QUALITY_EXIT_CODES[result.cycle.classification],
     observed_change: "unchanged",
-    accounting: {},
+    comparison_result: "unchanged",
+    comparison_result_reason: "no_observed_difference",
+    hard_failures: [],
+    evidence_scope: {
+      schema: "goppi.local_evidence_scope.v1",
+      subject: {
+        run_id: result.cycle.run_id,
+        reservation_digest: result.reservation.content_digest,
+        cycle_digest: result.cycle.content_digest,
+        result_payload_digest: result.authentication_tag,
+      },
+      result_authentication: "checked",
+      stages: [],
+      producer_origin: "not_established",
+      limits: {
+        verifier_validity: "not_established",
+        statistical_independence: "not_established",
+        operator_independence: "not_established",
+        container_identity_separation: "not_compared",
+      },
+    },
+    accounting: {
+      paired: 0,
+      missing: 0,
+      effects: [],
+      cost: { status: "not_measured" },
+      duration: { status: "not_measured" },
+    },
     limitations: [],
     next_action: "Human review required.",
   })
@@ -184,6 +214,7 @@ import {
   createPairedTrajectoryRetentionPolicy,
 } from "../../src/binding/paired-trajectory.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../src/evalset/local-authoring.js"
+import { developmentStageCaseIds } from "../../src/evalset/stage-partition.js"
 import { ProjectReadBudgetExceededError, readProjectFile } from "../../src/project/artifacts.js"
 import { writeImmutableProjectJson } from "../../src/project/immutable-artifacts.js"
 import {
@@ -521,7 +552,7 @@ describe("shared read queries", () => {
     async (version) => {
       const root = await temporaryRoot()
       const key = await loadLocalIntegrityKey(root, { create: true })
-      const authoring = fixtureAuthoring("v1", 1)
+      const authoring = fixtureAuthoring("v5", 1)
       const { plan, cycle } = await runFixtureCycle(root, authoring)
       const reserved =
         version === "v1"
@@ -634,6 +665,7 @@ describe("shared read queries", () => {
     const root = await temporaryRoot()
     const key = await loadLocalIntegrityKey(root, { create: true })
     const reserved = reservationV3("resumable-v3")
+    await recordFixtureGate(root, "docker", reserved.plan_digest)
     await reserveLocalRun(root, reserved, key, null)
     const marker = `.goppi/runs/${reserved.run_id.slice(7)}/inventory-presence.json`
 
@@ -679,6 +711,7 @@ describe("shared read queries", () => {
     const root = await temporaryRoot()
     const key = await loadLocalIntegrityKey(root, { create: true })
     const reserved = reservationV3("changed-program")
+    await recordFixtureGate(root, "docker", reserved.plan_digest)
     await reserveLocalRun(root, reserved, key, FIXED_PROGRAM_VERSION + 1)
     const marker = `.goppi/runs/${reserved.run_id.slice(7)}/inventory-presence.json`
 
@@ -858,7 +891,7 @@ describe("shared read queries", () => {
   it("loads a completed authenticated result through the existing view", async () => {
     const root = await temporaryRoot()
     const key = await loadLocalIntegrityKey(root, { create: true })
-    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1))
+    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1))
     const { reservation: reserved } = await publishHistoricalLocalRunReservation(
       root,
       reservation("complete", cycle.run_id, plan.content_digest),
@@ -979,7 +1012,7 @@ describe("shared read queries", () => {
   it("projects authenticated native results from the already loaded result", async () => {
     const root = await temporaryRoot()
     const key = await loadLocalIntegrityKey(root, { create: true })
-    const authoring = fixtureAuthoring("v1", 1)
+    const authoring = fixtureAuthoring("v5", 1)
     const { cycle } = await runFixtureCycle(root, authoring)
     const nativePlan = await storeFixtureNativePlan(root, authoring)
     const { reservation: reserved } = await publishHistoricalLocalRunReservation(
@@ -1030,7 +1063,7 @@ describe("shared read queries", () => {
   it("does not mark a repeated result complete when referenced evidence is unavailable", async () => {
     const root = await temporaryRoot()
     const key = await loadLocalIntegrityKey(root, { create: true })
-    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v2", 2))
+    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 2))
     const reserved = await reserveFixtureRun(root, plan, cycle, "repeated-missing-reference")
     await publishHistoricalLocalRunResult(
       root,
@@ -1198,6 +1231,79 @@ describe("shared read queries", () => {
       readProjectFile(root, path, { maxBytes: 64 * 1024, budget }),
     ).rejects.toBeInstanceOf(ProjectReadBudgetExceededError)
   })
+
+  it.each([
+    ["native", ".goppi/native-plans", "goppi.local_native_cycle_plan.v1"],
+    ["docker", ".goppi/docker-plans", "goppi.local_docker_cycle_plan.v3"],
+    ["docker", ".goppi/docker-plans", "goppi.local_docker_cycle_plan.v4"],
+  ] as const)(
+    "refuses a resultless v3 reservation referencing removed %s plan %s across show, state, diagnose, and list",
+    async (backend, planDir, schema) => {
+      const root = await temporaryRoot()
+      const key = await loadLocalIntegrityKey(root, { create: true })
+      const planDigest = `sha256:${"7".repeat(64)}`
+      await mkdir(join(root, planDir), { recursive: true, mode: 0o700 })
+      await writeFile(
+        join(root, planDir, `${planDigest.slice("sha256:".length)}.json`),
+        `${JSON.stringify({ schema, content_digest: planDigest })}\n`,
+        { mode: 0o600 },
+      )
+      const reserved = createLocalRunReservation({
+        schema: "goppi.local_run_reservation.v3",
+        backend,
+        alias: "removed-plan-reserved",
+        plan_digest: planDigest,
+        execution_identity_digest: DIGEST,
+        run_id: `sha256:${"8".repeat(64)}`,
+        workspace_namespace: "b".repeat(64),
+        baseline_snapshot_digest: DIGEST,
+        candidate_snapshot_digest: DIGEST,
+        result_contract: {
+          schema: "goppi.local_run_result.v4",
+          holdout_exposure: "prohibited",
+        },
+      })
+      if (reserved.schema !== "goppi.local_run_reservation.v3")
+        throw new Error("expected v3 reservation")
+      await reserveLocalRun(root, reserved, key, null)
+
+      const remediation = "Read the run with goppi 0.0.6. For a new test, write a new plan."
+      for (const action of ["get_run", "get_execution_state", "diagnose_run"] as const) {
+        const response = await executeReadQuery(root, {
+          action,
+          run_alias: "removed-plan-reserved",
+        })
+        expect(response, action).toMatchObject({
+          status: "refused",
+          code: "COMMAND_INPUT_INVALID",
+          exit_code: 3,
+          data: {
+            failure_code: "VERSION_NOT_READ",
+            remediation,
+          },
+        })
+      }
+
+      const listed = await executeReadQuery(root, { action: "list_runs" })
+      expect(listed).toMatchObject({
+        status: "success",
+        exit_code: 0,
+        data: {
+          items: [
+            {
+              run_alias: "removed-plan-reserved",
+              run_id: reserved.run_id,
+              storage_state: "invalid",
+              assessment_status: "indeterminate",
+              activity: "unknown",
+              reason_codes: ["VERSION_NOT_READ"],
+              remediation,
+            },
+          ],
+        },
+      })
+    },
+  )
 })
 
 async function temporaryRoot(): Promise<string> {
@@ -1212,7 +1318,7 @@ async function temporaryRoot(): Promise<string> {
  */
 async function createStoredDockerRun(root: string, alias: string) {
   const key = await loadLocalIntegrityKey(root, { create: true })
-  const authoring = fixtureAuthoring("v3", 1)
+  const authoring = fixtureAuthoring("v5", 1)
   const planned = await storeFixturePlan(root, authoring)
   const reserved = reservationV3(alias, await fixtureRunId(root, planned), planned.content_digest)
   await reserveLocalRun(root, reserved, key, null)
@@ -1284,6 +1390,7 @@ function reservationV2(alias: string, runId = DIGEST, planDigest = DIGEST) {
 function reservationV3(alias: string, runId = DIGEST, planDigest = DIGEST) {
   const reserved = createLocalRunReservation({
     schema: "goppi.local_run_reservation.v3",
+    for_self_improvement_gate: true,
     backend: "docker",
     alias,
     plan_digest: planDigest,
@@ -1342,16 +1449,18 @@ async function storedPlanFixture(repeats: 1 | 2, budgetKind: "equal" | "over") {
       ? authoring
       : {
           ...authoring,
-          schema: "goppi.local_docker_cycle_plan_authoring.v2",
+          schema: "goppi.local_docker_cycle_plan_authoring.v5",
           repeats,
           measurement_policy: { ...authoring.measurement_policy, expected_repeats: repeats },
         },
     {
+      forSelfImprovementGate: true,
       approvedDraftDigest: authored.draft.content_digest,
       proposalDigest: proposal.artifact.content_digest,
+      stageCases: developmentStageCaseIds(approved.partition),
     },
   )
-  await storeLocalDockerCyclePlan(root, plan)
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
   return {
     root,
     planDigest: plan.content_digest,
@@ -1396,9 +1505,11 @@ async function storedNativePlanFixture(budgetKind: "valid" | "under") {
   if (proposal.kind !== "proposal") throw new Error("fixture proposal declined")
   const authoring = JSON.parse(await readFile(join(root, paths.native_plan_authoring), "utf8"))
   const plan = createLocalNativeCyclePlan(authoring, {
+    forSelfImprovementGate: true,
     approvedDraftDigest: authored.draft.content_digest,
     proposalDigest: proposal.artifact.content_digest,
+    stageCases: developmentStageCaseIds(approved.partition),
   })
-  await storeLocalNativeCyclePlan(root, plan)
+  await storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
   return { root, planDigest: plan.content_digest }
 }

@@ -12,6 +12,7 @@ import {
   verifyStoredArtifactAuthentication,
 } from "../../measurement/stored-artifact-attestation.js"
 import {
+  type ComparisonContext,
   calculateRunId,
   calculateStageInputDigest,
   loadAndVerifyApproved,
@@ -51,6 +52,20 @@ export type CyclePorts = Readonly<{
     readonly gatePolicy: GateClaimPolicy
     readonly artifactAttestationKey: Uint8Array
   }>
+  readonly comparison?: Readonly<{
+    repeats: number
+    independenceDeclared: boolean | null
+    unplannedImage: (
+      stage: DevelopmentStage,
+      caseId: string,
+      arm: "baseline" | "candidate",
+      repeatIndex: number,
+    ) => boolean
+    primary: (
+      stage: Exclude<StageArtifact, { status: "closed" }>,
+      approved: ApprovedEvalsetBundle,
+    ) => Promise<ComparisonContext["primary"]>
+  }>
   readonly artifactStore: StageArtifactStore
   readonly executeStage: (request: StageExecutionRequest) => Promise<unknown>
   /** Direct local monotonic observation; absent for external or historical execution. */
@@ -69,11 +84,31 @@ export type CyclePorts = Readonly<{
 
 export type { ManualCycleResult } from "./result.js"
 
+function comparisonContext(ports: CyclePorts, stage: DevelopmentStage) {
+  const comparison = ports.comparison
+  if (!comparison) throw new CycleError("STAGE_RESULT_INVALID", { reason: "comparison_context" })
+  return {
+    repeats: comparison.repeats,
+    independenceDeclared: comparison.independenceDeclared,
+    unplannedImage: (id: string, arm: "baseline" | "candidate", repeatIndex = 0) =>
+      comparison.unplannedImage(stage, id, arm, repeatIndex),
+  }
+}
+
+function repeatCount(ports: CyclePorts) {
+  const policy = ports.context.measurementPolicy
+  if (policy.schema === "goppi.measurement_policy.v2") return policy.expected_repeats
+  if (!ports.comparison)
+    throw new CycleError("STAGE_RESULT_INVALID", { reason: "comparison_repeats" })
+  return ports.comparison.repeats
+}
+
 export async function runManualCycle(
   input: unknown,
   ports: CyclePorts,
 ): Promise<ManualCycleResult> {
   const request = parseCycleRequest(input)
+  const repeats = repeatCount(ports)
   const approved = await loadAndVerifyApproved(
     request,
     ports.context.projectFile,
@@ -132,28 +167,26 @@ export async function runManualCycle(
       state: machine,
       projectConfigDigest: ports.context.projectConfigDigest,
       measurementPolicy: ports.context.measurementPolicy,
+      ...(ports.context.measurementPolicy.schema === "goppi.measurement_policy.v3" &&
+      ports.comparison &&
+      artifact.status === "evaluated"
+        ? {
+            comparison: {
+              ...comparisonContext(ports, stage),
+              primary: await ports.comparison.primary(artifact, approved),
+            },
+          }
+        : {}),
     })
     const advanced = advanceCycle(machine, artifact)
     if (stored !== undefined && advanced.kind !== "terminal")
       await ports.onReusedStage?.(stage, approved)
     machine = advanced.state
     if (advanced.kind === "terminal") {
-      return sealCycleResult(
-        "stoppedOrCompleted",
-        advanced.classification,
-        machine,
-        runId,
-        ports.context.measurementPolicy.expected_repeats,
-      )
+      return sealCycleResult("stoppedOrCompleted", advanced.classification, machine, runId, repeats)
     }
     if (request.pause_after_stage === stage) {
-      return sealCycleResult(
-        "paused",
-        stageClassification(artifact),
-        machine,
-        runId,
-        ports.context.measurementPolicy.expected_repeats,
-      )
+      return sealCycleResult("paused", stageClassification(artifact), machine, runId, repeats)
     }
   }
   throw new CycleError("STAGE_RESULT_INVALID", { reason: "cycle_exhausted_without_terminal" })
@@ -212,7 +245,7 @@ async function executeAndStoreStage(
       caseIds: approved.partition.assignments
         .filter((assignment) => assignment.split === partitionForDevelopmentStage(stage))
         .map((assignment) => assignment.case_id),
-      expectedRepeats: ports.context.measurementPolicy.expected_repeats,
+      expectedRepeats: repeatCount(ports),
     })
   }
   let artifact: StageArtifact
@@ -231,7 +264,12 @@ async function executeAndStoreStage(
       executionAttestation,
       gatePolicy: ports.context.gatePolicy,
       projectConfigDigest: ports.context.projectConfigDigest,
-      measurementPolicy: ports.context.measurementPolicy,
+      ...(ports.context.measurementPolicy.schema === "goppi.measurement_policy.v3"
+        ? {
+            measurementPolicy: ports.context.measurementPolicy,
+            comparison: comparisonContext(ports, stage),
+          }
+        : { measurementPolicy: ports.context.measurementPolicy }),
       storeMeasurementReceipt: ports.storeMeasurementReceipt,
       ...(executionTime === undefined ? {} : { executionTime }),
     })

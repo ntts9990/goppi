@@ -8,9 +8,10 @@ import {
   type ApplicationCommandResult,
 } from "../application/command-contracts.js"
 import {
+  CurrentLocalRunViewSchema,
   cliErrorText,
-  HumanLocalRunViewSchema,
   piInstallationRefusal,
+  refuseUnreadableLocalRunView,
   renderApplicationCommand,
   unreadableLocalRunView,
 } from "../application/command-presentation.js"
@@ -21,6 +22,7 @@ import {
   type ApplicationCommandService,
   executeApplicationCommand,
 } from "../application/orchestration/command-service.js"
+import { processPackageMeasurement } from "../application/package-measurement.js"
 import { rootUsage } from "../commands/help.js"
 import { PACKAGE_NAME, PACKAGE_VERSION } from "../package-info.js"
 
@@ -50,7 +52,7 @@ export async function runCli(
     return 0
   }
   if (argv.length === 1 && argv[0] === "--version") {
-    context.stdout(`${PACKAGE_NAME} ${PACKAGE_VERSION}\n`)
+    context.stdout(await versionLine())
     return 0
   }
   try {
@@ -91,22 +93,24 @@ export async function runCli(
     })
     const piRefusal = piInstallationRefusal(result)
     if (format === "json") {
+      // A program that reads only stdout must see that no classification was read.
+      const printed = refuseUnreadableLocalRunView(result) ?? result
       context.stdout(
-        `${JSON.stringify(argv.includes("--json-envelope") ? result : jsonOutput(result))}\n`,
+        `${JSON.stringify(argv.includes("--json-envelope") ? printed : jsonOutput(printed))}\n`,
       )
+      const unreadable = unreadableLocalRunView(result)
       const explained =
         result.status === "refused" ? ExplainedRefusalSchema.safeParse(result.data).data : undefined
       if (piRefusal !== undefined)
         context.stderr(
           `${cliErrorText({ error: { code: piRefusal.code } }, piRefusal.remediation)}\n`,
         )
+      // The same text as the human output, which has the cause in it.
+      else if (unreadable !== undefined) context.stderr(`${unreadable}\n`)
       else if (explained !== undefined) {
         const { failure_code: code, message, remediation } = explained
         context.stderr(`${cliErrorText({ error: { code, message } }, remediation)}\n`)
       }
-      // The human output has the cause in its own text. JSON keeps the result as the command gave it.
-      const unreadable = result.command === "gate" ? unreadableLocalRunView(result) : undefined
-      if (unreadable !== undefined) context.stderr(`${unreadable}\n`)
     } else {
       const print = piRefusal === undefined ? context.stdout : context.stderr
       print(renderApplicationCommand(result))
@@ -131,6 +135,15 @@ export async function runCli(
   }
 }
 
+/**
+ * The version, and the first 12 digits of the `build_digest` that this goppi writes into its records.
+ * The code is `unknown` when a record would have no digest, as for a source checkout.
+ */
+async function versionLine(): Promise<string> {
+  const { build_digest: digest } = await processPackageMeasurement.start()
+  return `${PACKAGE_NAME} ${PACKAGE_VERSION} (code ${digest?.dirHash.slice(0, 12) ?? "unknown"})\n`
+}
+
 function parseCommand(input: string | undefined): ApplicationCommandName {
   const parsed = ApplicationCommandNameSchema.safeParse(input)
   if (!parsed.success) {
@@ -150,15 +163,16 @@ function parseFormat(argv: readonly string[]): "json" | "human" {
 }
 
 /**
- * `gate` exits with the quality exit code of its local run view. A run view that cannot be read has
- * no quality result, so it exits with 3 and never with 0. Another successful result, such as the
- * help text or the gate of the fixture pilot, is not a run view and keeps its command exit code.
+ * `gate` exits with the quality exit code of its local run view. A command whose run view cannot be
+ * read has no result to show, so it exits with 3 and never with 0. Another successful result, such
+ * as the help text or the gate of the fixture pilot, is not a run view and keeps its command exit
+ * code.
  */
 function cliExitCode(result: ApplicationCommandResult): LocalRunQualityExitCode {
+  if (unreadableLocalRunView(result) !== undefined) return 3
   if (result.command !== "gate" || result.status !== "success") return result.exit_code
-  const parsed = HumanLocalRunViewSchema.safeParse(result.data)
-  if (parsed.success) return parsed.data.quality_exit_code
-  return unreadableLocalRunView(result) === undefined ? result.exit_code : 3
+  const parsed = CurrentLocalRunViewSchema.safeParse(result.data)
+  return parsed.success ? parsed.data.quality_exit_code : result.exit_code
 }
 
 function jsonOutput(result: ApplicationCommandResult): unknown {

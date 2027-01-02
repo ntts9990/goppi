@@ -2,17 +2,21 @@ import { createHash } from "node:crypto"
 import {
   access,
   chmod,
+  copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import {
   calculateAnyNativeRequestDigest,
   type NativeErrorCode,
@@ -83,6 +87,8 @@ async function fixture(onValidate?: () => void) {
 describe("durable native executor", () => {
   afterEach(() => {
     vi.doUnmock("node:os")
+    vi.doUnmock("node:fs/promises")
+    vi.doUnmock("../../src/runtime/native-cache.js")
     vi.doUnmock("../../src/runtime/native-material.js")
     vi.doUnmock("../../src/runtime/native-run-directory.js")
     vi.resetModules()
@@ -303,6 +309,209 @@ describe("durable native executor", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+  async function repeatedLaunch() {
+    const { root, request } = await fixture()
+    const base = await mkdtemp(join(HOST_TEMPORARY_ROOT, "goppi-source-io-"))
+    onTestFinished(async () => {
+      await rm(base, { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
+    })
+    const second = join(base, "other")
+    const bases = [join(base, "first"), second]
+    for (const directory of bases) await mkdir(directory)
+    const path = join(await realpath(root), "runner")
+    const bytes = Buffer.from('#!/bin/sh\nprintf "%s" "$0"\n')
+    await writeFile(path, bytes, { mode: 0o700 })
+    const bound = {
+      ...request,
+      executable: { path, content_digest: digest(bytes) },
+      argv: [],
+      private_environment_names: [],
+    }
+    const faults = { reads: new Set<string>(), noRunRoot: false }
+    vi.resetModules()
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>()
+      return {
+        ...actual,
+        open: async (...args: Parameters<typeof actual.open>) => {
+          const handle = await actual.open(...args)
+          if (faults.reads.delete(String(args[0]))) {
+            vi.spyOn(handle, "read").mockRejectedValueOnce(
+              Object.assign(new Error("EIO"), { code: "EIO" }),
+            )
+          }
+          return handle
+        },
+      }
+    })
+    vi.doMock("../../src/runtime/native-run-directory.js", async (importOriginal) => {
+      const actual =
+        await importOriginal<typeof import("../../src/runtime/native-run-directory.js")>()
+      return {
+        ...actual,
+        locateNativeRunRoot: (project: string) =>
+          actual.locateNativeRunRoot(project, faults.noRunRoot ? [project] : undefined),
+      }
+    })
+    // Keep both real snapshot bases private to this test, including the copy we remove.
+    vi.doMock("../../src/runtime/native-cache.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../../src/runtime/native-cache.js")>()
+      const place: typeof actual.placeNativeExecutable = (project, input) =>
+        actual.placeNativeExecutable(project, input, bases)
+      const reuse: typeof actual.reuseNativeExecutable = (project, input, limit, unlisted) =>
+        actual.reuseNativeExecutable(project, input, limit, unlisted, bases)
+      return { ...actual, placeNativeExecutable: place, reuseNativeExecutable: reuse }
+    })
+    const { createLocalNativeExecutor: create } = await import(
+      "../../src/runtime/native-executor.js"
+    )
+    const fresh = () =>
+      create({
+        projectRoot: root,
+        snapshotValidator: async () => ({ sourcePath: root }),
+      })
+    const executor = fresh()
+    const first = await executor.execute(bound)
+    if (first.kind !== "observed") throw new Error("Expected a successful first launch")
+    expect(first.process).toMatchObject({ kind: "completed", exitCode: 0 })
+    const snapshot = first.process.stdout
+    expect(snapshot.startsWith(join(base, "first", "/"))).toBe(true)
+    expect(snapshot.endsWith("/0/bin/runner")).toBe(true)
+    return { root, path, snapshot, bases, second, bytes, bound, fresh, executor, faults }
+  }
+
+  // Source verification precedes placement in a fresh executor. A repeated launch
+  // must give the same answer even when both sides of the paired read fail.
+  describe.each(["normal", "fallback", "last read fails", "no bases", "no run root"])(
+    "snapshot placement: %s",
+    (placement) => {
+      it.each(["valid", "mismatch", "ENOENT", "EIO"])(
+        "preserves source priority for %s",
+        async (source) => {
+          const { root, path, snapshot, bases, second, bytes, bound, fresh, executor, faults } =
+            await repeatedLaunch()
+          const readFailure = placement === "fallback" || placement === "last read fails"
+          if (placement === "last read fails") bases.pop()
+          if (placement === "no bases") bases.fill(root)
+          faults.noRunRoot = placement === "no run root"
+          if (source === "ENOENT") await rm(path)
+          if (source === "mismatch") await writeFile(path, bytes.toString().replace("$0", "$1"))
+          expect(await readdir(second)).toEqual([])
+          for (const attempt_id of ["reused", "fresh"]) {
+            if (readFailure) faults.reads.add(snapshot)
+            if (source === "EIO") faults.reads.add(path)
+            const current = attempt_id === "fresh" ? fresh() : executor
+            const result = await current.execute({ ...bound, attempt_id })
+            expect(faults.reads.has(path)).toBe(false)
+            if (source === "valid" && (placement === "normal" || placement === "fallback")) {
+              expect(faults.reads.size).toBe(0)
+              expect(result).toMatchObject({
+                kind: "observed",
+                process: { kind: "completed", exitCode: 0 },
+              })
+              if (result.kind !== "observed") throw new Error("Expected a working snapshot")
+              expect(classifyNativeInvocationStart(result)).toBe("observed")
+              if (placement === "normal") expect(result.process.stdout).toBe(snapshot)
+              else expect(result.process.stdout.startsWith(join(second, "/"))).toBe(true)
+              expect(await readFile(result.process.stdout)).toEqual(bytes)
+            } else {
+              const retryable = source === "ENOENT" || source === "EIO"
+              const code = retryable
+                ? "STORAGE_FAILED"
+                : source === "mismatch"
+                  ? "EXECUTABLE_IDENTITY_MISMATCH"
+                  : "RUN_DIRECTORY_UNAVAILABLE"
+              expect(result, attempt_id).toEqual({ kind: "unavailable", code, retryable })
+              expect(classifyNativeInvocationStart(result)).toBe(
+                retryable ? "unresolved" : "observed_not_started",
+              )
+              await expect(
+                access(join(root, ".goppi/native-attempts", attempt_id)),
+              ).rejects.toMatchObject({ code: "ENOENT" })
+              expect(await readdir(second)).toEqual([])
+            }
+            expect(await readFile(snapshot)).toEqual(bytes)
+          }
+        },
+      )
+    },
+  )
+
+  it.each(["ENOENT", "EIO"])("keeps source %s retryable with a missing snapshot", async (code) => {
+    const { root, path, snapshot, second, bound, executor, faults } = await repeatedLaunch()
+    await rm(snapshot)
+    if (code === "ENOENT") await rm(path)
+    else faults.reads.add(path)
+    const result = await executor.execute({ ...bound, attempt_id: "removed" })
+    expect(faults.reads.size).toBe(0)
+    expect(result).toEqual({ kind: "unavailable", code: "STORAGE_FAILED", retryable: true })
+    expect(classifyNativeInvocationStart(result)).toBe("unresolved")
+    await expect(access(join(root, ".goppi/native-attempts/removed"))).rejects.toMatchObject({
+      code: "ENOENT",
+    })
+    await expect(access(snapshot)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await readdir(second)).toEqual([])
+  })
+  // A copied Homebrew node may need libraries next to it. Use the standalone Linux binary
+  // for the live rewrite, and test the same comparison with portable fixtures in native-cache.
+  it.runIf(process.platform === "linux")(
+    "refuses the next launch when a running Node rewrites its source and restores both times",
+    async () => {
+      const { root, request, executor } = await fixture()
+      const path = join(root, "node")
+      const marker = join(root, "unexpected-launch")
+      try {
+        await copyFile(process.execPath, path)
+        await chmod(path, 0o700)
+        await utimes(path, 2_100_000_000, 2_000_000_000)
+        const before = await lstat(path, { bigint: true })
+        const bound = {
+          ...request,
+          executable: { path, content_digest: request.executable.content_digest },
+          private_environment_names: [],
+        }
+        // The child runs the private snapshot. Change a byte in the final chunk of the
+        // original, preserving the inode, length and even the access and modification times.
+        const rewrite = `
+          const fs = require("node:fs")
+          const path = ${JSON.stringify(path)}
+          const fd = fs.openSync(path, "r+")
+          const offset = fs.fstatSync(fd).size - 1
+          const byte = Buffer.alloc(1)
+          fs.readSync(fd, byte, 0, 1, offset)
+          byte[0] ^= 1
+          fs.writeSync(fd, byte, 0, 1, offset)
+          fs.futimesSync(fd, 2100000000, 2000000000)
+          fs.closeSync(fd)
+        `
+        await expect(executor.execute({ ...bound, argv: ["-e", rewrite] })).resolves.toMatchObject({
+          kind: "observed",
+          process: { kind: "completed", exitCode: 0 },
+        })
+        expect(await lstat(path, { bigint: true })).toMatchObject({
+          ino: before.ino,
+          size: before.size,
+          atimeNs: before.atimeNs,
+          mtimeNs: before.mtimeNs,
+        })
+        await expect(
+          executor.execute({
+            ...bound,
+            attempt_id: "next",
+            argv: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")`],
+          }),
+        ).resolves.toMatchObject({ kind: "unavailable", code: "EXECUTABLE_IDENTITY_MISMATCH" })
+        await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+        await expect(access(join(root, ".goppi/native-attempts/next"))).rejects.toMatchObject({
+          code: "ENOENT",
+        })
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
   it("refuses changed executable content before any spawn", async () => {
     // Given
     const { root, request, executor } = await fixture()
@@ -554,6 +763,33 @@ describe("durable native executor", () => {
       ).resolves.toMatchObject({ kind: "observed", cleanup: "complete" })
       expect(await readFile(marker, "utf8")).toBe("ran")
     } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it("names the place of the run when a process fails and writes that no space is left", async () => {
+    const { root, request, executor } = await fixture()
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined)
+    const run = (attempt_id: string, code: string) =>
+      executor.execute({
+        ...request,
+        attempt_id,
+        argv: ["-e", `process.stderr.write("ENOSPC: no space left");process.exitCode=${code}`],
+        private_environment_names: [],
+      })
+    try {
+      expect(await run("passed", "0")).toMatchObject({ kind: "observed", cleanup: "complete" })
+      expect(warn).not.toHaveBeenCalled()
+      expect(await run("failed", "1")).toMatchObject({
+        kind: "observed",
+        process: { kind: "completed", exitCode: 1 },
+        cleanup: "complete",
+      })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain(
+        join(tmpdir(), `goppi-${process.geteuid?.()}`),
+      )
+    } finally {
+      warn.mockRestore()
       await rm(root, { recursive: true, force: true })
     }
   })

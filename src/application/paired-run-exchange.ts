@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 
 import { z } from "zod"
-
 import { normalizeSafeIdentifier } from "../binding/safe-identifier.js"
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
@@ -11,13 +10,25 @@ import {
 } from "../content-addressing/salted-commitment.js"
 import { Base64Salt32Schema, DigestSchema } from "../contracts/common.js"
 import { ProducerBuildObjectSchema, requireOneBuildValue } from "../contracts/producer-build.js"
-import { DevelopmentStageSchema } from "../contracts/stage.js"
+import { DevelopmentStageSchema, stageStopCode } from "../contracts/stage.js"
 import { SplitSaltViewSchema } from "../evalset/split-salt.js"
 import { partitionForDevelopmentStage } from "../evalset/stage-partition.js"
 import { VerifierIdSchema } from "../evalset/types.js"
 import { AnalysisPlanSchema, calculateAnalysisPlanDigest } from "../measurement/analysis-plan.js"
+import { COMPARISON_EXCHANGE_MAX_ROWS } from "../measurement/comparison-question-plan-lock.js"
 import { calculateRepeatRunId } from "../measurement/repeat-evidence.js"
+import { ComparisonSchema, pairedComparisonAnswer } from "./live-execution/comparison-run.js"
+import { blanks, comparisonWireSchema, resultWireSchema, stops } from "./paired-result-schema.js"
 
+export const PAIRED_ROW_SCHEMA_V3 = "goppi.paired_run_exchange.row.v3"
+export const PAIRED_EXECUTION_SCHEMA_V4 = "goppi.paired_run_exchange.execution.v4"
+export const PAIRED_RESULT_FILES = [
+  "rows.jsonl",
+  "execution.json",
+  "schema.json",
+  "result.json",
+  "manifest.json",
+] as const
 export const PAIRED_ROW_SCHEMA = "goppi.paired_run_exchange.row.v1" as const
 export const PAIRED_EXECUTION_SCHEMA = "goppi.paired_run_exchange.execution.v1" as const
 export const PAIRED_ROW_SCHEMA_V2 = "goppi.paired_run_exchange.row.v2" as const
@@ -35,7 +46,7 @@ const PAIRED_ASSIGNMENT_COMMITMENT_DOMAIN = "goppi:paired-assignment-commitment:
 export const PAIRED_FORMAT_SCOPE = "terminal_native_paired_run" as const
 export const PAIRED_DATA_FILES = ["rows.jsonl", "execution.json", "schema.json"] as const
 export const PAIRED_ALL_FILES = [...PAIRED_DATA_FILES, "manifest.json"] as const
-export const PAIRED_MAX_ROWS = 10_000
+export const PAIRED_MAX_ROWS = COMPARISON_EXCHANGE_MAX_ROWS
 export const PAIRED_MAX_OUTPUT_BYTES = 64 * 1_024 * 1_024
 export const PAIRED_MAX_EXECUTION_BYTES = 1 * 1_024 * 1_024
 export const PAIRED_MAX_SCHEMA_BYTES = 1 * 1_024 * 1_024
@@ -136,6 +147,24 @@ export const PairedRunExchangeRowV2Schema = PairedRunExchangeRowSchema.unwrap()
   .readonly()
   .superRefine(validateRowIdentity)
 
+export const PairedRunExchangeRowV3Schema = PairedRunExchangeRowSchema.unwrap()
+  .extend({
+    schema: z.literal(PAIRED_ROW_SCHEMA_V3),
+    result: z.union([
+      ObservedBinaryResultSchema,
+      EndpointResultSchema.unwrap()
+        .extend({
+          reason: z.enum(stops),
+        })
+        .readonly(),
+      MissingResultSchema.unwrap()
+        .extend({ reason: z.enum(blanks) })
+        .readonly(),
+    ]),
+  })
+  .readonly()
+  .superRefine(validateRowIdentity)
+export type PairedRunExchangeRowV3 = z.infer<typeof PairedRunExchangeRowV3Schema>
 function validateRowIdentity(
   row: Pick<PairedRunExchangeRow, "split" | "stage" | "repeat_proof" | "repeat_index"> &
     Readonly<{ primary_inference: boolean }>,
@@ -497,6 +526,32 @@ const BaseExecutionV3Schema = ExecutionV3ObjectSchema.extend({
   .strict()
   .readonly()
 
+const removeDecision = { classification: true, decision_digest: true } as const
+const StageV4Schema = z.discriminatedUnion("execution_status", [
+  EvaluatedStageV2Schema.unwrap().omit(removeDecision).readonly(),
+  ClosedStageV2Schema.unwrap().omit(removeDecision).readonly(),
+  NotRunStageV2Schema.unwrap()
+    .omit(removeDecision)
+    .extend({
+      not_run_reason: z.enum([
+        "earlier_stage_not_passed",
+        "earlier_stage_partial_stop",
+        "earlier_stage_budget_stop",
+        "earlier_stage_hard_failure",
+      ]),
+    })
+    .readonly(),
+])
+export const PairedRunExchangeExecutionV4Schema = ExecutionV2ObjectSchema.extend({
+  schema: z.literal(PAIRED_EXECUTION_SCHEMA_V4),
+  source: ExecutionV2ObjectSchema.shape.source.unwrap().omit({ cycle_status: true }).readonly(),
+  stages: z.array(StageV4Schema).length(3).readonly(),
+  comparison: ComparisonSchema,
+})
+  .readonly()
+  .superRefine(validateExecutionShapeV4)
+export type PairedRunExchangeExecutionV4 = z.infer<typeof PairedRunExchangeExecutionV4Schema>
+
 const AssignmentSaltSchema = z
   .object({
     schema: z.literal(PAIRED_ASSIGNMENT_SALT_SCHEMA),
@@ -544,8 +599,9 @@ export type PairedRunExchangeExecutionV2 = z.infer<typeof PairedRunExchangeExecu
 export type PairedRunExchangeExecutionV3 = z.infer<typeof PairedRunExchangeExecutionV3Schema>
 export type PairedRunStageV2 = z.infer<typeof PairedRunStageV2Schema>
 export type PairedRunExchangeManifest = z.infer<typeof PairedRunExchangeManifestSchema>
-type AnyPairedRow = PairedRunExchangeRow | PairedRunExchangeRowV2
+type AnyPairedRow = PairedRunExchangeRow | PairedRunExchangeRowV2 | PairedRunExchangeRowV3
 type AnyPairedExecution =
+  | PairedRunExchangeExecutionV4
   | PairedRunExchangeExecution
   | PairedRunExchangeExecutionV2
   | PairedRunExchangeExecutionV3
@@ -674,7 +730,7 @@ export function calculatePairedManifestDigest(payload: unknown): string {
   return calculateLengthPrefixedSha256([PAIRED_MANIFEST_DIGEST_DOMAIN, canonicalJson(payload)])
 }
 
-export function pairedFileClaim(path: (typeof PAIRED_DATA_FILES)[number], bytes: Buffer) {
+export function pairedFileClaim<const Path extends string>(path: Path, bytes: Buffer) {
   return {
     path,
     sha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
@@ -916,6 +972,17 @@ function stageTotalsMismatch(value: AnyPairedExecution, evaluated: number): bool
   )
 }
 
+function closedNotRunReason(reason: "partial" | "budget" | "hard_failure") {
+  switch (reason) {
+    case "partial":
+      return "earlier_stage_partial_stop"
+    case "budget":
+      return "earlier_stage_budget_stop"
+    case "hard_failure":
+      return "earlier_stage_hard_failure"
+  }
+}
+
 /**
  * The not-run reason that the stage which ended the cycle gives every later planned stage, or
  * undefined when that stage did not stop the cycle.
@@ -923,16 +990,7 @@ function stageTotalsMismatch(value: AnyPairedExecution, evaluated: number): bool
 export function pairedNotRunReasonAfter(
   stage: Exclude<PairedRunStageV2, { execution_status: "not_run" }>,
 ): PairedNotRunReason | undefined {
-  if (stage.execution_status === "closed") {
-    switch (stage.stop_reason) {
-      case "partial":
-        return "earlier_stage_partial_stop"
-      case "budget":
-        return "earlier_stage_budget_stop"
-      case "hard_failure":
-        return "earlier_stage_hard_failure"
-    }
-  }
+  if (stage.execution_status === "closed") return closedNotRunReason(stage.stop_reason)
   if (stage.classification === "rejected") return "earlier_stage_rejected"
   if (stage.classification === "indeterminate") return "earlier_stage_indeterminate"
   return undefined
@@ -1008,6 +1066,12 @@ function validateExecutionShapeV2(
     stageTotalsMismatch(value, evaluated)
   )
     context.addIssue({ code: "custom", message: "paired export v2 stage inventory mismatch" })
+  validateDeclaration(value, context)
+}
+function validateDeclaration(
+  value: PairedRunExchangeExecutionV2 | PairedRunExchangeExecutionV3 | PairedRunExchangeExecutionV4,
+  context: z.RefinementCtx,
+) {
   const declaration = value.source.runner_declaration
   if (declaration.profile !== value.source.runner.profile)
     context.addIssue({ code: "custom", message: "paired export v2 runner declaration mismatch" })
@@ -1032,4 +1096,149 @@ function canonicalBytes(value: unknown): Buffer {
 
 function sum<T>(values: readonly T[], select: (value: T) => number): number {
   return values.reduce((total, value) => total + select(value), 0)
+}
+
+/** V4 always includes not_sent. The wire schema leaves the policy value checks to G-A. */
+export function pairedExchangeSchemaBytesV4() {
+  const execution = z.toJSONSchema(PairedRunExchangeExecutionV4Schema)
+  return canonicalBytes({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $defs: {
+      row: z.toJSONSchema(PairedRunExchangeRowV3Schema),
+      execution: {
+        ...execution,
+        properties: { ...execution.properties, comparison: comparisonWireSchema },
+      },
+      manifest: z.toJSONSchema(PairedRunExchangeManifestSchema),
+      result: resultWireSchema,
+    },
+    files: {
+      "rows.jsonl": { each_line: { $ref: "#/$defs/row" } },
+      "execution.json": { $ref: "#/$defs/execution" },
+      "manifest.json": { $ref: "#/$defs/manifest", completion_marker: true },
+      "result.json": { $ref: "#/$defs/result" },
+    },
+  })
+}
+
+function validateExecutionShapeV4(value: PairedRunExchangeExecutionV4, context: z.RefinementCtx) {
+  const { stages, counts, comparison } = value
+  const evaluated = stages.filter((stage) => stage.execution_status === "evaluated").length
+  const closed = stages.filter((stage) => stage.execution_status === "closed").length
+  let reason: string | undefined
+  for (const [index, stage] of stages.entries()) {
+    const name = stage.stage
+    if (
+      name !== PAIRED_PLANNED_STAGES[index] ||
+      stage.split !== partitionForDevelopmentStage(name) ||
+      stage.planned_case_count > PAIRED_MAX_ROWS ||
+      (stage.execution_status === "closed" &&
+        stage.reason_code !== stageStopCode[stage.stop_reason]) ||
+      (stage.execution_status === "evaluated" && stage.primary_inference_repeat_index !== 0) ||
+      (stage.execution_status === "not_run"
+        ? reason === undefined || stage.not_run_reason !== reason
+        : reason !== undefined)
+    ) {
+      context.addIssue({ code: "custom", message: "paired result stage order mismatch" })
+    }
+    if (
+      name !== "same_batch" &&
+      (stage.execution_status === "evaluated") !== "other_claims_passed" in comparison.stages[name]
+    )
+      context.addIssue({ code: "custom", message: "paired result stage claims mismatch" })
+    if (stage.execution_status === "closed") reason = closedNotRunReason(stage.stop_reason)
+    if (
+      stage.execution_status === "evaluated" &&
+      name === "same_batch" &&
+      stages[1]?.execution_status === "not_run"
+    )
+      reason = "earlier_stage_not_passed"
+    if (
+      name === "held_in" &&
+      "screen_passed" in comparison.stages.held_in &&
+      !comparison.stages.held_in.screen_passed
+    )
+      reason = "earlier_stage_not_passed"
+  }
+  if (
+    (!stages.some(
+      (stage) => stage.stage !== "same_batch" && stage.execution_status === "evaluated",
+    ) &&
+      comparison.mixed_order_kept !== null) ||
+    counts.stage_artifact_count !== evaluated + closed ||
+    counts.evaluated_stage_count !== evaluated ||
+    counts.closed_stage_count !== closed ||
+    counts.not_run_stage_count !== 3 - evaluated - closed ||
+    stageTotalsMismatch(value, evaluated) ||
+    comparison.screen_requires.includes("data_completeness") !==
+      (comparison.maximum_case_drop_rate !== undefined)
+  )
+    context.addIssue({ code: "custom", message: "paired result inventory mismatch" })
+  validateDeclaration(value, context)
+}
+
+/** Count the bytes between quotes, including JSON escapes, as eosa does on the wire. */
+export function checkPairedTextLimit(bytes: Buffer) {
+  const limit = 4096
+  if (bytes.length <= limit) return
+  let start = -1
+  for (let i = 0; i < bytes.length; i++) {
+    if (start < 0) {
+      if (bytes[i] === 0x22) start = i + 1
+    } else if (i - start > limit) {
+      throw new RangeError("PAIRED_TEXT_LIMIT_EXCEEDED")
+    } else if (bytes[i] === 0x5c) {
+      i++
+    } else if (bytes[i] === 0x22) {
+      start = -1
+    }
+  }
+}
+
+export function validatePairedExchangeClosureV4(input: {
+  rows: readonly PairedRunExchangeRowV3[]
+  execution: PairedRunExchangeExecutionV4
+  manifest: PairedRunExchangeManifest
+  bytes: PairedExchangeBytes
+}) {
+  checkPairedTextLimit(input.bytes["rows.jsonl"])
+  if (!input.bytes["schema.json"].equals(pairedExchangeSchemaBytesV4()))
+    throw new TypeError("PAIRED_EXCHANGE_SCHEMA_UNSUPPORTED")
+  validateParsedClosure(input.rows, input.execution, input.manifest, input.bytes)
+}
+
+/** Non-evaluated stages disclose only a count. Their placeholders never identify a real slot. */
+export function pairedComparisonResultBytes(
+  execution: PairedRunExchangeExecutionV4,
+  rows: readonly PairedRunExchangeRowV3[],
+) {
+  const answer = pairedComparisonAnswer(execution, rows)
+  const { kind: _kind, screen_claims: _claims, ...result } = answer
+  return canonicalBytes({
+    schema: "goppi.comparison_result.v1",
+    producer: { name: "goppi", version: execution.export_build.package_version },
+    ...result,
+  })
+}
+
+export function pairedOuterManifest(
+  paired: PairedExchangeBytes & { "result.json": Buffer },
+  trajectory: Readonly<Record<"trajectory.json" | "schema.json" | "manifest.json", Buffer>>,
+) {
+  const files = [
+    ...PAIRED_RESULT_FILES.map((name) => pairedFileClaim("paired/" + name, paired[name])),
+    ...(["trajectory.json", "schema.json", "manifest.json"] as const).map((name) =>
+      pairedFileClaim("trajectory/" + name, trajectory[name]),
+    ),
+  ]
+  const schema = "goppi.paired_run_exchange.manifest.v2"
+  const bytes = canonicalBytes({ schema, status: "complete", files })
+  const digest = pairedFileClaim("manifest.json", bytes).sha256
+  return {
+    bytes,
+    digest,
+    format: schema,
+    manifestSha256: digest.slice(7),
+    files: new Map(files.map((file) => [file.path, file.sha256.slice(7)])),
+  }
 }

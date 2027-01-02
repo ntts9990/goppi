@@ -1,12 +1,20 @@
 import { z } from "zod"
 
-import { PiCostSourceSchema } from "../../contracts/pi-declared-model.js"
+import {
+  PiCostSourceSchema,
+  PiInputTypesSchema,
+  PiRequestApiSchema,
+} from "../../contracts/pi-declared-model.js"
 import { type CutAnswerCounts, countCutAnswers } from "../live-execution/answer-stop.js"
+import type { UnknownCostBudget } from "../live-execution/cost-coverage.js"
+import { imageCountsCanBeWrong } from "../live-execution/image-delivery.js"
 import type { LimitStops } from "../live-execution/limit-stops.js"
 import {
+  declaredInputTypes,
   isUnpricedZeroCost,
   type PiModelRunner,
   SentThinkingLevelSchema,
+  sentRequestApi,
   sentThinkingLevel,
 } from "../live-execution/pi-declared-model.js"
 import type { BaselineDiscoveryResult } from "./contracts.js"
@@ -27,6 +35,12 @@ export const BaselineRunnerReadingSchema = z
     provider_billing_verified: z.literal(false),
     /** `null` means that this runner has no Pi reasoning level, or that no record states it. */
     thinking_level_sent: SentThinkingLevelSchema.nullable(),
+    /** The API of the model requests; absent for a runner whose plan cannot select one. */
+    request_api: PiRequestApiSchema.optional(),
+    /** Absent for a plan that does not declare image input: its requests carry only text. */
+    input_types: PiInputTypesSchema.optional(),
+    /** Only for a result with images whose plan has an extension, which can change the model. */
+    image_counts_can_be_wrong: z.literal(true).optional(),
   })
   .strict()
   .readonly()
@@ -41,21 +55,29 @@ export type BaselineRunnerReading = z.infer<typeof BaselineRunnerReadingSchema>
 export type StoredBaselineReading = Readonly<{
   runner_reading: BaselineRunnerReading
   limit_stops?: LimitStops
+  unknown_cost_budget?: UnknownCostBudget
 }>
 
 /**
- * `runner` is the runner of the result's plan. Without it, the reading holds only for a result that
- * this version of Goppi made: such a result states its own cost source and reasoning level.
+ * `runner` is the runner of the result's plan. Without it, the reading uses what the result states
+ * itself. A result of Goppi 0.0.5 or earlier, or of another provider, states no cost source.
  */
 export function readBaselineRunner(
   runner: PiModelRunner | undefined,
   result: BaselineDiscoveryResult,
 ): BaselineRunnerReading {
+  const requestApi = runner === undefined ? undefined : sentRequestApi(runner)
+  const inputTypes = runner === undefined ? undefined : declaredInputTypes(runner)
   return BaselineRunnerReadingSchema.parse({
     schema: "goppi.baseline_runner_reading.v1",
     ...readCost(runner, result),
     provider_billing_verified: false,
     thinking_level_sent: readThinkingLevel(runner, result),
+    ...(requestApi === undefined ? {} : { request_api: requestApi }),
+    ...(inputTypes === undefined ? {} : { input_types: inputTypes }),
+    ...(runner === undefined || !("image_delivery" in result)
+      ? {}
+      : imageCountsCanBeWrong(result.image_delivery, runner)),
   })
 }
 
@@ -89,9 +111,11 @@ function readCost(
   if (
     cost === null ||
     (result.cost_is_lower_bound && cost === 0) ||
-    (runner !== undefined &&
-      result.fresh_runner_attempts_started > 0 &&
-      isUnpricedZeroCost(runner, cost, source))
+    (result.fresh_runner_attempts_started > 0 &&
+      // Without the plan, nothing says whether a 0 without a source was a price or a missing price.
+      (runner === undefined
+        ? cost === 0 && source === undefined
+        : isUnpricedZeroCost(runner, cost, source)))
   )
     return { cost_status: "unknown", cost_usd: null, cost_source: null }
   return {

@@ -37,6 +37,7 @@ import { publishHistoricalLocalRunResult } from "./historical-run-artifacts.js"
 import { exposureCases, receiptFile, runDigest } from "./holdout-exposure-fixtures.js"
 import { isolatedCycleProject, isolatedScriptedExecutor } from "./isolated-cycle-fixture.js"
 import {
+  defaultFixtureStageCases,
   evidencePathFor,
   FIXTURE_KEY,
   type FixtureCycle,
@@ -61,7 +62,7 @@ describe("local run result v3", () => {
   it(
     "enforces the v4 reservation holdout contract during repeat reverification",
     async () => {
-      const required = await plannedRun({ plan: "v4", repeats: 1 })
+      const required = await plannedRun({ plan: "v5-receipt", repeats: 1 })
       const requiredReceipt = await publishReceipt(required)
       const stored = await publishHistoricalLocalRunResult(
         required.root,
@@ -104,7 +105,7 @@ describe("local run result v3", () => {
   )
 
   it("fails closed on a historical repeated result without repeat bundles", async () => {
-    const run = await plannedRun({ plan: "v4", repeats: 2 })
+    const run = await plannedRun({ plan: "v5-receipt", repeats: 2 })
     const receipt = await publishReceipt(run)
     await publishHistoricalLocalRunResult(
       run.root,
@@ -126,33 +127,39 @@ describe("local run result v3", () => {
     ).rejects.toMatchObject({ code: "LOCAL_RUN_FIXED_PROGRAM_EVIDENCE_UNVERIFIED" })
   })
 
-  it("reverifies repeated v3 evidence exactly like repeated v2 evidence", async () => {
-    const v3 = await plannedRun({ plan: "v4", repeats: 2 })
-    const v3Receipt = await publishReceipt(v3)
-    const v3Result = await publishHistoricalLocalRunResult(
-      v3.root,
-      resultInput(v3, { status: "recorded", receipt_digest: v3Receipt.content_digest }),
+  it("reverifies repeated v4 evidence with and without holdout exposure identically", async () => {
+    const withReceipt = await plannedRun({ plan: "v5-receipt", repeats: 2 })
+    const receipt = await publishReceipt(withReceipt)
+    const withReceiptResult = await publishHistoricalLocalRunResult(
+      withReceipt.root,
+      resultInput(withReceipt, { status: "recorded", receipt_digest: receipt.content_digest }),
       FIXTURE_KEY,
     )
-    const v2 = await plannedRun({ plan: "v2", repeats: 2 })
-    const v2Result = await publishHistoricalLocalRunResult(
-      v2.root,
-      { schema: "goppi.local_run_result.v2", ...commonInput(v2) },
+    const withoutReceipt = await plannedRun({ plan: "v5", repeats: 2 })
+    const withoutReceiptResult = await publishHistoricalLocalRunResult(
+      withoutReceipt.root,
+      { schema: "goppi.local_run_result.v4", ...commonInput(withoutReceipt) },
       FIXTURE_KEY,
     )
 
     // Fixture cycles keep their approved bundle in memory, so full reverification
-    // reaches the approved-evalset read in both versions and fails identically.
-    const v3Failure = await verifyLocalRepeatedEvidence(v3.root, v3Result).catch(errorCode)
-    const v2Failure = await verifyLocalRepeatedEvidence(v2.root, v2Result).catch(errorCode)
-    expect(v3Failure).toBe(v2Failure)
-    expect(v3Failure).not.toBe("no_error")
+    // reaches the approved-evalset read in both plans and fails identically.
+    const withFailure = await verifyLocalRepeatedEvidence(
+      withReceipt.root,
+      withReceiptResult,
+    ).catch(errorCode)
+    const withoutFailure = await verifyLocalRepeatedEvidence(
+      withoutReceipt.root,
+      withoutReceiptResult,
+    ).catch(errorCode)
+    expect(withFailure).toBe(withoutFailure)
+    expect(withFailure).not.toBe("no_error")
   })
 
   it.each([1, 2])(
     "rejects mismatched preloaded plans for a %i-repeat v3 result without rereading storage",
     async (repeats) => {
-      const run = await plannedRun({ plan: "v4", repeats })
+      const run = await plannedRun({ plan: "v5-receipt", repeats })
       const receipt = await publishReceipt(run)
       const stored = await publishHistoricalLocalRunResult(
         run.root,
@@ -176,7 +183,7 @@ describe("local run result v3", () => {
       const { content_digest: _gateDigest, ...gatePolicy } = run.plan.gate_policy
       const nativePlan = createLocalNativeCyclePlan(
         {
-          schema: "goppi.local_native_cycle_plan_authoring.v1",
+          schema: "goppi.local_native_cycle_plan_authoring.v2",
           backend: "native",
           plan_id: `wrong-backend-${repeats}`,
           approved_draft: "approved-cases",
@@ -205,7 +212,12 @@ describe("local run result v3", () => {
           gate_policy: gatePolicy,
           holdout_exposure: { mode: "local_receipt_v1" },
         },
-        { approvedDraftDigest: run.plan.approved_draft, proposalDigest: run.plan.proposal },
+        {
+          forSelfImprovementGate: true,
+          approvedDraftDigest: run.plan.approved_draft,
+          proposalDigest: run.plan.proposal,
+          stageCases: defaultFixtureStageCases(),
+        },
       )
       await expect(
         verifyLocalRepeatedEvidence(
@@ -226,7 +238,7 @@ describe("local run result v3", () => {
     ["a repeated cycle with a single-repeat observation", 2, [observation("v1")]],
     ["a repeated observation outside the planned repeats", 2, [observation("v2", 2)]],
   ] as const)("rejects %s", async (_label, repeats, observations) => {
-    const run = await plannedRun({ plan: "v4", repeats, pauseAfterStage: "same_batch" })
+    const run = await plannedRun({ plan: "v5-receipt", repeats, pauseAfterStage: "same_batch" })
 
     await expect(
       publishHistoricalLocalRunResult(
@@ -238,7 +250,7 @@ describe("local run result v3", () => {
   })
 
   it("rejects held-out evidence without a recorded receipt", async () => {
-    const run = await plannedRun({ plan: "v4", repeats: 1 })
+    const run = await plannedRun({ plan: "v5-receipt", repeats: 1 })
 
     await expect(
       publishHistoricalLocalRunResult(
@@ -250,7 +262,7 @@ describe("local run result v3", () => {
   })
 
   it("accepts not_reached only while the held-out stage never ran and no receipt exists", async () => {
-    const run = await plannedRun({ plan: "v4", repeats: 1, pauseAfterStage: "same_batch" })
+    const run = await plannedRun({ plan: "v5-receipt", repeats: 1, pauseAfterStage: "same_batch" })
     expect(run.cycle).toMatchObject({ status: "paused", next_stage: "held_in" })
     const bindingInput = {
       binding: { status: "not_reached" as const },
@@ -273,7 +285,7 @@ describe("local run result v3", () => {
   })
 
   it("refuses to load historical not_reached after a receipt was published", async () => {
-    const run = await plannedRun({ plan: "v4", repeats: 1, pauseAfterStage: "same_batch" })
+    const run = await plannedRun({ plan: "v5-receipt", repeats: 1, pauseAfterStage: "same_batch" })
     await publishReceipt(run)
 
     await publishHistoricalLocalRunResult(
@@ -287,7 +299,7 @@ describe("local run result v3", () => {
   })
 
   it("refuses to load a historical binding that names a different receipt digest", async () => {
-    const run = await plannedRun({ plan: "v4", repeats: 1 })
+    const run = await plannedRun({ plan: "v5-receipt", repeats: 1 })
     await publishReceipt(run)
 
     await publishHistoricalLocalRunResult(
@@ -303,7 +315,7 @@ describe("local run result v3", () => {
   it.each(["deleted", "tampered", "substituted"] as const)(
     "rejects load of a result whose self receipt was %s, without executing",
     async (damage) => {
-      const run = await plannedRun({ plan: "v4", repeats: 1 })
+      const run = await plannedRun({ plan: "v5-receipt", repeats: 1 })
       const receipt = await publishReceipt(run)
       await publishHistoricalLocalRunResult(
         run.root,
@@ -331,12 +343,12 @@ describe("local run result v3", () => {
   )
 
   it.each([
-    ["a non-v4 plan", "v3", 1],
-    ["a plan with a different repeat form", "v4", 2],
+    ["a non-receipt plan", "v5", 1],
+    ["a plan with a different repeat form", "v5-receipt", 2],
   ] as const)(
     "rejects a v3 result reserved against %s during evidence reverification",
     async (_label, planSchema, planRepeats) => {
-      const run = await plannedRun({ plan: "v4", repeats: 1 })
+      const run = await plannedRun({ plan: "v5-receipt", repeats: 1 })
       const other = await storeFixturePlan(run.root, fixtureAuthoring(planSchema, planRepeats))
       const reservation = await reserveFixtureRun(run.root, other, run.cycle, "mismatched-plan")
       const mismatched = { ...run, plan: other, reservation }
@@ -355,7 +367,7 @@ describe("local run result v3", () => {
   )
 
   it("refuses to load a historical receipt whose planned repeats differ", async () => {
-    const run = await plannedRun({ plan: "v4", repeats: 1 })
+    const run = await plannedRun({ plan: "v5-receipt", repeats: 1 })
     const receipt = await publishReceipt(run, { planned_repeats: 2 })
 
     await publishHistoricalLocalRunResult(
@@ -409,6 +421,7 @@ async function completedRun(options: {
   roots.add(project.root)
   scripted.executor = isolatedScriptedExecutor().executor
   const result = await runLocalDockerCycle({
+    forSelfImprovementGate: true,
     projectRoot: project.root,
     plan: project.plan,
     runAlias: options.alias,

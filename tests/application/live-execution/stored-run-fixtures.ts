@@ -1,7 +1,6 @@
 import { lstat, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import {
   calculateRunId,
   parseCycleRequest,
@@ -31,8 +30,10 @@ import { sealPatchManifestV2 } from "../../../src/contracts/patch-manifest-v2.js
 import type { DevelopmentStage } from "../../../src/contracts/stage.js"
 import { calculateEvalsetApprovalReceiptDigest } from "../../../src/evalset/authoring.js"
 import { createAuthoringView, partitionEvalset } from "../../../src/evalset/split.js"
-import type { ApprovedEvalsetBundle } from "../../../src/evalset/storage.js"
+import { developmentStageCaseIds } from "../../../src/evalset/stage-partition.js"
+import { type ApprovedEvalsetBundle, loadApprovedEvalset } from "../../../src/evalset/storage.js"
 import { type Evalset, EvalsetSchema } from "../../../src/evalset/types.js"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 import {
   sealStageExecutionAttestation,
   sealStageStopReceipt,
@@ -64,35 +65,66 @@ import {
 export const FIXTURE_KEY = new Uint8Array(32).fill(7)
 const IMAGE = `node@sha256:${"a".repeat(64)}`
 
-export type FixturePlanSchema = "v1" | "v2" | "v3" | "v4"
+export type FixturePlanSchema = "v5" | "v5-receipt"
+export type RemovedFixturePlanSchema = "v1" | "v2" | "v3" | "v4"
 export type FixtureCycle = Awaited<ReturnType<typeof runManualCycle>>
+
+/** Authoring input for removed Docker plan schemas (`v1`–`v4`), used only to verify `VERSION_NOT_READ`. */
+export function removedFixtureAuthoring(planSchema: RemovedFixturePlanSchema, repeats: number) {
+  const base = fixtureAuthoring("v5", repeats)
+  const v1Policy = {
+    schema: "goppi.measurement_policy.v1" as const,
+    profile: "stable" as const,
+    expected_repeats: repeats,
+    stable_claims: base.measurement_policy.stable_claims,
+    primary_inference_repeat_index: 0 as const,
+    confirmation: { mode: "disabled" as const },
+    fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 1 },
+    completeness: { maximum_case_drop_rate: 0 },
+    aa: { alpha: 0.05, minimum_splits: 20, minimum_agreement: 0.8 },
+  }
+  return {
+    ...base,
+    schema: `goppi.local_docker_cycle_plan_authoring.${planSchema}` as const,
+    plan_id: `fixture-${planSchema}-${repeats}`,
+    ...(planSchema === "v4" ? { holdout_exposure: { mode: "local_receipt_v1" as const } } : {}),
+    measurement_policy:
+      planSchema === "v1" || planSchema === "v2" ? v1Policy : base.measurement_policy,
+  }
+}
 
 /** Deterministic authoring input; only root-independent values reach sealed digests. */
 export function fixtureAuthoring(planSchema: FixturePlanSchema, repeats: number) {
   const fixture = createFixture(join(tmpdir(), "goppi-stored-run-authoring"))
   const { content_digest: _digest, ...gate } = fixture.ports.context.gatePolicy
-  const v1Policy = {
+  const policy = {
     ...fixture.ports.context.measurementPolicy,
     expected_repeats: repeats,
-    fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 1 },
+    fixed_horizon: {
+      alpha: 0.05,
+      minimum_meaningful_improvement: 0.05,
+      non_inferiority_margin: 0.1,
+      minimum_pairs: 1,
+    },
   }
-  const common = {
+  return {
+    schema: "goppi.local_docker_cycle_plan_authoring.v5" as const,
     plan_id: `fixture-${planSchema}-${repeats}`,
     approved_draft: "approved-cases",
     proposal: "candidate-edit",
     runner: {
-      profile: "deterministic_node_conformance",
+      profile: "deterministic_node_conformance" as const,
       image_repo_digest: IMAGE,
-      executable: "/usr/local/bin/node",
-      network: "none",
-      credential_environment_names: [],
+      executable: "/usr/local/bin/node" as const,
+      network: "none" as const,
+      credential_environment_names: [] as const,
     },
     verifier: {
       image_repo_digest: IMAGE,
       executable: "/usr/local/bin/node",
       argv: ["-e", "process.exit(0)"],
-      protocol: "json_stdio_v2",
-      network: "none",
+      protocol: "json_stdio_v2" as const,
+      network: "none" as const,
     },
     resources: {
       workload_timeout_ms: 10_000,
@@ -106,30 +138,15 @@ export function fixtureAuthoring(planSchema: FixturePlanSchema, repeats: number)
     },
     repeats,
     gate_policy: gate,
+    ...(planSchema === "v5-receipt"
+      ? { holdout_exposure: { mode: "local_receipt_v1" as const } }
+      : {}),
+    measurement_policy: policy,
   }
-  if (planSchema === "v1" || planSchema === "v2") {
-    return {
-      ...common,
-      schema: `goppi.local_docker_cycle_plan_authoring.${planSchema}`,
-      measurement_policy: v1Policy,
-    }
-  }
-  return {
-    ...common,
-    schema: `goppi.local_docker_cycle_plan_authoring.${planSchema}`,
-    ...(planSchema === "v4" ? { holdout_exposure: { mode: "local_receipt_v1" } } : {}),
-    measurement_policy: {
-      ...v1Policy,
-      schema: "goppi.measurement_policy.v2",
-      primary_metric: {
-        kind: "paired_binary_task_success_rate",
-        success_source: "independent_verifier",
-        analysis_unit: "case",
-        contrast: "candidate_minus_baseline",
-      },
-      fixed_horizon: { ...v1Policy.fixed_horizon, minimum_meaningful_improvement: 0.05 },
-    },
-  }
+}
+
+export function defaultFixtureStageCases(evalset: Evalset = EvalsetSchema.parse(createEvalset())) {
+  return developmentStageCaseIds(partitionEvalset(evalset).receipt)
 }
 
 /**
@@ -187,7 +204,7 @@ export async function runFixtureCycle(
       ...cycleFixture.ports,
       context: {
         ...cycleFixture.ports.context,
-        measurementPolicy: plan.measurement_policy,
+        measurementPolicy: MeasurementPolicyV2Schema.parse(plan.measurement_policy),
         gatePolicy: plan.gate_policy,
         projectConfigDigest: configDigest,
       },
@@ -297,7 +314,7 @@ export async function fixtureRunId(
     approval: (await loadApproved()).receipt,
     projectConfigDigest: project.config.content_digest,
     gatePolicy: plan.gate_policy,
-    measurementPolicy: plan.measurement_policy,
+    measurementPolicy: MeasurementPolicyV2Schema.parse(plan.measurement_policy),
   })
 }
 
@@ -311,12 +328,14 @@ export async function storeFixtureNativePlan(
   authoring: ReturnType<typeof fixtureAuthoring>,
 ): Promise<LocalNativeCyclePlan> {
   const project = await writeStoredRunProject(root)
+  const approvedDraftDigest = createFixture(root).input.approved_draft_digest
+  const approved = await loadApprovedEvalset(join(root, "goppi.project.json"), approvedDraftDigest)
   const executable = { path: process.execPath, content_digest: DIGEST_A }
   return storeLocalNativeCyclePlan(
     root,
     createLocalNativeCyclePlan(
       {
-        schema: "goppi.local_native_cycle_plan_authoring.v1",
+        schema: "goppi.local_native_cycle_plan_authoring.v2",
         backend: "native",
         plan_id: `${authoring.plan_id}-native`,
         approved_draft: authoring.approved_draft,
@@ -345,10 +364,13 @@ export async function storeFixtureNativePlan(
         gate_policy: authoring.gate_policy,
       },
       {
-        approvedDraftDigest: createFixture(root).input.approved_draft_digest,
+        forSelfImprovementGate: true,
+        approvedDraftDigest,
         proposalDigest: project.proposal.content_digest,
+        stageCases: developmentStageCaseIds(approved.partition),
       },
     ),
+    { forSelfImprovementGate: true },
   )
 }
 
@@ -358,12 +380,17 @@ export async function storeFixturePlan(
   authoring: unknown,
 ): Promise<LocalDockerCyclePlan> {
   const project = await writeStoredRunProject(root)
+  const approvedDraftDigest = createFixture(root).input.approved_draft_digest
+  const approved = await loadApprovedEvalset(join(root, "goppi.project.json"), approvedDraftDigest)
   return storeLocalDockerCyclePlan(
     root,
     createLocalDockerCyclePlan(authoring, {
-      approvedDraftDigest: createFixture(root).input.approved_draft_digest,
+      forSelfImprovementGate: true,
+      approvedDraftDigest,
       proposalDigest: project.proposal.content_digest,
+      stageCases: developmentStageCaseIds(approved.partition),
     }),
+    { forSelfImprovementGate: true },
   )
 }
 

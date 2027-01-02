@@ -1,0 +1,7 @@
+{
+  "schema": "goppi.agent_surface_growth.v1",
+  "rule": "size.tools_list_bytes",
+  "subject": "execution",
+  "bytes": 4971,
+  "reason": "The execution MCP tool list also includes the two read-only external import tools with exact output schemas. On integration/0.1.0 of 2026-12-24 (227cbef4) the list measured 63,935 bytes before and 77,035 after, 4,971 past its 72,064-byte target. Each output schema repeats the error vocabulary, which integration/0.1.0 made longer. Independent review remains required."
+}

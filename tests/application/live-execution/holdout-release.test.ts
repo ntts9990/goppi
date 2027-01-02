@@ -13,7 +13,10 @@ import {
 } from "../../../src/application/live-execution/holdout-exposure.js"
 import { materializePiProfileForDescriptor } from "../../../src/application/live-execution/pi-profile.js"
 import { PI_1_8_0_PROFILE_DESCRIPTOR } from "../../../src/application/live-execution/pi-profile-descriptor.js"
-import { createLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
+import {
+  createLocalDockerCyclePlan,
+  storeLocalDockerCyclePlan,
+} from "../../../src/application/live-execution/plan.js"
 import {
   executeLocalDockerStage,
   type LocalDockerStageContext,
@@ -25,6 +28,7 @@ import {
   authorLocalEvalset,
   type LocalPrivateCase,
 } from "../../../src/evalset/local-authoring.js"
+import { developmentStageCaseIds } from "../../../src/evalset/stage-partition.js"
 import {
   type DockerProcessRequest,
   type LocalDockerExecutor,
@@ -50,7 +54,11 @@ afterEach(async () => {
 
 describe("held-out release boundary", () => {
   it("does not publish held-out exposure for an isolated method not yet executable", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out", isolatedJson: true })
+    const fixture = await releaseFixture({
+      plan: "v5-receipt",
+      stage: "held_out",
+      isolatedJson: true,
+    })
     const events: string[] = []
     await expect(
       executeLocalDockerStage(fixture.request, {
@@ -64,7 +72,11 @@ describe("held-out release boundary", () => {
   })
 
   it("checks the isolated scorer plan before releasing held-out cases even with a port", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out", isolatedJson: true })
+    const fixture = await releaseFixture({
+      plan: "v5-receipt",
+      stage: "held_out",
+      isolatedJson: true,
+    })
     const events: string[] = []
     await expect(
       executeLocalDockerStage(fixture.request, {
@@ -81,7 +93,7 @@ describe("held-out release boundary", () => {
   })
 
   it("publishes a durable receipt before any conformance runner or verifier request", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out" })
+    const fixture = await releaseFixture({ plan: "v5-receipt", stage: "held_out" })
     const events: string[] = []
     const execute = recordingExecutor(events, async () => {
       expect(await holdoutExposureReceiptExists(fixture.root, RUN_ID)).toBe(true)
@@ -102,7 +114,7 @@ describe("held-out release boundary", () => {
   })
 
   it("resolves a model credential only after the receipt is durable", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out", profile: "pi" })
+    const fixture = await releaseFixture({ plan: "v5-receipt", stage: "held_out", profile: "pi" })
     const events: string[] = []
     const base = recordingExecutor(events)
     const execute: LocalDockerExecutor = {
@@ -127,7 +139,7 @@ describe("held-out release boundary", () => {
   })
 
   it("releases nothing and starts no attempt when publication fails", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out" })
+    const fixture = await releaseFixture({ plan: "v5-receipt", stage: "held_out" })
     const directory = receiptDirectory(fixture.root, RUN_ID)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     // A dead writer's temporary that is neither crash shape: its second name is not the receipt.
@@ -152,7 +164,7 @@ describe("held-out release boundary", () => {
   })
 
   it("keeps a receipt published before cancellation and reuses it on retry without writes", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out" })
+    const fixture = await releaseFixture({ plan: "v5-receipt", stage: "held_out" })
     const controller = new AbortController()
     const events: string[] = []
 
@@ -185,7 +197,7 @@ describe("held-out release boundary", () => {
   })
 
   it("refuses a plan-v4 held-out stage whose admission is not wired", async () => {
-    const fixture = await releaseFixture({ plan: "v4", stage: "held_out" })
+    const fixture = await releaseFixture({ plan: "v5-receipt", stage: "held_out" })
     const events: string[] = []
 
     await expect(
@@ -199,10 +211,9 @@ describe("held-out release boundary", () => {
   })
 
   it.each([
-    { plan: "v1", stage: "held_out" },
-    { plan: "v3", stage: "held_out" },
-    { plan: "v4", stage: "same_batch" },
-    { plan: "v4", stage: "held_in" },
+    { plan: "v5", stage: "held_out" },
+    { plan: "v5-receipt", stage: "same_batch" },
+    { plan: "v5-receipt", stage: "held_in" },
   ] as const)("never admits $stage cases for plan $plan", async ({ plan, stage }) => {
     const fixture = await releaseFixture({ plan, stage })
     const admit = vi.fn(async () => undefined)
@@ -216,6 +227,32 @@ describe("held-out release boundary", () => {
     expect(result.kind).toBe("completed")
     expect(admit).not.toHaveBeenCalled()
     expect(await holdoutExposureReceiptExists(fixture.root, RUN_ID)).toBe(false)
+  })
+
+  it("refuses removed plan v1 authoring with VERSION_NOT_READ before held-out execution", async () => {
+    const fixture = await releaseFixture({ plan: "v5", stage: "held_out" })
+    const {
+      content_digest: _contentDigest,
+      measurement_policy_digest: _mpDigest,
+      gate_policy_digest: _gpDigest,
+      arm_schedule: _armSchedule,
+      ...base
+    } = fixture.context.plan
+    expect(() =>
+      createLocalDockerCyclePlan(
+        {
+          ...base,
+          schema: "goppi.local_docker_cycle_plan_authoring.v1",
+          approved_draft: "approved",
+          proposal: "proposal",
+        },
+        {
+          forSelfImprovementGate: true,
+          approvedDraftDigest: fixture.context.plan.approved_draft,
+          proposalDigest: DIGEST,
+        },
+      ),
+    ).toThrow(/This document version is not read: goppi\.local_docker_cycle_plan_authoring\.v1\./u)
   })
 })
 
@@ -310,7 +347,7 @@ function verifierResponse(request: DockerProcessRequest): string {
 }
 
 async function releaseFixture(options: {
-  readonly plan: "v1" | "v3" | "v4"
+  readonly plan: "v5" | "v5-receipt"
   readonly stage: DevelopmentStage
   readonly profile?: "conformance" | "pi"
   readonly isolatedJson?: boolean
@@ -335,25 +372,19 @@ async function releaseFixture(options: {
   })
   const cycle = createFixture(root)
   const { content_digest: _policyDigest, ...gatePolicy } = cycle.ports.context.gatePolicy
-  const v1Policy = {
-    ...cycle.ports.context.measurementPolicy,
-    fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 1 },
-  }
   const declaredPolicy = {
-    ...v1Policy,
-    schema: "goppi.measurement_policy.v2",
-    primary_metric: {
-      kind: "paired_binary_task_success_rate",
-      success_source: "independent_verifier",
-      analysis_unit: "case",
-      contrast: "candidate_minus_baseline",
+    ...cycle.ports.context.measurementPolicy,
+    fixed_horizon: {
+      alpha: 0.05,
+      minimum_meaningful_improvement: 0.05,
+      non_inferiority_margin: 0.1,
+      minimum_pairs: 1,
     },
-    fixed_horizon: { ...v1Policy.fixed_horizon, minimum_meaningful_improvement: 0.05 },
   }
   const pi = options.profile === "pi"
   const plan = createLocalDockerCyclePlan(
     {
-      schema: `goppi.local_docker_cycle_plan_authoring.${options.plan}`,
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       plan_id: `release-plan-${options.plan}`,
       approved_draft: "approved",
       proposal: "proposal",
@@ -391,11 +422,16 @@ async function releaseFixture(options: {
         work_tmpfs_bytes: 16_777_216,
       },
       repeats: 1,
-      measurement_policy: options.plan === "v1" ? v1Policy : declaredPolicy,
+      measurement_policy: declaredPolicy,
       gate_policy: gatePolicy,
-      ...(options.plan === "v4" ? { holdout_exposure: { mode: "local_receipt_v1" } } : {}),
+      ...(options.plan === "v5-receipt" ? { holdout_exposure: { mode: "local_receipt_v1" } } : {}),
     },
-    { approvedDraftDigest: authored.draft.content_digest, proposalDigest: DIGEST },
+    {
+      forSelfImprovementGate: true,
+      approvedDraftDigest: authored.draft.content_digest,
+      proposalDigest: DIGEST,
+      stageCases: developmentStageCaseIds(approved.partition),
+    },
   )
   const request: StageExecutionRequest = {
     run_id: RUN_ID,
@@ -430,7 +466,9 @@ async function releaseFixture(options: {
     extensionPaths: [],
     skillPaths: [],
   })
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
   const context: Omit<LocalDockerStageContext, "execute"> = {
+    forSelfImprovementGate: true,
     projectRoot: root,
     plan,
     snapshots: { baseline: snapshot("baseline"), candidate: snapshot("candidate") },

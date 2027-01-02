@@ -50,6 +50,7 @@ export async function executeFixtureCommand(request: ApplicationCommandRequest):
     case "config":
     case "baseline":
     case "assessment":
+    case "external":
     case "setup":
       throw usage(request.command)
   }

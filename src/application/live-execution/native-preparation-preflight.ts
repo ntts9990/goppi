@@ -13,7 +13,9 @@ import {
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "./pi-profile-descriptor.js"
 
-export async function validateExecutables(plan: LocalNativeCyclePlan): Promise<void> {
+type PlanExecutables = Pick<LocalNativeCyclePlan, "runner" | "verifier">
+
+export async function validateExecutables(plan: PlanExecutables): Promise<void> {
   const claude = plan.runner.profile === "claude_code_2_1_341_native" ? plan.runner : undefined
   if (claude !== undefined) await readClaudeAccountExecutable(claude)
   const identities = new Map(
@@ -25,7 +27,7 @@ export async function validateExecutables(plan: LocalNativeCyclePlan): Promise<v
 }
 
 export async function verifyPiRuntime(
-  plan: LocalNativeCyclePlan,
+  plan: Pick<PlanExecutables, "runner">,
   paths?: NativePiRuntimePaths,
 ): Promise<NativePiBaseIdentity | undefined> {
   if (isLegacyPiRunnerProfile(plan.runner.profile)) throw new LegacyPiRuntimeUnavailableError()

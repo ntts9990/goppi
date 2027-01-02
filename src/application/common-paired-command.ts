@@ -2,9 +2,10 @@ import { createHash } from "node:crypto"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import { isAbsolute } from "node:path"
-
 import { exactUtf8 } from "../content-addressing/exact-utf8.js"
+import { hasDuplicateJsonKey } from "../contracts/strict-json-text.js"
 import {
+  COMMON_PAIRED_REASONS_RESULT_SCHEMA,
   type CommonPairedInput,
   CommonPairedInputError,
   calculateCommonPaired,
@@ -17,6 +18,8 @@ const INPUT_MAX_BYTES = 8_388_608
 const POLICY_MAX_BYTES = 33_554_432
 const MAX_JSON_DEPTH = 16
 const REPORT_SCHEMA = "goppi_eosa.paired_binary_common_report.v1"
+/** The wrapper of a result with two or more reasons. */
+const REASONS_REPORT_SCHEMA = "goppi_eosa.paired_binary_common_report.v3"
 const LIMITATIONS = [
   "source_authentication_not_independently_verified",
   "independence_not_verified",
@@ -75,7 +78,8 @@ export async function executeCommonPairedCommand(args: readonly string[]) {
       verified.format === "v1" ||
       verified.layout !== "paired_trajectory_handoff" ||
       captured === undefined ||
-      captured.format === "v1"
+      captured.format === "v1" ||
+      captured.format === "v4"
     )
       throw new CommonPairedInputError()
     input = projectExchange(captured, stage, split)
@@ -89,7 +93,8 @@ export async function executeCommonPairedCommand(args: readonly string[]) {
   }
   const result = calculateCommonPaired(input, policyFile.value)
   return {
-    schema: REPORT_SCHEMA,
+    schema:
+      result.schema === COMMON_PAIRED_REASONS_RESULT_SCHEMA ? REASONS_REPORT_SCHEMA : REPORT_SCHEMA,
     source,
     policy: { file_sha256: policyFile.sha256 },
     selection: { stage: result.stage, split: result.split, primary_repeat_index: 0 },
@@ -184,8 +189,10 @@ async function readBoundedJson(path: string, maximum: number) {
     const bytes = Buffer.concat(chunks, total)
     const text = exactUtf8(bytes)
     if (text === null || !withinJsonDepth(text)) throw new CommonPairedInputError()
+    const value: unknown = JSON.parse(text)
+    if (hasDuplicateJsonKey(text)) throw new CommonPairedInputError()
     return {
-      value: JSON.parse(text) as unknown,
+      value,
       sha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
     }
   } catch {

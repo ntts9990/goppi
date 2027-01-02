@@ -4,6 +4,10 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import {
+  assertNotRemovedGoppiDocumentWithPolicy,
+  DocumentVersionError,
+} from "../../measurement/document-version.js"
 import { PAIRED_BINARY_INTERVAL_METHOD } from "../../measurement/fixed-horizon.js"
 import { PAIRED_BINARY_SCORE_METHOD } from "../../measurement/provider-claims.js"
 import {
@@ -15,6 +19,7 @@ import { shellSingleQuote } from "../../project/display-text.js"
 import { loadStoredProposal } from "../../proposals/load.js"
 import { LocalAaCaseIdSchema } from "../local-aa/identity-contracts.js"
 import type { BaselineControlView, BaselineFailureSource } from "./baseline-failure-source.js"
+import { SCHEDULED_NATIVE_PLAN_AUTHORING_SCHEMA } from "./native-plan.js"
 import {
   NativeAuthoringPiRunnerSchema,
   NativeResourcesSchema,
@@ -41,9 +46,10 @@ const AuthoringPathSchema = z
 
 const PAIRED_PLAN_REVIEW_FIELDS = ["measurement_policy", "gate_policy"] as const
 
+/** A worksheet that is already at the output path must keep the current authoring schema and bindings. */
 const ExistingBindingSchema = z
   .object({
-    schema: z.literal("goppi.local_native_cycle_plan_authoring.v1"),
+    schema: z.literal(SCHEDULED_NATIVE_PLAN_AUTHORING_SCHEMA),
     backend: z.literal("native"),
     plan_id: LocalAliasSchema,
     approved_draft: DigestSchema,
@@ -180,7 +186,8 @@ export async function authorPairedPlanDraft(
   const planId = LocalAliasSchema.parse(`paired-plan-${hex}`)
   const outputPath = AuthoringPathSchema.parse(`.goppi/authoring/native-plan-${hex}.json`)
   const fixed = {
-    schema: "goppi.local_native_cycle_plan_authoring.v1" as const,
+    // A new worksheet seals the per-case arm order.
+    schema: SCHEDULED_NATIVE_PLAN_AUTHORING_SCHEMA as typeof SCHEDULED_NATIVE_PLAN_AUTHORING_SCHEMA,
     backend: "native" as const,
     plan_id: planId,
     approved_draft: approvedDraft,
@@ -207,15 +214,16 @@ export async function authorPairedPlanDraft(
           budget: { remainingBytes: EXISTING_WORKSHEET_LIMIT },
         }),
       ) as unknown
+      assertNotRemovedGoppiDocumentWithPolicy(existing)
       if (!matchesFixedBindings(existing, fixed))
         throw new PairedPlanDraftError("PAIRED_PLAN_DRAFT_OUTPUT_INVALID")
     }
   } catch (cause) {
-    if (cause instanceof PairedPlanDraftError) throw cause
+    if (cause instanceof DocumentVersionError || cause instanceof PairedPlanDraftError) throw cause
     throw new PairedPlanDraftError("PAIRED_PLAN_DRAFT_OUTPUT_INVALID", { cause })
   }
 
-  const nextCommand = `goppi config plan seal --spec ${shellSingleQuote(outputPath)} --human`
+  const nextCommand = `goppi config plan seal --spec ${shellSingleQuote(outputPath)} --for-self-improvement-gate --human`
   return PairedPlanDraftResultSchema.parse({
     schema: "goppi.paired_plan_draft_result.v1",
     action: "native_plan_draft",
@@ -233,7 +241,7 @@ export async function authorPairedPlanDraft(
     credentials_read: false,
     execution_started: false,
     plan_sealed: false,
-    next_action: `After completing and reviewing ${PAIRED_PLAN_REVIEW_FIELDS.join(" and ")}, seal: ${nextCommand}`,
+    next_action: `Use this v2 worksheet only for a self-improvement gate. After completing and reviewing ${PAIRED_PLAN_REVIEW_FIELDS.join(" and ")}, seal: ${nextCommand}`,
     next_command: nextCommand,
   })
 }
@@ -295,7 +303,6 @@ function matchesFixedBindings(
   if (!parsed.success) return false
   const existing = parsed.data
   return (
-    existing.schema === fixed.schema &&
     existing.backend === fixed.backend &&
     existing.plan_id === fixed.plan_id &&
     existing.approved_draft === fixed.approved_draft &&

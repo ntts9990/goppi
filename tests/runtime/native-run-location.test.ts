@@ -373,7 +373,7 @@ async function leaveDeadRun(
   host = hostname(),
 ): Promise<string> {
   const modules = Object.fromEntries(
-    ["native-store", "native-run-directory"].map((name) => [
+    ["native-store", "native-run-directory", "native-workload"].map((name) => [
       name,
       new URL(`../../src/runtime/${name}.ts`, import.meta.url).href,
     ]),
@@ -389,6 +389,11 @@ async function leaveDeadRun(
     await store.reserve(${JSON.stringify({ ...RESERVATION, attempt_id: attemptId })})
     const run = await createNativeRunDirectory(store, await locateNativeRunRoot(store.root), ${JSON.stringify(attemptId)})
     await writeFile(run.work + "/left-by-dead-run", "left")
+    const { observeNativeWorkload } = await import(${JSON.stringify(modules["native-workload"])})
+    const program = (await import("node:child_process")).spawn(process.execPath, ["-e", ""], { detached: true, stdio: "ignore" })
+    const ended = (await import("node:events")).once(program, "exit")
+    await store.persistWorkload(${JSON.stringify(attemptId)}, observeNativeWorkload(program.pid, run.root))
+    await ended
     process.stdout.write(run.root)`
   const { stdout } = await exec(process.execPath, [
     "--import",

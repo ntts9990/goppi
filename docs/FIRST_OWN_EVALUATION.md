@@ -24,9 +24,9 @@ which can independently access files, credentials, network, or model services un
 Goppi does not observe that external activity; see the [native boundary](LOCAL_NATIVE_EVALUATION.md).
 
 Pi 1.8.0 is selected for new baseline and paired execution. Install it before you draft a plan: see
-[Install Pi](QUICKSTART.en.md#install-pi). `0.0.3` is the first forward-compatibility
-baseline; compatibility with and migration from earlier specifications and records are outside the
-guarantee. Historical Claude preview records remain readable, but new calls through that preview
+[Install Pi](QUICKSTART.en.md#install-pi). Versions `0.0.x` do not keep
+backward compatibility; see [Versions and compatibility](../README.md#versions-and-compatibility).
+Historical Claude preview baseline records remain readable, but new calls through that preview
 are refused. An opt-in native runner for Claude Code with an API key supports baseline and paired execution.
 CLI, MCP, and neutral export let other AI clients
 read stored evidence, but do not make those clients evaluated runners.
@@ -62,8 +62,9 @@ running the baseline, for example `<!-- extraction-policy:start -->` and
 `<!-- extraction-policy:end -->` around the existing instructions. Proposal import targets an
 existing block; adding markers or editing the harness after the baseline changes its identity.
 
-Before the first commit, add the lines `.goppi/`, `verifier/` and `.env` to `.gitignore`. Goppi does
-not write a `.gitignore`. The `.goppi/` folder holds your signing key, the hidden cases, the grants and
+Before the first commit, add the lines `verifier/` and `.env` to `.gitignore`. Goppi writes
+`.goppi/.gitignore`, which keeps the `.goppi/` folder out of `git add .`. If you use 0.0.6 or earlier,
+add the line `.goppi/` too. The `.goppi/` folder holds your signing key, the hidden cases, the grants and
 the results. Keep the whole folder and each exported result out of version control. Private files should
 normally be mode `0600`.
 
@@ -96,7 +97,7 @@ cannot submit a draft, so use the CLI for this step.
 
 If you want Goppi to start one additional model call, put the task description, entry point,
 contract, tests, known failures, and protected behavior in a private project-relative UTF-8 file.
-Set its mode to `0600`. Run this command:
+Set its mode to `0600` and the mode of its folder to `0700`. Run this command:
 
 ```sh
 goppi evalset generate --context .goppi/authoring/task-context.txt \
@@ -215,7 +216,10 @@ binding are also documented under [native plan authoring](LOCAL_NATIVE_EVALUATIO
 Goppi gives only the text of this one file to Node, in an empty directory outside the project. So the
 verifier cannot use a file beside it, such as `./rubric.cjs`, a package of the project, or another
 relative path to a file of the project. Put all code in the one verifier file. Or use an absolute
-path, for example `require("/absolute/path/of/your/project/node_modules/lodash")`.
+path, for example `require("/absolute/path/of/your/project/node_modules/lodash")`. If the package has
+only `exports` in its package.json, as `cac` does, use
+`require("node:module").createRequire("/absolute/path/of/your/project/package.json")("cac")`. A bundle
+that has all its modules, for example from esbuild or browserify, is also one file.
 
 Goppi finds many of these cases before it calls a model, and refuses with `VERIFIER_IMPORT_OUTSIDE`.
 It does not find all of them. `./rubric.cjs` is one that it does not find. So always do the
@@ -355,8 +359,12 @@ The shown cost can be less than the real cost in these cases. Goppi then marks i
 
 - Goppi ended an attempt at its step limit or time limit, or the provider ended it. A request that was
   still open can be billed, but it left no usage. Goppi continues with the next attempt.
-  If the attempt had no complete answer when Goppi ended it, its cost is unknown, and Goppi starts no
-  other attempt.
+  If Goppi ended the attempt before any model response was complete, the cost is unknown.
+  Goppi starts no other attempt unless it can count a maximum cost for the open request. This can
+  happen when Pi reaches its time limit during its first request, the plan declares token prices,
+  and the harness has no Pi extensions. Goppi can continue if the reported cost so far, all counted
+  maximums, and the next attempt's cost limit fit in the approved budget. See
+  [when Goppi can calculate a maximum for an open request](REPORT_SCHEMA.md#unknown-cost-sessions-counted-at-a-calculated-maximum).
 - A request failed before the provider sent a complete answer. Goppi records the cost of that attempt
   as unknown and continues. By default it stops after 3 such attempts in a row, or after 8
   in total. An attempt counts as such a failure too when the provider ends its first answer with
@@ -371,8 +379,8 @@ provider error with a status code, for example 400. A 400 can have other causes,
 example that the model does not accept the reasoning field. Goppi does not keep the text of the
 provider, so the result names each usual cause.
 
-We checked these models with the real providers on 2026-12-22. A provider can change this at any time.
-Read the API document of your provider before you start.
+We checked these models with the real providers on 2026-12-22, in the Chat Completions API. A provider
+can change this at any time. Read the API document of your provider before you start.
 
 | Provider and address | Model | Output limit field | Reasoning field | How Goppi knows the cost |
 | --- | --- | --- | --- | --- |
@@ -385,13 +393,8 @@ Read the API document of your provider before you start.
 A baseline run was successful with each of these models.
 
 - z.ai accepts `max_completion_tokens` but does not keep the limit. Use `max_tokens` there.
-- With an OpenAI key, Goppi cannot run GPT-5.5 or later models yet. Goppi sends tools with each
-  request, uses only the Chat Completions API, and cannot switch the reasoning off.
-  [OpenAI's guide](https://developers.openai.com/api/docs/guides/migrate-to-responses) says that from
-  GPT-5.4 on, this API accepts tools only when the reasoning is off. Some later models accept tools
-  only in the Responses API. The table shows one of these models through OpenRouter.
-- GPT-5.4 has the reasoning off by default, so do not set a reasoning level for it. We did not check
-  GPT-5.4 with the real provider.
+- With an OpenAI key, use the [Responses API](#select-the-api-for-a-new-openai-model) for GPT-5.4 and
+  later models. That section has [the models that we tried](#models-tried-with-the-responses-api).
 
 Goppi does not know the context length of your model, and it does not lower the output limit for a
 long input. If the input and the output limit together are longer than the context, the provider
@@ -399,6 +402,115 @@ usually refuses the request. A local server can instead remove a part of the inp
 Goppi cannot see that. Make sure that the context of a local server is long enough for your cases.
 Pi reports a context length of 1,000,000,000 to an extension, so an extension cannot use it to find
 out how full the context is.
+
+### Send images to the model
+
+Goppi sends only text to the model unless the plan declares more. If the provider documents that your model
+accepts images, add `--input-types text,image` to the command. Then Pi also sends the images that the agent
+opens with its `read` tool, in the Chat Completions API and in the Responses API. The plan then has
+`"input_types": ["text", "image"]` in `runner.declared_model`. A comparison uses it for the two versions of
+the harness. The result shows it:
+
+```text
+Input types that the plan declares for the model: text, image.
+```
+
+- `text,image` is the only value. For a model that accepts only text, do not add the option.
+- Goppi does not read this from the name of the model, and it does not check it. If the model or the
+  address accepts no images, the provider refuses the request, for example with status code 400. After a
+  status code 400, 404, 413, 415 or 422, the result names this possible cause. Make a new plan without the
+  option and use a new run alias.
+- An image uses input tokens. The provider reports them, so they are in the cost and count for the cost cap.
+- Pi makes a large image smaller before it sends it. The result shows the number of these images.
+- You cannot add an image to a case yet. The agent must open the image from a file:
+  - For a native run, put the file in a folder of this computer that has no answers and no other private
+    data. Write its absolute path in the text of the case, for example `/absolute/eval-images/chart.png`.
+    A relative path does not work, because each attempt starts in a new, empty folder.
+  - A Docker run gives the agent only the files of the harness, so it cannot open an image of this
+    computer.
+  - Do not put an image in `harness/`. Goppi accepts only UTF-8 text files there.
+  - Goppi does not record the content of the file. Do not change the file between the baseline run and
+    the comparison. If the agent does not find the file, it works without the image, and no line says this.
+- Goppi cannot see whether the model used an image. If a server accepts the request but ignores the image,
+  the result does not show it.
+- This is only for Pi with `openai_compatible`. Goppi refuses `input_types` in a plan for Claude Code or for
+  another provider with `INPUT_TYPES_NOT_SUPPORTED`, before it calls a model or uses a grant.
+  `goppi task` sends only text and refuses it too.
+
+### Select the API for a new OpenAI model
+
+Goppi uses the Chat Completions API unless the plan names another API. Goppi sends tools with each
+request. [OpenAI's guide](https://developers.openai.com/api/docs/guides/migrate-to-responses) (read on
+2026-12-24) says that from GPT-5.4 on, Chat Completions accepts tools only when the reasoning is off.
+Some later models accept tools only in the Responses API. For these models, do these steps:
+
+1. Add `--request-api responses` to the command.
+2. To select a reasoning level, add `--thinking-level` with a level that the model accepts. Do not add
+   `--reasoning-field` or `--output-limit-field`: the Responses API has fixed names for both, and Goppi
+   refuses the plan with `REQUEST_FIELD_NOT_ACCEPTED`.
+3. Give each case a `max_tokens` of 16 or more. The Responses API accepts no smaller limit, and Goppi
+   refuses the run with `OUTPUT_LIMIT_TOO_SMALL`. The reasoning is a part of the output, so a low limit
+   can cut the answer.
+
+```sh
+goppi config baseline-plan draft --plan-id first-baseline --approved-draft YOUR_APPROVED_DRAFT \
+  --provider openai_compatible --endpoint https://api.openai.com/v1 --model YOUR_MODEL \
+  --credential-env OPENAI_API_KEY --token-prices input=2,output=10,cache_read=0.2,cache_write=2 \
+  --request-api responses --thinking-level medium \
+  --verifier verifier/verify.cjs --max-fresh-runner-attempts 12 --max-reported-cost-usd 1 --json
+```
+
+The prices are examples. Write the prices of your model. The plan has one API, and a comparison uses it
+for the two versions of the harness. The result shows it:
+
+```text
+API of the model requests: Responses.
+Reasoning level in the model requests: medium.
+```
+
+- Goppi asks the provider not to store the response (`store: false`). It does not ask for a summary of
+  the reasoning. It asks for the encrypted reasoning with each level except `none`, and also without a
+  level. Pi gives it back to the provider in the next request of the same attempt. Goppi does not keep it.
+- A model that does no reasoning can refuse the request for the encrypted reasoning with status code 400.
+  `gpt-4.1` at OpenAI accepted it on 2026-12-24, but another model or address can still refuse it. If it
+  does, use Chat Completions for that model.
+- One response can have a comment on the work (`commentary`) and a final answer (`final_answer`). Goppi
+  joins the two texts without a space and scores both. So a verifier that needs an exact answer can count a
+  correct final answer as wrong.
+- In this API, Pi does not tell Goppi the model name in the response. The result then says
+  `Response model names: not checked.`
+- If the model refuses to answer, the text of the refusal is the answer, and Goppi scores it.
+- Goppi refuses this API for an address at `openrouter.ai` with `REQUEST_API_NOT_SUPPORTED`, because Pi
+  does not read the cost that OpenRouter reports there. Use Chat Completions for OpenRouter.
+- The files that `goppi run export-baseline` and `goppi run export-paired` write have no field for the
+  API. Tell the person who reads them.
+- `goppi task` has no such option. It uses only Chat Completions and sends no reasoning level, so OpenAI
+  can refuse the models above there.
+
+#### Models tried with the Responses API
+
+We tried these models with OpenAI, at `https://api.openai.com/v1`. Each row is one run of one short case
+that needs one tool call.
+
+| Model | API | Level | Date | Result |
+| --- | --- | --- | --- | --- |
+| `gpt-6-luna` | Responses | `none` | 2026-12-24 | Accepted. The answer after the tool call was correct. |
+| `gpt-6.1-terra` | Responses | Not sent | 2026-12-24 | Accepted. The encrypted reasoning went back in the next request, and the answer was correct. |
+| `gpt-6.3-astra` | Responses | `medium` | 2026-12-24 | Easy case: accepted, and the answer was correct. The model returned no reasoning. |
+| `gpt-6.3-astra` | Responses | `medium` | 2026-12-24 | Harder case: accepted. The encrypted reasoning (32 tokens) went back in the next request, and the answer was correct. |
+| `gpt-4.1` | Responses | Not sent | 2026-12-24 | Accepted, also the request for the encrypted reasoning. The answer was correct. |
+| `gpt-6.2-sol` | Responses | `none` | 2026-12-24 | Refused with 400: the model does not accept this level. |
+
+These results have limits:
+
+- One or two short cases for each model do not show how a long case goes.
+- Only `gpt-6.1-terra` and `gpt-6.3-astra` show that the reasoning goes back in the next request. For
+  `gpt-6.3-astra`, this is one run with 32 reasoning tokens. We did not try long reasoning.
+- We did not try `minimal`, `low`, `high`, `xhigh` and `max` with OpenAI.
+- We did not compare the cost with the bill of OpenAI.
+- Pi does not report the model name, so we did not check which model answered.
+- None of the five successful runs had a `commentary` text in the last response. With a fake server, Goppi
+  joined it to the final answer.
 
 ### Read the cut answers
 
@@ -424,6 +536,26 @@ Other cut model responses: 12. After them, the agent continued or the attempt en
 If many answers or responses are cut, set a higher `max_tokens` in the cases, and draft and approve
 the evaluation again. [Cut answers](REPORT_SCHEMA.md#cut-answers) describes the counts and the lines of a comparison.
 
+### Read the images that the model did not get
+
+If the plan does not declare that the model accepts images, Goppi tells Pi that the model accepts only text.
+If the agent opens an image file, the model does not get the image and works without it. Goppi scores the
+answer as it is. The result of the run shows the number:
+
+```text
+Images not sent to the model: 3 in 2 runner attempts.
+The model worked without these images. A case can fail for this reason.
+If the provider documents that this model accepts images, make a new plan with --input-types text,image (input_types in the plan) and use a new run alias.
+If the model accepts only text, write the content of the image as text in the case.
+```
+
+[Send images to the model](#send-images-to-the-model) describes this option.
+
+If these lines are not there, this does not show that the model got every image. For example, Goppi cannot
+count a broken image file, because Pi replaces it with a text. If a Pi extension of your harness changes the
+model, the number can be wrong. If the plan has an extension and the run has images, a line says this.
+[Images not sent to the model](REPORT_SCHEMA.md#images-not-sent-to-the-model) describes the counts.
+
 ### Read a stop at a limit of the plan
 
 Goppi stops an attempt that reaches the time limit, or that prints more than the plan allows. It counts the
@@ -441,6 +573,11 @@ Goppi stopped these attempts before the end and counts them as failed, so a case
   reasoning give 1.38 MB, and 16,000 tokens give 5.56 MB.
 - Pi also prints each tool result six or seven times. So an agent can pass 1 MiB without long reasoning, for
   example with four `bash` results of 40 kB.
+- If the agent opens a large image, Pi prints the image as text, also several times. The attempt can then stop
+  before Goppi counts the image. A higher limit does not send the image to a model that the plan declares as
+  text only. Read [the images that the model did not get](#read-the-images-that-the-model-did-not-get) first.
+- With the Responses API, Pi also prints the encrypted reasoning, several times. In our test, an attempt with 20
+  tool calls and 200 kB of encrypted reasoning in each response printed 12.7 MB.
 - `goppi config baseline-plan draft` writes 67108864 (64 MiB) for `resources.stdout_bytes`, which is also the
   maximum, and 120000 (2 minutes) for `resources.workload_timeout_ms`.
 - A comparison plan takes both values from the baseline plan. A plan that has a lower value keeps it. To
@@ -457,18 +594,34 @@ Goppi stopped these attempts before the end and counts them as failed, so a case
 Goppi sends no reasoning level unless the plan asks for one. The result then says that no level was
 sent. To send a level, do these steps:
 
-1. Read the API document of your provider. Make sure that the model accepts the `reasoning_effort`
-   request field, and that it accepts the value that you want.
-2. Add `--reasoning-field reasoning_effort --thinking-level high` to the command. The level can be
-   `low`, `high` or `max`. Goppi sends the value that you select without a change.
+1. Read the API document of your provider. Make sure that the model accepts a reasoning level, and that
+   it accepts the value that you want.
+2. Add `--thinking-level` with the level: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.
+   Goppi sends the value that you select without a change. It does not know which levels a model accepts.
+3. With Chat Completions, also add `--reasoning-field reasoning_effort`, if the provider documents this
+   request field for the model. With `--request-api responses`, do not add it.
 
-Goppi supports only the `reasoning_effort` field. If the provider uses a different field, do not
-set a level. A plan with a level and no field is refused with `REASONING_FIELD_REQUIRED`.
+With Chat Completions, Goppi supports only the `reasoning_effort` field. If the provider uses a different
+field, do not set a level. A plan with a level and no field is refused with `REASONING_FIELD_REQUIRED`.
+`none` is a level: Goppi sends it, and the model then does no reasoning. Without `--thinking-level`, Goppi
+sends nothing, and the model uses its own default.
 
-A Pi extension in the harness can change the model and the level in the request. Goppi does not see
-that change, and the record keeps the values of the plan. Goppi also continues to use the token prices
-in the plan. If the other model has higher prices, the real cost can be more than the shown cost and
-more than the cost cap.
+A Pi extension in the harness can try to change the model or the reasoning level in the request:
+
+- **The model.** When the plan declares token prices (not OpenRouter), Goppi stops both native
+  comparisons and `goppi baseline` as soon as Pi records another model or provider
+  (`SELECTED_MODEL_CHANGED`, exit code 3), discards that attempt's answer, starts no further session,
+  and shows the detected model in a line that starts with `Selected models:`. OpenRouter runs receive
+  the billed cost from the provider and do not stop on a model change, but still show `Selected models:`.
+  Re-selecting the same model and provider as the plan completes normally. A missing line does not
+  prove that the model did not change: an extension can still bypass detection (`before_provider_request`,
+  `message_end`, re-registering the same provider name with another address, or calling a model
+  outside Pi), and a Docker comparison shows no line when Goppi cannot tell the selected model. See
+  [selected models](REPORT_SCHEMA.md#selected-models).
+- **The level.** Goppi does not see or stop this change. The result keeps the level of the plan.
+- **The cost.** With declared token prices, Goppi calculates the cost of any message received before
+  the stop using the token prices in the plan, so that partial cost can still understate the real bill
+  if the other model has higher prices.
 
 The JSON output contains the private verifier source. Keep both input and output private and out of
 Git. Drafting is read-only: it does not resolve or approve the draft, inspect the harness, prepare
@@ -660,13 +813,22 @@ private.
 Use the JSON command result to locate the output, then inspect `manifest.json`, `export.json`,
 `scope.json`, `rows.jsonl`, and `schema.json` in that directory. Beside `manifest`, the result's
 `split_salt` names the evaluation set's salt origin and limitations as approval does; the exchange
-itself carries only the `split_policy_digest`. With `--human`, a successful export prints a compact
-receipt containing the safely escaped output path, row count, manifest digest, an
+itself carries only the `split_policy_digest`. Beside them, `run` gives the state of the run behind
+the rows: its `status`, `terminal_reason`, planned, observed and missing counts and, for a run that
+stopped early, `stop` with the reason. `status: "complete"` in the exchange files means that the
+export is complete, not that the run was. The files do not say that a run stopped, so pass `run` on
+with them. With `--human`, a successful export prints a compact
+receipt containing the safely escaped output path, a `Baseline run:` line, row count, manifest digest, an
 `Evaluation-set split salt:` line, and baseline/explore-only scope. It does not include answer
 bodies or establish a paired effect, source authenticity, verifier correctness, case
 representativeness, or quality improvement. Inspect
 `export.json` to determine whether a private export included answers; the receipt is not the
 exchange manifest.
+
+The missing cases of a run that stopped early are not missing by chance. Sessions run in a fixed
+order, so the observed ones are the first ones, and when a time limit stops the run, the last
+observed session is always a failure. Do not compute a rate from the observed rows, and do not
+compare them with a complete run.
 
 The output must be a new absolute path outside the project, under an existing writable parent
 directory. If export returns `BASELINE_EXCHANGE_OUTPUT_INVALID`, check those conditions and choose
@@ -864,17 +1026,24 @@ Each stage has a list of objects. This is the form, not a recommendation:
 }
 ```
 
-Goppi refuses a plan if the `held_out` list does not contain `confirmation_readiness` with the effect
-`validity`.
+This v2 worksheet is only for a self-improvement gate. For a general comparison, see
+[policy v3](MEASUREMENT_PROFILES.md#comparison-policy-v3). Seal, run, and resume a v3 plan
+without `--for-self-improvement-gate`, and read its comparison view (`goppi.local_run_view.v7`)
+with `goppi run show` or `goppi report`. Goppi refuses a v2 plan if the `held_out` list does
+not contain `confirmation_readiness` with the effect `validity`.
 
 ```sh
 goppi propose import --spec .goppi/authoring/proposal-draft-YOUR_SOURCE_BOUND_DIGEST.json --human
 goppi config plan draft --proposal YOUR_IMPORTED_PROPOSAL_DIGEST --run YOUR_BASELINE_ALIAS --case YOUR_EXACT_CASE_ID --repeats REVIEWED_REPEAT_COUNT --human
-goppi config plan seal --spec RETURNED_OUTPUT_PATH --human
-goppi cycle --plan RETURNED_PLAN_ID --run own-change-1 --human
+goppi config plan seal --spec RETURNED_OUTPUT_PATH --for-self-improvement-gate --human
+goppi cycle --plan RETURNED_PLAN_ID --run own-change-1 --for-self-improvement-gate --human
 goppi report --run own-change-1 --human
 goppi gate --run own-change-1 --human
 ```
+
+Read each `Limitation:` line of the seal before you start the cycle. The line says what the approved
+cases cannot show, for example that a criterion can never pass.
+[Too few approved cases](MEASUREMENT_PROFILES.md#too-few-approved-cases) describes these lines.
 
 Replace the command template's repeat count with your reviewed value; use the draft result's
 `output_path` and `plan_id` for the next two commands. Complete and review the reported policy
@@ -895,8 +1064,14 @@ goppi run verify-paired --input /absolute/path/own-change-1-exchange --json
 ```
 
 The export of a Pi run stops with `PAIRED_EXPORT_RESPONSE_MODELS_DIFFER` if the provider reported
-different model names for the two versions, or more than one name for one version. You can still read
-the run with `goppi report`. See [different model names](PAIRED_EXPORT.md#different-model-names).
+different model names for the two versions, or more than one name for one version. It also stops with
+`PAIRED_EXPORT_SELECTED_MODEL_CHANGED` if a harness extension selected another model or provider than
+the plan declares, even when both versions changed to the same other model. You can still read the
+run with `goppi report`. See [different model names](PAIRED_EXPORT.md#different-model-names). If
+Goppi cannot confirm which models were selected, for example because an attempt reached the time
+limit before its first model message, export proceeds with a
+`Warning: Selected models: cannot tell...` line; tell the person who reads the files.
+A missing line does not prove that the model did not change.
 
 If you also installed `eosa`, check the same directory with it:
 
@@ -916,7 +1091,7 @@ authenticity. Baseline-only export cannot substitute for these paired rows.
 ### Decide what to do with the change
 
 `goppi gate` ends with an exit code. Codes 2, 3 and 4 are results, not command
-failures, unless the first line says `refused`.
+failures, unless the first line says `refused` or `the local run view cannot be read`.
 
 | Exit code | State | What to do |
 | --- | --- | --- |
@@ -924,16 +1099,20 @@ failures, unless the first line says `refused`.
 | 0 | `confirmed` | No current plan can give this state. |
 | 2 | `incomplete` | Runs are missing. To find the cause, read the report and the output of `goppi run show --run own-change-1 --include-attempts --human`. Correct the cause. If a line starts with `Stopped by the`, first make a new plan with [a higher limit](#read-a-stop-at-a-limit-of-the-plan): the same plan stops at the same limit again and costs again. For other causes, run `goppi cycle` with the same plan and a new `--run` name. The new run calls the model again and costs money again. If you changed the verifier, the same plan does not have the change. Make a new baseline plan, prepare it with a new run alias, and run `goppi baseline check-verifier` for that baseline first. These steps call no model. Then run that baseline and make a new proposal and a new plan from it. |
 | 2 | `indeterminate` | The evidence does not decide. Read the gate reasons in the report. Keep the current harness, or test again with more cases. More cases need a new evaluation set, a new baseline and a new proposal. |
-| 3 | `rejected`, with `hard failures: budget_exceeded` in the output | The run reached the `rollout_budget` of the proposal and stopped. This does not say that the change is bad. To test it, import the proposal again with a new `proposal_id` and a larger budget, and make a new plan. |
+| 3 | `rejected`, with `hard failures: budget_exceeded` in the output | The run reached the `rollout_budget` of the proposal and stopped. This does not say that the change is bad. Read the recorded attempts and the reported cost. A person must decide whether to start a new run and which limit it has. The same plan has the same limit, and a new run costs money again. For another limit, import the proposal again with a new `proposal_id`, and make a new plan. |
 | 3 | `rejected`, other cases | Do not use this change on this evidence. Read the gate reasons in the report. If `Comparison result:` says `unchanged (observed better, ...)`, the change is not shown to be worse. There can be too few cases, or the change broke some cases: read `Pass to fail:`. Test it again with more cases, as for `indeterminate`. |
 | 3 | No state: the first line says `refused` | Goppi refused the command. Read the error code and the remediation. |
+| 3 | No state: the first line says `the local run view cannot be read` | This says nothing about the change. Keep the stored run and report this as a Goppi defect, with the line `Cause:`. A new run can fail in the same way and can cost money. |
 | 4 | `improvement_observed` | The candidate was better in this run. This is not confirmed. A person reads the report and decides. |
 
 First look for these lines in the output: a line that starts with `Stopped by the`, `Cut answers:` with a
-`Caution:` line, and `Response model names: different` or `mixed`. If you see one, the result can come from
-the limit or the model, and not from your change, also if it says `better` or `worse`. Correct the cause,
-and compare again. If the new version also reaches a higher limit, it does not finish the case, and the
-failure counts.
+`Caution:` line, `Images not sent to the model:`, `Response model names: different` or `mixed`, and
+`Selected models:`. If you see one, the result can come from the limit, the missing images or the model,
+and not from your change, also if it says `better` or `worse`. Correct the cause,
+and compare again. If `Selected models:` says `cannot tell` and your harness never selects a model, ignore
+that line. If the model is the change that you test, a different model is expected. A missing line does
+not prove that both versions used the same model. If the new version also reaches a higher limit, it does
+not finish the case, and the failure counts.
 
 Also read the line `Comparison result:` in the output. If it says `worse`, do not use the change. This
 is possible with exit code 0 or 2 too. Do not repeat a complete comparison only to get a better result.
@@ -954,8 +1133,10 @@ evaluation.
 A draft or approval receipt for a generated salt carries `split_salt_origin`, which an earlier
 Goppi build does not know. Its strict schemas refuse such a record as an invalid stored artifact, so
 that build cannot approve, prepare, run, export, or resume work on the evaluation set. After a
-downgrade, draft a new `evalset_id` with that build. This version still reads every earlier record.
-See [schema versions](OPERATIONS_RUNBOOK.md#schema-versions).
+downgrade, draft a new `evalset_id` with that build. This version reads the earlier
+drafts and receipts. A later `0.0.x` version can stop reading them; see
+[Versions and compatibility](../README.md#versions-and-compatibility) and
+[schema versions](OPERATIONS_RUNBOOK.md#schema-versions).
 
 ## Operational boundaries
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { lstat, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { BASELINE_PLAN_STDOUT_BYTES } from "../../../src/application/baseline-discovery/authoring.js"
 import {
@@ -28,6 +28,7 @@ import { storeLocalReference } from "../../../src/application/live-execution/ref
 import { createApplicationCommandService } from "../../../src/application/orchestration/command-service.js"
 import { VerifierEvidenceBundleSchema } from "../../../src/binding/types.js"
 import { runCli } from "../../../src/cli/run.js"
+import { loadApprovedEvalset } from "../../../src/evalset/storage.js"
 import { GateClaimPolicyPayloadSchema } from "../../../src/evidence/gate-claim-policy.js"
 import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 import { enrollProjectDataIdentity } from "../../../src/project/project-identity-store.js"
@@ -45,6 +46,12 @@ import {
   createHistoricalLocalRunReservation,
   publishHistoricalLocalRunReservation,
 } from "./historical-run-artifacts.js"
+
+/** Counts the reads and changes nothing. */
+vi.mock("../../../src/evalset/storage.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/evalset/storage.js")>()
+  return { ...actual, loadApprovedEvalset: vi.fn(actual.loadApprovedEvalset) }
+})
 
 const roots: string[] = []
 
@@ -186,7 +193,8 @@ describe("paired plan draft authoring", () => {
     expect((await lstat(path)).mode & 0o777).toBe(0o600)
     const worksheet = JSON.parse(await readFile(path, "utf8"))
     expect(worksheet).toMatchObject({
-      schema: "goppi.local_native_cycle_plan_authoring.v1",
+      // A new worksheet seals the per-case arm order.
+      schema: "goppi.local_native_cycle_plan_authoring.v2",
       backend: "native",
       plan_id: data.plan_id,
       approved_draft: value.approvedDraftDigest,
@@ -269,7 +277,15 @@ describe("paired plan draft authoring", () => {
     const refusedHuman = { stdout: "", stderr: "" }
     expect(
       await runCli(
-        ["config", "plan", "seal", "--spec", data.output_path, "--human"],
+        [
+          "config",
+          "plan",
+          "seal",
+          "--for-self-improvement-gate",
+          "--spec",
+          data.output_path,
+          "--human",
+        ],
         {
           cwd: value.root,
           env: {},
@@ -314,9 +330,12 @@ describe("paired plan draft authoring", () => {
     }
     worksheet.gate_policy = value.gatePolicy
     await writeFile(path, `${JSON.stringify(worksheet)}\n`, { mode: 0o600 })
+    vi.mocked(loadApprovedEvalset).mockClear()
     const sealed = await execute(
       commandRequest(value.root, ["plan", "seal", "--spec", data.output_path]),
     )
+    // The check of the plan and the limitations use the same approved cases.
+    expect(loadApprovedEvalset).toHaveBeenCalledTimes(1)
     expect(sealed).toMatchObject({
       status: "success",
       data: { action: "native_plan_seal", alias: data.plan_id, model_contacted: false },
@@ -325,8 +344,10 @@ describe("paired plan draft authoring", () => {
       commandRequest(value.root, ["plan", "seal", "--spec", data.output_path]),
     )
     expect(resealed).toEqual(sealed)
-    // One approved case in each stage: no table with one pair passes at these thresholds.
-    expect(sealed.data).not.toHaveProperty("limitations")
+    // Two held-in cases and one held-out case: no result of so few pairs passes at these thresholds.
+    expect(sealed.data).toHaveProperty("limitations", [
+      "The improvement criterion can never pass: goppi's rule needs at least 3 complete pairs, but only 2 held-in cases are approved. The non-inferiority criterion can never pass: goppi's rule needs at least 3 complete pairs, but only 1 held-out case is approved. With equal results, goppi's rule needs at least 25 held-out cases for non-inferiority. Even with perfect results, a run of this plan cannot show that the candidate is better, so the run answers rejected. Approve more cases and seal a new plan.",
+    ])
     await expect(lstat(join(value.root, ".goppi/runs/by-alias"))).rejects.toMatchObject({
       code: "ENOENT",
     })
@@ -349,12 +370,26 @@ describe("paired plan draft authoring", () => {
         action: "native_plan_seal",
         alias: worksheet.plan_id,
         model_contacted: false,
+        // With margin 0.9, one held-out case is enough. The run stops before it.
         limitations: [
-          "With 1 pair from a random sample of cases, the non-inferiority criterion can pass in up to 10.1% of evaluations when the true decrease is 0.9 or more. The target is 5%.",
+          "The improvement criterion can never pass: goppi's rule needs at least 3 complete pairs, but only 2 held-in cases are approved. Even with perfect results, a run of this plan cannot show that the candidate is better, so the run answers rejected. Approve more cases and seal a new plan.",
         ],
       },
     })
     await reserveGuidedRuns(value.root, [sealed.data, second.data])
+
+    // The seal checks the executables before it reads the approved cases.
+    worksheet.plan_id = `${data.plan_id}-third`
+    worksheet.verifier.executable.content_digest = `sha256:${"a".repeat(64)}`
+    await writeFile(path, `${JSON.stringify(worksheet)}\n`, { mode: 0o600 })
+    vi.mocked(loadApprovedEvalset).mockClear()
+    await expect(
+      execute(commandRequest(value.root, ["plan", "seal", "--spec", data.output_path])),
+    ).resolves.toMatchObject({
+      status: "refused",
+      data: { failure_code: "EXECUTABLE_IDENTITY_MISMATCH" },
+    })
+    expect(loadApprovedEvalset).not.toHaveBeenCalled()
   }, 60_000)
 
   it("preserves an authored worksheet and refuses wrong sources without new output", async () => {
@@ -375,10 +410,24 @@ describe("paired plan draft authoring", () => {
     const first = await execute(commandRequest(value.root, args))
     expect(first.status).toBe("success")
     const path = join(value.root, (first.data as { output_path: string }).output_path)
-    const legacy = JSON.parse(await readFile(path, "utf8"))
-    legacy.measurement_policy = null
-    legacy.gate_policy = null
-    const authored = `${JSON.stringify(legacy)} \n`
+    const existing = JSON.parse(await readFile(path, "utf8"))
+    // A removed v1 worksheet at the output path is refused without overwriting the file.
+    const legacy = { ...existing, schema: "goppi.local_native_cycle_plan_authoring.v1" }
+    const legacyBytes = `${JSON.stringify(legacy)}\n`
+    await writeFile(path, legacyBytes, { mode: 0o600 })
+    await expect(execute(commandRequest(value.root, args))).resolves.toMatchObject({
+      status: "refused",
+      exit_code: 3,
+      data: {
+        failure_code: "VERSION_NOT_READ",
+        remediation: "Read the run with goppi 0.0.6. For a new test, write a new plan.",
+      },
+    })
+    expect(await readFile(path, "utf8")).toBe(legacyBytes)
+
+    existing.measurement_policy = null
+    existing.gate_policy = null
+    const authored = `${JSON.stringify(existing)} \n`
     await writeFile(path, authored, { mode: 0o600 })
 
     const repeated = await execute(commandRequest(value.root, args))
@@ -472,16 +521,6 @@ describe("paired plan draft authoring", () => {
         field: "measurement_policy.profile",
       },
       {
-        label: "unknown historical policy profile",
-        measurement_policy: {
-          ...completeMeasurement,
-          schema: "goppi.measurement_policy.v1",
-          profile: "unknown",
-        },
-        gate_policy: value.gatePolicy,
-        field: "measurement_policy",
-      },
-      {
         label: "alpha",
         measurement_policy: {
           ...completeMeasurement,
@@ -539,6 +578,22 @@ describe("paired plan draft authoring", () => {
       })
       expect(JSON.stringify(result)).not.toContain(privateCanary)
     }
+
+    worksheet.measurement_policy = {
+      ...completeMeasurement,
+      schema: "goppi.measurement_policy.v1",
+    }
+    worksheet.gate_policy = value.gatePolicy
+    await writeFile(path, `${JSON.stringify(worksheet)}\n`, { mode: 0o600 })
+    await expect(
+      execute(commandRequest(value.root, ["plan", "seal", "--spec", data.output_path])),
+    ).resolves.toMatchObject({
+      status: "refused",
+      data: {
+        failure_code: "VERSION_NOT_READ",
+        remediation: "Read the run with goppi 0.0.6. For a new test, write the new policy.",
+      },
+    })
 
     await expect(lstat(join(value.root, ".goppi/native-plans"))).rejects.toMatchObject({
       code: "ENOENT",
@@ -640,7 +695,7 @@ async function pairedPlanFixture(profile: "pi" | "deterministic" = "pi") {
           ordinary_environment_names: [],
           credential_environment_names: ["EXAMPLE_PROVIDER_API_KEY"] as const,
           pi_resources: { extension_entrypoints: ["harness/tools/task-runner.mjs"] },
-          declared_model: exampleDeclaredModel(),
+          declared_model: exampleDeclaredModel({ images: true }),
         }
   const preparation = await prepareBaselineDiscovery({
     projectRoot: fixture.root,
@@ -772,7 +827,7 @@ function commandRequest(root: string, args: readonly string[]) {
   return {
     schema: "goppi.command_request.v1" as const,
     command: "config" as const,
-    args,
+    args: args[1] === "seal" ? [...args, "--for-self-improvement-gate"] : args,
     format: "json" as const,
     host: { kind: "cli" as const, trusted: true, has_ui: false },
     system: { cwd: root, env: {}, node_version: process.version, platform: process.platform },
@@ -788,9 +843,10 @@ async function reserveGuidedRuns(root: string, outputs: readonly unknown[]): Pro
         next_command: z.string(),
       })
       .parse(output)
-    const match = /^goppi cycle --plan ([A-Za-z0-9:._-]+) --run ([A-Za-z0-9._-]+)$/.exec(
-      parsed.next_command,
-    )
+    const match =
+      /^goppi cycle --plan ([A-Za-z0-9:._-]+) --run ([A-Za-z0-9._-]+) --for-self-improvement-gate$/.exec(
+        parsed.next_command,
+      )
     const selector = match?.[1]
     const alias = match?.[2]
     if (selector === undefined || alias === undefined)

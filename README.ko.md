@@ -13,10 +13,14 @@
 
 사람용: [goppi 설치](#goppi-설치). 에이전트에게 맡겨도 됩니다. 안내 주소와 부탁할 말을 이렇게 보내세요.
 
+</div>
+
 ```text
 https://github.com/ntts9990/goppi/blob/main/AGENT_USAGE.md
 goppi 설치하고 되는지 보여 줘.
 ```
+
+<div align="center">
 
 에이전트용: [AGENT_USAGE.md](https://github.com/ntts9990/goppi/blob/main/AGENT_USAGE.md)를 먼저 읽으세요. 일마다 쓸 명령과, 결과를 읽는 방법이 있습니다.
 
@@ -31,7 +35,7 @@ goppi에는 명령이 두 개 있습니다. `goppi`는 비교를 실행합니다
 
 `goppi`는 변경 전과 변경 후를 실행합니다. 같은 사례와 같은 검증기를 씁니다. 그리고 달라진 점을 기록합니다.
 
-`eosa`는 끝난 평가 파일을 읽습니다. 파일에 집계가 있으면 맞는지 확인합니다. 파일만으로 알 수 없는 것도 알려 줍니다. 실제로 그렇게 실행했는지는 확인하지 못합니다. 모델, 네트워크, 자격 증명은 쓰지 않습니다.
+`eosa`는 끝난 평가 파일을 읽고 파일에 적힌 수 가운데 일부를 실제 행과 대조합니다. 예를 들어 Promptfoo의 성공·실패·오류 수와 Langfuse CLI가 가져온 항목 수를 대조합니다. DeepEval 파일에서는 사례마다 통과 여부가 적혀 있을 때 통과·실패 사례 수를 대조합니다. 지표별 합계는 대조 범위에 들지 않습니다. 파일만으로 알 수 없는 것도 알려 줍니다. 실제로 그렇게 실행했는지는 확인하지 못합니다. 모델, 네트워크, 자격 증명은 쓰지 않습니다.
 
 | 지금 상황 | 설치할 것 |
 | --- | --- |
@@ -39,7 +43,7 @@ goppi에는 명령이 두 개 있습니다. `goppi`는 비교를 실행합니다
 | 비교만 하고 싶다 | `goppi`만 |
 | DeepEval, Langfuse, Promptfoo 결과 파일만 있다 | `eosa`만 |
 
-검사는 자동으로 시작되지 않습니다. `goppi`를 쓴 다음 [eosa 사용 안내](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#compare-a-goppi-paired-trajectory)의 명령으로 `eosa`를 실행합니다.
+`goppi try`와 `goppi gate`는 `eosa`가 설치되어 있으면 v4 내보내기와 `eosa` 검사를 자동으로 실행합니다. 결론 한 줄, 까닭, 다음 행동, 저장된 `eosa` JSON 파일 위치만 보여 주며 원문 JSON을 화면에 쏟지 않습니다. `eosa`가 없으면 `goppi try`는 `eosa not checked`를 보여 주고, `goppi`와 `eosa`의 앞 두 자리 버전이 다르면 검사하지 않고 까닭과 실제로 찾은 `eosa` 경로를 알립니다. `goppi gate`에서는 둘 다 거부(종료 코드 3)합니다.
 
 goppi는 병합을 승인하지 않습니다. 사람이 결정합니다.
 
@@ -72,24 +76,13 @@ PATH에 uv 디렉터리가 없다는 경고가 나오면 `uv tool update-shell`�
 
 파일 형식별 검사 명령은 [지원 형식](https://github.com/ntts9990/eosa/blob/main/README.ko.md#지원-형식)에 있습니다.
 
-`goppi`를 설치했으면 나빠진 예제를 실행합니다. API 키는 필요하지 않습니다. 실행하는 데 1~3분이 걸릴 수 있습니다. 컴퓨터가 바쁘면 더 걸립니다.
+`goppi`(선택적으로 `eosa` 포함)를 설치했으면 나빠진 예제를 실행합니다. API 키는 필요하지 않습니다. 실행하는 데 1~3분이 걸릴 수 있습니다. 컴퓨터가 바쁘면 더 걸립니다.
 
 ```sh
 goppi try --scenario worse --human
-cd goppi-try
-goppi gate --run try-1 --human
 ```
 
-`gate`는 `rejected`를 출력하고 종료 코드 3을 냅니다.
-
-`eosa`도 설치했으면 이 결과를 검사합니다. 첫 번째 명령은 `goppi-try` 옆에 새 디렉터리 `goppi-export`를 만듭니다.
-
-```sh
-goppi run export-paired --run try-1 --output "$(cd .. && pwd -P)/goppi-export" --json
-eosa audit-trajectory --exchange "$(cd .. && pwd -P)/goppi-export" --json
-```
-
-두 명령은 JSON을 출력하고 종료 코드 0을 냅니다. `eosa`의 출력은 긴 한 줄입니다. `gate`가 출력한 수와 같은 24쌍이 나옵니다. 각 쌍의 검증기 결과는 `true`에서 `false`로 바뀝니다. `goppi`의 판정인 `rejected`는 나오지 않습니다. 종료 코드 0은 승인이 아닙니다.
+명령 하나로 합성 비교 실행, v4 내보내기, 설치된 `eosa check-result` 검사까지 끝내고, 원문 `eosa` JSON은 `goppi-try/.goppi/eosa-checks/try-1.json`에 저장한 뒤 결론 한 줄, 까닭, JSON 경로, 다음 행동을 보여 줍니다. `eosa`가 설치되어 있으면 `Result: worse; gate rejected; eosa checked`가 나오고, `goppi-try` 안에서 `goppi gate --run try-1 --human`을 실행하면 종료 코드 3으로 거부합니다. `eosa`가 없으면 `eosa not checked`와 설치 방법을 알립니다. `goppi try`의 종료 코드 0은 승인이 아닙니다.
 
 ## 에이전트에게 설치 맡기기
 
@@ -98,7 +91,7 @@ Ubuntu 24.04나 26.04에서는 Claude Code나 Codex 같은 코딩 에이전트�
 
 ```text
 이 Ubuntu에 릴리스에 고정된 설치 스크립트로 goppi를 설치해 줘.
-https://raw.githubusercontent.com/ntts9990/goppi/v0.0.6/scripts/install-ubuntu.sh
+https://raw.githubusercontent.com/ntts9990/goppi/v0.0.7/scripts/install-ubuntu.sh
 내려받아 내용을 읽은 뒤 sudo 없이 내 계정으로 bash로 실행해. 이 스크립트는 apt로 Ubuntu 패키지
 libatomic1과 python3를 설치할 때만 sudo를 써. sudo를 직접 실행하거나 비밀번호를 입력하지 마. 그런
 단계에서 멈추면 스크립트가 출력한 명령을 내게 보여 주고, 내가 실행했다고 말할 때까지 기다린 뒤 설치
@@ -110,7 +103,7 @@ libatomic1과 python3를 설치할 때만 sudo를 써. sudo를 직접 실행하�
 직접 실행하려면:
 
 ```sh
-wget -nv -O install-ubuntu.sh https://raw.githubusercontent.com/ntts9990/goppi/v0.0.6/scripts/install-ubuntu.sh && bash install-ubuntu.sh
+wget -nv -O install-ubuntu.sh https://raw.githubusercontent.com/ntts9990/goppi/v0.0.7/scripts/install-ubuntu.sh && bash install-ubuntu.sh
 ```
 
 옵션이 없으면 `goppi`와 `eosa`를 함께 설치합니다. 하나만 설치하려면 `--only goppi`나 `--only eosa`를 붙이세요. `--only eosa`에는 Node.js가 필요하지 않습니다. Python 3.12 이상이 있으면 관리자 권한도 필요하지 않습니다.
@@ -149,18 +142,18 @@ goppi try --dir goppi-better --human
 ```
 
 `goppi try`는 디렉터리 하나에 예제 하나만 둡니다. 그래서 이 명령은 새 `goppi-better/` 디렉터리를
-만들고, 모델 호출과 API 키 없이 결정적인 합성 예제를 내 컴퓨터에서 실행합니다. 결과의 첫 두 줄은
-정확히 다음과 같습니다.
+만들고, 모델 호출과 API 키 없이 결정적인 합성 비교를 실행한 뒤 v4 내보내기와 설치된 `eosa check-result`
+검사까지 한 번에 마칩니다. 호환되는 `eosa`가 설치되어 있으면 요약 줄은 다음과 같습니다.
 
 ```text
-Result: classification improvement_observed; observed change better; 36 paired / 0 missing (synthetic example, not model or harness evidence)
+Result: better; gate human_review_required; eosa checked (synthetic example, not model or harness evidence)
+Reason: improvement_met (held_in); eosa check passed and agreed with goppi.
+Eosa JSON: .../goppi-better/.goppi/eosa-checks/try-1.json
+Next: Inspect the stored report and the saved eosa JSON before deciding whether to adopt the change. Merge is not authorized.
 Authority: human_review required; merge authorized false; revert authorized false
 ```
 
-생성된 fixture에서는 후보가 더 나았지만 confirmation이 꺼져 있으므로 판정은 미확정인 `improvement_observed`이고
-아무것도 승인되지 않습니다. 36개 쌍은 단계별 사례 단위이지 고유 사례 36개가 아닙니다. 실행이
-성공하면 로컬 워크플로가 동작한다는 것을 보여 줄 뿐, 실제 에이전트나 하네스가 나아졌다는 뜻은
-아닙니다.
+`eosa`가 없으면 `eosa not checked (eosa_not_found)`와 설치 방법을 알리고, `goppi gate`는 종료 코드 3으로 거부합니다. 호환되는 `eosa`가 통과하고 양측 결과가 일치할 때만 `goppi gate`가 종료 코드 4(`human_review_required`)를 내며, 이때도 병합 권한은 발급하지 않습니다. 실행이 성공하면 로컬 워크플로가 동작한다는 것을 보여 줄 뿐, 실제 에이전트나 하네스가 나아졌다는 뜻은 아닙니다.
 
 저장된 보고서를 읽습니다.
 
@@ -169,17 +162,7 @@ cd goppi-better
 goppi report --run try-1 --human
 ```
 
-```text
-# goppi review report
-
-- Run: `sha256:…`
-- Report digest: `sha256:…`
-- Sealed cycle classification: **indeterminate**
-- Lifecycle: `screened`
-```
-
-confirmation이 꺼져 있어서 봉인된 판정은 `indeterminate`로 남습니다. 보고서 아래쪽의
-`Local execution evidence classification` 줄에는 `improvement_observed`가 나옵니다.
+보고서에는 봉인된 비교 질문, 단계별 집계, 주의 사항, 한계가 표시됩니다. 기존 자기 개선 관문 예제(`measurement_policy.v2`)를 실행하려면 `goppi try --dir goppi-policy --scenario policy-better --human`을 사용하세요.
 
 다음으로 [Quickstart 안내](docs/QUICKSTART.md)에서 각 필드와 부작용, 복구 경로, 이 fixture에서 직접
 검토한 평가로 옮기는 방법을 확인하세요.
@@ -231,7 +214,7 @@ node ../dist/cli.mjs report --run try-1 --human
 | 운영체제 | macOS, Linux | native Windows는 거부, WSL2는 미검증 |
 | Node.js 버전 | 24.x, 또는 26.15.1 이상의 26.x | 26.15.1보다 낮은 26.x와 25·27 등 다른 major: `NODE_VERSION_UNSUPPORTED` |
 | Node.js 빌드 | nodejs.org·nvm·fnm, macOS Homebrew(26.15.1에서 시험, 하한을 올리기 전에는 26.15.0에서 시험) | 고정할 수 없는 상대 경로 라이브러리: `NODE_EXECUTABLE_LOCATION_DEPENDENT` |
-| 평가 실행기 | [Pi `1.8.0`은 사용자가 설치](docs/QUICKSTART.md#pi-설치)한다. goppi에는 들어 있지 않다. Pi는 새 기준선·paired 실행에 OpenAI 호환 엔드포인트를 사용한다. 비용은 [사용자가 적은 토큰 가격](docs/BASELINE_DISCOVERY.md#토큰-가격과-추론-수준)으로 계산한다. OpenRouter에서는 공급자가 알린 비용을 쓴다. Claude Code는 선택 사항이며 API 키로 native 기준선·paired 실행을 한다. Goppi는 시험한 버전 `2.1.341`~`2.1.356`를 실행한다([버전 목록](docs/SUPPORT_MATRIX.md#claude-code-versions)). | 다른 Claude Code 버전: `CLAUDE_VERSION_UNSUPPORTED`. `claude.ai` 로그인은 아직 지원하지 않는다. 구 Claude preview의 새 호출은 거부한다. Claude Docker 실행과 환경 도구는 지원하지 않는다. 과거 기록은 읽을 수 있다. CLI·MCP 연결만으로 평가 실행기가 되지는 않는다. |
+| 평가 실행기 | [Pi `1.8.0`은 사용자가 설치](docs/QUICKSTART.md#pi-설치)한다. goppi에는 들어 있지 않다. Pi는 새 기준선·paired 실행에 OpenAI 호환 엔드포인트를 사용한다. 비용은 [사용자가 적은 토큰 가격](docs/BASELINE_DISCOVERY.md#토큰-가격과-추론-수준)으로 계산한다. OpenRouter에서는 공급자가 알린 비용을 쓴다. Claude Code는 선택 사항이며 API 키로 native 기준선·paired 실행을 한다. Goppi는 시험한 버전 `2.1.341`~`2.1.356`를 실행한다([버전 목록](docs/SUPPORT_MATRIX.md#claude-code-versions)). | 다른 Claude Code 버전: `CLAUDE_VERSION_UNSUPPORTED`. `claude.ai` 로그인은 아직 지원하지 않는다. 구 Claude preview의 새 호출은 거부한다. Claude Docker 실행과 환경 도구는 지원하지 않는다. 이전 버전의 기준 실행 기록은 읽을 수 있지만, `0.0.6`까지의 비교 실행은 이 버전이 거부한다([버전과 호환성](#버전과-호환성)). CLI·MCP 연결만으로 평가 실행기가 되지는 않는다. |
 | 격리 | native는 시간·출력 한도가 있는 신뢰하는 로컬 프로세스, 선택적 Docker 경로는 더 강한 자원 격리 | native 실행에는 메모리·CPU·PID·파일시스템·네트워크 격리가 없음, Docker도 호스트·운영자·daemon은 신뢰함 |
 
 알려진 제약:
@@ -275,9 +258,9 @@ native와 Docker 실행이 무엇을 신뢰하고 집행하는지 설명합니�
 필요하지 않습니다. 초안이나 패치를 승인하지도 않습니다. [첫 평가](docs/FIRST_OWN_EVALUATION.md)와
 [패치 제출](docs/TASK_QUICKSTART.md)을 참고하세요.
 
-설치한 `0.0.4` 후보는 격리된 로컬 설정에서 Claude Code 2.1.341 연결을 확인했습니다. 이 검사는
-모델을 호출하지 않았습니다. 이 후보의 Codex와 Cursor 연결은 확인하지 않았습니다. 아래 Codex
-명령은 등록 형식 예시입니다.
+설치한 `0.0.4` 후보는 2026-12-15에 격리된 로컬 설정에서 Claude Code 2.1.341 연결을 확인했습니다. 이것은
+그 후보의 기록이며 지금 버전의 확인이 아닙니다. 이 검사는 모델을 호출하지 않았습니다. 그 후보의 Codex와
+Cursor 연결은 확인하지 않았습니다. 아래 Codex 명령은 등록 형식 예시입니다.
 
 goppi를 실행하는 프로젝트 디렉터리(예: `goppi-try`)에서 클라이언트에 로컬 MCP 서버를 등록합니다.
 
@@ -311,25 +294,63 @@ Codex를 쓴다면 `goppi setup codex --human`으로 현재 저장소에 단일 
 
 > **goppi holds the reins. eosa audits the ride.**
 > 각 명령이 하는 일은 [goppi가 하는 일](#goppi가-하는-일)에 있습니다. npm 패키지
-> `@ntts9990/goppi`와 PyPI 패키지 [`eosa`](https://github.com/ntts9990/eosa)는 늘 같은 버전 번호로
-> 함께 배포합니다.
+> `@ntts9990/goppi`와 PyPI 패키지 [`eosa`](https://github.com/ntts9990/eosa)는 버전 번호를
+> 따로 씁니다. 표에는 각 goppi와 함께 나온 eosa가 있습니다.
 >
 > | goppi | eosa |
 > | --- | --- |
+> | `0.0.7` (npm `@ntts9990/goppi`) | `0.0.7` (PyPI `eosa`) |
 > | `0.0.6` (npm `@ntts9990/goppi`) | `0.0.6` (PyPI `eosa`) |
 > | `0.0.5` (npm `@ntts9990/goppi`) | `0.0.5` (PyPI `eosa`) |
 > | `0.0.4` (npm `@ntts9990/goppi`) | `0.0.4` (PyPI `eosa`) |
 > | `0.0.3` (npm `@ntts9990/goppi`) | `0.0.3` (PyPI `eosa`) |
 > | `0.0.2` (npm `@ntts9990/goppi`) | `0.0.2` (PyPI `eosa`) |
 
-`0.0.3`은 앞으로 호환성을 유지하는 최초 사양입니다(유지관리자 결정(2026-12-14)). `0.0.2` 및
-Pi `1.5.0` 기록과 이전 eosa 입력·봉인·해시·사례 ID를 포함한 이전 사양·기록과의 호환성 및
-마이그레이션은 보장 범위에 포함되지 않습니다. `0.0.3`에서 필요한 근거는 원본에서 다시 생성·봉인하세요.
+두 버전의 셋째 자리는 달라도 됩니다. 함께 쓸 수 있는 짝은 [버전과 호환성](#버전과-호환성)에 있습니다.
 
 eosa의 [기준선 감사](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#audit-a-completed-goppi-baseline-as-common-evidence)나
 [짝지은 궤적 분석](https://github.com/ntts9990/eosa/blob/main/AGENT_USAGE.md#compare-a-goppi-paired-trajectory)부터
 시작하세요. 다른 도구도 같은 export 계약을 읽을 수 있습니다. eosa의 분석은 원래 생산자를
 인증하거나 변경 채택을 승인하지 않습니다.
+
+## 버전과 호환성
+
+**`0.0.x` 버전은 과거 버전과의 호환성을 유지하지 않습니다**(유지관리자 결정(2026-12-24)).
+`0.0.3`을 호환성을 유지하는 첫 버전으로 정한 2026-12-14의 결정을 대신합니다.
+
+- 이전 `0.0.x` 버전의 계획, 정책, 기록, 명령은 다음 버전에서 쓰지 못하게 될 수 있습니다.
+  goppi와 eosa가 주고받는 파일도 바뀔 수 있습니다.
+- 지금 버전이 옛 파일을 읽더라도 다음 버전도 읽는다는 뜻은 아닙니다. 예를 들어 `0.0.6`은
+  `0.0.2`~`0.0.5`에서 끝난 `goppi try` 실행을 읽지만, `0.0.7`은 `0.0.6`까지의 비교 실행을 하나도
+  읽지 않습니다. `0.0.5`와 `0.0.6`이 v1, v2 형식으로 내보낸 paired 파일은 `0.0.7`도 읽고, `0.0.2`,
+  `0.0.3`, `0.0.4`가 내보낸 것은 거부합니다.
+
+이렇게 하세요.
+
+- **업데이트하기 전에** 시작한 실험을 시작한 버전으로 끝내세요. 버전은 `goppi --version`으로
+  확인합니다. 새 버전은 끝나지 않은 실행이나 옛 계획을 거부할 수 있습니다.
+- **보관하세요.** `.goppi`를 포함한 프로젝트 폴더 전체를 보관하고, 사용한 버전을 적어 두세요.
+- **새 버전이 옛 파일을 거부하면** 파일을 고치지 마세요. 그 파일을 만든 버전으로 읽으세요. 예를 들어
+  `npx @ntts9990/goppi@0.0.6`은 설치된 goppi를 바꾸지 않고 `0.0.6`을 실행합니다.
+  내보낸 파일을 옛 eosa로 읽을 때는 goppi도 그 버전이어야 합니다. eosa가 `PATH`에 있는 `goppi`로 파일을
+  먼저 확인하기 때문입니다. 예를 들어 `0.0.4`가 내보낸 `goppi-export`가 있는 폴더에서 이렇게 실행하세요.
+
+  ```sh
+  npx -p @ntts9990/goppi@0.0.4 -- uvx eosa@0.0.4 audit-trajectory --exchange "$(pwd -P)/goppi-export" --json
+  ```
+
+- **새 버전으로 이어 가려면** 새 버전이 저장된 실행을 읽을 수 있을 때는 다시 내보내세요. 읽지 못하면
+  계획을 새로 만들고 새 이름(alias)으로 실행하세요.
+- **함께 쓸 수 있는 goppi와 eosa:** 버전의 앞 두 자리(예: `0.0`)가 같아야 합니다. 셋째 자리는 달라도
+  됩니다. 예를 들어 goppi `0.0.5`와 eosa `0.0.6`은 설치한 짝의 검사를 통과했습니다. 다만 `0.0.x`에서는
+  앞 두 자리가 같아도 안 될 때가 있습니다. `0.0.7`의
+  `goppi try`와 `goppi gate`로 비교를 검사하려면 eosa `0.0.7`이 필요합니다. eosa `0.0.6`은 이 명령이 쓰는
+  v4 파일을 읽지 못합니다.
+- **짝을 찾으려면** [버전 표](#eosa로-결과-검사하기)의 한 줄을 그대로 쓰세요. 표에 없는 짝에서 eosa가 파일을 거부하면,
+  진행 중인 실험을 끝내고 둘 다 최신 버전으로 설치하세요. 새 버전이 저장된 실행을 읽으면 다시 내보내세요.
+- **업데이트하기 전에 [변경 기록](https://github.com/ntts9990/goppi/blob/main/CHANGELOG.md)을 읽으세요.**
+
+이 내용은 `0.0.x`에만 해당합니다. `0.1.0`부터 어떻게 할지는 아직 정하지 않았습니다.
 
 ## 문서
 
@@ -340,7 +361,9 @@ eosa의 [기준선 감사](https://github.com/ntts9990/eosa/blob/main/AGENT_USAG
 | 첫 실제 기준선 실행 | [첫 평가](docs/FIRST_OWN_EVALUATION.md) · [기준선 탐색](docs/BASELINE_DISCOVERY.md) |
 | 다른 에이전트의 최종 답안 하나 평가 | [단일 사례 답안 평가](docs/OPERATOR_ANSWER_ASSESSMENT.md) |
 | 다른 도구가 만든 답안 짝 비교 | [외부 제출 짝 평가](docs/EXTERNAL_PAIRED_ASSESSMENT.md) |
+| 외부 실행을 검토·기록하고 공통 짝 입력 내보내기 | [외부 실행 들여오기](docs/EXTERNAL_RUN.md) |
 | 하네스 변경 비교 | [Native 평가](docs/LOCAL_NATIVE_EVALUATION.md) · [Docker 평가](docs/LOCAL_DOCKER_EVALUATION.md) |
+| 같은 비용에서 점수 비교 | [비용과 점수 보고서](docs/COST_SCORE_REPORT.md) |
 | 코딩 과제 하나를 실제 모델로 실행 | [task 경로 첫 실행](docs/TASK_QUICKSTART.md) · [작업 세계 명령 참고서](https://github.com/ntts9990/goppi/blob/main/docs/TASK_WORLD.ko.md) |
 | AI 클라이언트 연결 | [MCP 설정과 신뢰 경계](docs/MCP.md) |
 | 근거 export | [Baseline export](docs/BASELINE_DISCOVERY.md) · [Paired export](docs/PAIRED_EXPORT.md) · [과거·검토 기반 답안 exchange](docs/OPERATOR_ANSWER_EXCHANGE_PROFILE.md) |
@@ -350,8 +373,8 @@ eosa의 [기준선 감사](https://github.com/ntts9990/eosa/blob/main/AGENT_USAG
 
 ## 기여·보안·라이선스
 
-goppi는 npm에 공개된 정식 출시 전(0.x) 소프트웨어입니다. 버전 계약이 없는 surface는 `0.x`에서 바뀔 수 있고, 문서화된 버전
-계약은 각자 명시한 호환성을 유지합니다. 과거 npm `0.0.1` 미리보기는 registry의 기존 MIT 메타데이터로
+goppi는 npm에 공개된 정식 출시 전(0.x) 소프트웨어입니다. 명령, 파일, 형식은 `0.0.x` 버전
+사이에서 바뀔 수 있습니다. 버전 번호가 있는 형식도 그렇습니다. [버전과 호환성](#버전과-호환성)을 참고하세요. 과거 npm `0.0.1` 미리보기는 registry의 기존 MIT 메타데이터로
 남아 있으며 지원하지 않습니다. 현재 배포는 Apache-2.0을 따릅니다.
 
 모든 pull request와 `main` push는 Node 26과 Node 24로 quick gate를, Node 26으로 full gate를, macOS에서

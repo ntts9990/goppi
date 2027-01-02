@@ -34,9 +34,6 @@ export async function runMcpServer(argv: readonly string[]): Promise<number> {
     writeDiagnostic(error)
     return 3
   }
-  // The server may seal stages for a long time; its package is measured from its start on.
-  void startPackageMeasurement()
-
   const active = new Set<Promise<unknown>>()
   const shutdownController = new AbortController()
   let handle: StdioServerHandle | undefined
@@ -85,6 +82,8 @@ export async function runMcpServer(argv: readonly string[]): Promise<number> {
   process.stdin.once("close", onSignal)
 
   try {
+    // Stage seals use the startup measurement even if the first tool call arrives much later.
+    void track(startPackageMeasurement(shutdownController.signal))
     const evaluate = options.allowExecution
       ? createPlanEvaluation({
           projectRoot: options.projectRoot,
@@ -266,11 +265,14 @@ export async function drainActiveOperations(
     const remaining = deadline - Date.now()
     if (remaining <= 0) return false
     const settled = Promise.allSettled([...active]).then(() => true)
-    const timedOut = new Promise<false>((resolveTimeout) => {
-      const timer = setTimeout(() => resolveTimeout(false), remaining)
-      timer.unref()
-    })
-    if (!(await Promise.race([settled, timedOut]))) return false
+    const { promise: timedOut, resolve: resolveTimeout } = Promise.withResolvers<false>()
+    const timer = setTimeout(() => resolveTimeout(false), remaining)
+    timer.unref()
+    try {
+      if (!(await Promise.race([settled, timedOut]))) return false
+    } finally {
+      clearTimeout(timer)
+    }
   }
   return true
 }

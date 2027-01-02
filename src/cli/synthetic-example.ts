@@ -67,9 +67,14 @@ export type SyntheticExampleServiceOptions = Readonly<{
   /** The Docker CLI the run should use; a missing binary is refused, never replaced by `docker`. */
   backend?: "native" | "docker"
   dockerExecutable?: string
-  /** When present, the cycle is cancelled through the CLI's own signal path (130 / 143). */
+  /** When present, the cycle and gate are cancelled through the CLI's own signal path (129 / 130 / 143). */
   cancellation?: Readonly<{ controller: AbortController; source?: SignalSource }>
   onProgress?: (event: LocalExecutionProgressEvent) => void
+  onEosaWait?: (
+    wait: Readonly<{ step: string; text: Readonly<{ ko: string; en: string }> }>,
+  ) => void
+  /** @internal Test seam to isolate eosa trust checks from host `/tmp/.git`. */
+  eosaAccountHome?: string
 }>
 
 /** Built per call, so the run uses the Docker executable this caller asks for. */
@@ -80,6 +85,8 @@ export function createSyntheticExampleCommandService(
   const port = createLocalCommandPort({
     resolveCredential: refuseSyntheticExampleCredential,
     ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+    ...(options.onEosaWait === undefined ? {} : { onEosaWait: options.onEosaWait }),
+    ...(options.eosaAccountHome === undefined ? {} : { eosaAccountHome: options.eosaAccountHome }),
     ...(options.dockerExecutable === undefined
       ? {}
       : { dockerExecutable: options.dockerExecutable }),
@@ -136,6 +143,11 @@ export type SyntheticExampleStep =
 export type SyntheticExampleRequest = Readonly<{
   scenario: LocalExampleScenario
   backend?: "native" | "docker"
+  /**
+   * `comparison` seals and runs `measurement_policy.v3` without `--for-self-improvement-gate`.
+   * `self_improvement_gate` (default for direct v2 callers) keeps the v2 gate workflow.
+   */
+  policyMode?: "comparison" | "self_improvement_gate"
   projectRoot: string
   alias: string
   approval: LocalExampleApproval
@@ -185,10 +197,10 @@ export async function driveSyntheticExample(
     commands.push(record)
     request.onCommand?.(record)
     // `cycle` exits 0 for a run it completes, whatever the run was classified as: only `gate` maps
-    // the quality exit code onto the process (`src/cli/run.ts`). There is one exception: a completed
-    // run without any complete pair exits 3 with `RUN_MEASURED_NOTHING`. It has no result to show, so
-    // it ends the example as a refused command does, and accepting only 0 keeps both from being read
-    // as a result.
+    // the quality exit code onto the process (`src/cli/run.ts`). There are two exceptions: a completed
+    // run without any complete pair exits 3 with `RUN_MEASURED_NOTHING`, and one whose view cannot be
+    // read exits 3 with `LOCAL_RUN_VIEW_UNREADABLE`. They have no result to show, so they end the
+    // example as a refused command does, and accepting only 0 keeps each from being read as a result.
     if (invocation.exitCode !== 0) {
       throw new SyntheticExampleError(
         "SYNTHETIC_EXAMPLE_STEP_REFUSED",
@@ -265,12 +277,23 @@ export async function driveSyntheticExample(
       "`goppi evalset approve` did not bind the drafted evaluation set.",
     )
   await invoke("proposal_import", ["propose", "import", "--spec", paths.proposal_import, "--json"])
+  const comparison = request.policyMode === "comparison"
+  const planSpecPath =
+    request.backend === "docker"
+      ? comparison
+        ? paths.comparison_docker_plan_authoring
+        : paths.docker_plan_authoring
+      : comparison
+        ? paths.comparison_native_plan_authoring
+        : paths.native_plan_authoring
+  const gateFlag = comparison ? [] : ["--for-self-improvement-gate"]
   const sealed = await invoke("plan_seal", [
     "config",
     request.backend === "docker" ? "docker-plan" : "plan",
     "seal",
+    ...gateFlag,
     "--spec",
-    request.backend === "docker" ? paths.docker_plan_authoring : paths.native_plan_authoring,
+    planSpecPath,
     "--json",
   ])
   const sealCommand = request.backend === "docker" ? "config docker-plan seal" : "config plan seal"
@@ -291,6 +314,7 @@ export async function driveSyntheticExample(
     "cycle",
     request.backend === "docker" ? "--docker-plan" : "--plan",
     planAlias,
+    ...gateFlag,
     "--run",
     request.alias,
     "--json",
@@ -359,6 +383,16 @@ function examplePaths(example: Readonly<Record<string, unknown>>): LocalExampleR
     aa_plan_authoring: stringField(record, "aa_plan_authoring", "init example"),
     native_plan_authoring: stringField(record, "native_plan_authoring", "init example"),
     docker_plan_authoring: stringField(record, "docker_plan_authoring", "init example"),
+    comparison_native_plan_authoring: stringField(
+      record,
+      "comparison_native_plan_authoring",
+      "init example",
+    ),
+    comparison_docker_plan_authoring: stringField(
+      record,
+      "comparison_docker_plan_authoring",
+      "init example",
+    ),
     synthetic_evidence: stringField(record, "synthetic_evidence", "init example"),
     task_runner: stringField(record, "task_runner", "init example"),
   }

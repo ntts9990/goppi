@@ -11,9 +11,10 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { parseArgs } from "node:util"
 
 const string = { type: "string" }
@@ -59,30 +60,83 @@ export function runFakeCli(cli, control) {
 }
 
 /**
+ * On Linux, the real sandbox does not operate with a rule that denies /tmp if the workspace is in it. In
+ * all other conditions, the profile must deny /tmp.
+ */
+function findTemporaryProblem(files) {
+  const temporary = realpathSync(process.env.TMPDIR)
+  assert.ok(files.includes('":tmpdir"="deny",'), "TMPDIR must be closed")
+  const denied = files.includes('":slash_tmp"="deny",')
+  if (process.platform === "linux" && temporary.startsWith(`${realpathSync("/tmp")}/`))
+    return denied ? `bwrap: Can't mkdir parents for ${temporary}: Read-only file system` : undefined
+  assert.ok(denied, "/tmp must be closed")
+  return undefined
+}
+
+/**
  * `codex sandbox` runs one command and calls no model. `sandbox.jsonl` gets one line for each call.
- * `behaviour.program` is a program that the sandbox needs, and `behaviour.error` is a text that it
- * always fails with.
+ * - `behaviour.program` is a file that the sandbox needs, and `behaviour.error` is a text that it
+ *   always fails with.
+ * - `behaviour.shell` is a copy of `sh` that starts the command, as the program of Codex does.
+ * - `behaviour.open` lets a command read the files outside the workspace. TMPDIR stays closed, because
+ *   the profile has a rule for it.
+ * - `behaviour.noProc` hides `/proc` from the command.
+ * - `behaviour.failAfter` is the number of a call that fails after the command gave its output.
+ * - `behaviour.hang` is the number of a call that does not end, and `behaviour.slow` is a time before
+ *   each call. `behaviour.leaveChild` leaves a child in the process group
+ *   that holds the output open.
  */
 function codexSandbox(args, control, behaviour = {}) {
   const run = { args, cwd: process.cwd(), env: process.env }
-  appendFileSync(join(control, "sandbox.jsonl"), `${JSON.stringify(run)}\n`)
-  const [settings, command] = [args.slice(1, 7), args.slice(8)]
-  const [config, files, profile, name, cd, directory] = settings
+  const log = join(control, "sandbox.jsonl")
+  appendFileSync(log, `${JSON.stringify(run)}\n`)
+  if (behaviour.slow) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, behaviour.slow)
+  const call = readFileSync(log, "utf8").trimEnd().split("\n").length
+  if (behaviour.hang === call) {
+    process.on("SIGTERM", () => {})
+    startStubbornChild(control, "inherit")
+    setInterval(() => {}, 60_000)
+    return
+  }
+  const [settings, command] = [args.slice(1, 8), args.slice(9)]
+  const [config, files, profile, profileName, managed, cd, directory] = settings
   assert.deepEqual(
-    [config, profile, name, cd, args[7]],
-    ["--config", "--permission-profile", "external-run", "--cd", "--"],
+    [config, profile, profileName, managed, cd, args[8]],
+    [
+      ...["--config", "--permission-profile", "external-run"],
+      // Without it, the real sandbox ignores the rules of an administrator, and `codex exec` does not.
+      ...["--include-managed-config", "--cd", "--"],
+    ],
   )
-  const { program, error } = behaviour
+  const { program, error, shell } = behaviour
+  const file = program && existsSync(program) ? realpathSync(program) : program
   const problem =
     error ??
-    (program === undefined || files.includes(`,${JSON.stringify(program)}="read"}}`)
+    findTemporaryProblem(files) ??
+    (program === undefined || files.includes(`,${JSON.stringify(file)}="read"}}`)
       ? undefined
       : `bwrap: execvp ${program}: No such file or directory`)
   if (problem !== undefined) {
     console.error(`WARNING: another line\n${problem}`)
     process.exit(1)
   }
-  process.exit(spawnSync(command[0], command.slice(1), { cwd: directory, stdio: "inherit" }).status)
+  const words = command.map((word) => {
+    // A command cannot read a file outside the workspace.
+    if (isAbsolute(word))
+      return behaviour.open && !word.startsWith(`${process.env.TMPDIR}/`) ? word : "/absent"
+    return behaviour.noProc ? word.replaceAll("/proc/", "/absent/") : word
+  })
+  // The shell stays the parent of the command, because it has one more thing to do after it.
+  const [name, ...rest] =
+    shell === undefined ? words : [shell, "-c", '"$@"; exit $?', "sh", ...words]
+  const { status } = spawnSync(name, rest, {
+    argv0: shell && "sh",
+    cwd: directory,
+    stdio: "inherit",
+  })
+  if (behaviour.failAfter === call) process.exit(1)
+  if (!behaviour.leaveChild) process.exit(status)
+  startStubbornChild(control, "inherit", false).once("message", () => process.exit(status))
 }
 
 /** The text of a behaviour. `environment` prints all variables, as a shell command could. */
@@ -91,18 +145,19 @@ function tell(text) {
   return typeof text === "number" ? "x".repeat(text) : text
 }
 
-/** A process that leaves the process group of the CLI and ignores the request to stop. */
-function startStubbornChild(control) {
+/** A process that ignores the request to stop. If it is `detached`, it leaves the group of the CLI. */
+function startStubbornChild(control, output = "ignore", detached = true) {
   const source = `process.on("SIGTERM", () => {}); setInterval(() => {}, 60_000); process.send("ready")`
   const child = spawn(process.execPath, ["-e", source], {
-    detached: true,
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    detached,
+    stdio: ["ignore", output, output, "ipc"],
   })
   child.once("message", () => {
     writeFileSync(join(control, "stubborn.json"), JSON.stringify([process.pid, child.pid]))
     child.disconnect()
     child.unref()
   })
+  return child
 }
 
 /** Writes Git settings at each place that the CLI can write. Each one starts `command`. */
@@ -173,10 +228,12 @@ function codex(args, prompt, behaviour) {
     shell_environment_policy: '{inherit="core"}',
   })
   const access =
-    /^\{filesystem=\{":minimal"="read",":slash_tmp"="deny",":tmpdir"="deny",":workspace_roots"=\{"\."="(read|write)"\}(?:,"\/[^"]+"="read")?\}\}$/u.exec(
+    /^\{filesystem=\{":minimal"="read",(?:":slash_tmp"="deny",)?":tmpdir"="deny",":workspace_roots"=\{"\."="(read|write)"\}(?:,"\/[^"]+"="read")?\}\}$/u.exec(
       files,
     )?.[1]
   assert.ok(access, "the file permissions are different")
+  assert.equal(findTemporaryProblem(files), undefined)
+  if (behaviour.noTurn) return
   if (behaviour.refused) {
     const error = {
       message: `unexpected status ${behaviour.refused} Refused: ${tell("environment")}`,
@@ -190,6 +247,19 @@ function codex(args, prompt, behaviour) {
   console.log('{"type":"turn.started"}')
   const say = (item) => console.log(JSON.stringify({ type: "item.completed", item }))
   if (behaviour.rerouted) say({ type: "error", message: `model rerouted: ${behaviour.rerouted}` })
+  for (const status of behaviour.commands ?? []) {
+    // The real CLI also reports the start of a command, with the status "in_progress".
+    if (status !== "refused")
+      console.log(
+        '{"type":"item.started","item":{"type":"command_execution","status":"in_progress"}}',
+      )
+    if (status === "started") continue
+    say(
+      status === "refused"
+        ? { type: "tool_call", tool: "exec_command" }
+        : { type: "command_execution", command: "cat orders.txt", status },
+    )
+  }
   say({ type: "agent_message", text: tell(behaviour.answer ?? answer) })
   console.log(`{"type":"turn.completed","usage":${behaviour.usage ?? usage}}`)
 }
@@ -247,10 +317,11 @@ function claude(args, prompt, behaviour) {
       typeof stop === "string" ? stop : undefined,
     )
   const modelUsage = Object.fromEntries(models.map((name) => [tell(name), { outputTokens: 1 }]))
+  const reported = behaviour.modelUsage ?? modelUsage
   // A failed API request sets is_error and keeps the subtype "success".
   const result = tell(behaviour.error ?? behaviour.answer ?? answer)
   console.log(
-    `{"type":"result","subtype":"success","is_error":${behaviour.error !== undefined},"num_turns":1,"result":${JSON.stringify(result)},"total_cost_usd":${behaviour.usage ?? 0.05}${models.length === 0 ? "" : `,"modelUsage":${JSON.stringify(modelUsage)}`}}`,
+    `{"type":"result","subtype":"success","is_error":${behaviour.error !== undefined},"num_turns":1,"result":${JSON.stringify(result)},"total_cost_usd":${behaviour.usage ?? 0.05}${models.length === 0 ? "" : `,"modelUsage":${JSON.stringify(reported)}`}}`,
   )
 }
 

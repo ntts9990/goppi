@@ -155,3 +155,353 @@ export function runResponseModel(
     candidate,
   }
 }
+
+/** A model as Pi names it. Each part is `redacted` when Goppi does not store the real one. */
+const SelectedModelSchema = z
+  .object({ provider: ResponseModelNameSchema, model: ResponseModelNameSchema })
+  .strict()
+  .readonly()
+
+export type SelectedModel = z.infer<typeof SelectedModelSchema>
+
+/**
+ * The models that Pi named in the assistant messages of one attempt. Each part is normalized as a
+ * safe identifier (`redacted` when Goppi does not store it). Distinct models are counted before
+ * redaction, so two different hidden models count as two (`model_count`).
+ */
+export const SelectedModelRecordSchema = z
+  .object({
+    messages: CountSchema.min(1),
+    model_count: CountSchema.min(1),
+    models: z
+      .array(
+        SelectedModelSchema.unwrap()
+          .extend({
+            messages: CountSchema.min(1),
+            /** Raw comparison against the plan before redaction, when known at capture time. */
+            plan_match: z.enum(["plan", "other"]).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(RESPONSE_MODEL_NAME_LIMIT)
+      .readonly(),
+    /** Present only when a raw message differed from the plan's provider or model before redaction. */
+    other_than_plan: z.literal(true).optional(),
+  })
+  .strict()
+  .readonly()
+  .refine((record) => {
+    const visible = record.models.filter((item) => !isHiddenModel(item))
+    const planTagged = record.models.filter((item) => item.plan_match === "plan")
+    const otherTagged = record.models.some((item) => item.plan_match === "other")
+    const totalKept = record.models.reduce((sum, item) => sum + item.messages, 0)
+    return (
+      record.model_count <= record.messages &&
+      record.models.length === Math.min(record.model_count, RESPONSE_MODEL_NAME_LIMIT) &&
+      totalKept <= record.messages &&
+      (record.model_count > RESPONSE_MODEL_NAME_LIMIT || totalKept === record.messages) &&
+      new Set(visible.map(selectedModelKey)).size === visible.length &&
+      planTagged.length <= 1 &&
+      (!otherTagged || record.other_than_plan === true)
+    )
+  }, "the counts of the selected models contradict each other")
+
+export type SelectedModelRecord = z.infer<typeof SelectedModelRecordSchema>
+
+/** The models that the harness selected in one arm. An answer can count in more than one field. */
+const SelectedModelArmSchema = z
+  .object({
+    answers: CountSchema,
+    /** Answers in which at least one message used the model of the plan. */
+    plan_model_answers: CountSchema,
+    /** Answers in which Goppi cannot tell the model of at least one message. */
+    unknown_answers: CountSchema,
+    /** Started attempts without a finished message. Goppi has no model name of them. */
+    attempts_without_answer: CountSchema,
+    other_models: z
+      .array(
+        SelectedModelSchema.unwrap()
+          .extend({ answers: CountSchema.min(1), messages: CountSchema.min(1) })
+          .strict(),
+      )
+      .max(RESPONSE_MODEL_NAME_LIMIT)
+      .readonly(),
+    /** False when the arm had more other models than this list keeps. */
+    other_models_complete: z.boolean(),
+  })
+  .strict()
+  .readonly()
+
+export type SelectedModelArm = z.infer<typeof SelectedModelArmSchema>
+
+export const RunSelectedModelSchema = z
+  .object({
+    /**
+     * Current Pi 1.8.0 runs on both backends store per-attempt selected models; older Docker runs
+     * stored no model names, so their answers are unknown.
+     */
+    backend: z.enum(["native", "docker"]),
+    requested: SelectedModelSchema,
+    /**
+     * `plan_model`: each message of each started attempt names the model of the plan. `other_model`:
+     * at least one message certainly does not. `cannot_tell`: neither is certain. Pi writes the names,
+     * and an extension can change them or the request, so `plan_model` does not prove the model.
+     */
+    status: z.enum(["plan_model", "other_model", "cannot_tell"]),
+    /** `different` only when it is certain. The model of the plan counts as one model here. */
+    model_sets: z.enum(["different", "equal", "not_comparable"]),
+    /** Whether one arm certainly had more than one model. */
+    models_mixed: z.boolean(),
+    /** Whether the cost comes from the token prices of the plan although a model was not its model. */
+    cost_can_be_wrong: z.enum(["yes", "not_seen", "cannot_tell"]),
+    baseline: SelectedModelArmSchema,
+    candidate: SelectedModelArmSchema,
+  })
+  .strict()
+  .readonly()
+
+export type RunSelectedModel = z.infer<typeof RunSelectedModelSchema>
+
+export const BaselineSelectedModelSchema = z
+  .object({
+    requested: SelectedModelSchema,
+    status: z.enum(["plan_model", "other_model", "cannot_tell"]),
+    cost_can_be_wrong: z.enum(["yes", "not_seen", "cannot_tell"]),
+    ...SelectedModelArmSchema.unwrap().shape,
+  })
+  .strict()
+  .readonly()
+
+export type BaselineSelectedModel = z.infer<typeof BaselineSelectedModelSchema>
+
+/**
+ * The model of each message of one answer: a stored per-attempt record, a list of message models
+ * from a stored trajectory, or `undefined` when Goppi has no record of it.
+ */
+export type SelectedModelAnswer = SelectedModelRecord | readonly SelectedModel[] | undefined
+
+const selectedModelKey = ({ provider, model }: SelectedModel) => JSON.stringify([provider, model])
+const isHiddenModel = ({ provider, model }: SelectedModel) =>
+  provider === REDACTED_RESPONSE_MODEL_NAME || model === REDACTED_RESPONSE_MODEL_NAME
+
+/** Two parts that are both `redacted` can be different, so only a visible difference is certain. */
+function comparedWithPlan(plan: SelectedModel, used: SelectedModel): "plan" | "other" | "unknown" {
+  if (plan.provider !== used.provider || plan.model !== used.model) return "other"
+  return isHiddenModel(plan) ? "unknown" : "plan"
+}
+
+/** The answers of one arm, and the number of started attempts that gave no answer. */
+export type SelectedModelArmInput = Readonly<{
+  answers: readonly SelectedModelAnswer[]
+  attemptsWithoutAnswer: number
+}>
+
+function isSelectedModelRecord(answer: SelectedModelAnswer): answer is SelectedModelRecord {
+  return answer !== undefined && !Array.isArray(answer)
+}
+
+/** Compares a stored per-attempt model entry with `plan`, falling back to its pre-redaction match. */
+function comparedRecordEntry(
+  plan: SelectedModel,
+  used: SelectedModelRecord["models"][number],
+): "plan" | "other" | "unknown" {
+  const byName = comparedWithPlan(plan, used)
+  if (byName !== "unknown") return byName
+  return used.plan_match ?? "unknown"
+}
+
+/** Whether a per-attempt record certainly contains a model or provider other than `plan`. */
+export function recordHasOtherSelectedModel(
+  plan: SelectedModel,
+  record: SelectedModelRecord,
+): boolean {
+  return (
+    record.other_than_plan === true ||
+    record.models.some((used) => comparedRecordEntry(plan, used) === "other")
+  )
+}
+
+/** The other models in a per-attempt record, or one hidden entry when only `other_than_plan` proved it. */
+export function recordOtherSelectedModels(
+  plan: SelectedModel,
+  record: SelectedModelRecord,
+): readonly SelectedModel[] {
+  const explicit = record.models.filter((used) => comparedRecordEntry(plan, used) === "other")
+  if (explicit.length > 0) return explicit.map(({ provider, model }) => ({ provider, model }))
+  if (record.other_than_plan === true) {
+    const hidden = record.models.filter((used) => isHiddenModel(used))
+    const fallback = hidden.length > 0 ? hidden.slice(0, 1) : record.models.slice(0, 1)
+    return fallback.map(({ provider, model }) => ({ provider, model }))
+  }
+  return []
+}
+
+export function selectedModelArm(
+  plan: SelectedModel,
+  { answers, attemptsWithoutAnswer }: SelectedModelArmInput,
+): SelectedModelArm {
+  const others = new Map<string, SelectedModel & { answers: number; messages: number }>()
+  let planModelAnswers = 0
+  let unknownAnswers = 0
+  let cutRecord = false
+  for (const answer of answers) {
+    if (isSelectedModelRecord(answer)) {
+      if (answer.model_count > answer.models.length) cutRecord = true
+      const entries = answer.models
+      const compared = entries.map((used) => comparedRecordEntry(plan, used))
+      // When an untagged single-model attempt proved a raw mismatch (`model_count === 1`), that
+      // sole entry is certainly another model. When multiple models were used without per-entry
+      // tags, keep ambiguous hidden entries unknown instead of over-counting them as `other`.
+      const soleOther =
+        answer.other_than_plan === true &&
+        answer.model_count === 1 &&
+        entries.length === 1 &&
+        compared[0] === "unknown"
+      const effective: readonly ("plan" | "other" | "unknown")[] = soleOther ? ["other"] : compared
+      if (effective.length === 0 || effective.includes("unknown")) unknownAnswers += 1
+      if (effective.includes("plan")) planModelAnswers += 1
+      const seen = new Set<string>()
+      for (const [index, used] of entries.entries()) {
+        if (effective[index] !== "other") continue
+        const model = { provider: used.provider, model: used.model }
+        const key = selectedModelKey(model)
+        const other = others.get(key) ?? { ...model, answers: 0, messages: 0 }
+        other.messages += used.messages
+        if (!seen.has(key)) other.answers += 1
+        seen.add(key)
+        others.set(key, other)
+      }
+      continue
+    }
+    const messages = answer ?? []
+    const compared = messages.map((used) => comparedWithPlan(plan, used))
+    if (compared.length === 0 || compared.includes("unknown")) unknownAnswers += 1
+    if (compared.includes("plan")) planModelAnswers += 1
+    const seen = new Set<string>()
+    for (const [index, used] of messages.entries()) {
+      if (compared[index] !== "other") continue
+      const key = selectedModelKey(used)
+      const other = others.get(key) ?? { ...used, answers: 0, messages: 0 }
+      other.messages += 1
+      if (!seen.has(key)) other.answers += 1
+      seen.add(key)
+      others.set(key, other)
+    }
+  }
+  const sorted = [...others.entries()]
+    .sort(([left, a], [right, b]) => b.answers - a.answers || (left < right ? -1 : 1))
+    .map(([, other]) => other)
+  return {
+    answers: answers.length,
+    plan_model_answers: planModelAnswers,
+    unknown_answers: unknownAnswers,
+    attempts_without_answer: attemptsWithoutAnswer,
+    other_models: sorted.slice(0, RESPONSE_MODEL_NAME_LIMIT),
+    other_models_complete: !cutRecord && sorted.length <= RESPONSE_MODEL_NAME_LIMIT,
+  }
+}
+
+/** A request without an answer can cost money too, so it is as unknown as an answer without a name. */
+const hasUnknownModel = (arm: SelectedModelArm) =>
+  arm.unknown_answers > 0 || arm.attempts_without_answer > 0
+
+function compareSelectedModels(
+  baseline: SelectedModelArm,
+  candidate: SelectedModelArm,
+): RunSelectedModel["model_sets"] {
+  const models = (arm: SelectedModelArm) =>
+    new Set([
+      ...arm.other_models.map(selectedModelKey),
+      ...(arm.plan_model_answers > 0 ? ["plan"] : []),
+    ])
+  // An unknown model or a cut list can hide a model, so only a complete arm certainly has none.
+  const complete = (arm: SelectedModelArm) =>
+    arm.answers > 0 && !hasUnknownModel(arm) && arm.other_models_complete
+  const certainlyMissing = (from: SelectedModelArm, present: SelectedModelArm) =>
+    complete(from) && [...models(present)].some((model) => !models(from).has(model))
+  if (certainlyMissing(candidate, baseline) || certainlyMissing(baseline, candidate))
+    return "different"
+  return complete(baseline) && complete(candidate) && !baseline.other_models.some(isHiddenModel)
+    ? "equal"
+    : "not_comparable"
+}
+
+/** Whether any stored per-attempt record in `answers` proved an out-of-plan model before redaction. */
+const hasRawOtherThanPlan = (answers: readonly SelectedModelAnswer[]) =>
+  answers.some((answer) => isSelectedModelRecord(answer) && answer.other_than_plan === true)
+
+/** Whether any stored per-attempt record in `answers` observed more than one raw model. */
+const hasRawMixedModels = (answers: readonly SelectedModelAnswer[]) =>
+  answers.some((answer) => isSelectedModelRecord(answer) && answer.model_count > 1)
+
+/** The models that the harness selected in a paired run. `undefined`: no attempt started. */
+export function runSelectedModel(
+  input: Readonly<{
+    backend: RunSelectedModel["backend"]
+    plan: SelectedModel
+    /** Whether the plan declares token prices. Goppi then uses them for each model. */
+    costFromPlanPrices: boolean
+    baseline: SelectedModelArmInput
+    candidate: SelectedModelArmInput
+  }>,
+): RunSelectedModel | undefined {
+  const { backend, plan, costFromPlanPrices } = input
+  const baseline = selectedModelArm(plan, input.baseline)
+  const candidate = selectedModelArm(plan, input.candidate)
+  const arms = [baseline, candidate]
+  const inputs = [input.baseline.answers, input.candidate.answers]
+  if (arms.every((arm) => arm.answers + arm.attempts_without_answer === 0)) return undefined
+  const status =
+    arms.some((arm) => arm.other_models.length > 0) || inputs.some(hasRawOtherThanPlan)
+      ? "other_model"
+      : arms.some(hasUnknownModel)
+        ? "cannot_tell"
+        : "plan_model"
+  return {
+    backend,
+    requested: plan,
+    status,
+    model_sets: compareSelectedModels(baseline, candidate),
+    models_mixed:
+      arms.some((arm) => arm.other_models.length + Number(arm.plan_model_answers > 0) > 1) ||
+      inputs.some(hasRawMixedModels),
+    cost_can_be_wrong:
+      !costFromPlanPrices || status === "plan_model"
+        ? "not_seen"
+        : status === "other_model"
+          ? "yes"
+          : "cannot_tell",
+    baseline,
+    candidate,
+  }
+}
+
+/** The models that the harness selected in a baseline run. `undefined`: no attempt started. */
+export function baselineSelectedModel(
+  input: Readonly<{
+    plan: SelectedModel
+    costFromPlanPrices: boolean
+    arm: SelectedModelArmInput
+  }>,
+): BaselineSelectedModel | undefined {
+  const arm = selectedModelArm(input.plan, input.arm)
+  if (arm.answers + arm.attempts_without_answer === 0) return undefined
+  const status =
+    arm.other_models.length > 0 || hasRawOtherThanPlan(input.arm.answers)
+      ? "other_model"
+      : hasUnknownModel(arm)
+        ? "cannot_tell"
+        : "plan_model"
+  return {
+    requested: input.plan,
+    status,
+    cost_can_be_wrong:
+      !input.costFromPlanPrices || status === "plan_model"
+        ? "not_seen"
+        : status === "other_model"
+          ? "yes"
+          : "cannot_tell",
+    ...arm,
+  }
+}

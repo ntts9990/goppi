@@ -1,0 +1,7 @@
+d576def56501631d889400ae8f225f3b6ea8743816336af898759df8eba48c66  tests/fixtures/external-paired-v1-missing/paired/execution.json
+aacf1dbbe7d9564154e2d76f7cfe5d3debfce2d5003458c84696bd9880d4e742  tests/fixtures/external-paired-v1-missing/paired/manifest.json
+9a2590b92413016f578e92be2973d53ee6fc29c68fd136121d804fb8033d0f03  tests/fixtures/external-paired-v1-missing/paired/rows.jsonl
+5ee0e96f5568e2196d729b828311c1eb60111fc6a7e70a0da0d885f5ec921609  tests/fixtures/external-paired-v1-missing/paired/schema.json
+724273e0a955e214e86f6f91dfe2cdc4fcb9d2a63b9bc31f551e9eae48be90d9  tests/fixtures/external-paired-v1-missing/trajectory/manifest.json
+0396e13adaa6510eb4eb3fe543f581f2bfc747f0538390d8515a69afd6341d92  tests/fixtures/external-paired-v1-missing/trajectory/schema.json
+58db2703b6a0216373b7d882392bddf689bd808db9ee437153b19e80e2f5f0ee  tests/fixtures/external-paired-v1-missing/trajectory/trajectory.json

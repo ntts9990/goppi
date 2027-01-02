@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { VerifierEvidenceBundle } from "../../src/binding/types.js"
 import { calculateVerifierEvidenceDigest } from "../../src/binding/verifier-evidence-digest.js"
 import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
-import { parseMeasurementPolicy } from "../../src/measurement/policy.js"
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 import { MeasurementReceiptSchema, sealMeasurementReceipt } from "../../src/measurement/receipts.js"
 import { measureSealedStage } from "../../src/measurement/sealed-provider.js"
 import { createVerifierBundle } from "../evidence/fixtures.js"
@@ -256,10 +256,10 @@ describe("sealed measurement boundary", () => {
     }
 
     expect(measureSealedStage(request).content_digest).toBe(
-      "sha256:f0fbe068c25061629360bfa3b15eda24a434a7a20e21b20164e6304782f29e81",
+      "sha256:fe05d7b247e78957345ee25907ea8f314d6a57923d1163ca41750dd7e7b6963c",
     )
     expect(measureSealedStage(mixed).content_digest).toBe(
-      "sha256:1e63ac296edfe26eecc3b166cf9fb6bbfa0b03bb70d3ff049b555c5e47ed3f4d",
+      "sha256:8c7efa06e81dfba3d8ca6373e64241ccdfb37092e61540f2e0b2ce86b12c66e2",
     )
   })
 
@@ -326,7 +326,9 @@ function createSealedRequest() {
     expectedCaseIds: ["case-001", "case-002"],
     baseline,
     candidate,
-    policy: parseMeasurementPolicy(createProviderFixture({ minimumPairs: 1 }).request.policy),
+    policy: MeasurementPolicyV2Schema.parse(
+      createProviderFixture({ minimumPairs: 1 }).request.policy,
+    ),
     requiredClaimIds: new Set(["non_regression", "confirmation_readiness"]),
   }
 }

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } fro
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { isDirectRun } from "./direct-run.mjs"
 import { DURATIONS_PATH, readDurationsRecord, refreshedDurations } from "./vitest-shard-plan.mjs"
 
 /**
@@ -81,7 +82,7 @@ export function refreshVitestDurations(root, reportPaths) {
   return { record, factors, reports }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   const paths = process.argv.slice(2)
   if (paths.length === 0) {
     console.error("usage: node scripts/update-vitest-durations.mjs <vitest-json-report>...")

@@ -1,7 +1,14 @@
 import { z } from "zod"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { PrivateDataAccessSchema } from "../../contracts/private-data-access.js"
 import { CutAnswerCountsSchema } from "../live-execution/answer-stop.js"
+import { UnknownCostBudgetSchema } from "../live-execution/cost-coverage.js"
+import {
+  type EarlyStopGuidance,
+  EarlyStopGuidanceSchema,
+  earlyStopGuidance,
+} from "../live-execution/early-stop.js"
 import { LimitStopsSchema } from "../live-execution/limit-stops.js"
 import { PendingBaselineAnswerMetadataListSchema } from "../observations/pending-query.js"
 import {
@@ -16,6 +23,7 @@ import { safeBaselineNextDiscovery } from "./next-discovery.js"
 import {
   BaselineRunnerReadingSchema,
   readBaselineCutAnswers,
+  readBaselineRunner,
   type StoredBaselineReading,
 } from "./runner-reading.js"
 
@@ -74,7 +82,10 @@ export const BaselineExecutionOutputSchema = z
     runner_reading: BaselineRunnerReadingSchema.optional(),
     limit_stops: LimitStopsSchema.optional(),
     cut_answers: CutAnswerCountsSchema.optional(),
+    unknown_cost_budget: UnknownCostBudgetSchema.optional(),
+    private_data_access: PrivateDataAccessSchema.optional(),
     next_discovery: z.unknown().optional(),
+    stop: EarlyStopGuidanceSchema.optional(),
   })
   .passthrough()
 
@@ -93,7 +104,10 @@ export const BaselineInspectionOutputSchema = z
     runner_reading: BaselineRunnerReadingSchema.optional(),
     limit_stops: LimitStopsSchema.optional(),
     cut_answers: CutAnswerCountsSchema.optional(),
+    unknown_cost_budget: UnknownCostBudgetSchema.optional(),
+    private_data_access: PrivateDataAccessSchema.optional(),
     next_discovery: z.unknown().optional(),
+    stop: EarlyStopGuidanceSchema.optional(),
     pending_answers: PendingBaselineAnswerMetadataListSchema.optional(),
   })
   .passthrough()
@@ -110,6 +124,9 @@ export const BaselineInspectionOutputSchema = z
   })
 
 export type BaselineInspectionOutput = Readonly<z.infer<typeof BaselineInspectionOutputSchema>>
+
+/** Each baseline of each version of Goppi runs natively. */
+const BASELINE_PRIVATE_DATA_ACCESS = "possible"
 
 export function baselineVerifierControlNextCommand(alias: string): string {
   return `Create and review a private verifier-control worksheet, then run goppi baseline check-verifier --run ${alias} --spec '<private-controls.json>'`
@@ -162,14 +179,75 @@ export function createBaselineExecuteOutput(
     schema: "goppi.local_command_output.v1",
     action: "baseline_execute",
     result,
-    ...stored,
+    // The JSON says the same as the screen when the plan or a receipt could not be read again.
+    ...(stored ?? { runner_reading: readBaselineRunner(undefined, result) }),
     cut_answers: readBaselineCutAnswers(result),
+    private_data_access: BASELINE_PRIVATE_DATA_ACCESS,
     next_discovery: safeBaselineNextDiscovery(result),
+    ...baselineStopGuidance(result),
   } as const satisfies z.input<typeof BaselineExecutionOutputSchema>
 }
 
+/** Before the dispatch is recorded, no evaluated program ran, so the view has no value. */
 export function createBaselineInspectOutput(view: BaselineInspectionOutput) {
-  return view.result === undefined
-    ? view
-    : { ...view, next_discovery: safeBaselineNextDiscovery(view.result) }
+  if (view.state === "prepared") return view
+  return {
+    ...view,
+    private_data_access: BASELINE_PRIVATE_DATA_ACCESS,
+    ...(view.result === undefined
+      ? {}
+      : {
+          next_discovery: safeBaselineNextDiscovery(view.result),
+          ...baselineStopGuidance(view.result),
+        }),
+  }
 }
+
+/**
+ * Why a stopped run stopped and what a person can do, read from the cause the result stores.
+ * Absent for a complete run and for a result sealed before the cause was stored.
+ */
+export function baselineStopGuidance(
+  result: BaselineDiscoveryResult,
+): Readonly<{ stop?: EarlyStopGuidance }> {
+  if (result.stop === undefined) return {}
+  const { cause, grading_ended_by: endedBy } = result.stop
+  return {
+    stop: {
+      ...earlyStopGuidance(cause),
+      ...(endedBy === undefined ? {} : { grading_ended_by: endedBy }),
+    },
+  }
+}
+
+/**
+ * The state of the run whose rows an export carries. The exchange files name only the state of the
+ * export itself, so the command result says beside them whether the run was complete.
+ */
+export const BaselineExportedRunSchema = z
+  .object({
+    status: z.enum(["complete", "partial"]),
+    terminal_reason: z.enum(["completed", "budget", "partial"]),
+    planned_cases: z.number().int().positive(),
+    observed_cases: z.number().int().nonnegative(),
+    missing: z.number().int().nonnegative(),
+    stop: EarlyStopGuidanceSchema.optional(),
+  })
+  .strict()
+  .readonly()
+export type BaselineExportedRun = z.infer<typeof BaselineExportedRunSchema>
+
+export function baselineExportedRun(result: BaselineDiscoveryResult): BaselineExportedRun {
+  return {
+    status: result.status,
+    terminal_reason: result.terminal_reason,
+    planned_cases: result.planned_cases,
+    observed_cases: result.observed_cases,
+    missing: result.missing,
+    ...baselineStopGuidance(result),
+  }
+}
+
+/** Said wherever the counts or the rows of a run that did not observe every planned case are shown. */
+export const PARTIAL_ROWS_NOTE =
+  "Do not assume that the missing cases are missing by chance: do not compute a rate from the observed rows, and do not compare them with a complete run."

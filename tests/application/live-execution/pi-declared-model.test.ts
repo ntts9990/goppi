@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest"
 
 import {
   assertCaseCostLimits,
+  assertCaseOutputLimits,
   assertPiModelDeclaration,
+  PI_THINKING_LEVELS,
   PiModelDeclarationError,
   type PiModelRunner,
   partialCostSource,
+  piLaunchThinkingLevel,
   piThinkingLevelRequest,
   readPiUsage,
+  sentRequestApi,
   sentThinkingLevel,
   settlePiUsage,
 } from "../../../src/application/live-execution/pi-declared-model.js"
@@ -67,10 +71,19 @@ describe("declared model facts", () => {
       PiDeclaredModelSchema.safeParse({ schema, output_limit_request_field: "max_output_tokens" })
         .success,
     ).toBe(false)
+    for (const input_types of [undefined, "text,image", ["text"], ["image"], ["image", "text"], []])
+      expect(
+        PiDeclaredModelSchema.safeParse({
+          schema,
+          token_prices_usd_per_million: FREE,
+          input_types,
+        }).success,
+      ).toBe(false)
     for (const fact of [
       { token_prices_usd_per_million: FREE },
       { output_limit_request_field: "max_tokens" },
       { output_limit_request_field: "max_completion_tokens" },
+      { input_types: ["text", "image"] },
     ])
       expect(PiDeclaredModelSchema.safeParse({ schema, ...fact }).success).toBe(true)
   })
@@ -92,6 +105,92 @@ describe("declared model facts", () => {
       "TOKEN_PRICES_NOT_ACCEPTED",
     )
     for (const accepted of [RUNNER, OPENROUTER, BUILT_IN]) expect(refusal(accepted)).toBeUndefined()
+  })
+
+  it("refuses a plan of the Responses API that Goppi could not run as written", () => {
+    const withModel = (model: Parameters<typeof exampleDeclaredModel>[0]) => ({
+      ...RUNNER,
+      thinking_level: "medium" as const,
+      declared_model: exampleDeclaredModel({ prices: PRICES, api: "responses", ...model }),
+    })
+    expect(refusal(withModel({}))).toBeUndefined()
+    const { token_prices_usd_per_million: _prices, ...unpriced } = exampleDeclaredModel({
+      api: "responses",
+    })
+    expect(refusal({ ...RUNNER, declared_model: unpriced })?.code).toBe("TOKEN_PRICES_REQUIRED")
+    expect(refusal(withModel({ reasoning: true }))).toMatchObject({
+      code: "REQUEST_FIELD_NOT_ACCEPTED",
+      message:
+        "This plan uses the Responses API, but it also names a request field of Chat Completions. The Responses API has fixed names for the reasoning level and the output limit.",
+      remediation: expect.stringMatching(/^Remove reasoning_request_field .*no grant was used\.$/u),
+    })
+    expect(
+      refusal({
+        ...RUNNER,
+        declared_model: {
+          ...withModel({}).declared_model,
+          output_limit_request_field: "max_tokens",
+        },
+      })?.code,
+    ).toBe("REQUEST_FIELD_NOT_ACCEPTED")
+    expect(refusal({ ...OPENROUTER, declared_model: unpriced })).toMatchObject({
+      code: "REQUEST_API_NOT_SUPPORTED",
+      message:
+        "Goppi cannot keep the cost cap for OpenRouter with the Responses API, because Pi does not read the reported cost there.",
+    })
+    // The advice to use the Responses API is only for an address where Goppi supports it.
+    const advice = "set request_api to responses instead"
+    expect(refusal({ ...RUNNER, thinking_level: "high" })?.remediation).toContain(advice)
+    expect(refusal({ ...OPENROUTER, thinking_level: "high" })?.remediation).not.toContain(advice)
+  })
+
+  it("names the API that the requests use, and none for a built-in provider", () => {
+    expect(sentRequestApi(RUNNER)).toBe("chat_completions")
+    expect(sentRequestApi({ ...RUNNER, declared_model: undefined })).toBe("chat_completions")
+    expect(
+      sentRequestApi({ ...RUNNER, declared_model: exampleDeclaredModel({ api: "responses" }) }),
+    ).toBe("responses")
+    expect(sentRequestApi(BUILT_IN)).toBeUndefined()
+    expect(
+      PiDeclaredModelSchema.safeParse({
+        ...exampleDeclaredModel(),
+        request_api: ["chat_completions", "responses"],
+      }).success,
+    ).toBe(false)
+  })
+
+  it("records the level of the plan and gives the launcher only a level that it accepts", () => {
+    const levels = PI_THINKING_LEVELS.map((thinking_level) => {
+      const runner = {
+        ...RUNNER,
+        thinking_level,
+        declared_model: exampleDeclaredModel({ prices: PRICES, api: "responses" }),
+      }
+      return [sentThinkingLevel(runner), piLaunchThinkingLevel(runner)]
+    })
+    expect(levels).toEqual([
+      ["none", "off"],
+      ["minimal", "high"],
+      ["low", "low"],
+      ["medium", "high"],
+      ["high", "high"],
+      ["xhigh", "high"],
+      ["max", "max"],
+    ])
+  })
+
+  it("refuses an output limit below 16 only for the Responses API", () => {
+    const cases = [{ budget: { max_tokens: 16 } }, { budget: { max_tokens: 15 } }]
+    const responses = {
+      ...RUNNER,
+      declared_model: exampleDeclaredModel({ prices: PRICES, api: "responses" }),
+    }
+    expect(() => assertCaseOutputLimits(responses, cases)).toThrow(
+      "A case has a max_tokens limit below 16. The Responses API accepts 16 or more, and Pi would send 16 instead of your limit.",
+    )
+    expect(() => assertCaseOutputLimits(responses, cases.slice(0, 1))).not.toThrow()
+    for (const runner of [RUNNER, OPENROUTER, BUILT_IN, {}])
+      expect(() => assertCaseOutputLimits(runner, cases)).not.toThrow()
   })
 
   it("refuses a case cost limit of 0 only for a model that has a declared price", () => {

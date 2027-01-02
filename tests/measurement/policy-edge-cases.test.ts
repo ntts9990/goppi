@@ -11,7 +11,8 @@ import {
 import { parseMeasurementInput } from "../../src/measurement/contracts.js"
 import { MeasurementContractError } from "../../src/measurement/errors.js"
 import { calculateMeasurementPolicyDigest } from "../../src/measurement/policy.js"
-import { createExperimentalPolicy, createStableInput, DIGEST_A } from "./fixtures.js"
+import { createProviderFixture } from "./fixed-horizon-fixtures.js"
+import { createStableInput } from "./fixtures.js"
 
 const digest = (character: string): string => `sha256:${character.repeat(64)}`
 
@@ -132,55 +133,29 @@ describe("confirmation readiness prerequisite boundaries", () => {
 describe("content-addressed policy and evidence", () => {
   it("changes the policy digest for every nested inferential setting", () => {
     // Given
-    const policy = enabledPolicy()
+    const policy = createProviderFixture().request.policy
     const digestBefore = calculateMeasurementPolicyDigest(policy)
     const variants = [
       { ...policy, fixed_horizon: { ...policy.fixed_horizon, alpha: 0.04 } },
       {
         ...policy,
+        fixed_horizon: { ...policy.fixed_horizon, minimum_meaningful_improvement: 0.06 },
+      },
+      {
+        ...policy,
+        fixed_horizon: { ...policy.fixed_horizon, non_inferiority_margin: 0.15 },
+      },
+      {
+        ...policy,
         completeness: { ...policy.completeness, maximum_case_drop_rate: 0.01 },
       },
       { ...policy, aa: { ...policy.aa, minimum_agreement: 0.81 } },
-      {
-        ...policy,
-        confirmation: {
-          ...policy.confirmation,
-          missingness: {
-            ...policy.confirmation.missingness,
-            maximum_arm_missing_rate_difference: 0.06,
-          },
-        },
-      },
     ]
 
     // When / Then
     for (const variant of variants) {
       expect(calculateMeasurementPolicyDigest(variant)).not.toBe(digestBefore)
     }
-  })
-
-  it("canonicalizes set-valued calibration references before policy hashing", () => {
-    // Given
-    const policy = enabledPolicy()
-    const references = [digest("c"), digest("d")]
-    const forward = {
-      ...policy,
-      confirmation: { ...policy.confirmation, calibration_bundle_digests: references },
-    }
-    const reverse = {
-      ...policy,
-      confirmation: {
-        ...policy.confirmation,
-        calibration_bundle_digests: [...references].reverse(),
-      },
-    }
-
-    // When
-    const forwardDigest = calculateMeasurementPolicyDigest(forward)
-    const reverseDigest = calculateMeasurementPolicyDigest(reverse)
-
-    // Then
-    expect(reverseDigest).toBe(forwardDigest)
   })
 
   it("has an ordering-invariant confirmation evidence digest", () => {
@@ -203,22 +178,6 @@ describe("content-addressed policy and evidence", () => {
     expect(reverse.content_digest).toBe(forward.content_digest)
   })
 })
-
-function enabledPolicy() {
-  const policy = createExperimentalPolicy()
-  return {
-    ...policy,
-    fixed_horizon: { ...policy.fixed_horizon, non_inferiority_margin: 0.15 },
-    confirmation: {
-      mode: "enabled" as const,
-      human_approved_non_inferiority_margin: 0.15,
-      gate_policy_digest: DIGEST_A,
-      baseline_pilot_digest: digest("b"),
-      calibration_bundle_digests: [digest("c")],
-      missingness: { active: true as const, maximum_arm_missing_rate_difference: 0.05 },
-    },
-  }
-}
 
 function confirmationPayload() {
   return {

@@ -2,18 +2,22 @@ import type { Dirent } from "node:fs"
 import type { ZodType } from "zod"
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { assertGateStatement } from "../../measurement/document-version.js"
 import {
   type ReadProjectByteBudget,
   readObservedProjectDirectory,
   resolveOptionalProjectDirectoryWithIdentity,
 } from "../../project/artifacts.js"
 import {
+  publishAuthenticatedArtifact,
   readAuthenticatedArtifact as readProjectAuthenticatedArtifact,
   writeAuthenticatedArtifact as writeProjectAuthenticatedArtifact,
 } from "../../project/authenticated-artifacts.js"
 import { ProjectError } from "../../project/errors.js"
+import { writeImmutableProjectJson } from "../../project/immutable-artifacts.js"
 import { calculateVerifierRuntimeDigest } from "../../verifier/docker-protocol.js"
 import { calculateNativeVerifierRuntimeDigest } from "../../verifier/native-runtime-identity.js"
+import { type GateStatement, gateRecord, hasGateRecord } from "../live-execution/plan-policy.js"
 import {
   type LocalAaPairCompletion,
   LocalAaPairCompletionSchema,
@@ -52,13 +56,14 @@ export type LocalAaFrozenFacts = Readonly<{
 export type LocalAaStore = Readonly<{
   paths: Readonly<{
     root: string
+    gate: string
     plan: string
     enrollment: string
     result: string
     completion: string
   }>
   readPlan(): Promise<LocalAaPairPlan | undefined>
-  writePlan(value: LocalAaPairPlan): Promise<void>
+  writePlan(value: LocalAaPairPlan, statement?: GateStatement): Promise<void>
   readEnrollment(): Promise<LocalAaPairEnrollment | undefined>
   writeEnrollment(value: LocalAaPairEnrollment): Promise<void>
   readProcessObservation(attemptId: string): Promise<LocalAaProcessObservation | undefined>
@@ -93,6 +98,7 @@ export function createLocalAaStore(input: CreateLocalAaStoreInput): LocalAaStore
   const paths = Object.freeze({
     root: pairRoot,
     plan: `${pairRoot}/plan.json`,
+    gate: `${pairRoot}/plan.gate.json`,
     enrollment: `${pairRoot}/enrollment.json`,
     result: `${pairRoot}/result.json`,
     completion: `${pairRoot}/completed.json`,
@@ -129,14 +135,31 @@ export function createLocalAaStore(input: CreateLocalAaStoreInput): LocalAaStore
     paths,
     readPlan: () =>
       read(paths.plan, LocalAaPairPlanSchema, verifyLocalAaPairPlan, LOCAL_AA_LIMITS.maxPlanBytes),
-    writePlan: (value) =>
-      write(
+    writePlan: async (value, statement: GateStatement = {}) => {
+      assertGateStatement("lock", statement.forSelfImprovementGate)
+      const state = await publishAuthenticatedArtifact(
+        input.projectRoot,
         paths.plan,
         LocalAaPairPlanSchema,
         verifyLocalAaPairPlan,
+        input.key,
         LOCAL_AA_LIMITS.maxPlanBytes,
         value,
-      ),
+        input.budget,
+      ).catch((cause) => {
+        throw localAaArtifactFailure(cause)
+      })
+      if (state === "created")
+        await writeImmutableProjectJson(input.projectRoot, paths.gate, gateRecord(value))
+      else
+        assertGateStatement(
+          "continue",
+          statement.forSelfImprovementGate,
+          await hasGateRecord(input.projectRoot, value.content_digest, paths.gate, {
+            budget: input.budget,
+          }),
+        )
+    },
     readEnrollment: async () =>
       assertArtifactAlias(
         await read(

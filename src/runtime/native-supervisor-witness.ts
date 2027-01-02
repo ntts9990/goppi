@@ -3,6 +3,7 @@ import { DigestSchema } from "../contracts/common.js"
 import { NativeAttemptIdSchema } from "./native-contracts.js"
 import { removeNativeRunDirectory } from "./native-run-directory.js"
 import { createNativeAttemptStore } from "./native-store.js"
+import type { NativeWorkload } from "./native-workload.js"
 
 const decimalSchema = z.string().regex(/^\d{1,20}$/u)
 
@@ -23,6 +24,18 @@ export const NativeDurableAttemptReferenceSchema = z
   .strict()
   .readonly()
 export type NativeDurableAttemptReference = z.infer<typeof NativeDurableAttemptReferenceSchema>
+
+/**
+ * Records the program of an attempt, for a later run that finds its directory after Goppi and this
+ * supervisor were killed. Without the record, that run keeps the directory.
+ */
+export async function persistNativeSupervisorWorkload(
+  reference: NativeDurableAttemptReference,
+  workload: NativeWorkload,
+): Promise<void> {
+  const store = await createNativeAttemptStore(reference.project_root)
+  await store.persistWorkload(reference.attempt_id, workload)
+}
 
 /**
  * Removes the run directory of an attempt whose process group is gone, then records the cleanup in

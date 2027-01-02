@@ -49,7 +49,9 @@ export async function createClaudeLoopbackProvider(
       return
     }
     const key = request.headers["x-api-key"]
-    if (key !== FAKE_CLAUDE_KEY || parsed.model !== MODEL || parsed.stream !== true) {
+    // After HTTP 404 the CLI asks once more without a stream. A provider refuses that request too.
+    const streams = parsed.stream === true || refusal !== undefined
+    if (key !== FAKE_CLAUDE_KEY || parsed.model !== MODEL || !streams) {
       response.writeHead(400).end()
       return
     }

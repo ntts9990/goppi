@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { exportBaselineDiscoveryV2 } from "../../../src/application/baseline-discovery/export-v2.js"
 import { renderBaselineDiscovery } from "../../../src/application/baseline-discovery/presentation.js"
 import { inspectBaselineDiscovery } from "../../../src/application/baseline-discovery/service.js"
+import { costText } from "../../../src/application/live-execution/cost-coverage.js"
 import * as declaredModel from "../../../src/application/live-execution/pi-declared-model.js"
+import { PiRequestApiSchema } from "../../../src/contracts/pi-declared-model.js"
 import {
   type FakeProviderFinish,
   type FakeProviderRequest,
@@ -16,6 +18,7 @@ import {
 } from "../../support/fake-openai-provider.js"
 import { exampleDeclaredModel } from "../../support/provider-selection.js"
 import {
+  expectOneRunCost,
   type FakeProviderProject,
   fakeProviderProject,
   pairedReport,
@@ -45,6 +48,10 @@ const PRICES = { input: 0.1, output: 0.5, cache_read: 0.1, cache_write: 0.1 } as
 /** One request of `LARGE_USAGE` costs 0.25 US dollars, which is the cap itself. */
 const CAP_PRICES = { input: 0.125, output: 1.25, cache_read: 0.125, cache_write: 0.125 } as const
 const CAP_USD = 0.25
+/** The prompt has the tokens of `LARGE_USAGE`, and the answer has none. */
+const NO_OUTPUT = { prompt_tokens: 1_000_000, completion_tokens: 0, total_tokens: 1_000_000 }
+/** A provider that did not count the answer can send `null`, which no API type allows. */
+const NULL_OUTPUT = { ...NO_OUTPUT, completion_tokens: null as unknown as number }
 const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => {
@@ -58,6 +65,8 @@ function project(
     finish?: (request: FakeProviderRequest) => FakeProviderFinish
     runner?: Readonly<Record<string, unknown>>
     endpoint?: string
+    provider?: Partial<Parameters<typeof fakeProviderProject>[0]["provider"]>
+    exploreCases?: number
   }>,
 ) {
   const { usage } = input
@@ -65,7 +74,9 @@ function project(
     provider: {
       usage: typeof usage === "function" ? usage : () => usage,
       ...(input.finish === undefined ? {} : { finish: input.finish }),
+      ...input.provider,
     },
+    ...(input.exploreCases === undefined ? {} : { exploreCases: input.exploreCases }),
     costCapUsd: CAP_USD,
     runner: { declared_model: exampleDeclaredModel({ prices: PRICES }), ...input.runner },
     ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
@@ -84,6 +95,13 @@ async function exportBaseline(projectRoot: string, alias: string) {
     aggregateCost: JSON.parse(await readFile(join(outputRoot, "export.json"), "utf8"))
       .aggregate_cost,
   }
+}
+
+function toolResults({ body }: FakeProviderRequest): number {
+  const items = body["messages"] ?? body["input"]
+  return Array.isArray(items)
+    ? items.filter(({ role, type }) => role === "tool" || type === "function_call_output").length
+    : 0
 }
 
 function requestKeys(input: FakeProviderProject): readonly string[] {
@@ -248,6 +266,105 @@ describe("cost cap at an OpenAI-compatible endpoint, with a real Pi and a fake p
     TIMEOUT_MS,
   )
 
+  const answers = (count: number) => (request: FakeProviderRequest) =>
+    toolResults(request) < count - 1 ? ("tool_calls" as const) : ("stop" as const)
+  const always = (finish: FakeProviderFinish) => () => finish
+  const answerCosts = [
+    // [answer, provider, requests, status, cost of the run, cost of the exported rows]
+    ["reasoning before the answer", { pieces: () => 3 }, 2, "reported_estimate", 0.03, 0.03],
+    ["several tool calls", { finish: answers(3) }, 6, "reported_estimate", 0.09, 0.09],
+    ["a cut answer", { finish: always("length") }, 2, "reported_estimate", 0.03, 0.03],
+    ["a refusal without text", { finish: always("refusal") }, 2, "reported_estimate", 0.03, 0.03],
+    // This attempt has no outcome, so it has no exported row. The export then claims no total.
+    [
+      "an empty answer with 0 tokens",
+      { answer: "", usage: () => NO_OUTPUT },
+      2,
+      "reported_estimate",
+      0.02,
+      null,
+    ],
+    // Goppi starts no other attempt after these.
+    ["text without an output count", { usage: () => NULL_OUTPUT }, 1, "lower_bound", 0.01, 0.01],
+    [
+      "a second answer without usage",
+      {
+        finish: answers(2),
+        usage: (n: number) => (n === 1 ? LARGE_USAGE : undefined),
+      },
+      2,
+      "lower_bound",
+      0.015,
+      0.015,
+    ],
+    // No answer came, so this is a failed request. Goppi goes on until its limit for failures.
+    ["an error", { refuse: () => ({ status: 500, text: "no" }) }, 2, "unknown", null, null],
+  ] as const
+  it.each([
+    ...PiRequestApiSchema.options.flatMap((api) =>
+      answerCosts
+        .filter(([name]) => api === "chat_completions" || name !== "an empty answer with 0 tokens")
+        .map((answerCost) => [api, ...answerCost] as const),
+    ),
+    // With this API, Pi gives an empty answer an empty text. Goppi then does not trust the count of 0.
+    [
+      "responses",
+      "an empty answer with 0 tokens",
+      { answer: "", usage: () => NO_OUTPUT },
+      1,
+      "lower_bound",
+      0.01,
+      0.01,
+    ] as const,
+  ])(
+    "with %s, shows the recorded cost and exports no unknown cost as a value after %s",
+    async (api, _name, provider, requests, status, runCost, rowCost) => {
+      const prices = { input: 0.01, output: 0.05, cache_read: 0.01, cache_write: 0.01 }
+      const setup = await project({
+        usage: LARGE_USAGE,
+        provider,
+        exploreCases: 2,
+        runner: { declared_model: exampleDeclaredModel({ prices, api }) },
+      })
+      const result = await (await prepareBaseline(setup)).execute()
+      expect(setup.provider.requests).toHaveLength(requests)
+      expect(new Set(setup.provider.requests.map(({ path }) => path))).toEqual(
+        new Set([api === "responses" ? "/v1/responses" : "/v1/chat/completions"]),
+      )
+      const view = await inspectBaselineDiscovery({ projectRoot: setup.root, alias: result.alias })
+      const reading = view.runner_reading
+      const known = reading?.cost_status === "reported_estimate"
+      expect(reading?.cost_status).toBe(status)
+      if (runCost === null) expect(reading?.cost_usd).toBeNull()
+      else expect(reading?.cost_usd).toBeCloseTo(runCost, 9)
+      expect(result).toMatchObject({
+        runner_reported_cost_usd: reading?.cost_usd,
+        cost_is_lower_bound: !known,
+      })
+      const shown = costText(runCost ?? 0)
+      expect(renderBaselineDiscovery(view)).toContain(
+        reading?.cost_status === "unknown"
+          ? "Reported cost: unknown."
+          : known
+            ? `Reported cost estimate: ${shown};`
+            : `Reported cost: total unknown; recorded lower bound ${shown}.`,
+      )
+      const { usages, aggregateCost } = await exportBaseline(setup.root, result.alias)
+      const rowCosts = usages.flatMap(({ reported_cost }) => reported_cost ?? [])
+      expect(rowCosts).toHaveLength(rowCost === null ? 0 : known ? 2 : 1)
+      expect(aggregateCost).toMatchObject(
+        rowCost === null
+          ? { status: "unknown", value: null, lower_bound: true }
+          : {
+              status: "reported_estimate",
+              value: expect.closeTo(rowCost, 9),
+              lower_bound: !known,
+            },
+      )
+    },
+    TIMEOUT_MS,
+  )
+
   it(
     "refuses a baseline prepared without prices before it uses the grant",
     async () => {
@@ -329,6 +446,7 @@ describe("cost cap at an OpenAI-compatible endpoint, with a real Pi and a fake p
         thinking_level_sent: "high",
         accounting: { cost: { cost_source: "user_declared_token_prices" } },
       })
+      expectOneRunCost(view.markdown, costText(attempts * attemptCostUsd))
       // The report and `run show` give the comparison result, the stop, the cost and the level.
       for (const shown of [view.markdown, text]) {
         expect(shown).toContain(
@@ -395,6 +513,7 @@ describe("cost cap at an OpenAI-compatible endpoint, with a real Pi and a fake p
         status: "not_measured",
         usage_coverage: { runner_attempts: 1, runner_attempts_with_unknown_cost: 1 },
       })
+      expectOneRunCost(view.markdown, "not measured")
       for (const shown of [view.markdown, text]) {
         expect(shown).toContain("Comparison result: not available (the evidence is incomplete)")
         expect(shown).toMatch(/cost estimate: not measured .*1 unknown cost/u)
@@ -420,7 +539,7 @@ describe("cost cap at an OpenAI-compatible endpoint, with a real Pi and a fake p
         usage_coverage: { partial_usage_attempts: 1 },
         cost_source: "user_declared_token_prices",
       })
-      expect(view.markdown).toContain("at least $0.3")
+      expectOneRunCost(view.markdown, "at least $0.3")
     },
     TIMEOUT_MS,
   )

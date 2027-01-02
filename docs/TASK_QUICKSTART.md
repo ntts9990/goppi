@@ -42,7 +42,7 @@
   참가자가 동의하기 전에는 참가자에게 키나 비용을 요구하지 않는다. 어떤 실행 옵션에도
   키를 쓰지 않는다.
 - **goppi 설치본.** 이 문서는 tarball 설치를 예로 든다. 받은 파일의 SHA-256을 받은 값과 맞춰 본다
-  (`shasum -a 256 ntts9990-goppi-0.0.6.tgz`).
+  (`shasum -a 256 ntts9990-goppi-0.0.7.tgz`).
 - **Docker 이미지 두 개.** 1절에서 만든다.
   - 시험과 gateway가 쓰는 Node 이미지
   - Pi 이미지. 설치한 패키지의 빌드 스크립트가 만든다.
@@ -67,13 +67,14 @@ npm --version
 모든 폴더는 심볼릭 링크가 없는 경로에 둔다. 보정, 시도, 평가, grant 폴더는 경로에 링크가 있으면
 거부된다. macOS의 `/tmp`는 링크이므로 그 아래에서 시작하지 않는다.
 
-아래 `npx --no-install goppi --version`의 출력은 `@ntts9990/goppi 0.0.6`이어야 한다.
+아래 `npx --no-install goppi --version`의 출력은 `@ntts9990/goppi 0.0.7`로 시작해야 한다.
+뒤에는 `(code 7172dc1addd1)`처럼 [설치된 코드의 번호](PAIRED_EXPORT.md#installed-code-number)가 붙는다.
 
 ```sh
 mkdir -p ~/goppi-first-use && cd ~/goppi-first-use
 cd "$(pwd -P)"
 npm init -y
-npm install /absolute/path/to/ntts9990-goppi-0.0.6.tgz
+npm install /absolute/path/to/ntts9990-goppi-0.0.7.tgz
 npx --no-install goppi --version
 docker pull node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
 bash node_modules/@ntts9990/goppi/docker/pi-1.8.0/build-and-inspect.sh
@@ -423,11 +424,19 @@ JSON에서는 `limits`와 `declared_reported_cost`(`measurement: "not_measured"`
   - 출력은 이 값을 `Limits:`와 따로 `Declared reported cost: 0.5 USD. It is a declaration, not a
     limit: …`로 적는다.
   - `task show`와 `task result --human`은 비용이 측정되지 않았다고 적는다.
-    `task check --human`과 `task run --human`은 몇 줄로 요약한다. 끝의 `Record:` 경로에서 전체 기록을 읽는다.
+    `task check --human`과 `task run --human`은 몇 줄로 요약한다. `Record:` 줄의 경로에서 전체 기록을 읽는다.
+    `task run`, `task evaluate`, `task check`가 `--human`으로 실패하면 마지막 줄에 다음에 할 일이 나온다.
+    한국어 로캘에서는 `고칠 방법:`, 그 밖에는 `Fix:`로 시작한다. 기록 파일에는 `remedy`로 남는다.
     실행 또는 판정을 중단하면 정리 안내가 즉시 표시된다. 정리가 끝나면 `ERROR:`로 시작하는 최종 요약이 뒤따른다.
     기록 저장 중 첫 신호도 즉시 표시된다. 이때 실행은 이미 끝났고, 종료 코드는 신호를 따른다.
     Goppi는 기록을 저장한 뒤 최종 요약을 쓰기 직전에 상태를 확정한다. 그 뒤에 온 신호는 결과를 바꾸지 않는다.
-    기록 저장이 실패하면 `Record: unavailable`을 표시한다. 이때 오류의 수정 안내를 따른다.
+    기록 저장이 실패하면 `Record: unavailable`을 표시한다. 이때도 마지막 줄의 안내를 따른다.
+    `task check`·`task evaluate`·`task run`의 기록은 임시 폴더(`TMPDIR`, 없으면 `/tmp`)의
+    `goppi-task-output-<사용자 번호>/<내용의 SHA-256>.json`에 있다. 폴더는 0700, 파일은 0600이라 본인만 읽는다.
+    결과가 같으면 같은 파일을 쓰고, 결과가 달라질 때만 파일이 하나 는다. Goppi는 기록을 지우지 않는다. 시스템이
+    임시 폴더를 비울 때까지 남으니, 오래 둘 기록은 다른 곳에 복사한다. 그 폴더나 기록 파일을 쓸 수 없으면(예: 다른
+    사용자가 같은 이름을 먼저 만들었거나, 기록 파일의 내용이나 권한이 바뀌었을 때) 건드리지 않고, 부를 때마다 새 폴더 `goppi-task-output-<임의의 여섯 글자>/record.json`에
+    저장한다. 없는 task는 화면에 모두 보이므로 기록을 남기지 않고 `Record: none.`이라고 적는다. 할 일은 마지막 줄에 나온다.
     `task run`의 JSON에서는 `limits.cost: "not_measured"`다.
   - `task result`의 JSON과 MCP `goppi_get_task`는 정책의 선언값을 `attempt.declared_reported_cost`
     (`measurement: "not_measured"`)로 싣는다.
@@ -534,7 +543,8 @@ gateway는 정책의 예산을 넘는 요청을 공급자에 보내지 않고 �
 끝난다. 패치는 봉인되지도 평가되지도 않고(`not_eligible`), `task run`은 exit 3으로 끝난다.
 
 - `task recover`와 `task result --human`은 `Budget:` 줄에 예산과 다음 행동을 적는다.
-  `task run --human`은 `ERROR:` 이유와 `Record:` 경로를 적는다. 해당 기록의 `full_text`에서 `Budget:` 줄을 읽는다.
+  `task run --human`은 `ERROR:` 이유와 `Record:` 경로를 적고, 마지막 줄에 다음에 할 일을 적는다.
+  자세한 내용은 해당 기록의 `full_text`에 있는 `Budget:` 줄에서 읽는다.
   - JSON에서는 `task result`의 `attempt.reason_code`다. `task run`과 `task recover`의 JSON에는 gateway의
     거부 이유가 `model_completion.reason`으로 있다(예: `request_bytes`).
   - MCP `goppi_get_task`에서는 판정의 `reason_codes`이고, 다음 행동에 `create_new_task`가 함께 실린다.
@@ -557,10 +567,12 @@ gateway는 정책의 예산을 넘는 요청을 공급자에 보내지 않고 �
 live ledger의 attempt.live.model_completion.reason이 deadline이면 gateway가 기록한 workload 마감이다.
 이는 gateway 요청 예산과 다른 시간 한도이며, 한 번뿐인 시도는 소비된다. task recover와
 task result --human은 Time limit: 줄에 이유와 다음 행동을 적는다. task run --human은
-`Record:` 경로를 적는다. 기록의 `full_text`에 Time limit: 줄이 있다. MCP goppi_get_task 결과는
+`Record:` 경로와 다음에 할 일을 적는다. 기록의 `full_text`에 Time limit: 줄이 있다. MCP goppi_get_task 결과는
 inspect_attempt_result 뒤에 create_new_task를 더한다. 새 과제에서 workload_timeout_ms를 늘리거나 작업을
-더 작은 과제로 나눈다. 일반 attempt.outcome: timeout은 어느 한도가 끝났는지 특정하지 않으므로 이 안내나
-create_new_task를 덧붙이지 않는다.
+더 작은 과제로 나눈다. 일반 attempt.outcome: timeout은 어느 한도가 끝났는지 특정하지 않는다. 그래서
+task result에는 이 안내가 없고 create_new_task도 덧붙이지 않는다. task run --human은 어느 한도인지 알 수
+없다고 밝히고, 새 과제에서 해 볼 수 있는 두 가지(작업 나누기, workload_timeout_ms 늘리기)를 적는다.
+gateway가 그 전에 공급자 오류를 기록했으면 task run --human은 그 오류를 고칠 방법을 적는다.
 task policy JSON의 limits.exchange_budget_bytes는 같은 고정 524288바이트 한도를 나타내며, 봉인 정책 입력 필드는 아니다.
 
 ## 걸린 시간(2026-11-23 작성자 리허설, 과제 5개)

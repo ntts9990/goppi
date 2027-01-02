@@ -4,12 +4,18 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { initializeProject } from "../../../src/application/init.js"
-import { runLocalDockerCycle } from "../../../src/application/live-execution/cycle.js"
-import { createLocalDockerCyclePlan } from "../../../src/application/live-execution/plan.js"
+import {
+  readCycleProjectConfig,
+  runLocalDockerCycle,
+} from "../../../src/application/live-execution/cycle.js"
+import {
+  createLocalDockerCyclePlan,
+  storeLocalDockerCyclePlan,
+} from "../../../src/application/live-execution/plan.js"
 import { activateWorkspaceAuthority } from "../../../src/project/workspace-authority-store.js"
 import { createFixture } from "../cycle-fixtures.js"
 import { storageInventory } from "./holdout-exposure-fixtures.js"
-import { fixtureAuthoring } from "./stored-run-fixtures.js"
+import { defaultFixtureStageCases, fixtureAuthoring } from "./stored-run-fixtures.js"
 
 const roots = new Set<string>()
 const config = ".goppi/config.json"
@@ -25,13 +31,22 @@ async function fixture() {
   await mkdir(join(root, "harness"))
   await initializeProject(root, "./harness")
   const cycle = createFixture(root)
-  const plan = createLocalDockerCyclePlan(fixtureAuthoring("v1", 1), {
+  const plan = createLocalDockerCyclePlan(fixtureAuthoring("v5", 1), {
+    forSelfImprovementGate: true,
     approvedDraftDigest: cycle.input.approved_draft_digest,
     proposalDigest: cycle.input.patch.content_digest,
+    stageCases: defaultFixtureStageCases(),
   })
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
   const resolveCredential = vi.fn(async () => ({}))
   const run = () =>
-    runLocalDockerCycle({ projectRoot: root, plan, runAlias: "config-recovery", resolveCredential })
+    runLocalDockerCycle({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      runAlias: "config-recovery",
+      resolveCredential,
+    })
   return { root, run, resolveCredential }
 }
 
@@ -45,20 +60,26 @@ describe("cycle project configuration preflight", () => {
     expect(resolveCredential).not.toHaveBeenCalled()
   })
 
-  it.each(["missing config", "missing .goppi directory"])(
-    "refuses %s before creating run artifacts or resolving credentials",
-    async (missing) => {
-      const { root, run, resolveCredential } = await fixture()
-      await rm(join(root, missing === "missing config" ? config : ".goppi"), {
-        recursive: true,
-        force: true,
-      })
-      const before = await storageInventory(root)
-      await expect(run()).rejects.toMatchObject({ code: "PROJECT_CONFIG_MISSING" })
-      expect(await storageInventory(root)).toEqual(before)
-      expect(resolveCredential).not.toHaveBeenCalled()
-    },
-  )
+  it("refuses a missing config before creating run artifacts or resolving credentials", async () => {
+    const { root, run, resolveCredential } = await fixture()
+    await rm(join(root, config))
+    const before = await storageInventory(root)
+    await expect(run()).rejects.toMatchObject({ code: "PROJECT_CONFIG_MISSING" })
+    expect(await storageInventory(root)).toEqual(before)
+    expect(resolveCredential).not.toHaveBeenCalled()
+  })
+
+  it("refuses the missing gate record before reading config when .goppi is gone", async () => {
+    const { root, run, resolveCredential } = await fixture()
+    await rm(join(root, ".goppi"), { recursive: true })
+    const before = await storageInventory(root)
+    await expect(run()).rejects.toMatchObject({ code: "VERSION_ONLY_FOR_THE_GATE" })
+    await expect(readCycleProjectConfig(root)).rejects.toMatchObject({
+      code: "PROJECT_CONFIG_MISSING",
+    })
+    expect(await storageInventory(root)).toEqual(before)
+    expect(resolveCredential).not.toHaveBeenCalled()
+  })
 
   it.each(["malformed JSON", "invalid schema", "invalid digest"])(
     "classifies %s without changing project storage",

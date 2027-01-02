@@ -90,6 +90,7 @@ async function runCycle(
     },
   })
   const result = await runLocalDockerCycle({
+    forSelfImprovementGate: true,
     projectRoot: root,
     plan: project.plan,
     runAlias: "docker-declared-model",

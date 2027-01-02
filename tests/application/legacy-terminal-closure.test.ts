@@ -35,8 +35,8 @@ const repeatedRunFixtures = createLegacyTerminalClosureFixtures(new Set<string>(
 // These cases run native cycles and write authenticated graphs, work bound by CPU and file
 // system calls, not waits: 70 s of CPU over 88 s of one local run. The heaviest took 17 to 24 s on
 // CI runners (runs 45234630439, 45235668768, 45244812298), 1.3 times short of a 30 s limit, and
-// past it on a loaded host. 90 s still ends a hang.
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 })
+// past it on a loaded host. 150 s still ends a hang.
+vi.setConfig({ testTimeout: 150_000, hookTimeout: 90_000 })
 
 afterEach(async () => {
   await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })))
@@ -64,6 +64,7 @@ describe("legacy terminal evidence closure", () => {
     beforeAll(async () => {
       const project = await repeatedRunFixtures.nativeFixture(false, 2)
       const result = await runLocalNativeCycle({
+        forSelfImprovementGate: true,
         projectRoot: project.root,
         plan: project.plan,
         runAlias: "terminal-native-repeats",
@@ -141,6 +142,7 @@ describe("legacy terminal evidence closure", () => {
   it("includes a recorded holdout receipt from a terminal v4 result", async () => {
     const project = await nativeFixture(true)
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-v4",
@@ -168,6 +170,7 @@ describe("legacy terminal evidence closure", () => {
   it("backs up a fully authenticated terminal graph and restores it as non-runnable evidence", async () => {
     const project = await nativeFixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-complete",
@@ -305,6 +308,7 @@ describe("legacy terminal evidence closure", () => {
   it("backs up a synthetic authenticated Docker terminal graph without a Docker daemon", async () => {
     const project = await nativeFixture()
     const native = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "docker-source-native",
@@ -317,6 +321,7 @@ describe("legacy terminal evidence closure", () => {
     await rm(join(dockerRoot, ".goppi/runs/by-alias/docker-source-native.json"))
     await rm(join(dockerRoot, `.goppi/runs/${native.cycle.run_id.slice(7)}/local-result.json`))
     const prepared = await prepareLocalDockerCycle({
+      forSelfImprovementGate: true,
       projectRoot: dockerRoot,
       plan: project.dockerPlan,
       runAlias: "docker-historical",
@@ -525,6 +530,7 @@ describe("legacy terminal evidence closure", () => {
   it("accepts a sealed paused run only with its authenticated fixed scope proof", async () => {
     const project = await nativeFixture()
     const result = await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-paused",
@@ -549,6 +555,7 @@ describe("legacy terminal evidence closure", () => {
   it("runs archive, restore, show, and exact re-export through the CLI after source removal", async () => {
     const project = await nativeFixture()
     await runLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "terminal-cli",

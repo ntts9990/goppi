@@ -44,6 +44,7 @@ import { executeReadQuery } from "../../../src/application/run-query.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../../src/evalset/local-authoring.js"
 import { assignSplit } from "../../../src/evalset/split.js"
+import { developmentStageCaseIds } from "../../../src/evalset/stage-partition.js"
 import { sealStageStopReceipt } from "../../../src/measurement/receipts.js"
 import { readProjectFile } from "../../../src/project/artifacts.js"
 import { ManualCycleResultSchema } from "../../../src/report/contracts.js"
@@ -164,6 +165,7 @@ describe("stored local evidence source inspection", () => {
       }))
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: fixture.root,
           plan: fixture.plan,
           runAlias: "local-source-inspection",
@@ -223,6 +225,7 @@ describe("stored local evidence source inspection", () => {
       }))
       await expect(
         runLocalDockerCycle({
+          forSelfImprovementGate: true,
           projectRoot: fixture.root,
           plan: fixture.plan,
           runAlias: "local-source-inspection",
@@ -264,6 +267,7 @@ describe("stored local evidence source inspection", () => {
     }
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         runAlias: "local-source-inspection",
@@ -326,6 +330,7 @@ describe("stored local evidence source inspection", () => {
       },
     }
     const replayed = await runLocalDockerCycle({
+      forSelfImprovementGate: true,
       projectRoot: fixture.root,
       plan: fixture.plan,
       runAlias: "local-source-inspection",
@@ -447,6 +452,7 @@ describe("stored local evidence source inspection", () => {
 
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         runAlias: "local-source-inspection",
@@ -499,6 +505,7 @@ describe("stored local evidence source inspection", () => {
 
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         runAlias: "local-source-inspection",
@@ -600,6 +607,7 @@ describe("stored local evidence source inspection", () => {
     })
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: repeatClaim.root,
         plan: repeatClaim.plan,
         runAlias: repeatClaim.result.reservation.alias,
@@ -1241,6 +1249,7 @@ describe("stored local evidence source inspection", () => {
     roots.add(project.root)
     scripted.executor = isolatedScriptedExecutor().executor
     const result = await runLocalDockerCycle({
+      forSelfImprovementGate: true,
       projectRoot: project.root,
       plan: project.plan,
       runAlias: "closed-repeated-scope",
@@ -1407,6 +1416,7 @@ async function completedFixture(
           },
         }
   const result = await runLocalDockerCycle({
+    forSelfImprovementGate: true,
     projectRoot: project.root,
     plan: project.plan,
     runAlias: "local-source-inspection",
@@ -1507,7 +1517,7 @@ async function nonIsolatedCompletedFixture() {
     project.root,
     createLocalDockerCyclePlan(
       {
-        schema: "goppi.local_docker_cycle_plan_authoring.v1",
+        schema: "goppi.local_docker_cycle_plan_authoring.v5",
         plan_id: "shared-process-plan",
         approved_draft: "shared-process-evalset",
         proposal: "existing-proposal",
@@ -1519,14 +1529,18 @@ async function nonIsolatedCompletedFixture() {
         gate_policy: gatePolicy,
       },
       {
+        forSelfImprovementGate: true,
         approvedDraftDigest: approved.receipt.draft_digest,
         proposalDigest: project.plan.proposal,
+        stageCases: developmentStageCaseIds(approved.partition),
       },
     ),
+    { forSelfImprovementGate: true },
   )
   const executor = isolatedScriptedExecutor()
   scripted.executor = executor.executor
   const result = await runLocalDockerCycle({
+    forSelfImprovementGate: true,
     projectRoot: project.root,
     plan,
     runAlias: "shared-process-run",

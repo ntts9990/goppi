@@ -201,6 +201,8 @@ export const INPUT_CAUSE_TEXT: Readonly<Record<string, string>> = {
   json_invalid: "the file is not valid JSON",
   unreadable: "the file could not be read",
   schema_invalid: "its fields do not match the schema",
+  input_types_unsupported:
+    "goppi task sends only text to the model and does not use input_types; remove it, and give the task no image that the model must see",
   provider_unsupported: "provider must be openai_compatible",
   endpoint_invalid: "endpoint must be a canonical HTTPS base URL on a public DNS hostname",
   model_invalid: "model must be a non-empty safe model identifier",

@@ -5,13 +5,22 @@ import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { PiCostSourceSchema } from "../../contracts/pi-declared-model.js"
 import { ProviderCredentialEnvNameSchema } from "../../contracts/pi-provider.js"
 import { ProviderErrorCountsSchema } from "../../contracts/provider-error.js"
-import { BaselineResponseModelSchema } from "../../contracts/response-model.js"
+import {
+  BaselineResponseModelSchema,
+  BaselineSelectedModelSchema,
+} from "../../contracts/response-model.js"
 import { RunnerReportSchema, usesOneCliVersion } from "../../runner/runner-report.js"
 import {
   NativeHarnessSnapshotBindSchema,
   NativeHarnessSnapshotBindV2Schema,
 } from "../../runtime/native-contracts.js"
 import { CutAnswerCountsSchema } from "../live-execution/answer-stop.js"
+import {
+  type EarlyStopCause,
+  EarlyStopCauseSchema,
+  GradingEndSchema,
+} from "../live-execution/early-stop.js"
+import { ImageDeliveryCountsSchema } from "../live-execution/image-delivery.js"
 import {
   ClaudeAccountProfileMaterialSchema,
   ClaudeAccountRunnerSchema,
@@ -41,6 +50,44 @@ export const BaselineRetentionProfileSchema = z.enum([
   "audit_private",
   "full_trace_private",
 ])
+
+/**
+ * Observational progress emitted while `executeBaselineDiscovery` runs cases and grades answers.
+ * Carries only public case identifiers, counts, and connectivity wait facts — never answers,
+ * prompts, credentials, or pass/fail verdicts.
+ */
+export type BaselineProgressEvent =
+  | Readonly<{
+      phase: "case_running"
+      alias: string
+      case_id: string
+      index: number
+      total: number
+    }>
+  | Readonly<{
+      phase: "grading_started"
+      alias: string
+      finished_cases: number
+      planned_cases: number
+      stop_cause?: EarlyStopCause
+    }>
+  | Readonly<{
+      phase: "case_grading"
+      alias: string
+      case_id: string
+      index: number
+      total: number
+    }>
+  | Readonly<{
+      phase: "transport_wait"
+      alias: string
+      run_id: string
+      attempt_id: string
+      outcome: "waiting" | "connected" | "budget_exhausted"
+      probes: number
+      waited_seconds: number
+      budget_seconds: number
+    }>
 
 const budgetSchema = z
   .object({
@@ -369,6 +416,16 @@ export const BaselineGrantConsumptionSchema = consumptionPayloadSchema
 
 export type BaselineGrantConsumption = z.infer<typeof BaselineGrantConsumptionSchema>
 
+/**
+ * Why the session loop ended early, and, when the grading of the finished sessions was cut off,
+ * by what. Optional and never defaulted, written only by a run that stopped: a result sealed
+ * before it existed omits the key and keeps its exact bytes.
+ */
+const BaselineStopSchema = z
+  .object({ cause: EarlyStopCauseSchema, grading_ended_by: GradingEndSchema.optional() })
+  .strict()
+  .readonly()
+
 const resultPayloadV1Schema = z
   .object({
     schema: z.literal("goppi.baseline_discovery_result.v1"),
@@ -384,6 +441,7 @@ const resultPayloadV1Schema = z
     observed_true: z.number().int().nonnegative(),
     observed_false: z.number().int().nonnegative(),
     missing: z.number().int().nonnegative(),
+    stop: BaselineStopSchema.optional(),
     fresh_runner_attempts_started: z.number().int().nonnegative(),
     pi_reported_cost_usd: z.number().finite().nonnegative(),
     cost_is_lower_bound: z.boolean(),
@@ -427,6 +485,7 @@ export const BaselineDiscoveryResultV1Schema = resultPayloadV1Schema
         value.observation_refs.length
     )
       context.addIssue({ code: "custom", message: "baseline discovery observation mismatch" })
+    checkResultStop(value, context)
   })
 
 const resultPayloadV2Schema = z
@@ -452,6 +511,7 @@ const resultPayloadV2Schema = z
     observed_true: z.number().int().nonnegative(),
     observed_false: z.number().int().nonnegative(),
     missing: z.number().int().nonnegative(),
+    stop: BaselineStopSchema.optional(),
     fresh_runner_attempts_started: z.number().int().nonnegative(),
     /** `null` means that the cost is unknown and that not even a part of it was reported. */
     runner_reported_cost_usd: z.number().finite().nonnegative().nullable(),
@@ -486,8 +546,12 @@ const resultPayloadV2Schema = z
      */
     cut_answers: CutAnswerCountsSchema.optional(),
     provider_errors: ProviderErrorCountsSchema.optional(),
+    /** Absent when no attempt recorded an image, as in each result of Goppi 0.0.6 and earlier. */
+    image_delivery: ImageDeliveryCountsSchema.optional(),
     /** Absent when the names were not checked, as in each result of Goppi 0.0.5 and earlier. */
     response_model: BaselineResponseModelSchema.optional(),
+    /** Absent when no Pi attempt started, and in each result of Goppi 0.0.6 and earlier. */
+    selected_model: BaselineSelectedModelSchema.optional(),
     baseline_evidence: z.json().optional(),
     observation_refs: z
       .array(
@@ -511,6 +575,7 @@ export const BaselineDiscoveryResultV2Schema = resultPayloadV2Schema
   .superRefine((value, context) => {
     checkNativeAaContent(value, "baseline-discovery-result-v2", context)
     checkResultCounts(value, context)
+    checkResultStop(value, context)
     checkRunnerReports(value, context)
     checkPiRunnerFacts(value, context)
     checkRunnerAttemptCounts(value, context)
@@ -630,6 +695,23 @@ function isSchema(input: unknown, schema: string): boolean {
   return typeof input === "object" && input !== null && Reflect.get(input, "schema") === schema
 }
 
+/** Only a run that stopped names a cause, and the budget cause is the budget stop. */
+function checkResultStop(
+  value: {
+    status: "complete" | "partial"
+    terminal_reason: "completed" | "budget" | "partial"
+    stop?: { cause: string } | undefined
+  },
+  context: z.RefinementCtx,
+) {
+  if (value.stop === undefined) return
+  if (
+    value.status !== "partial" ||
+    (value.stop.cause === "rollout_budget") !== (value.terminal_reason === "budget")
+  )
+    context.addIssue({ code: "custom", message: "baseline discovery stop mismatch" })
+}
+
 function checkRunnerReports(
   value: Pick<
     z.output<typeof resultPayloadV2Schema>,
@@ -659,6 +741,7 @@ function checkPiRunnerFacts(
     | "cost_source"
     | "runner_profile"
     | "runner_reported_cost_usd"
+    | "selected_model"
     | "thinking_level_sent"
   >,
   context: z.RefinementCtx,
@@ -667,7 +750,9 @@ function checkPiRunnerFacts(
     context.addIssue({ code: "custom", message: "an unknown cost must be marked as incomplete" })
   if (
     value.runner_profile !== PI_1_8_0_PROFILE_DESCRIPTOR.runnerProfile &&
-    (value.cost_source !== undefined || value.thinking_level_sent !== undefined)
+    (value.cost_source !== undefined ||
+      value.thinking_level_sent !== undefined ||
+      value.selected_model !== undefined)
   )
     context.addIssue({ code: "custom", message: "baseline discovery Pi runner fact mismatch" })
 }
@@ -675,7 +760,11 @@ function checkPiRunnerFacts(
 function checkRunnerAttemptCounts(
   value: Pick<
     z.output<typeof resultPayloadV2Schema>,
-    "cut_answers" | "fresh_runner_attempts_started" | "planned_cases" | "provider_errors"
+    | "cut_answers"
+    | "fresh_runner_attempts_started"
+    | "image_delivery"
+    | "planned_cases"
+    | "provider_errors"
   >,
   context: z.RefinementCtx,
 ) {
@@ -690,6 +779,8 @@ function checkRunnerAttemptCounts(
     value.fresh_runner_attempts_started
   )
     context.addIssue({ code: "custom", message: "baseline discovery provider error mismatch" })
+  if ((value.image_delivery?.attempts_with_images ?? 0) > value.fresh_runner_attempts_started)
+    context.addIssue({ code: "custom", message: "baseline discovery image mismatch" })
 }
 
 function checkResultCounts(

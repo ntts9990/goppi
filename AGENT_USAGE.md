@@ -37,11 +37,12 @@ goppi --version
 ```
 
 - Keep `@latest`. Without it, npm can install an older goppi, without a message, if the newest goppi does not accept your Node.js.
+- If the user has an older goppi and an unfinished run, do not update first. Finish the run with the version that started it. Versions `0.0.x` do not keep backward compatibility. See [Versions and compatibility](https://github.com/ntts9990/goppi/blob/main/README.md#versions-and-compatibility).
 - If npm stops with `EACCES`, do not use `sudo`. Add `--prefix "$HOME"/.local` to the npm command. Then run `export PATH="$HOME"/.local/bin:"$PATH"`.
 - If your 26.x version is too old, `goppi try` stops with `NODE_VERSION_UNSUPPORTED`. The message gives the versions that work.
 - On Ubuntu, a script can install all the parts. See [Install with an agent](https://github.com/ntts9990/goppi/blob/main/README.md#install-with-an-agent).
 
-Install `eosa`. You must have [uv](https://docs.astral.sh/uv/). If uv or Node.js is not installed, tell the user before you install it. The second line is necessary because a terminal that is already open does not always find `eosa`.
+Install `eosa`. You must have [uv](https://docs.astral.sh/uv/). If uv or Node.js is not installed, tell the user before you install it. The second line is necessary because a terminal that is already open does not always find `eosa`. The first command below downloads numpy and scipy, up to about 50 MB. On a slow connection, this can take several minutes. Do not stop it. Set the time limit of your tool to 10 minutes before you run it.
 
 ```sh
 uv tool install eosa@latest
@@ -57,10 +58,10 @@ eosa --version
 
 If the user gives you a result, read that first. If the user asks about a result that they do not give you, or about "this" without a name, for example "Can I adopt this?", look first for a run. In the directory where you started, run `find . -maxdepth 3 -type d -name .goppi`. Look in the parent directories also. Each directory that contains `.goppi` is a goppi project. The question is then usually about a run in such a project, and not about goppi itself. Read the run before you answer, and say which project and which run you read.
 
-- If the only run is the example of goppi, give its result, and say that it is not a change of the user. The result of the example has the line `Limitation: Synthetic conformance only`.
-- If `goppi run list` shows 0 runs, look in `.goppi/baseline-discoveries` and `.goppi/external-paired`. Each directory there has the name of a stored result. Read it with `goppi baseline inspect --run 'NAME' --human` or `goppi assessment paired-show --assessment 'NAME' --json`. In the output of the second command, `value` in `data.rows` is 1 for a pass, 0 for a failure and `null` for no result, for each case, version (`arm`) and run (`repeat_index`). Do not use its `--human` text for your answer. It gives only counts, and `grader failures: 0` does not mean that no answer failed. goppi makes no decision about these answers. The second command gives `refused` if the answers are not graded yet.
+- If the only result is the example of goppi, give its result, and say that it is not a change of the user. The synthetic example prints `(synthetic example, not model or harness evidence)` in `goppi try` and `Synthetic conformance only. This does not measure model efficacy.` in stored views (legacy `--scenario policy-better` prints `Limitation: Synthetic conformance only`).
+- `goppi run list` shows runs only. Also if it shows runs, look in `.goppi/baseline-discoveries`, `.goppi/external-paired` and `.goppi/external` of each project. If they do not exist, there are no such results. Each directory there has the name of a stored result. Read it with `goppi baseline inspect --run 'NAME' --human` or `goppi assessment paired-show --assessment 'NAME' --human`. The second command shows, for each version, how many results passed, failed, are missing, had a format error, or got no value from the grader. It also shows how many cases changed between pass and fail in the first run. Only `failed` counts failed answers. A pair that is `not compared` can hide a lost pass: tell the user about it. If the command succeeds but no line starts with `Baseline:`, goppi is 0.0.6 and does not show these counts. Count them from `--json`. For each case, use `--json`: `value` in `data.rows` is 1 for a pass, 0 for a failure and `null` for no result, for each case, version (`arm`) and run (`repeat_index`). goppi makes no decision about these answers. The second command gives `refused` if the answers are not graded yet. Read a result in `.goppi/external` with `goppi external show --import 'NAME' --human`. If it has three stages, use `goppi external staged-show --import 'NAME' --human`. The first command gives counts and makes no decision. The second command gives the state and the result of each stage.
 - If you find no result, say so. It can be in a different directory. In this case, and if there is only the example, ask if the user means goppi itself, a run in a different directory, or a change that is not compared yet.
-- If there are more runs, give the name and the result of each, and ask which one the user means.
+- If there is more than one run or stored result, give the name and the result of each, and ask which one the user means.
 
 | The user asks you to | Go to |
 | --- | --- |
@@ -83,10 +84,9 @@ The example can take one to three minutes. If the computer is busy, it takes lon
 
 ```sh
 goppi try --scenario worse --human
-(cd goppi-try && goppi gate --run try-1 --human)
 ```
 
-`goppi try` makes the directory `goppi-try` and exits with 0. `goppi gate` prints `goppi gate: rejected` and exits with 3. **This is the correct result.** goppi found the worse version. The installation is not broken.
+`goppi try` makes the directory `goppi-try`, runs the comparison, exports paired exchange v4, runs the installed `eosa check-result`, saves the raw `eosa` JSON to `goppi-try/.goppi/eosa-checks/try-1.json`, and prints one conclusion line, the reason, the JSON path, and the next action. With `eosa` installed, it prints `Result: worse; gate rejected; eosa checked` (and `(cd goppi-try && goppi gate --run try-1 --human)` exits with 3). Without `eosa`, it prints `eosa not checked (eosa_not_found)` with installation advice and `goppi gate` exits with 3. **This is the correct result for the worse example.** goppi found the worse version. The installation is not broken.
 
 `goppi-try` holds one example. The same command shows the stored result again. A different scenario in the same directory stops with `SCENARIO_CONFLICT`. Give it a new directory, for example `goppi try --dir goppi-better --human`.
 
@@ -104,20 +104,16 @@ The first command gives the names of the runs. The second command gives the resu
 
 ### Check a run with eosa
 
-This check does not start automatically. `eosa` uses the installed `goppi` to read the export, so you must have the two commands. Run this block as one command, because the later lines use `export_dir`.
+For comparison runs (`measurement_policy.v3`), `goppi try` and `goppi gate --run <alias> --human` automatically export paired exchange v4, run the installed `eosa check-result`, reconcile `eosa`'s `goppi` block against goppi's own result (showing the worse side on any disagreement), and save the raw `eosa` JSON under `.goppi/eosa-checks/<alias>.json` so large JSON output does not fill your context.
 
 ```sh
-export_dir="$(pwd -P)/goppi-export"
-(cd goppi-try && goppi run export-paired --run try-1 --output "$export_dir" --json) &&
-eosa audit-trajectory --exchange "$export_dir" --json > eosa-result.json &&
-node -e 'const r = JSON.parse(require("fs").readFileSync("eosa-result.json", "utf8")); console.log(JSON.stringify({ state: r.state, populations: r.populations, cycle: r.cycle, authority: r.authority, limits: r.interpretation_limits }, null, 2))'
+(cd goppi-try && goppi gate --run try-1 --human)
 ```
 
-The block exits with 0. If one command fails, the next commands do not run. Do not print `eosa-result.json`. It is one line of about 94 kB for this example and it can fill your context. The last command prints only the important parts.
-
-- `--output` must be a new absolute path outside the project. goppi refuses a relative path, a path with `..`, a path in `goppi-try` and a directory that exists. For a different run, use a new name in place of `goppi-export`.
-- `eosa` refuses a path that goes through a symbolic link (`CAPTURE_ROOT_SYMLINK_REJECTED`). On macOS, `/tmp` is a symbolic link. `pwd -P` gives the real path.
-- `eosa` shows the pairs, the outcomes and the limits. Get the result of goppi, for example `rejected`, from `goppi gate`, not from `eosa`. In `cycle`, the status `stopped` is usual. Each finished run that is not `confirmed` has it. It is not an error.
+- `goppi gate` exits with `4` (`human_review_required`, `merge_authorized: false`) only when `eosa` checked the v4 exchange, passed, agreed with goppi, and concluded `human_review_required`.
+- `goppi gate` exits with `3` (`rejected`) whenever `eosa` is missing, its first two version numbers differ, the format is unsupported, the check failed or rejected the record, or `eosa`'s `goppi` block disagrees with goppi.
+- When `eosa` is skipped because of a version mismatch or unsupported format, read the `Selected eosa:` line to see which binary on `PATH` was picked. When a directory is world-writable, follow the `chmod` guidance in the output.
+- Do not dump the entire saved `.goppi/eosa-checks/<alias>.json` file into your context if it is large; read only the summary fields you need.
 
 ### Compare a change of the user
 
@@ -144,34 +140,36 @@ If the user has only one final answer to check, use [Assess one final answer](ht
 
 ## How to read the result
 
-Read the word after `goppi gate:` first. Then read the lines `Comparison result:` and `Required conditions:`, if they are there. The exit code alone is not sufficient.
+For default comparison runs (`measurement_policy.v3` / `goppi.local_run_view.v7`), read the first line of `goppi gate` first — for example `better (improvement_met, held_in). ... Gate human_review_required (eosa checked, exit 4).` or `worse (decline_confirmed, held_in). ... Gate rejected (result_not_accepted; eosa checked, exit 3).` — then read the `Eosa check:` and `Eosa JSON:` lines. For legacy self-improvement gate runs (`measurement_policy.v2`, such as `--scenario policy-better`), read the word after `goppi gate:` first, then read `Comparison result:` and `Required conditions:`, if they are there. The exit code alone is not sufficient.
 
-**If `Comparison result:` is `worse`, tell the user that the version after the change was worse in this run, also when the exit code is 0 or 2.**
+**If the comparison result is `worse` (on the first line of a v7 run or after `Comparison result:` on a legacy v6 run), tell the user that the version after the change was worse in this run, also when the exit code is 0 or 2.**
 
 | `goppi gate` prints | Exit code | Meaning | Tell the user |
 | --- | --- | --- | --- |
 | `rejected` | 3 | The change did not pass the rules of the plan, or the run stopped at a limit. This word alone does not mean that the change was worse. | If a line starts with `Required conditions: failed`, read the first point below this table. If not: goppi rejected the change. Give the observed change, the comparison result and the number of pairs. The user decides to keep the old version, or to revise the change and compare again. |
-| `improvement_observed` | 4 | The change was better in this run. This is not confirmed. | This is not an approval. A person must review the result. |
+| `human_review_required` | 4 | Comparison run (`measurement_policy.v3`) passed `eosa check-result` and both agreed. | This is not an approval. A person must inspect the report and the saved `eosa` JSON before adopting the change. |
+| `improvement_observed` | 4 | Legacy self-improvement gate run (`measurement_policy.v2`): the change was better in this run, not confirmed. | This is not an approval. A person must review the result. |
 | `indeterminate` | 2 | The data does not give an answer. | There is no conclusion, also if `Observed change` or `Comparison result` is `better`. If `Comparison result` is `worse`, say that. |
 | `incomplete` | 2 | A stage did not finish, or results are missing. For example, `goppi try` was stopped and then started again in the same directory. | There is no conclusion. Run the example again in a new directory. For a real run, ask the user first. |
 | `screened` or `confirmed` | 0 | The change passed the checks of the plan that ran. `screened` means that the run stopped before its last stage. | This is not an approval. A person must review the result. Give the limits, and say if the last stage did not run. If `Comparison result` is `worse`, say that first. |
 | `refused` | 3 | The command did not read a result, for example because the run name is wrong or the run did not finish. | This says nothing about the change. Correct the name, or run the example in a new directory. For a real run, ask the user first. |
 
-- If the line `Required conditions: failed` contains `budget_exceeded`, the run reached its cost limit or its limit of runs (`max_cost_usd` or `max_runs` in the proposal) before the comparison was complete. There is no conclusion about the change, also if `Observed change` is `better`. If `Observed change` is `worse`, say that the part that ran was worse. Tell the user that the limit stopped the run, and give the cost, if goppi shows it. Do not tell the user to revise the change because of this result, also if the line `Next:` says it. Do not increase the limit or start a new run without a clear yes. For a different hard failure, give its name to the user.
-- The "better" example gives `improvement_observed`. An older goppi gives `indeterminate` for the same example.
+- If the line `Required conditions: failed` contains `budget_exceeded`, the run reached its cost limit or its limit of runs (`max_cost_usd` or `max_runs` in the proposal) before the comparison was complete. There is no conclusion about the change, also if `Observed change` is `better`. If `Observed change` is `worse`, say that the part that ran was worse. Tell the user that the limit stopped the run, and give the cost, if goppi shows it. Do not tell the user to revise the change because of this result. Do not increase the limit or start a new run without a clear yes. For a different hard failure, give its name to the user.
+- The default "better" example (`measurement_policy.v3`) gives `better` with `Gate human_review_required` (exit 4) when a matching `eosa` is installed, or `Gate rejected` (exit 3, `eosa_not_found`) without `eosa`. The legacy `--scenario policy-better` example (`measurement_policy.v2`) gives `improvement_observed` (exit 4).
 - Give the line `Comparison result:` to the user with its reason, and each line between it and `Observed effect:`, for example `Decision:`. `unchanged` does not mean that there is no difference.
 - If `goppi baseline execute` prints a line that starts with `Stopped by the`, `Cut answers:` or `Cut model responses:`, give it to the user, with the line `Reason:` if there is one. `Stopped by the` means that goppi stopped the agent at a limit of the plan and counted the attempt as failed. A cut answer stopped at a limit before it was complete, and goppi scored it as it is. Thus a failed case can come from the limit, and not from the agent.
 - If there are lines with `Both failed:`, give all the numbers in these lines. `unchanged` can mean that the two versions failed on the same cases, or passed on the same cases. If the result is `incomplete`, give the numbers after `Pass to fail:` and `Fail to pass:` first. Say that they are only from the part that ran, and that there is no conclusion. The `Limitation:` lines can give the cause of the stop.
 - `Pairs` is the number of comparisons, not the number of different cases. `missing` is the number of missing results. A comparison has two results, so it can count two times. If there is a line `Runs per task:`, the two numbers are about the first run of each task only, and `missing` is a number of comparisons. A missing result is not a zero and not a failure of the model. The two numbers do not include a stage that a limit or a failure stopped. Thus `missing: 0` does not mean that the comparison is complete.
-- In a real run, goppi runs the old version first. A problem of the provider at that time can make the new version look better. If `Observed change` is `better` or `worse`, run `goppi report` and read `endpoint failures` before you answer. They are the runs in which the agent did not finish in its time or budget, or gave no answer that goppi could check. goppi counts them as failures, so a version with more of them looks worse. If `baseline` has some, tell the user, and do not use a `better` result as evidence of an improvement until you know the cause. If `candidate` has some, tell the user that the cause of a `worse` result can be the change itself, or a limit or a slow provider. `goppi run show --run try-1 --include-attempts --human` gives the number for each reason, for example `agent_timeout`, for the two versions together. A line that starts with `Stopped by the` gives, for each version, how many of them stopped at the time limit or the output limit. See [Read a stop at a limit of the plan](https://github.com/ntts9990/goppi/blob/main/docs/FIRST_OWN_EVALUATION.md#read-a-stop-at-a-limit-of-the-plan) and [Run order and its limit](https://github.com/ntts9990/goppi/blob/main/docs/LOCAL_NATIVE_EVALUATION.md#run-order-and-its-limit).
+- Read the line `Planned arm order:` of a real run. Current paired plans run the two sessions of a case one after the other under a sealed per-case schedule, so a problem that lasts for a time is shared by the two versions, but a short problem can still hit only one of them. Older fixed-order plans are no longer read (`VERSION_NOT_READ`). If `Observed change` is `better` or `worse`, run `goppi report` and read `endpoint failures` before you answer. They are the runs in which the agent did not finish in its time or budget, or gave no answer that goppi could check. goppi counts them as failures, so a version with more of them looks worse. If `baseline` has some, tell the user, and do not use a `better` result as evidence of an improvement until you know the cause. If `candidate` has some, tell the user that the cause of a `worse` result can be the change itself, or a limit or a slow provider. `goppi run show --run try-1 --include-attempts --human` gives the number for each reason, for example `agent_timeout`, for the two versions together. A line that starts with `Stopped by the` gives, for each version, how many of them stopped at the time limit or the output limit. See [Read a stop at a limit of the plan](https://github.com/ntts9990/goppi/blob/main/docs/FIRST_OWN_EVALUATION.md#read-a-stop-at-a-limit-of-the-plan) and [Run order and its limit](https://github.com/ntts9990/goppi/blob/main/docs/LOCAL_NATIVE_EVALUATION.md#run-order-and-its-limit).
+- If a command says `the local run view cannot be read` (in JSON, `LOCAL_RUN_VIEW_UNREADABLE`) and exits with 3, there is no conclusion about the change. The run is stored. Give the user the cause (the line `Cause:`, or for `goppi try` the line `Remediation:`), and tell the user to keep the stored run and to report this as a goppi defect. Do not start a new run: it can fail in the same way and can cost money.
 - `goppi run show` and `goppi report` exit with 0 also for a rejected change. `goppi run show` exits with 0 also if there is no such run or the run did not finish. Read the text, not the code.
 - In JSON, `exit_code` tells you only that the command completed. It is 0 also for a rejected change. The result is in `classification` and `quality_exit_code`, and the names of the hard failures, for example `budget_exceeded`, are in `hard_failures`. These fields are in `data` for `goppi gate` and `goppi report`, and in `data.view` for `goppi run show`. If there is no `data.view`, read `data.reason_codes`, for example `run_not_found`.
 - `merge_authorized` is `false` in each result, because goppi does not approve a merge.
 - `goppi cycle` and `goppi baseline execute` can also exit with 3 and the status `refused` after a run that is finished and stored, for example with `RUN_MEASURED_NOTHING`, if no case has a result. That run can have cost money, and its name is used. Give the user the lines `ERROR:` and `Remediation:`. Do not start a new run without a clear yes.
 - Exit code 0 from `eosa` means that it made a report. It does not mean that the change passed. `eosa` cannot tell you if the run occurred as the files record it.
-- The line `Limitation: Synthetic conformance only` means that the run did not use a model, as in the example. Such a run tells you nothing about the agent of the user.
+- The text `Synthetic conformance only. This does not measure model efficacy.` (or `Limitation: Synthetic conformance only` on legacy `--scenario policy-better` runs, and `(synthetic example, not model or harness evidence)` in `goppi try`) means that the run did not use a model, as in the example. Such a run tells you nothing about the agent of the user.
 
-A good answer about the example: "goppi rejected the change. The observed change and the comparison result are worse. In the last stage that ran, all 12 pairs went from pass to fail. goppi compared 24 pairs, and no pair is missing. This is a synthetic example, so it tells us only that goppi works here. You decide what to do with a change."
+A good answer about the example: "goppi rejected the change with `worse (decline_confirmed, held_in)` and `Gate rejected` (exit 3). In `held_in`, 12 recorded pairs without blanks gave 0 improved and 12 worsened, and `held_out` did not run (`not_run`). This is a synthetic example, so it tells us only that goppi works here. You decide what to do with a change."
 
 ## What not to say and not to do
 

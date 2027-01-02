@@ -4,7 +4,7 @@ import { ClaudeCodeVersionSchema } from "./claude-code-native-versions.js"
 
 /**
  * Why no later case of the run can give a usable result: the installed CLI is not the tested one,
- * or the provider refuses the key. A run ends at the first attempt that shows one, so the remaining
+ * or the provider refuses the key, the account or the model. A run ends at the first attempt that shows one, so the remaining
  * cases start no process.
  */
 export const RUNNER_STOPS = [
@@ -12,9 +12,12 @@ export const RUNNER_STOPS = [
   "authentication_changed",
   "api_key_refused",
   "workspace_required",
+  "billing_refused",
+  "model_not_found",
   "tools_changed",
   "model_changed",
   "output_changed",
+  "bubblewrap_required",
   "cli_failed",
 ] as const
 export type RunnerStop = (typeof RUNNER_STOPS)[number]
@@ -25,16 +28,22 @@ const RUNNER_STOP_REASONS: Readonly<Record<RunnerStop, string>> = {
   api_key_refused: "The provider refused the API key that Goppi gave to Claude Code",
   workspace_required:
     "The provider refused the API key because the key is not limited to one workspace",
+  billing_refused: "The provider refused the request because of the billing of the account",
+  model_not_found:
+    "The provider answered that it did not find the model of this plan, or the address of the request",
   tools_changed: "Claude Code offered other tools than the one output tool Goppi expects",
   model_changed: "Claude Code answered with another model name than the one this plan names",
   output_changed: "Claude Code did not print the output format Goppi expects",
+  bubblewrap_required:
+    "Claude Code did not start, because it needs bubblewrap and did not find it on this computer",
   cli_failed: "Claude Code ended with an error before it printed a result",
 }
 
 /**
- * The error kinds that Goppi keeps. The documented kinds of a message or a retry, the two that the
- * tested versions add to a result, the documented ways a run ends early, and the one that Goppi
- * itself finds: a run that ended without any output token. A kind that is not listed is kept as
+ * The error kinds that Goppi keeps. The documented kinds of a message or a retry, the three that the
+ * tested versions add to a result, the documented ways a run ends early, and the two that Goppi
+ * itself finds: an error without a name directly after a part of an answer, and a run that ended
+ * without any output token. A kind that is not listed is kept as
  * `unknown`, so no text of the CLI or the provider reaches a record.
  *
  * Reference: https://code.claude.com/docs/en/agent-sdk/typescript#sdkassistantmessage
@@ -57,6 +66,8 @@ export const RUNNER_ERROR_KINDS = [
   "error_max_budget_usd",
   "error_max_structured_output_retries",
   "error_during_execution",
+  "unexpected_response",
+  "error_after_answer_start",
   "output_tokens_missing",
   "unknown",
 ] as const
@@ -116,11 +127,14 @@ export const RunnerReportSchema = z
   .readonly()
 export type RunnerReport = z.infer<typeof RunnerReportSchema>
 
+/** How the sealed stop record of a runner stop ends. Records since 0.0.6 carry these exact words. */
+export const RUNNER_STOP_LIMITATION_END = "; no later case started."
+
 /** One sentence for the sealed stop record and the operator. */
 export function runnerStopLimitation(
   report: RunnerReport & Readonly<{ stop: RunnerStop }>,
 ): string {
-  return `${runnerStopReason(report)}; no later case started.`
+  return `${runnerStopReason(report)}${RUNNER_STOP_LIMITATION_END}`
 }
 
 export function runnerStopReason(report: RunnerReport & Readonly<{ stop: RunnerStop }>): string {
@@ -132,6 +146,8 @@ export function runnerStopReason(report: RunnerReport & Readonly<{ stop: RunnerS
   const named =
     report.stop === "api_key_refused" ||
     report.stop === "workspace_required" ||
+    report.stop === "billing_refused" ||
+    report.stop === "model_not_found" ||
     report.stop === "cli_failed"
   const detail = named
     ? runnerErrors([report])[0]
@@ -203,9 +219,33 @@ export function runnerErrorLines(
     )
   if (failed.length > 0)
     lines.push(
-      `Claude Code reported an error in ${attempts(failed)} (${runnerErrors(failed).join("; ")}). Goppi does not start such a case again. A case that an error of the provider ended is missing. It is not a failure of the agent.`,
+      `Claude Code reported an error in ${attempts(failed)} (${runnerErrors(failed).join("; ")}). Goppi does not start such a case again. A case that an error of the provider ended is missing. It is not a failure of the agent.${errorNotes(failed)}`,
     )
   return lines
+}
+
+/** What a kind means when its name and the missing HTTP status do not tell enough. */
+const ERROR_NOTES: Partial<Readonly<Record<RunnerErrorKind, string>>> = {
+  error_after_answer_start:
+    "The answer had started when the error came, and Claude Code named no kind and no HTTP status for it. The provider can end an answer in this way, for example for a request that it does not accept.",
+  unexpected_response:
+    "Claude Code could not read the reply of the provider. Check whether a proxy or a gateway on the way to the provider changes the replies.",
+}
+
+function errorNotes(reports: readonly (RunnerReport | undefined)[]): string {
+  const kinds = new Set(reports.map((report) => report?.error))
+  const rejected = reports.some(
+    (report) => report?.error === "unknown" && report.http_status === 400,
+  )
+  const notes = [...kinds]
+    .flatMap((kind) => {
+      const note = kind === undefined ? undefined : ERROR_NOTES[kind]
+      return note === undefined ? [] : [` ${kind}: ${note}`]
+    })
+    .join("")
+  return rejected
+    ? `${notes} HTTP 400: The provider did not accept the request. Claude Code named no kind for this error.`
+    : notes
 }
 
 function turnLimitAdvice(reports: readonly (RunnerReport | undefined)[]): string {
@@ -242,6 +282,12 @@ export function stopsRun(
   report: RunnerReport | undefined,
 ): report is RunnerReport & Readonly<{ stop: RunnerStop }> {
   return report?.stop !== undefined
+}
+
+/** Whether an attempt that ended by itself gave an answer, or a failure of the agent that counts. */
+export function reportsOutcome(report: RunnerReport): boolean {
+  if (stopsRun(report)) return false
+  return report.agent_failure !== undefined || runnerErrors([report]).length === 0
 }
 
 /**

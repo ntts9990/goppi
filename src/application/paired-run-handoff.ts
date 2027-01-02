@@ -6,15 +6,21 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { z } from "zod"
 
 import { PairedTrajectoryCaptureProfileSchema } from "../binding/paired-trajectory.js"
-import { parseUtf8Json } from "../content-addressing/exact-utf8.js"
+import { createExactUtf8Decoder, parseUtf8Json } from "../content-addressing/exact-utf8.js"
 import {
   SALTED_COMMITMENT_PROFILE,
   SALTED_COMMITMENT_SALT_BYTES,
 } from "../content-addressing/salted-commitment.js"
 import { DigestSchema } from "../contracts/common.js"
-import { type RunResponseModel, RunResponseModelSchema } from "../contracts/response-model.js"
+import {
+  type RunResponseModel,
+  RunResponseModelSchema,
+  type RunSelectedModel,
+  RunSelectedModelSchema,
+} from "../contracts/response-model.js"
 import { SplitSaltViewSchema, splitSaltView } from "../evalset/split-salt.js"
 import type { ApprovedEvalsetBundle } from "../evalset/storage.js"
+import { DocumentVersionError } from "../measurement/document-version.js"
 import {
   publishPrivateFileNoReplace,
   reserveFreshPrivateExchangeDirectory,
@@ -27,18 +33,31 @@ import {
 import { rejectMutableAncestorSymlinks } from "../project/project-path-boundary.js"
 import {
   readStableDirectory,
+  readStableFile,
   StableDirectoryReadError,
   sameStableDirectory,
+  sameStableFile,
 } from "../project/stable-directory-reader.js"
-import type { AuthenticatedNativePairedRun } from "./live-execution/paired-run-projection.js"
-import { loadPairedTrajectoryForRun } from "./live-execution/paired-trajectory-source.js"
-import { projectRunResponseModel } from "./live-execution/run-response-model.js"
+import { loadLocalIntegrityKey } from "./live-execution/integrity-key.js"
+import type { PairedRunSource } from "./live-execution/paired-run-projection.js"
+import {
+  loadPairedTrajectoryForRun,
+  loadSelectedModelRecords,
+} from "./live-execution/paired-trajectory-source.js"
+import {
+  needsTrajectorySelectedModels,
+  projectRunResponseModel,
+  projectRunSelectedModel,
+} from "./live-execution/run-response-model.js"
 import type { PackageMeasurement } from "./package-measurement.js"
 import {
   PAIRED_ALL_FILES,
   PAIRED_ASSIGNMENT_SALT_FILE,
   PAIRED_ASSIGNMENT_SALT_MAX_FILE_BYTES,
+  PAIRED_MAX_MANIFEST_BYTES,
   PAIRED_MAX_OUTPUT_BYTES,
+  PAIRED_RESULT_FILES,
+  pairedOuterManifest,
   serializePairedAssignmentSalt,
 } from "./paired-run-exchange.js"
 import {
@@ -46,6 +65,7 @@ import {
   preparePairedRunExport,
   preparePairedRunExportV2,
   preparePairedRunExportV3,
+  preparePairedRunExportV4,
 } from "./paired-run-export.js"
 import { PairedRunVerifyError, readPairedRunExchange } from "./paired-run-verify.js"
 import {
@@ -60,14 +80,17 @@ import {
   trajectoryFileMaxBytes,
   validateTrajectoryExchange,
 } from "./paired-trajectory-exchange.js"
-import { responseModelExportRemediation } from "./response-model-text.js"
+import {
+  responseModelExportRemediation,
+  selectedModelExportRemediation,
+} from "./response-model-text.js"
 
 export { PairedRunExportError, PairedRunVerifyError }
 
 const MAX_READ_MS = 30_000
 const MAX_HANDOFF_BYTES = PAIRED_MAX_OUTPUT_BYTES + TRAJECTORY_MAX_BYTES
-const ExchangeFormatSchema = z.enum(["v1", "v2", "v3"])
-/** The trajectory companion's own format: v3 adds only the analysis plan and reuses v2's. */
+const ExchangeFormatSchema = z.enum(["v1", "v2", "v3", "v4"])
+/** The trajectory companion's own format: v3 and v4 reuse the v2 trajectory. */
 const TrajectoryFormatSchema = z.enum(["v1", "v2"])
 type ExchangeFormat = z.infer<typeof ExchangeFormatSchema>
 function companionFormat(format: ExchangeFormat): z.infer<typeof TrajectoryFormatSchema> {
@@ -120,6 +143,8 @@ const ExportResultV1Schema = z
     split_salt: SplitSaltViewSchema,
     /** Other model names that the provider reported; the exchange itself has no field for them. */
     response_model: RunResponseModelSchema.optional(),
+    /** Models that the harness selected in a Pi run; the exchange itself names only the plan's model. */
+    selected_model: RunSelectedModelSchema.optional(),
   })
   .strict()
 /** v2 adds only the committed assignment and where its salt went; the salt never enters a result. */
@@ -146,6 +171,7 @@ export const PairedRunExportResultSchema = z.union([
   ExportResultV1Schema.readonly(),
   ExportResultV2Schema.readonly(),
   ExportResultV3Schema.readonly(),
+  ExportResultV2Schema.extend({ format: z.literal("v4") }).readonly(),
 ])
 
 export const PairedRunVerificationResultSchema = z
@@ -157,7 +183,7 @@ export const PairedRunVerificationResultSchema = z
     paired_output: z.string().min(1),
     format: ExchangeFormatSchema,
     format_scope: z.literal("terminal_native_paired_run"),
-    cycle_status: z.enum(["completed", "stopped"]),
+    cycle_status: z.enum(["completed", "stopped"]).optional(),
     row_count: z.number().int().nonnegative(),
     manifest_digest: DigestSchema,
     trajectory: z.union([
@@ -184,6 +210,7 @@ export const PairedRunVerificationResultSchema = z
   .readonly()
   .superRefine((result, context) => {
     if (
+      (result.format === "v4") !== (result.cycle_status === undefined) ||
       (result.layout === "bare_paired") !== (result.trajectory.status === "not_supplied") ||
       (result.trajectory.format !== null &&
         result.trajectory.format !== companionFormat(result.format))
@@ -195,8 +222,8 @@ type PairedExportInput = Parameters<typeof preparePairedRunExport>[0] &
   Readonly<{ outputRoot: string }> &
   (
     | Readonly<{ exchangeFormat?: "v1"; assignmentSaltOutput?: undefined }>
-    /** v2 and v3 are selected explicitly and write their assignment salt outside the exchange. */
-    | Readonly<{ exchangeFormat: "v2" | "v3"; assignmentSaltOutput: string }>
+    /** v2 through v4 are selected explicitly and write their assignment salt outside the exchange. */
+    | Readonly<{ exchangeFormat: "v2" | "v3" | "v4"; assignmentSaltOutput: string }>
   )
 type PairedExportHooks = Readonly<{
   beforeWrite?: (name: string) => void | Promise<void>
@@ -208,10 +235,15 @@ type PairedExportHooks = Readonly<{
 export async function exportPairedRun(input: PairedExportInput, injected: PairedExportHooks = {}) {
   try {
     const deadline = performance.now() + boundedLimit(input.limits?.maxReadMs, MAX_READ_MS)
-    if (input.exchangeFormat === "v2" || input.exchangeFormat === "v3")
+    if (
+      input.exchangeFormat === "v2" ||
+      input.exchangeFormat === "v3" ||
+      input.exchangeFormat === "v4"
+    )
       return await exportSaltedPairedRun(input, deadline, injected)
     const paired = await preparePairedRunExport(input)
     const responseModel = exportableResponseModel(paired.source, input.alias)
+    const selectedModel = await exportableSelectedModel(input, paired.source, deadline)
     const units = await loadPairedTrajectoryForRun({
       projectRoot: input.projectRoot,
       source: paired.source,
@@ -248,8 +280,10 @@ export async function exportPairedRun(input: PairedExportInput, injected: Paired
       independent_provenance_established: false,
       split_salt: splitSalt,
       ...(responseModel === undefined ? {} : { response_model: responseModel }),
+      ...(selectedModel === undefined ? {} : { selected_model: selectedModel }),
     })
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) throw cause
     if (cause instanceof PairedRunExportError) throw cause
     throw new PairedRunExportError(
       isLimit(cause) ? "PAIRED_EXPORT_LIMIT_EXCEEDED" : "PAIRED_EXPORT_SOURCE_INVALID",
@@ -263,19 +297,24 @@ export async function exportPairedRun(input: PairedExportInput, injected: Paired
  * before either is written, the salt published and read back first, then the exchange.
  */
 async function exportSaltedPairedRun(
-  input: Extract<PairedExportInput, { exchangeFormat: "v2" | "v3" }>,
+  input: Extract<PairedExportInput, { exchangeFormat: "v2" | "v3" | "v4" }>,
   deadline: number,
   injected: PairedExportHooks,
 ) {
   const salt = randomBytes(SALTED_COMMITMENT_SALT_BYTES)
   const prepare =
-    input.exchangeFormat === "v3" ? preparePairedRunExportV3 : preparePairedRunExportV2
+    input.exchangeFormat === "v4"
+      ? preparePairedRunExportV4
+      : input.exchangeFormat === "v3"
+        ? preparePairedRunExportV3
+        : preparePairedRunExportV2
   const paired = await prepare(input, salt, {
     ...(injected.packageMeasurement === undefined
       ? {}
       : { packageMeasurement: injected.packageMeasurement }),
   })
   const responseModel = exportableResponseModel(paired.source, input.alias)
+  const selectedModel = await exportableSelectedModel(input, paired.source, deadline)
   const units = await loadPairedTrajectoryForRun({
     projectRoot: input.projectRoot,
     source: paired.source,
@@ -284,7 +323,12 @@ async function exportSaltedPairedRun(
   })
   const trajectory = prepareTrajectoryExchangeV2(paired, units, paired.plainAssignmentDigest)
   remainingMs(deadline)
-  if (paired.totalBytes + trajectory.totalBytes > MAX_HANDOFF_BYTES)
+  const outer =
+    "result.json" in paired.bytes ? pairedOuterManifest(paired.bytes, trajectory.bytes) : undefined
+  if (
+    paired.totalBytes + trajectory.totalBytes + (outer?.bytes.byteLength ?? 0) >
+    MAX_HANDOFF_BYTES
+  )
     throw new PairedRunExportError("PAIRED_EXPORT_LIMIT_EXCEEDED")
   const splitSalt = approvedSplitSalt(paired.source)
   const assignmentCommitment = paired.execution.source.assignment_digest
@@ -309,6 +353,7 @@ async function exportSaltedPairedRun(
     )
   }
   const output = await publishHandoff(input, paired.bytes, trajectory.bytes, injected, {
+    ...(outer ? { outer: outer.bytes } : {}),
     rejectAncestorSymlinks: true,
   })
   return PairedRunExportResultSchema.parse({
@@ -318,7 +363,7 @@ async function exportSaltedPairedRun(
     output,
     paired_output: join(output, "paired"),
     row_count: paired.rows.length,
-    manifest_digest: paired.manifest.content_digest,
+    manifest_digest: outer?.digest ?? paired.manifest.content_digest,
     trajectory: {
       status: "exported",
       output: join(output, "trajectory"),
@@ -335,6 +380,7 @@ async function exportSaltedPairedRun(
     independent_provenance_established: false,
     split_salt: splitSalt,
     ...(responseModel === undefined ? {} : { response_model: responseModel }),
+    ...(selectedModel === undefined ? {} : { selected_model: selectedModel }),
     assignment_binding: {
       commitment_profile: SALTED_COMMITMENT_PROFILE,
       assignment_commitment: assignmentCommitment,
@@ -346,13 +392,13 @@ async function exportSaltedPairedRun(
   })
 }
 
-/** Writes each child completely, its manifest last; an interruption leaves no complete child. */
+/** Publish each child manifest last, then the v4 marker after both children. */
 async function publishHandoff(
   input: Readonly<{ projectRoot: string; outputRoot: string }>,
   pairedBytes: Readonly<Record<(typeof PAIRED_ALL_FILES)[number], Buffer>>,
   trajectoryBytes: TrajectoryBytes,
   injected: PairedExportHooks,
-  options: Readonly<{ rejectAncestorSymlinks?: boolean }> = {},
+  options: Readonly<{ rejectAncestorSymlinks?: boolean; outer?: Buffer }> = {},
 ): Promise<string> {
   try {
     if (options.rejectAncestorSymlinks === true)
@@ -367,7 +413,7 @@ async function publishHandoff(
       join(output, "trajectory"),
     )
     for (const [root, prefix, bytes, names] of [
-      [pairedRoot, "paired", pairedBytes, PAIRED_ALL_FILES],
+      [pairedRoot, "paired", pairedBytes, options.outer ? PAIRED_RESULT_FILES : PAIRED_ALL_FILES],
       [trajectoryRoot, "trajectory", trajectoryBytes, TRAJECTORY_FILES],
     ] as const) {
       for (const name of names) {
@@ -382,6 +428,15 @@ async function publishHandoff(
         if (publication !== "created") throw new Error("handoff destination exists")
       }
       await syncDirectory(root)
+    }
+    if (options.outer) {
+      await injected.beforeWrite?.("manifest.json")
+      const publication = await publishPrivateFileNoReplace({
+        target: join(output, "manifest.json"),
+        artifact: "manifest.json",
+        content: createExactUtf8Decoder().decode(options.outer),
+      })
+      if (publication !== "created") throw new Error("handoff destination exists")
     }
     await syncDirectory(output)
     return output
@@ -405,11 +460,24 @@ export async function verifyPairedRunExchange(
       input.maxBytes,
       outer ? MAX_HANDOFF_BYTES : PAIRED_MAX_OUTPUT_BYTES,
     )
+    const marker = topology.resultExchange
+      ? await readStableFile(
+          input.inputRoot,
+          "manifest.json",
+          Math.min(maximumBytes, PAIRED_MAX_MANIFEST_BYTES),
+          () => remainingMs(deadline),
+        )
+      : undefined
+    if (marker) await injected.afterRead?.("manifest.json")
+    const pairedBudget = maximumBytes - (marker?.bytes.byteLength ?? 0)
+    if (pairedBudget <= 0) throw new PairedRunVerifyError("PAIRED_VERIFY_LIMIT_EXCEEDED")
+    let manifestDigest: string | undefined
     const pairedRoot = outer ? join(input.inputRoot, "paired") : input.inputRoot
     const paired = await readPairedRunExchange(
       {
         inputRoot: pairedRoot,
-        maxBytes: Math.min(maximumBytes, PAIRED_MAX_OUTPUT_BYTES),
+        resultExchange: topology.resultExchange,
+        maxBytes: Math.min(pairedBudget, PAIRED_MAX_OUTPUT_BYTES),
         maxReadMs: remainingMs(deadline),
         ...(input.maxRows === undefined ? {} : { maxRows: input.maxRows }),
       },
@@ -428,7 +496,7 @@ export async function verifyPairedRunExchange(
     }
     if (outer) {
       const trajectoryRoot = join(input.inputRoot, "trajectory")
-      const remainingBytes = maximumBytes - paired.totalBytes
+      const remainingBytes = pairedBudget - paired.totalBytes
       if (remainingBytes <= 0) throw new PairedRunVerifyError("PAIRED_VERIFY_LIMIT_EXCEEDED")
       const read = await readStableDirectory(
         {
@@ -447,6 +515,14 @@ export async function verifyPairedRunExchange(
         { document, manifest, bytes: read.bytes as TrajectoryBytes },
         paired,
       )
+      if (paired.format === "v4") {
+        const expected = pairedOuterManifest(paired.bytes, read.bytes)
+        if (!marker?.bytes.equals(expected.bytes))
+          throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+        manifestDigest = expected.digest
+        privateDefaultsMatch &&=
+          marker.stats.uid === process.geteuid?.() && (marker.stats.mode & 0o777) === 0o600
+      }
       trajectory = {
         status: "valid",
         output: trajectoryRoot,
@@ -456,9 +532,15 @@ export async function verifyPairedRunExchange(
         capture_profile: document.profile,
       }
       privateDefaultsMatch &&= read.privateDefaultsMatch
+      await injected.onVerified?.(paired)
       await read.assertUnchanged()
     }
-    await injected.onVerified?.(paired)
+    if (!outer) await injected.onVerified?.(paired)
+    if (
+      marker &&
+      !sameStableFile(marker.stats, await lstat(join(input.inputRoot, "manifest.json")))
+    )
+      throw new PairedRunVerifyError("PAIRED_VERIFY_INPUT_INVALID")
     await paired.assertUnchanged()
     await topology.assertUnchanged()
     remainingMs(deadline)
@@ -470,9 +552,9 @@ export async function verifyPairedRunExchange(
       paired_output: pairedRoot,
       format: paired.format,
       format_scope: paired.execution.format_scope,
-      cycle_status: paired.execution.source.cycle_status,
+      ...(paired.format === "v4" ? {} : { cycle_status: paired.execution.source.cycle_status }),
       row_count: paired.rows.length,
-      manifest_digest: paired.manifest.content_digest,
+      manifest_digest: manifestDigest ?? paired.manifest.content_digest,
       trajectory,
       integrity_scope: "self_consistent_content_closure",
       authenticity: "content_digest_only",
@@ -502,7 +584,7 @@ export async function verifyPairedRunExchange(
   }
 }
 
-/** Exactly two layouts, with fixed child paths; no manifest-controlled path discovery. */
+/** Fixed child paths with an outer marker only for v4, no manifest-controlled path discovery. */
 async function readHandoffTopology(root: string, deadline: number) {
   const invalid = (): never => {
     throw new StableDirectoryReadError("INPUT_INVALID")
@@ -510,10 +592,13 @@ async function readHandoffTopology(root: string, deadline: number) {
   if (!isAbsolute(root) || resolve(root) !== root) invalid()
   const before = await directoryStats(root)
   const names = await directoryNames(root, deadline)
-  const outer = names.join(",") === "paired,trajectory"
+  const resultExchange = names.join(",") === "manifest.json,paired,trajectory"
+  const outer = resultExchange || names.join(",") === "paired,trajectory"
   if (!outer && names.join(",") !== [...PAIRED_ALL_FILES].sort().join(",")) invalid()
   const children = new Map<string, Stats>()
-  if (outer) for (const name of names) children.set(name, await directoryStats(join(root, name)))
+  if (outer)
+    for (const name of ["paired", "trajectory"])
+      children.set(name, await directoryStats(join(root, name)))
   const assertUnchanged = async () => {
     if (
       !sameStableDirectory(before, await directoryStats(root)) ||
@@ -524,6 +609,7 @@ async function readHandoffTopology(root: string, deadline: number) {
       if (!sameStableDirectory(stats, await directoryStats(join(root, name)))) invalid()
   }
   return {
+    resultExchange,
     layout: outer ? ("paired_trajectory_handoff" as const) : ("bare_paired" as const),
     privateDefaultsMatch: before.uid === process.geteuid?.() && (before.mode & 0o777) === 0o700,
     assertUnchanged,
@@ -572,7 +658,7 @@ function approvedSplitSalt(source: Readonly<{ approved: ApprovedEvalsetBundle }>
  * reader could not see that the models may differ.
  */
 function exportableResponseModel(
-  source: Pick<AuthenticatedNativePairedRun, "plan" | "result">,
+  source: Pick<PairedRunSource, "plan" | "result">,
   alias: string,
 ): RunResponseModel | undefined {
   const model = projectRunResponseModel(source.result, source.plan.runner)
@@ -582,6 +668,34 @@ function exportableResponseModel(
       remediation: responseModelExportRemediation(alias),
     })
   return model
+}
+
+/**
+ * Refuses a Pi run in which a harness extension certainly selected another model or provider than
+ * the plan declares (even when both arms switched to the same other model), before anything is
+ * published. Older or partial records whose selected models cannot be confirmed (`cannot_tell`)
+ * stay exportable with a warning.
+ */
+async function exportableSelectedModel(
+  input: Pick<PairedExportInput, "projectRoot" | "alias">,
+  source: Pick<PairedRunSource, "plan" | "result">,
+  deadline: number,
+): Promise<RunSelectedModel | undefined> {
+  const records = needsTrajectorySelectedModels(source.result, source.plan.runner)
+    ? await loadSelectedModelRecords({
+        projectRoot: input.projectRoot,
+        result: source.result,
+        key: await loadLocalIntegrityKey(input.projectRoot, { create: false }),
+        deadline,
+      })
+    : new Map()
+  const selected = projectRunSelectedModel(source.result, source.plan.runner, records)
+  if (selected !== undefined && selected.status === "other_model")
+    throw new PairedRunExportError("PAIRED_EXPORT_SELECTED_MODEL_CHANGED", undefined, {
+      selected_model: selected,
+      remediation: selectedModelExportRemediation(input.alias),
+    })
+  return selected
 }
 
 function boundedLimit(value: number | undefined, maximum: number): number {

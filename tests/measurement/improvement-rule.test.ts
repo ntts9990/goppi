@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { PairedBinaryCounts } from "../../src/measurement/paired.js"
-import { MeasurementPolicySchema } from "../../src/measurement/policy.js"
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 import { measureStableBinary } from "../../src/measurement/provider.js"
 import { readImprovementRule } from "../../src/measurement/provider-claims.js"
 import { createProviderFixture } from "./fixed-horizon-fixtures.js"
@@ -9,7 +9,7 @@ import { createProviderFixture } from "./fixed-horizon-fixtures.js"
 const PAIRS = 12
 
 /** The built-in example design: 12 pairs, alpha 0.05, criterion 0.05. */
-const DECLARED = MeasurementPolicySchema.parse({
+const DECLARED = MeasurementPolicyV2Schema.parse({
   ...createProviderFixture().request.policy,
   schema: "goppi.measurement_policy.v2",
   primary_metric: {
@@ -26,7 +26,7 @@ const DECLARED = MeasurementPolicySchema.parse({
   },
 })
 
-const LEGACY = MeasurementPolicySchema.parse({
+const LEGACY = MeasurementPolicyV2Schema.parse({
   ...createProviderFixture({ minimumPairs: PAIRS }).request.policy,
 })
 
@@ -98,7 +98,7 @@ describe("improvement rule (mid-p) at each alpha that a stage can seal", () => {
   // The two one-sided mid-p values of one set of counts add up to 1. So an alpha below 0.5 cannot
   // pass the two directions. A measurement receipt does not seal an alpha of 0.5 or more.
   it.each([0.01, 0.05, 0.25, 0.49])("is never met in the two directions at alpha %s", (alpha) => {
-    const policy = MeasurementPolicySchema.parse({
+    const policy = MeasurementPolicyV2Schema.parse({
       ...LEGACY,
       fixed_horizon: { ...LEGACY.fixed_horizon, alpha, minimum_pairs: 1 },
     })

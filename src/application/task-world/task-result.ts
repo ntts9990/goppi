@@ -8,6 +8,7 @@ import {
   taskWorldLiveBudgetExhausted,
   taskWorldLiveModelCompletionLabel,
   taskWorldLiveProviderContactLabel,
+  taskWorldLiveProviderErrorLines,
   taskWorldLiveWorkloadTimeoutReached,
 } from "../../contracts/task-world-live-attempt.js"
 import type { TaskWorldTaskView } from "../../contracts/task-world-task.js"
@@ -492,7 +493,12 @@ export function describeTaskWorldTaskResult(result: TaskWorldTaskResult, project
     describeTaskWorldTaskResultHeadline(result),
     describeTaskWorldTaskView(view, project),
     `Attempt ${attempt.attempt_id ?? "none"}: provider ${attempt.provider ?? "none"}; outcome ${view.attempt_outcome ?? "none"}; exit ${attempt.exit_code ?? "none"}; cleanup ${attempt.cleanup}; binding check ${attempt.binding_check ?? "none"}; delta ${attempt.delta.status} (${attempt.delta.scope}), ${attempt.attribution}; gateway ledger ${attempt.ledger.status}${ledger === null ? "" : ` (admitted ${ledger.admitted}, forwarded ${ledger.forwarded}, upstream completed ${ledger.upstream_completed}, unknown after forward ${ledger.unknown_after_forward}, rejected before forward ${ledger.rejected_before_forward}, rejected after deadline ${ledger.rejected_after_deadline}, unresolved ${ledger.unresolved}, deadline ${ledger.deadline_reached ? "reached" : "not reached"})`}.`,
-    ...(attempt.live === undefined ? [] : [describeTaskWorldLiveOutcome(attempt.live)]),
+    ...(attempt.live === undefined
+      ? []
+      : [
+          describeTaskWorldLiveOutcome(attempt.live),
+          ...taskWorldLiveProviderErrorLines(attempt.live),
+        ]),
     `Acceptance test ${attempt.evaluation_attempt_id ?? "none"}: patch ${view.patch_receipt}; run ${view.acceptance_run}; reason ${attempt.reason_code ?? "none"}.`,
     ...liveLimitGuidance(attempt.live),
     `Limits: acceptance authority ${limits.acceptance_authority}; merge_authorized=${limits.merge_authorized}; verdict integrity ${limits.verdict_integrity}; producer authenticity ${limits.producer_authenticity}; world prediction ${result.world_prediction}, so no prediction judgment exists in this build; raw trace: candidate output ${candidateOutputText(result.attempt_trace.candidate_output)}; gateway exchange ${gatewayExchangeText(result.attempt_trace.gateway_exchange)}.`,
@@ -585,11 +591,13 @@ function pathBlock(label: string, paths: readonly string[]): string {
 function pendingSentence(result: TaskWorldAttemptEvaluationResult): string {
   if (result.patch_receipt === "not_sealed")
     return "its patch can still be sealed and run; evaluating again does it."
+  if (result.reason_code === "evaluation_infrastructure_unobserved")
+    return result.acceptance_run === "in_progress"
+      ? "Docker did not observe the latest container's start, so no verdict is recorded yet; evaluating again tries another judge start (at most three tries, without rerunning a started test) or records an exhausted run."
+      : "Docker did not observe the latest run's start, so it is no verdict; evaluating again starts the next run, at most three in all."
   if (result.acceptance_run === "in_progress")
     return "an acceptance test run is journaled without a record. It may still run under its recorded owner; evaluating again resumes it and never starts another."
-  return result.reason_code === "evaluation_infrastructure_unobserved"
-    ? "Docker did not observe the latest run's start, so it is no verdict; evaluating again starts the next run, at most three in all."
-    : "its patch is sealed and no acceptance test run has started; evaluating again starts it."
+  return "its patch is sealed and no acceptance test run has started; evaluating again starts it."
 }
 
 function refusalSentence(refusal: TaskWorldAttemptEvaluationRefusal): string {

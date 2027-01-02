@@ -33,6 +33,7 @@ import {
   directory,
   fakeDockerWithPreparedPreflight,
   recordingService,
+  runView,
 } from "./try-fixtures.js"
 
 const PAUSE_MS = 12_000
@@ -129,6 +130,8 @@ describe("the time limits of the goppi try example", () => {
     const service = createSyntheticExampleCommandService({ backend: "native" })
     const environment = syntheticExampleEnvironment(process.env)
     const { alias } = TRY_DEFAULTS
+    // Written by the judge itself, so it also counts a start that goppi keeps no record of.
+    const judgeStarts = join(await temporaryDirectory("goppi-try-judge-starts-"), "starts")
 
     // One explore and one confirm case, a judge that never answers, and the earlier
     // limit, which the two real runners have to keep as well.
@@ -151,7 +154,10 @@ describe("the time limits of the goppi try example", () => {
           approval.case_ids = kept
         })
         await edit(join(root, paths.native_plan_authoring), (plan) => {
-          plan.verifier.argv = ["-e", "setInterval(() => {}, 1000)"]
+          plan.verifier.argv = [
+            "-e",
+            `require("node:fs").appendFileSync(${JSON.stringify(judgeStarts)}, "started\\n"); setInterval(() => {}, 1000)`,
+          ]
           plan.resources.workload_timeout_ms = 10_000
           plan.measurement_policy.fixed_horizon.minimum_pairs = 1
           plan.measurement_policy.fixed_horizon.alpha = 0.49
@@ -171,6 +177,10 @@ describe("the time limits of the goppi try example", () => {
         classification: "incomplete",
         observed_change: "incomplete",
         accounting: { paired: 0, missing: 2 },
+        // goppi try reads the endpoint failures from this line; `counted` below has the same form.
+        markdown: expect.stringContaining(
+          "- Missing units: 2 (baseline 1, candidate 1); endpoint failures: 0 (baseline 0, candidate 0)\n",
+        ),
       },
     })
     // The first stage has the explore case in two arms: each was judged once, to the limit.
@@ -186,6 +196,7 @@ describe("the time limits of the goppi try example", () => {
         },
       },
     })
+    expect(await readFile(judgeStarts, "utf8")).toBe("started\n".repeat(2))
 
     // The generated example cannot be changed, so goppi try gets the stored cycle result here.
     const data = stopped.invocation.payload["data"] as never
@@ -216,13 +227,85 @@ describe("the time limits of the goppi try example", () => {
   }, 120_000)
 })
 
-/** What goppi 0.0.3, 0.0.4 and 0.0.5 generate: published bytes, so not this version's claim. */
-const PUBLISHED_SHA256 = {
+describe("goppi try: agent runs that failed before their answer was judged", () => {
+  const timeStop = (baseline: number, candidate: number) => ({
+    limit_stops: [{ setting: "workload_timeout_ms", limit: 20_000, baseline, candidate }],
+  })
+  const counted = (baseline: number, candidate: number) => ({
+    markdown: `- Missing units: 0 (baseline 0, candidate 0); endpoint failures: ${baseline + candidate} (baseline ${baseline}, candidate ${candidate})\n`,
+  })
+  const WRONG =
+    "Goppi counts each such run as a wrong answer, so the result can be different from the usual result of the example."
+  const PAUSED =
+    "The agent of the example answers immediately, so it is possible that this computer stopped or was busy for a time."
+
+  async function tryWith(view: Readonly<Record<string, unknown>>) {
+    const cwd = await directory()
+    const dependencies = recordingService({ report: runView("report", view) })
+    const [human, machine] = [capture(), capture()]
+    expect(await runTry(["--human"], context(human, cwd), dependencies)).toBe(0)
+    expect(await runTry(["--json"], context(machine, cwd), dependencies)).toBe(0)
+    return { human: human.stdout, result: JSON.parse(machine.stdout) }
+  }
+
+  it.each([
+    [
+      "the time limit stopped a candidate run",
+      { ...timeStop(0, 1), ...counted(0, 1) },
+      [
+        `1 agent run did not end before the time limit (baseline 0, candidate 1). ${WRONG} ${PAUSED}`,
+      ],
+    ],
+    [
+      "a run failed for another reason, which is not called the time limit",
+      {
+        limit_stops: [{ setting: "stdout_bytes", limit: 65_536, baseline: 0, candidate: 1 }],
+        ...counted(0, 1),
+      },
+      [`1 agent run failed for a reason other than the time limit. ${WRONG}`],
+    ],
+    [
+      "both occurred",
+      { ...timeStop(2, 0), ...counted(2, 1) },
+      [
+        `2 agent runs did not end before the time limit (baseline 2, candidate 0). ${WRONG} ${PAUSED}`,
+        `1 agent run failed for a reason other than the time limit. ${WRONG}`,
+      ],
+    ],
+  ])("warns and gives the command for a new run when %s", async (_what, view, problems) => {
+    const { human, result } = await tryWith(view)
+
+    expect(result).toMatchObject({
+      exit_code: 0,
+      run_clean: false,
+      run_warning: {
+        problems,
+        fresh_command: "goppi try --dir goppi-try --run try-2",
+      },
+    })
+    expect(human).toContain("\nWarning: The run stored as try-1 is not a clean completed run")
+    for (const problem of problems) expect(human).toContain(`\n  - ${problem}\n`)
+    expect(human).toContain("goppi try --dir goppi-try --run try-2 --human\n")
+  })
+
+  it("says nothing when no run failed", async () => {
+    const { human, result } = await tryWith(counted(0, 0))
+    expect(result).toMatchObject({ run_clean: true })
+    expect(human).not.toContain("Warning")
+  })
+})
+
+/**
+ * Earlier-limit template bytes (`10_000` ms / `5_000` ms) with the current v5 Docker plan schema:
+ * `evalset-authoring.json` matches published 0.0.3–0.0.5 bytes; `docker-plan-authoring.json`
+ * moved from removed fixed-order v3 to scheduled v5 in 0.0.7.
+ */
+const EARLIER_LIMITS_SHA256 = {
   "evalset-authoring.json": "d2dd98b5fd598e76a73de9d77a37bf229ccb938d3ba848a4436b8cfa7f239f0f",
-  "docker-plan-authoring.json": "627a12dfcef11c1781a41334f0c8e11d651079014de391990156457390b61c28",
+  "docker-plan-authoring.json": "0b8ab5c7af5abce0e34610b5a816706ecc96de315231cd59336d98f9039651b8",
 } as const
 
-/** A directory `goppi try` of 0.0.5 claimed and generated the example in, before its first run. */
+/** A directory `goppi try` claimed with the earlier time limits before its first run. */
 async function directoryOfEarlierVersion(cwd: string): Promise<string> {
   const project = join(cwd, "goppi-try")
   await mkdir(project, { mode: 0o700 })
@@ -243,7 +326,7 @@ async function directoryOfEarlierVersion(cwd: string): Promise<string> {
     await edit(join(project, path), (plan) => {
       plan.resources.workload_timeout_ms = 10_000
     })
-  for (const [name, digest] of Object.entries(PUBLISHED_SHA256))
+  for (const [name, digest] of Object.entries(EARLIER_LIMITS_SHA256))
     expect(
       createHash("sha256")
         .update(await readFile(join(project, EXAMPLE, name)))

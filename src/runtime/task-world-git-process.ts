@@ -15,13 +15,24 @@ export type TaskWorldGitDirectory = Readonly<{ gitDirectory: string; workTree: s
  * Owns the bounded Git process calls used to build and inspect a base-only workspace. Git writes
  * bytes, and a path it lists is bytes too, so its output is exact UTF-8 text or the call fails: a
  * name that is not UTF-8 never becomes a lossy one.
+ *
+ * `allocationLimitBytes` is for a call that reads objects Goppi did not write, such as a submitted
+ * pack: Git then refuses one allocation above the limit (`GIT_ALLOC_LIMIT`, `wrapper.c`
+ * `memory_limit_check`), so a small pack whose delta or object header claims a huge object ends
+ * the call instead of filling the host's memory. Measured with Git 2.53.0 (2026-12-22):
+ * `git bundle unbundle` of a 3 MB blob under a 1 MiB limit fails in `index-pack` with
+ * "attempting to allocate 3000001 over limit 1048576".
  */
 export function runWorkspaceGit(
   git: string,
   directory: TaskWorldGitDirectory,
   args: readonly string[],
+  options: Readonly<{ allocationLimitBytes?: number }> = {},
 ): string {
   const { location, cwd } = locate(directory)
+  const limit = options.allocationLimitBytes
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+    throw new TypeError("Git allocation limit is invalid")
   const result = spawnSync(
     git,
     ["--no-replace-objects", "--no-lazy-fetch", "--no-pager", ...location, ...args],
@@ -33,6 +44,8 @@ export function runWorkspaceGit(
         GIT_AUTHOR_EMAIL: "task-world@goppi.invalid",
         GIT_COMMITTER_NAME: "Goppi task world",
         GIT_COMMITTER_EMAIL: "task-world@goppi.invalid",
+        // 0 is Git's own value for no limit.
+        GIT_ALLOC_LIMIT: String(limit ?? 0),
       },
       killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024,

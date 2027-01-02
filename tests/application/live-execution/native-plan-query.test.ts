@@ -9,6 +9,7 @@ import {
   reserveLocalRun,
 } from "../../../src/application/live-execution/run-store.js"
 import { executeReadQuery } from "../../../src/application/run-query.js"
+import { recordFixtureGate } from "./plan-version-fixtures.js"
 
 const digest = `sha256:${"a".repeat(64)}`
 describe("native plan read queries", () => {
@@ -41,10 +42,12 @@ describe("native plan read queries", () => {
     const root = await mkdtemp(join(tmpdir(), "native-query-reserved-"))
     try {
       const key = await loadLocalIntegrityKey(root, { create: true })
+      await recordFixtureGate(root, "native", digest)
       await reserveLocalRun(
         root,
         createLocalRunReservation({
           schema: "goppi.local_run_reservation.v3",
+          for_self_improvement_gate: true,
           backend: "native",
           alias: "native-reserved",
           plan_digest: digest,

@@ -189,6 +189,12 @@ export async function evaluateTaskWorldAttemptForHosts(
 /** How long a run that lost the claim waits for the winner's attempt, as the run help words it. */
 export { TASK_WORLD_CLAIM_SETTLE_MS } from "../task-world/execution-run-live.js"
 
+/** The one reason the short task output names for an evaluation that did not conclude. */
+export { taskEvaluationReason } from "../task-world/task-evaluation-reason.js"
+
+/** The one remedy the short task output prints for an error, in the operator's language. */
+export { type TaskFailure, taskRemedy, taskRemedyLine } from "../task-world/task-remedy.js"
+
 export type { TaskWorldExternalSubmissionReport }
 
 /** The CLI's one `task submit` entry: seals an externally prepared local patch without any LLM. */

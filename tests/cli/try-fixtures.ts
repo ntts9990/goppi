@@ -18,6 +18,10 @@ import {
   inspectLocalDockerImages,
 } from "../../src/application/live-execution/command.js"
 import type { LocalCommandOutcome, LocalCommandPort } from "../../src/application/local-command.js"
+import {
+  LOCAL_RUN_QUALITY_EXIT_CODES,
+  LocalRunClassificationSchema,
+} from "../../src/application/local-run-classification.js"
 import { createApplicationCommandService } from "../../src/application/orchestration/command-service.js"
 import {
   refuseSyntheticExampleCredential,
@@ -190,7 +194,7 @@ export function refusingDocker(): TryDependencies {
  * each command has finished and before goppi try sees its result.
  */
 export function recordingService(
-  overrides: Partial<Record<"cycle" | "report", LocalCommandOutcome>> = {},
+  overrides: Partial<Record<"cycle" | "report" | "gate", LocalCommandOutcome>> = {},
   after: (request: ApplicationCommandRequest) => void | Promise<void> = () => {},
   alterLocalOutput?: (
     request: ApplicationCommandRequest,
@@ -205,6 +209,7 @@ export function recordingService(
     const port: LocalCommandPort = async (request) => {
       if (request.command === "cycle") return overrides.cycle ?? runView("cycle")
       if (request.command === "report") return overrides.report ?? runView("report")
+      if (request.command === "gate") return overrides.gate ?? comparisonRunView("gate")
       const outcome = await real(request)
       return alterLocalOutput?.(request, outcome) ?? outcome
     }
@@ -260,22 +265,169 @@ export function templateApproval(text: string): string {
   })}\n`
 }
 
-export function runView(
-  action: "cycle" | "report",
+export function comparisonRunView(
+  action: "cycle" | "report" | "gate",
   overrides: Readonly<Record<string, unknown>> = {},
 ): LocalCommandOutcome {
+  const runId = `sha256:${"a".repeat(64)}`
+  const emptySlots = {
+    stopped: { agent_timeout: 0, agent_budget: 0, agent_build: 0, agent_answer: 0 },
+    blanks: {},
+    failed: 0,
+  }
+  const stageCounts = (stage: "held_in" | "held_out") => ({
+    stage,
+    planned_cases: 12,
+    rule: "cases" as const,
+    units: 12,
+    other_repeat_outcomes: 0,
+    slots: { baseline: emptySlots, candidate: emptySlots },
+    readings: {
+      blanks_for: { improved: 12, worsened: 0 },
+      blanks_against: { improved: 12, worsened: 0 },
+      strict: { improved: 12, worsened: 0 },
+      strict_without_blanks: { improved: 12, worsened: 0 },
+      recorded_without_blanks: { improved: 12, worsened: 0 },
+    },
+  })
   return {
     status: "success",
     code: "COMMAND_COMPLETED",
     exit_code: 0,
     data: {
-      schema: "goppi.local_run_view.v1",
+      schema: "goppi.local_run_view.v7",
       action,
-      run_id: `sha256:${"a".repeat(64)}`,
+      run_id: runId,
       run_alias: "try-1",
       command_completed: true,
-      classification: "improvement_observed",
-      quality_exit_code: 4,
+      classification: "better",
+      quality_exit_code: 3,
+      comparison_rule: "goppi_eosa.comparison_question.v1",
+      question: "improvement",
+      result: "better",
+      reason: "improvement_met",
+      stage: "held_out",
+      decided_stage: "held_out",
+      counts: stageCounts("held_out"),
+      other_stage_counts: stageCounts("held_in"),
+      notices: [],
+      screen_claims: [
+        { stage: "held_in", claim: "data_completeness", passed: true },
+        { stage: "held_in", claim: "target_improvement", passed: true },
+      ],
+      screen_passed: true,
+      other_claims_passed: { held_in: true, held_out: true },
+      mixed_order_kept: true,
+      other_repeats: 0,
+      locked: {
+        one_means: "pass",
+        question: "improvement",
+        error_per_direction: "0.05",
+        improvement_threshold: "0.05",
+        missing_outcomes: "count_against_candidate",
+        minimum_pairs: 12,
+        maximum_case_drop_rate: "0",
+        screen_requires: ["data_completeness", "target_improvement"],
+        third_arm: false,
+        has_groups: false,
+        independence_declared: true,
+        mixed_order_kept: true,
+        stages: {
+          held_in: { other_claims_passed: true, screen_passed: true },
+          held_out: { other_claims_passed: true },
+        },
+      },
+      stages: [
+        { stage: "same_batch", execution_status: "evaluated", planned_case_count: 12 },
+        { stage: "held_in", execution_status: "evaluated", planned_case_count: 12 },
+        { stage: "held_out", execution_status: "evaluated", planned_case_count: 12 },
+      ],
+      gate: { conclusion: "refused", reason: "check_failed" },
+      evidence_scope: {
+        schema: "goppi.local_evidence_scope.v1",
+        subject: {
+          run_id: runId,
+          reservation_digest: runId,
+          cycle_digest: runId,
+          result_payload_digest: runId,
+        },
+        result_authentication: "checked",
+        stages: [],
+        producer_origin: "not_established",
+        limits: {
+          verifier_validity: "not_established",
+          statistical_independence: "not_established",
+          operator_independence: "not_established",
+          container_identity_separation: "not_compared",
+        },
+      },
+      next_action: "Review the stored report.",
+      lines: ["better (improvement_met, held_out)."],
+      ...(action === "report" ? { markdown: "# canned comparison report\n" } : {}),
+      ...overrides,
+    },
+  }
+}
+
+export function runView(
+  action: "cycle" | "report",
+  overrides: Readonly<Record<string, unknown>> = {},
+): LocalCommandOutcome {
+  const classification = LocalRunClassificationSchema.parse(
+    overrides["classification"] ?? "improvement_observed",
+  )
+  const runId = `sha256:${"a".repeat(64)}`
+  const comparisonResultReason =
+    classification === "incomplete"
+      ? "evidence_incomplete"
+      : classification === "rejected"
+        ? "decline_rule_met"
+        : classification === "indeterminate"
+          ? "no_observed_difference"
+          : classification === "improvement_observed"
+            ? "improvement_rule_met"
+            : "sealed_classification_applies"
+  const comparisonResult =
+    comparisonResultReason === "improvement_rule_met"
+      ? "better"
+      : comparisonResultReason === "decline_rule_met"
+        ? "worse"
+        : comparisonResultReason === "no_observed_difference"
+          ? "unchanged"
+          : "not_available"
+  return {
+    status: "success",
+    code: "COMMAND_COMPLETED",
+    exit_code: 0,
+    data: {
+      schema: "goppi.local_run_view.v6",
+      action,
+      run_id: runId,
+      run_alias: "try-1",
+      command_completed: true,
+      classification,
+      quality_exit_code: LOCAL_RUN_QUALITY_EXIT_CODES[classification],
+      comparison_result: comparisonResult,
+      comparison_result_reason: comparisonResultReason,
+      hard_failures: [],
+      evidence_scope: {
+        schema: "goppi.local_evidence_scope.v1",
+        subject: {
+          run_id: runId,
+          reservation_digest: runId,
+          cycle_digest: runId,
+          result_payload_digest: runId,
+        },
+        result_authentication: "checked",
+        stages: [],
+        producer_origin: "not_established",
+        limits: {
+          verifier_validity: "not_established",
+          statistical_independence: "not_established",
+          operator_independence: "not_established",
+          container_identity_separation: "not_compared",
+        },
+      },
       profile: "synthetic_conformance",
       observed_change: "better",
       accounting: {

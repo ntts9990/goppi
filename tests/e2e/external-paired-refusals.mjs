@@ -140,7 +140,7 @@ const scenarios = {
           build_script: "build.sh",
         },
       }),
-      CODE("REPO_HEAD_NOT_GRADED"),
+      CODE("ARTIFACT_KIND_MISMATCH"),
     ),
     submit("Follow the advice: a final answer", file()),
   ],

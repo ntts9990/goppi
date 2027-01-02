@@ -40,9 +40,10 @@ export type PrimaryPairedBinaryTask = Readonly<{
   candidate: PrimaryBinaryDisposition
 }>
 
+type Reason = Exclude<BinaryUnit["disposition"], { kind: "observed" }>["reason"]
 type PrimaryBinaryDisposition =
-  | Readonly<{ kind: "observed"; value: boolean }>
-  | Readonly<{ kind: "missing" }>
+  | Readonly<{ kind: "observed"; value: boolean; reason?: Reason }>
+  | Readonly<{ kind: "missing"; reason?: Reason }>
 
 export type PairingResult =
   | Readonly<{ kind: "complete"; sample: PairedBinarySample; limitations: readonly string[] }>
@@ -74,6 +75,23 @@ export function countPairedBinary(
 
 export function pairStableBinary(
   input: MeasurementInput,
+  expectedCaseIds: readonly string[],
+): PairingResult {
+  const result = countBinaryPairs(input, expectedCaseIds)
+  if (result.kind === "complete" && result.sample.primary_complete_pairs === 0)
+    return {
+      kind: "not_measured",
+      expected_pairs: result.sample.expected_pairs,
+      observed_pairs: 0,
+      missing_pairs: result.sample.missing_pairs,
+      limitations: result.limitations,
+    }
+  return result
+}
+
+/** Descriptive inventory, including tests where every primary pair has a blank. */
+export function countBinaryPairs(
+  input: Pick<MeasurementInput, "expected_repeats" | "observations">,
   expectedCaseIds: readonly string[],
 ): PairingResult {
   const caseIds = [...new Set(expectedCaseIds)].sort()
@@ -133,7 +151,7 @@ export function pairStableBinary(
       limitation === "an observation is outside the predeclared case inventory" ||
       limitation === "stable binary measurement does not accept scalar outcomes",
   )
-  if (fatal || primaryPairs.length === 0) {
+  if (fatal) {
     return {
       kind: "not_measured",
       expected_pairs: plannedPrimaryPairs,
@@ -163,7 +181,12 @@ export function pairStableBinary(
 }
 
 function primaryDisposition(unit: BinaryUnit | undefined): PrimaryBinaryDisposition {
-  return unit?.value === undefined ? { kind: "missing" } : { kind: "observed", value: unit.value }
+  if (!unit) return { kind: "missing", reason: "not_started" }
+  const { disposition } = unit
+  if (disposition.kind === "missing") return { kind: "missing", reason: disposition.reason }
+  if (disposition.kind === "endpoint_failure")
+    return { kind: "observed", value: false, reason: disposition.reason }
+  return { kind: "observed", value: unit.value === true }
 }
 
 function binaryUnit(observation: RunObservation, limitations: string[]): BinaryUnit | undefined {

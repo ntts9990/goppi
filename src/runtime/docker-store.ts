@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { readlinkSync } from "node:fs"
 import { hostname } from "node:os"
+import { join } from "node:path"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
@@ -18,6 +19,7 @@ import { verifyTaskWorldDeltaAgainstBaseFiles } from "../contracts/task-world-de
 import { TASK_WORLD_RESULT_PATH_LIMIT } from "../contracts/task-world-execution.js"
 import { isSupportedTaskWorldPath } from "../contracts/task-world-path.js"
 import {
+  ensureIgnoreFile,
   ensurePrivateProjectDirectory,
   projectFileExists,
   readObservedProjectDirectory,
@@ -25,12 +27,13 @@ import {
   resolveOptionalProjectDirectoryWithIdentity,
   resolveProjectArtifactPath,
 } from "../project/artifacts.js"
-import { storageFailureMayClear } from "../project/errors.js"
+import { ProjectError, storageFailureMayClear } from "../project/errors.js"
 import {
   writeImmutableProjectJson,
   writeImmutableProjectText,
 } from "../project/immutable-artifacts.js"
 import {
+  assertStillMissing,
   canonicalProjectRoot,
   isMissing,
   type PrivateEntryIdentity,
@@ -66,6 +69,7 @@ import {
   TASK_WORLD_PI_LIVE_RECORD_ARTIFACTS,
   type TaskWorldPiLiveExchangeRecord,
   type TaskWorldPiLiveRecordKey,
+  taskWorldPiLiveGatewayCreateUnresolved,
   taskWorldPiLiveNames,
   taskWorldPiLiveReceiptReady,
   verifyDockerBoundReservationV3,
@@ -1041,6 +1045,17 @@ export type DockerReservationEnvelope = Readonly<{
   ownerScopeVerified?: boolean
 }>
 
+const LIVE_GATEWAY_RECONCILIATION_ARTIFACTS = {
+  create_unconfirmed: "07-gateway-create-unconfirmed.json",
+  create_rejected: "07-gateway-create-rejected.json",
+  recovery_missing: "56-gateway-recovery-missing.json",
+} as const
+type LiveGatewayReconciliation = keyof typeof LIVE_GATEWAY_RECONCILIATION_ARTIFACTS
+
+function liveGatewayReconciliationRecord(state: LiveGatewayReconciliation) {
+  return { schema: "goppi.task_world_pi_live_gateway_reconciliation.v1", state }
+}
+
 export type DockerAttemptStore = Readonly<{
   owner: DockerOwner
   projectScopeId: string
@@ -1105,6 +1120,11 @@ export type DockerAttemptStore = Readonly<{
     attemptId: string,
     key: TaskWorldPiLiveRecordKey,
     record: unknown,
+  ): Promise<void>
+  /** Records a create failure or a recovery lookup that did not find its gateway. */
+  persistTaskWorldPiLiveGatewayReconciliation(
+    attemptId: string,
+    state: LiveGatewayReconciliation,
   ): Promise<void>
   /** Publishes a v6 candidate's sealed streams (`25`): after its start intent, before `30`. */
   persistTaskWorldPiLiveCandidateOutput(
@@ -1252,7 +1272,32 @@ export async function createDockerAttemptStore(
   return (await openDockerAttemptStore(projectRoot, true, options)).store
 }
 
-/** Reports whether an existing attempt directory retains any state without creating store data. */
+const FOLDER_CHANGED_MESSAGES: ReadonlySet<string> = new Set([
+  "DIRECTORY_CHANGED",
+  "DIRECTORY_REPLACED",
+  "DOCKER_ATTEMPT_DIRECTORY_CHANGED",
+  "DOCKER_ATTEMPT_NAMESPACE_CHANGED",
+])
+
+/**
+ * Whether an attempt lookup failed because a folder on its path moved or was replaced meanwhile. A
+ * new lookup can then succeed. A store or reader that is already open keeps its first namespace, so
+ * this is advice for a caller that opens a new one, not a case of `storageFailureMayClear`.
+ */
+export function dockerAttemptLookupChanged(cause: unknown): boolean {
+  if (cause instanceof ProjectError) {
+    if (cause.code === "LOOKUP_PATH_CHANGED") return true
+    // Lost or replaced after it was observed. A missing project folder is a wrong path instead.
+    if (cause.code !== "PATH_INVALID" || cause.context["artifact"] === "project_root") return false
+    return isMissing(cause.cause) || dockerAttemptLookupChanged(cause.cause)
+  }
+  return cause instanceof Error && FOLDER_CHANGED_MESSAGES.has(cause.message)
+}
+
+/**
+ * Reports whether an existing attempt directory retains any state without creating store data. A
+ * directory that comes back while it is looked for throws a retryable error, not `false`.
+ */
 export async function hasDockerAttemptState(
   projectRoot: string,
   attemptId: string,
@@ -1260,7 +1305,10 @@ export async function hasDockerAttemptState(
   if (!isSafeDockerAttemptId(attemptId)) throw new TypeError("DOCKER_ATTEMPT_ID_INVALID")
   const relative = `.goppi/docker-attempts/${attemptId}`
   const observed = await resolveOptionalProjectDirectoryWithIdentity(projectRoot, relative)
-  if (observed === undefined) return false
+  if (observed === undefined) {
+    await assertStillMissing(join(projectRoot, relative), attemptId)
+    return false
+  }
   return readObservedProjectDirectory(observed, relative, async (entries) => {
     for await (const _entry of entries) return true
     return false
@@ -1539,6 +1587,19 @@ async function openDockerAttemptStore(
     const result = await action()
     await assertNamespaceIdentity()
     return result
+  }
+
+  /** A lookup whose "no such record" still holds after its last namespace check. */
+  async function lookUpAttempt<T>(
+    attemptId: string,
+    action: () => Promise<T>,
+    absent: (found: T) => boolean = (found) => found === null,
+    artifact = "00-reserved.json",
+  ): Promise<T> {
+    const found = await withBoundNamespace(action)
+    if (absent(found))
+      await assertStillMissing(join(root, relative(attemptId, artifact)), attemptId)
+    return found
   }
 
   const relative = (attemptId: string, artifact: string): string =>
@@ -2572,6 +2633,14 @@ async function openDockerAttemptStore(
     return false
   }
 
+  function readGatewayReconciliation(attemptId: string, state: LiveGatewayReconciliation) {
+    return readOptionalText(
+      projectRoot,
+      relative(attemptId, LIVE_GATEWAY_RECONCILIATION_ARTIFACTS[state]),
+      256,
+    )
+  }
+
   async function inspectTaskWorldPiLive(
     attemptId: string,
     capture?: DockerEvidenceCapture,
@@ -2647,13 +2716,40 @@ async function openDockerAttemptStore(
       receipt: receiptValue,
       receiptPersisted: receiptPersistedValue,
     })
-    const snapshot = Object.freeze({
+    // The operational records guide cleanup only. Keep them outside the captured evidence.
+    const { journal } = verifiedJournal
+    const checkCreate =
+      journal.workspaceSeeded?.status === "seeded" &&
+      journal.gatewayCreated?.container_id == null &&
+      journal.gatewayCleaned === null
+    const gatewayCreateUnconfirmed =
+      checkCreate &&
+      (await readGatewayReconciliation(attemptId, "create_unconfirmed").catch(() => "")) !== null
+    // A legacy outcome_unconfirmed record could include an Engine refusal. Require positive
+    // evidence of rejection before treating a missing gateway as settled in recovery.
+    const gatewayCreateRejected =
+      checkCreate &&
+      !gatewayCreateUnconfirmed &&
+      (await readGatewayReconciliation(attemptId, "create_rejected").catch(() => null)) ===
+        `${canonicalJson(liveGatewayReconciliationRecord("create_rejected"))}\n`
+    const state: DockerPiLiveSnapshot = {
       reservation: verified.reservation,
       daemonBinding: verified.daemonBinding,
       reservationEnvelopeDigest: verified.envelopeDigest,
       ownerPidNamespaceIdentity: ownerScope.pidNamespaceIdentity,
       ownerScopeVerified: ownerScope.verified,
       ...verifiedJournal,
+      ...(gatewayCreateUnconfirmed ? { gatewayCreateUnconfirmed: true } : {}),
+      ...(gatewayCreateRejected ? { gatewayCreateRejected: true } : {}),
+    }
+    const gatewayRecoveryMissing =
+      state.receipt !== null &&
+      taskWorldPiLiveGatewayCreateUnresolved(state) &&
+      (await readGatewayReconciliation(attemptId, "recovery_missing").catch(() => null)) ===
+        `${canonicalJson(liveGatewayReconciliationRecord("recovery_missing"))}\n`
+    const snapshot = Object.freeze({
+      ...state,
+      ...(gatewayRecoveryMissing ? { gatewayRecoveryMissing: true as const } : {}),
     })
     if (capture !== undefined) {
       const outputPath = relative(attemptId, TASK_WORLD_PI_LIVE_CANDIDATE_OUTPUT)
@@ -2934,6 +3030,26 @@ async function openDockerAttemptStore(
         key === "terminal"
           ? { schema: "goppi.docker_terminal_observed.v1", receipt: admitted }
           : admitted,
+        existingAttemptParent,
+      )
+    },
+    persistTaskWorldPiLiveGatewayReconciliation: async (attemptId, state) => {
+      const snapshot = await inspectTaskWorldPiLive(attemptId)
+      const admissible =
+        snapshot !== null &&
+        (state === "recovery_missing"
+          ? snapshot.receipt !== null &&
+            snapshot.journal.gatewayTerminal?.state === "missing" &&
+            taskWorldPiLiveGatewayCreateUnresolved(snapshot)
+          : snapshot.journal.workspaceSeeded?.status === "seeded" &&
+            snapshot.journal.gatewayCreated === null &&
+            snapshot.journal.terminal === null)
+      if (!admissible) throw new TypeError("DOCKER_TASK_WORLD_PI_RECORD_INVALID")
+      if (state === "recovery_missing" && snapshot.gatewayRecoveryMissing) return
+      await writeImmutableProjectJson(
+        projectRoot,
+        relative(attemptId, LIVE_GATEWAY_RECONCILIATION_ARTIFACTS[state]),
+        liveGatewayReconciliationRecord(state),
         existingAttemptParent,
       )
     },
@@ -3518,6 +3634,7 @@ async function openDockerAttemptStore(
           pid_namespace_identity: PROCESS_PID_NAMESPACE_IDENTITY,
         }
         const target = await resolveProjectArtifactPath(projectRoot, reservationPath)
+        await ensureIgnoreFile(projectRoot, reservationPath)
         const state = await publishPrivateFileNoReplace({
           target,
           artifact: `recovery-${generationName}-reserved.json`,
@@ -3574,20 +3691,25 @@ async function openDockerAttemptStore(
         operations.reserveTaskWorldPiLive(input, daemonBinding, publishGuard),
       ),
     inspectTaskWorldPiLive: (attemptId) =>
-      withBoundNamespace(() => operations.inspectTaskWorldPiLive(attemptId)),
+      lookUpAttempt(attemptId, () => operations.inspectTaskWorldPiLive(attemptId)),
     confirmTaskWorldPiLiveFirstMutation: (attemptId, reservation, daemonBinding) =>
       withBoundNamespace(() =>
         operations.confirmTaskWorldPiLiveFirstMutation(attemptId, reservation, daemonBinding),
       ),
     persistTaskWorldPiLiveRecord: (attemptId, key, record) =>
       withBoundNamespace(() => operations.persistTaskWorldPiLiveRecord(attemptId, key, record)),
+    persistTaskWorldPiLiveGatewayReconciliation: (attemptId, state) =>
+      withBoundNamespace(() =>
+        operations.persistTaskWorldPiLiveGatewayReconciliation(attemptId, state),
+      ),
     persistTaskWorldPiLiveCandidateOutput: (attemptId, record) =>
       withBoundNamespace(() => operations.persistTaskWorldPiLiveCandidateOutput(attemptId, record)),
     persistTaskWorldPiLiveReceipt: (attemptId, receipt) =>
       withBoundNamespace(() => operations.persistTaskWorldPiLiveReceipt(attemptId, receipt)),
-    inspect: (attemptId, known) => withBoundNamespace(() => operations.inspect(attemptId, known)),
+    inspect: (attemptId, known) =>
+      lookUpAttempt(attemptId, () => operations.inspect(attemptId, known)),
     readReservationEnvelope: (attemptId) =>
-      withBoundNamespace(() => operations.readReservationEnvelope(attemptId)),
+      lookUpAttempt(attemptId, () => operations.readReservationEnvelope(attemptId)),
     receiptArtifactPresent: (attemptId) =>
       withBoundNamespace(() => operations.receiptArtifactPresent(attemptId)),
     confirmFirstMutation: (attemptId, reservation, daemonBinding) =>
@@ -3625,7 +3747,12 @@ async function openDockerAttemptStore(
     persistTaskWorldObservation: (attemptId, observation) =>
       withBoundNamespace(() => operations.persistTaskWorldObservation(attemptId, observation)),
     readTaskWorldObservation: (attemptId) =>
-      withBoundNamespace(() => operations.readTaskWorldObservation(attemptId)),
+      lookUpAttempt(
+        attemptId,
+        () => operations.readTaskWorldObservation(attemptId),
+        undefined,
+        "60-task-world-observation.json",
+      ),
     persistTaskWorldPiRecord: (attemptId, record) =>
       withBoundNamespace(() => operations.persistTaskWorldPiRecord(attemptId, record)),
     persistTaskWorldPiObservation: (attemptId, observation) =>
@@ -3646,9 +3773,18 @@ async function openDockerAttemptStore(
     root,
     namespaceIdentity: observedNamespace?.identity,
     readerSession,
-    inspectEvidence: (attemptId) => withBoundNamespace(() => inspectEvidence(attemptId)),
+    inspectEvidence: (attemptId) =>
+      lookUpAttempt(
+        attemptId,
+        () => inspectEvidence(attemptId),
+        ({ kind }) => kind === "absent",
+      ),
     inspectPiLiveEvidence: (attemptId) =>
-      withBoundNamespace(() => inspectPiLiveEvidence(attemptId)),
+      lookUpAttempt(
+        attemptId,
+        () => inspectPiLiveEvidence(attemptId),
+        ({ kind }) => kind === "absent",
+      ),
   })
 }
 

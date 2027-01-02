@@ -197,5 +197,121 @@
         ]
       }
     }
+  },
+  "policy_v4_checks": {
+    "violations and blanks above limit": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v7",
+        "conclusion": "reject",
+        "reasons": ["VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"],
+        "evidence_state": "criteria_not_met",
+        "goals": [
+          {
+            "goal": "violation_rate",
+            "criterion": "max_violations",
+            "finding": "limit_exceeded",
+            "codes": ["VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"]
+          }
+        ],
+        "policy": {
+          "file_sha256": "sha256:a0e34c1cffbc073ded4a6fe584ef3ce5292ee1f63c1e270182fbd4e6ea6c1b6e",
+          "one_means": "pass",
+          "missing_outcomes": null,
+          "harm_margin": null,
+          "max_violations": 1,
+          "blanks": "count_as_failures",
+          "multiverse": null,
+          "test_family": null
+        }
+      }
+    },
+    "harm and violations with blanks": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v7",
+        "conclusion": "reject",
+        "reasons": ["HARM_PAIRED_DIFFERENCE_BELOW_MARGIN", "VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"],
+        "evidence_state": "criteria_not_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "criterion": "harm_margin",
+            "finding": "harm_established",
+            "codes": ["HARM_PAIRED_DIFFERENCE_BELOW_MARGIN"]
+          },
+          {
+            "goal": "violation_rate",
+            "criterion": "max_violations",
+            "finding": "limit_exceeded",
+            "codes": ["VIOLATIONS_AND_BLANKS_ABOVE_LIMIT"]
+          }
+        ],
+        "policy": {
+          "file_sha256": "sha256:a0e34c1cffbc073ded4a6fe584ef3ce5292ee1f63c1e270182fbd4e6ea6c1b6e",
+          "one_means": "pass",
+          "missing_outcomes": "count_against_candidate",
+          "harm_margin": "0.1",
+          "max_violations": 1,
+          "blanks": "count_as_failures",
+          "multiverse": null,
+          "test_family": null
+        }
+      }
+    },
+    "missing outcome refused": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v7",
+        "conclusion": "reject",
+        "reasons": ["MISSING_OUTCOME_REFUSED"],
+        "evidence_state": "criteria_not_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "criterion": "harm_margin",
+            "finding": "undetermined",
+            "codes": ["MISSING_OUTCOME_REFUSED"]
+          }
+        ],
+        "policy": {
+          "file_sha256": "sha256:a0e34c1cffbc073ded4a6fe584ef3ce5292ee1f63c1e270182fbd4e6ea6c1b6e",
+          "one_means": "pass",
+          "missing_outcomes": "refuse",
+          "harm_margin": "0.1",
+          "max_violations": null,
+          "blanks": null,
+          "multiverse": null,
+          "test_family": null
+        }
+      }
+    },
+    "harm with blanks below margin": {
+      "exit_code": 0,
+      "output": {
+        "schema": "statistics_synthesis.v7",
+        "conclusion": "reject",
+        "reasons": ["HARM_WITH_BLANKS_BELOW_MARGIN"],
+        "evidence_state": "criteria_not_met",
+        "goals": [
+          {
+            "goal": "compare_versions",
+            "criterion": "harm_margin",
+            "finding": "harm_with_blanks",
+            "codes": ["HARM_WITH_BLANKS_BELOW_MARGIN"]
+          }
+        ],
+        "policy": {
+          "file_sha256": "sha256:a0e34c1cffbc073ded4a6fe584ef3ce5292ee1f63c1e270182fbd4e6ea6c1b6e",
+          "one_means": "pass",
+          "missing_outcomes": "count_against_candidate",
+          "harm_margin": "0.1",
+          "max_violations": null,
+          "blanks": null,
+          "multiverse": null,
+          "test_family": null
+        }
+      }
+    }
   }
 }

@@ -280,6 +280,21 @@ describe("attached start armed by Docker's start event (scripted Docker CLI)", (
     expect(await run).toMatchObject({ kind: "ended", reason: "completed", cli: answer("") })
   })
 
+  it("bounds the start by the caller's own start wait, whatever the workload limit is", async () => {
+    const run = start({ workloadTimeoutMs: 600_000, cliTimeoutMs: 1_000, startWaitMs: 5_000 })
+    const events = await subscribe()
+    const attach = await nextCall("start")
+    expect(attach.request.timeoutMs).toBe(605_000)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(attach.request.signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(attach.request.signal?.aborted).toBe(true)
+    attach.resolve(ABORTED)
+    await endRemoved()
+    events.request.onStdoutChunk?.(eventLine("destroy"), "0")
+    expect(await run).toMatchObject({ kind: "ended", reason: "start_failed" })
+  })
+
   it("reports a deadline that fired before the caller's abort as a timeout", async () => {
     const caller = new AbortController()
     const run = start({ workloadTimeoutMs: 50, cliTimeoutMs: 1_000, signal: caller.signal })
@@ -861,6 +876,7 @@ function start(
   options: Readonly<{
     workloadTimeoutMs: number
     cliTimeoutMs: number
+    startWaitMs?: number
     createdAt?: string | null
     dockerCallsBeforeStart?: number
     beforeStart?: () => Promise<void>

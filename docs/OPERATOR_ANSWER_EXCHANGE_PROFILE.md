@@ -32,14 +32,12 @@ The installed runtime copy at `resources/operator-answer-exchange/evidence_resul
 has the same pinned bytes. The source and installed resource tests and the runtime hash
 assertion enforce the pin. That file is excluded from Biome formatting.
 
-`0.0.3` is the first specification for which forward compatibility is maintained (maintainer
-decision (2026-12-14)); compatibility with and migration from earlier specifications and records
-are outside the compatibility guarantee. Use the same version of Goppi and eosa for
-companion inspection. eosa `0.0.3` changes input format identifiers, four digest domain tags
+Versions `0.0.x` do not keep backward compatibility. For companion inspection, use a Goppi and an
+eosa that work together; see [Versions and compatibility](../README.md#versions-and-compatibility). eosa `0.0.3` changed input format identifiers, four digest domain tags
 (`eosa.measurement_semantics.v1`, `eosa.expected_case_inventory.v1`, `eosa.declared_claims.v3`
 and `eosa.regression_case.v1`), the canonical JSON identifier `eosa-canonical-json/v1`, and the
-receipt predicate URI `urn:eosa:contract:receipt.v1`. Regenerate inputs and seals needed under
-`0.0.3` from source evidence. For a companion release pair, verify the Goppi candidate's
+receipt predicate URI `urn:eosa:contract:receipt.v1`. If you have inputs
+and seals of eosa `0.0.2`, make them again from the source evidence. For a companion release pair, verify the Goppi candidate's
 five-file exchange and check that the matching eosa version accepts its pinned common-result
 member. That schema pin identifies the resource used by the Goppi exchange profiles.
 

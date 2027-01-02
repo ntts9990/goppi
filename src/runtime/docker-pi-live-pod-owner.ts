@@ -1,6 +1,5 @@
 import { join } from "node:path"
 
-import { credentialLeakScannable } from "../security/credential-leak-scan.js"
 import {
   captureDockerDaemonSession,
   confirmDockerDaemonSession,
@@ -46,6 +45,7 @@ import {
 } from "./docker-engine-api.js"
 import { inspectExactDockerImage } from "./docker-image-identity.js"
 import {
+  isTaskWorldPiLiveCredential,
   type TaskWorldPiDockerRequestV6,
   type TaskWorldPiLiveExecutionOptions,
   type TaskWorldPiLiveTestPrograms,
@@ -63,6 +63,7 @@ import {
   type TaskWorldPiLiveExchangeRecord,
   type TaskWorldPiLiveLedgerOutcome,
   type TaskWorldPiLiveRecordKey,
+  taskWorldPiLiveGatewayCreateUnresolved,
   taskWorldPiLiveSocketVolumeRetained,
 } from "./docker-pi-live-journal.js"
 import { confirmTaskWorldPiBinding } from "./docker-pi-pod-owner.js"
@@ -116,6 +117,10 @@ import {
   taskWorldPiLiveSocketVolumeCreateArgv,
   taskWorldPiLiveWorkspaceNames,
 } from "./task-world-pi-live-attempt.js"
+import {
+  taskWorldPiLiveLedgerWithoutErrorAnswers,
+  taskWorldPiLiveSlotsWithoutErrorAnswers,
+} from "./task-world-pi-live-error-answer.js"
 import type { TaskWorldPiPrecreateCheck } from "./task-world-pi-precreate-check.js"
 
 // The v6 live Pi pod owner behind `executeTaskWorldPiLive` and `recoverTaskWorldPiLive`: per attempt
@@ -155,6 +160,7 @@ type Programs = Readonly<{
   source: "request_bound" | "test_profile"
 }>
 type Concluded = Readonly<{ kind: "concluded"; cleanup: DockerCleanupState }> | DockerUnavailable
+type CleanupPhase = "owner" | "recovery"
 type Run = Readonly<{
   store: DockerAttemptStore
   executable: string
@@ -449,6 +455,13 @@ async function executeReserved(
       }),
       { timeoutMs, ...signalOption },
     )
+    if (created.kind !== "created")
+      await store.persistTaskWorldPiLiveGatewayReconciliation(
+        attemptId,
+        "outcomeUnconfirmed" in created && created.outcomeUnconfirmed === true
+          ? "create_unconfirmed"
+          : "create_rejected",
+      )
     let gatewayId: string | null = created.kind === "created" ? created.id : null
     if (gatewayId === null) {
       // The create may have reached the daemon: a keyed container may exist under the name.
@@ -778,7 +791,7 @@ async function recoverLocked(
       output: null,
     })
   }
-  const concluded = await concludeLiveAttempt(run, receipt)
+  const concluded = await concludeLiveAttempt(run, receipt, "recovery")
   if (concluded.kind === "unavailable") return concluded
   const settled = await store.inspectTaskWorldPiLive(attemptId)
   if (settled?.receipt == null) return unavailable("STORAGE_FAILED", true)
@@ -795,7 +808,11 @@ async function recoverLocked(
  * and relay (44) stops, ledger (46), exchange (47), workspace collection (35), receipt, then the
  * removal of every role. Each step is skipped once journaled, so a later recovery resumes it.
  */
-async function concludeLiveAttempt(run: Run, receipt: DockerProcessReceipt): Promise<Concluded> {
+async function concludeLiveAttempt(
+  run: Run,
+  receipt: DockerProcessReceipt,
+  phase: CleanupPhase = "owner",
+): Promise<Concluded> {
   const { store, reservation, timeoutMs } = run
   const attemptId = reservation.attempt_id
   const record = (key: TaskWorldPiLiveRecordKey, value: unknown) =>
@@ -868,7 +885,7 @@ async function concludeLiveAttempt(run: Run, receipt: DockerProcessReceipt): Pro
   } catch (cause) {
     return storageFailure(cause)
   }
-  return { kind: "concluded", cleanup: await cleanupLiveAttempt(run) }
+  return cleanupLiveAttempt(run, phase)
 }
 
 /** `45` or `44` follows only an observed end of the role's container, or its absence. */
@@ -961,7 +978,11 @@ async function collectLedger(run: Run): Promise<DockerUnavailable | null> {
     else if (judged.kind === "absent") outcome = { status: "absent", reason: "ledger_missing" }
     else if (judged.kind === "unavailable")
       outcome = { status: "unavailable", reason: judged.reason }
-    else outcome = { status: "collected", text: judged.text }
+    else
+      outcome = {
+        status: "collected",
+        text: taskWorldPiLiveLedgerWithoutErrorAnswers(judged.text),
+      }
   }
   if (outcome === null) return unavailable("DOCKER_UNAVAILABLE", true, transient)
   if (!(await confirmDockerDaemonSession(run.timeoutMs)))
@@ -1014,7 +1035,11 @@ async function collectExchange(run: Run): Promise<DockerUnavailable | null> {
     try {
       record = sealTaskWorldPiLiveExchangeRecord(reservation, ledger, {
         status: "collected",
-        slots: parseTaskWorldPiExchangeManifest(judged.text),
+        slots: taskWorldPiLiveSlotsWithoutErrorAnswers(
+          reservation,
+          ledger,
+          parseTaskWorldPiExchangeManifest(judged.text),
+        ),
       })
     } catch (cause) {
       // Slots the ledger does not vouch for (or a malformed manifest) are kept for the operator.
@@ -1095,13 +1120,15 @@ async function collectWorkspace(run: Run): Promise<DockerUnavailable | null> {
 }
 
 /** Removes every owned role once the receipt is durable; each removal is journaled once. */
-async function cleanupLiveAttempt(run: Run): Promise<DockerCleanupState> {
+async function cleanupLiveAttempt(run: Run, phase: CleanupPhase): Promise<Concluded> {
   const { store, reservation, executable, timeoutMs } = run
   const attemptId = reservation.attempt_id
   const record = (key: TaskWorldPiLiveRecordKey, value: unknown) =>
     store.persistTaskWorldPiLiveRecord(attemptId, key, value)
+  let gatewayFailure: DockerUnavailable | null = null
   try {
-    let journal = (await inspectLive(store, attemptId)).journal
+    const snapshot = await inspectLive(store, attemptId)
+    let { journal } = snapshot
     const image = reservation.gateway_image.image_id
     if (journal.candidateCleaned === null) {
       const removed = await removeOwnedContainer(
@@ -1120,15 +1147,24 @@ async function cleanupLiveAttempt(run: Run): Promise<DockerCleanupState> {
       const key = role === "gateway" ? "gatewayCleaned" : "relayCleaned"
       if (journal[key] !== null) continue
       const created = role === "gateway" ? journal.gatewayCreated : journal.relayCreated
-      const removed = await removeOwnedContainer(
-        run,
-        role,
-        (role === "gateway"
-          ? journal.gatewayCreated?.container_id
-          : journal.relayCreated?.container_id) ??
-          (role === "gateway" ? reservation.names.gateway : reservation.names.relay),
-        image,
-      )
+      const removed =
+        role === "gateway" &&
+        (phase === "recovery" || journal.gatewayCreated !== null) &&
+        taskWorldPiLiveGatewayCreateUnresolved(snapshot)
+          ? await reconcileUnconfirmedGateway(run, phase)
+          : await removeOwnedContainer(
+              run,
+              role,
+              created?.container_id ??
+                (role === "gateway"
+                  ? (journal.gatewayTerminal?.container_id ?? reservation.names.gateway)
+                  : reservation.names.relay),
+              image,
+            )
+      if (typeof removed !== "string") {
+        gatewayFailure = removed
+        continue
+      }
       if (removed !== "pending")
         await record(key, {
           schema: `goppi.task_world_pi_live_${role}_cleaned.v1`,
@@ -1227,10 +1263,46 @@ async function cleanupLiveAttempt(run: Run): Promise<DockerCleanupState> {
           state: existed || journal.networks !== null ? "removed" : "not_created",
         })
     }
-    return (await inspectLive(store, attemptId)).cleanup
+    return (
+      gatewayFailure ?? {
+        kind: "concluded",
+        cleanup: (await inspectLive(store, attemptId)).cleanup,
+      }
+    )
   } catch {
-    return "pending"
+    return gatewayFailure ?? { kind: "concluded", cleanup: "pending" }
   }
+}
+
+/** An unconfirmed create and a not-found lookup can both be true while Docker processes it. */
+async function reconcileUnconfirmedGateway(
+  run: Run,
+  phase: CleanupPhase,
+): Promise<"removed_now" | "already_missing" | DockerUnavailable> {
+  const { executable, reservation, store, timeoutMs } = run
+  const name = reservation.names.gateway
+  const found = await inspectContainer(executable, name, timeoutMs)
+  if (found.kind === "unavailable")
+    return unavailable("DOCKER_UNAVAILABLE", true, "GATEWAY_INSPECT_UNAVAILABLE")
+  if (found.kind === "missing") {
+    if (phase === "recovery") {
+      try {
+        await store.persistTaskWorldPiLiveGatewayReconciliation(
+          reservation.attempt_id,
+          "recovery_missing",
+        )
+      } catch (cause) {
+        return storageFailure(cause)
+      }
+    }
+    return unavailable("DOCKER_UNAVAILABLE", true, "GATEWAY_CREATE_CLEANUP_UNCONFIRMED")
+  }
+  if (!ownedState(reservation, "gateway", found.state, name, reservation.gateway_image.image_id))
+    return unavailable("RESOURCE_OWNERSHIP_MISMATCH", false, "GATEWAY_NOT_OWNED")
+  const removed = await removeContainerWithDisposition(executable, found.state.id, timeoutMs)
+  return removed === "unavailable"
+    ? unavailable("DOCKER_UNAVAILABLE", true, "GATEWAY_REMOVAL_UNCONFIRMED")
+    : removed
 }
 
 /**
@@ -1342,14 +1414,7 @@ async function resolveCredential(
   if (!isRecord(environment)) return null
   const entries = Object.entries(environment)
   const value = environment[request.gateway.credential_name]
-  return entries.length === 1 &&
-    typeof value === "string" &&
-    value === value.trim() &&
-    value.length <= 4_096 &&
-    /^[\x21-\x7e]+$/u.test(value) &&
-    credentialLeakScannable(value)
-    ? value
-    : null
+  return entries.length === 1 && isTaskWorldPiLiveCredential(value) ? value : null
 }
 
 function interruptedReceipt(reservation: DockerReservationV6, containerId: string | null) {

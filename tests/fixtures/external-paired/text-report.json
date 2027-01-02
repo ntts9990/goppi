@@ -6,10 +6,12 @@
     "cases": [
       {
         "baseline": {
+          "run": null,
           "status": "observed",
           "value": 0
         },
         "candidate": {
+          "run": null,
           "status": "observed",
           "value": 1
         },
@@ -18,21 +20,26 @@
       {
         "baseline": {
           "reason": "not_started",
+          "run": null,
           "status": "missing"
         },
         "candidate": {
+          "run": null,
           "status": "observed",
           "value": 1
         },
         "case_id": "two"
       }
     ],
+    "mixed_order_kept": null,
+    "one_means": "pass",
     "primary_repeat_index": 0,
-    "schema": "goppi_eosa.paired_binary_common_input.v1",
+    "schema": "goppi_eosa.paired_binary_common_input.v2",
+    "source": "external",
     "split": "confirm",
     "stage": "held_out"
   },
-  "common_input_digest": "sha256:d8c9021a1733dafad9c9fc58e0c5bda9f4511731094343b08a88c83b39ba1179",
+  "common_input_digest": "sha256:f17126d29be0b8745b4a46a288297fcc31a1309c994d5db34aff850b3c076007",
   "common_input_path": "ROOT/.goppi/external-paired/pair-a/common-input.json",
   "cost_declarations": {
     "declared": 0,

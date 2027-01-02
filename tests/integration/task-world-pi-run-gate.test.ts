@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -41,13 +41,19 @@ afterEach(async () => {
   for (const path of cleanupPaths.splice(0)) await rm(path, { recursive: true, force: true })
 })
 
+/** What the temporary directory holds of a gate: its folder, and anything left beside it. */
+async function entriesOf(gate: Readonly<{ root: string }>): Promise<string[]> {
+  const names = await readdir(dirname(gate.root))
+  return names.filter((name) => name.startsWith(basename(gate.root)))
+}
+
 async function setup(pausePhase?: "pre_log" | "pre_spawn" | "post_spawn_pre_marker") {
   const root = await mkdtemp(join(tmpdir(), "goppi-pi-gate-test-"))
   const gate = await createPiRunGate()
   const registry = new PiRunCallers(gate.root)
   bindPiRunGateCallers(gate, registry)
   callerRegistries.set(gate, registry)
-  cleanupPaths.push(root, gate.root, `${gate.root}.observer-summary.json`)
+  cleanupPaths.push(root, gate.root)
   const marker = join(root, "docker-called")
   const release = join(root, "release")
   const log = join(root, "calls")
@@ -257,8 +263,7 @@ describe("test-only Pi wrapper epoch gate", () => {
         .update(await readFile(closedPath))
         .digest("hex"),
     ).toBe(originalHash)
-    await disposePiRunGate(f.gate, token)
-    await expect(readFile(`${f.gate.root}.observer-summary.json`)).rejects.toThrow()
+    expect(await disposePiRunGate(f.gate, token)).toBeNull()
   })
 
   it.each([16_384, 16_385] as const)(
@@ -615,8 +620,7 @@ describe("test-only Pi wrapper epoch gate", () => {
     expect(await waitPiRunLeases(f.gate, "ordinary", piRunDeadline(10_000), token)).toMatchObject([
       { state: "observer_started" },
     ])
-    await disposePiRunGate(f.gate, token)
-    const summary = await readFile(`${f.gate.root}.observer-summary.json`, "utf8")
+    const summary = await disposePiRunGate(f.gate, token)
     expect(summary).toContain("bounded_read_only_observer_residue_not_process_absence")
     expect(summary).not.toContain("a".repeat(64))
     expect(summary).not.toContain(f.root)
@@ -628,7 +632,7 @@ describe("test-only Pi wrapper epoch gate", () => {
     expect(await readdir(f.gate.root)).toEqual(["sentinel"])
     expect(await readFile(join(f.gate.root, "sentinel"), "utf8")).toBe("unchanged")
     expect(await readFile(join(f.root, "sentinel"), "utf8")).toBe("unchanged")
-    expect(await readFile(`${f.gate.root}.observer-summary.json`, "utf8")).toBe(summary)
+    expect(await entriesOf(f.gate)).toEqual([basename(f.gate.root)])
   })
 
   it("disposes an observer lease after a stable observer_started-to-terminal append", async () => {
@@ -640,11 +644,10 @@ describe("test-only Pi wrapper epoch gate", () => {
     const closedPath = join(f.gate.closedPath, basename(path))
     const spy = await afterLeaseStat(closedPath, 3, () => appendFile(closedPath, "terminal\n"))
     try {
-      await disposePiRunGate(f.gate, token)
-      expect(await readFile(`${f.gate.root}.observer-summary.json`, "utf8")).toContain(
+      expect(await disposePiRunGate(f.gate, token)).toContain(
         '"disposition":"all_observers_terminal"',
       )
-      await expect(readdir(f.gate.root)).rejects.toThrow()
+      expect(await entriesOf(f.gate)).toEqual([])
     } finally {
       spy.mockRestore()
     }
@@ -666,7 +669,7 @@ describe("test-only Pi wrapper epoch gate", () => {
       )
       expect(await readFile(closedPath, "utf8")).toBe(`${bytes.slice(0, -"terminal\n".length)}term`)
       await expect(readdir(f.gate.closedPath)).resolves.toEqual([basename(path)])
-      await expect(readFile(`${f.gate.root}.observer-summary.json`)).rejects.toThrow()
+      await expect(readFile(join(f.gate.root, "observer-summary.json"))).rejects.toThrow()
     } finally {
       clock.mockRestore()
       append.mockRestore()
@@ -704,7 +707,7 @@ describe("test-only Pi wrapper epoch gate", () => {
       try {
         await expect(disposePiRunGate(f.gate, token)).rejects.toThrow(error)
         await expect(readdir(f.gate.closedPath)).resolves.toEqual([basename(path)])
-        await expect(readFile(`${f.gate.root}.observer-summary.json`)).rejects.toThrow()
+        await expect(readFile(join(f.gate.root, "observer-summary.json"))).rejects.toThrow()
       } finally {
         spy.mockRestore()
       }
@@ -720,7 +723,7 @@ describe("test-only Pi wrapper epoch gate", () => {
       expect(await childExit(child)).toBe(0)
       const token = await callerProof(f.gate)
       await closePiRunGate(f.gate, token)
-      const summaryPath = `${f.gate.root}.observer-summary.json`
+      const summaryPath = join(f.gate.root, "observer-summary.json")
       if (problem === "symlink") await symlink(f.wrapper, summaryPath)
       else if (problem === "hardlink") await link(f.wrapper, summaryPath)
       else if (problem === "directory") await mkdir(summaryPath)
@@ -780,8 +783,7 @@ describe("test-only Pi wrapper epoch gate", () => {
     expect(await waitPiRunLeases(f.gate, "ordinary", piRunDeadline(10_000), token)).toMatchObject([
       { state: "observer_started" },
     ])
-    await disposePiRunGate(f.gate, token)
-    const summary = await readFile(`${f.gate.root}.observer-summary.json`, "utf8")
+    const summary = await disposePiRunGate(f.gate, token)
     expect(summary).toContain("bounded_read_only_observer_residue_not_process_absence")
   })
 
@@ -966,7 +968,7 @@ describe("test-only Pi wrapper epoch gate", () => {
     const nextRegistry = new PiRunCallers(next.root)
     bindPiRunGateCallers(next, nextRegistry)
     callerRegistries.set(next, nextRegistry)
-    cleanupPaths.push(next.root, `${next.root}.observer-summary.json`)
+    cleanupPaths.push(next.root)
     const wrapper = join(f.root, `wrapper-${next.epoch}.mjs`)
     await writeFile(wrapper, piRunWrapperScript(next, f.log, f.hook, f.docker), { mode: 0o700 })
     await chmod(wrapper, 0o700)

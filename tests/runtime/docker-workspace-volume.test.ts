@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -177,6 +186,57 @@ describe("workspace volume effects against a fake Docker CLI", () => {
         detail: "SEED_VOLUME_NOT_EMPTY",
       })
   })
+
+  it("seeds files that the caller holds in memory", async () => {
+    behave({
+      seed: `cat >"${root}/seeded"; printf '%s\\n' '{"ok":true,"entries":2}'`,
+      statfs: statfsWithin,
+    })
+    const bytes = Buffer.from("text")
+    const sha256 = `sha256:${createHash("sha256").update(bytes).digest("hex")}` as const
+    expect(
+      await seedTaskWorldWorkspaceVolume({
+        executable: docker,
+        holder: names.holder,
+        timeoutMs: 5_000,
+        source: (path) => (path === "a/b" ? bytes : Buffer.alloc(0)),
+        files: [{ path: "a/b", mode: "100755", sha256, size_bytes: 4 }],
+      }),
+    ).toMatchObject({ kind: "seeded" })
+    expect(readFileSync(join(root, "seeded"), "utf8")).toBe(
+      [
+        preamble,
+        line({ type: "dir", path: "a", mode: 0o755 }),
+        line({ type: "file", path: "a/b", mode: 0o755, size: 4 }),
+        "text",
+        line({ type: "end", entries: 2 }),
+      ].join(""),
+    )
+  })
+
+  it.each(["a directory", "the caller's memory"])(
+    "stops a seed at a file from %s that is not the one its roster names",
+    async (from) => {
+      const directory = join(root, "roster")
+      mkdirSync(join(directory, ".git"), { recursive: true })
+      writeFileSync(join(directory, "a"), "a")
+      const { files } = scanTaskWorldWorkspace(directory)
+      writeFileSync(join(directory, "a"), "b")
+      behave({
+        seed: `cat >/dev/null; printf '%s\\n' '{"ok":true,"entries":1}'`,
+        statfs: statfsWithin,
+      })
+      expect(
+        await seedTaskWorldWorkspaceVolume({
+          executable: docker,
+          holder: names.holder,
+          timeoutMs: 5_000,
+          source: from === "a directory" ? directory : () => Buffer.from("b"),
+          files,
+        }),
+      ).toEqual({ kind: "unavailable", code: "WORKSPACE_SOURCE_INVALID", retryable: false })
+    },
+  )
 
   it("refuses to retry a seed whose volume reports another mount's counters", async () => {
     const source = join(root, "roster")

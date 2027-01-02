@@ -57,12 +57,17 @@ const forbiddenPilotTargets: Readonly<Record<string, ReadonlySet<string>>> = {
 }
 
 // These modules own process acquisition. Their pure dependencies are not enumerated. A Git owner
-// also passes every call `env: readOnlyGitEnvironment()`, adding at most the commit identity, so
-// no call drops the overrides that keep repository config from naming a command for Git to run.
+// also passes every call `env: readOnlyGitEnvironment()`, adding at most the commit identity and
+// Git's allocation limit, which only restricts Git, so no call drops the overrides that keep
+// repository config from naming a command for Git to run.
 const processOwners = new Map([
   ["runtime/docker-cli.ts", { binding: "spawn", gitEnvironment: false }],
   ["runtime/native-kernel.ts", { binding: "spawn", gitEnvironment: false }],
   ["runtime/native-supervisor.ts", { binding: "spawn", gitEnvironment: false }],
+  // Asks ps and sysctl of macOS when a process started. It starts no evaluated program.
+  ["runtime/native-workload.ts", { binding: "execFileSync", gitEnvironment: false }],
+  // Runs the eosa that a person installed, with a fixed environment. It starts no evaluated program.
+  ["runtime/installed-eosa.ts", { binding: "spawn", gitEnvironment: false }],
   ["evalset/git-executable.ts", { binding: "spawnSync", gitEnvironment: true }],
   ["evalset/git-read-process.ts", { binding: "execFileSync", gitEnvironment: true }],
   ["runtime/task-world-git-process.ts", { binding: "spawnSync", gitEnvironment: true }],
@@ -74,6 +79,8 @@ const gitIdentityKeys = new Set([
   "GIT_COMMITTER_NAME",
   "GIT_COMMITTER_EMAIL",
 ])
+// `GIT_ALLOC_LIMIT` makes Git refuse one allocation above a size; it can name no command.
+const gitRestrictionKeys = new Set(["GIT_ALLOC_LIMIT"])
 const internalAuthority = new Set([
   "claimExecutionAuthorityForInternalUse",
   "validateExecutionAuthorityForInternalUse",
@@ -495,7 +502,7 @@ function findGitEnvironmentViolations(graph: ModuleGraph): readonly Architecture
         )
           report(
             node,
-            "Start Git only with env: readOnlyGitEnvironment(), adding at most the identity.",
+            "Start Git only with env: readOnlyGitEnvironment(), adding at most the identity and the allocation limit.",
           )
       }
       ts.forEachChild(node, visit)
@@ -526,7 +533,10 @@ function isLocalDeclarationOf(node: ts.Node, name: string): boolean {
   return named || bound
 }
 
-/** `env` is the owner's call, or that call spread first with only commit identity keys after it. */
+/**
+ * `env` is the owner's call, or that call spread first with only commit identity keys and the
+ * allocation limit after it.
+ */
 function passesGitEnvironment(
   options: ts.Expression | undefined,
   environmentNames: ReadonlySet<string>,
@@ -552,11 +562,10 @@ function passesGitEnvironment(
     first !== undefined &&
     ts.isSpreadAssignment(first) &&
     isOwnerCall(first.expression) &&
-    rest.every(
-      (property) =>
-        ts.isPropertyAssignment(property) &&
-        gitIdentityKeys.has(staticPropertyName(property.name) ?? ""),
-    )
+    rest.every((property) => {
+      const name = ts.isPropertyAssignment(property) ? staticPropertyName(property.name) : undefined
+      return name !== undefined && (gitIdentityKeys.has(name) || gitRestrictionKeys.has(name))
+    })
   )
 }
 

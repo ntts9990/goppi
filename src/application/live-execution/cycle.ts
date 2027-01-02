@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events"
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -11,10 +12,12 @@ import { OPENAI_COMPATIBLE_PROVIDER } from "../../contracts/pi-provider.js"
 import type { DevelopmentStage } from "../../contracts/stage.js"
 import type { LocalPrivateCase } from "../../evalset/local-authoring.js"
 import {
+  developmentStageCaseIds,
   orderedDevelopmentStageCaseIds,
   partitionForDevelopmentStage,
 } from "../../evalset/stage-partition.js"
 import type { ApprovedEvalsetBundle } from "../../evalset/storage.js"
+import { assertGateStatement } from "../../measurement/document-version.js"
 import {
   sealMeasurementReceiptReference,
   sealStageExecutionAttestation,
@@ -34,6 +37,7 @@ import {
   readWorkspaceAuthority,
   WorkspaceAuthorityError,
 } from "../../project/workspace-authority-store.js"
+import { reportsOutcome } from "../../runner/runner-report.js"
 import type { LocalDockerExecutor } from "../../runtime/docker-contracts.js"
 import { createLocalDockerExecutor } from "../../runtime/docker-executor.js"
 import type { LocalNativeExecutor } from "../../runtime/native-contracts.js"
@@ -44,6 +48,7 @@ import { executionBindingDigest } from "../cycle/execution-attestation.js"
 import { runManualCycle, type StageExecutionRequest } from "../cycle/service.js"
 import { ApplicationError } from "../errors.js"
 import type { PackageMeasurement } from "../package-measurement.js"
+import { assertArmScheduleCases, pairedSessionOrder, sealedFirstArms } from "./arm-schedule.js"
 import {
   type LocalExecutionProgressEvent,
   reportLocalExecutionProgress,
@@ -77,7 +82,9 @@ import {
 } from "./isolated-evidence-port.js"
 import { assertReusableStageProducerSources } from "./isolated-source-validation.js"
 import {
+  isLocalNativeCyclePlan,
   type LocalCyclePlan,
+  localPlanArmSchedule,
   localPlanRequiresHoldoutReceipt,
   parseLocalCyclePlan,
 } from "./local-plan.js"
@@ -88,6 +95,7 @@ import { validateNativeHarnessSnapshot } from "./native-snapshot-validation.js"
 import { recordLocalObservation } from "./observation-store.js"
 import { receiptDisposition } from "./paired-attempt-classification.js"
 import type { PairedTrajectoryCaptureFact } from "./paired-execution.js"
+import { slotKey, unplannedImageSlots } from "./paired-run-projection.js"
 import { createPairedTrajectorySourceContext } from "./paired-trajectory-context.js"
 import {
   authenticatePairedTrajectoryAdmission,
@@ -98,6 +106,7 @@ import {
 import { settleTransportStreak } from "./paired-transport-policy.js"
 import {
   assertCaseCostLimits,
+  assertCaseOutputLimits,
   assertPiModelDeclaration,
   type PiModelRunner,
 } from "./pi-declared-model.js"
@@ -109,8 +118,13 @@ import {
   LegacyPiRuntimeUnavailableError,
 } from "./pi-profile-descriptor.js"
 import type { LocalDockerCyclePlan } from "./plan.js"
+import { checkExecutionPolicy, type GateStatement } from "./plan-policy.js"
 import { prepareLocalDockerCycle } from "./preparation.js"
-import { verifyLocalRepeatedEvidence, verifyLocalRepeatedStageEvidence } from "./repeat-replay.js"
+import {
+  readAuthenticatedPairedStageEvidence,
+  verifyLocalRepeatedEvidence,
+  verifyLocalRepeatedStageEvidence,
+} from "./repeat-replay.js"
 import { recordLocalResumeReplay } from "./resume-replay-store.js"
 import { assertLocalRunUnclaimed, claimLocalRun } from "./run-claim.js"
 import { LocalRunIdentityConflictError } from "./run-identity-conflict.js"
@@ -136,7 +150,7 @@ import {
 } from "./run-store.js"
 import {
   executeLocalStage,
-  LOCAL_PAIRED_ARM_ORDER,
+  type GradeStoppedStage,
   LocalDockerStageError,
   type LocalRolloutBudgetLedger,
   type LocalSettledAnswer,
@@ -147,7 +161,7 @@ import type { TransportWaitPorts } from "./transport-wait.js"
 import { recordLocalTransportWait } from "./transport-wait-store.js"
 
 /** Classify only this config read; permission and path-boundary errors stay intact. */
-async function readCycleProjectConfig(projectRoot: string) {
+export async function readCycleProjectConfig(projectRoot: string) {
   let text: string
   try {
     text = await readProjectFile(projectRoot, GOPPI_LAYOUT.config, {
@@ -214,8 +228,15 @@ export function resumeBudgetLedger(
       runners.some(
         (observation, index) =>
           readings[index]?.known !== true &&
-          (observation.unknown_cost ?? observation.runner_unknown_cost)?.kind !== "transport_error",
+          !["transport_error", "open_request"].includes(
+            (observation.unknown_cost ?? observation.runner_unknown_cost)?.kind ?? "",
+          ),
       ),
+    assumedCostUsd: runners.reduce(
+      (sum, { unknown_cost: cost }) =>
+        sum + (cost?.kind === "open_request" ? cost.at_most.cost_usd : 0),
+      0,
+    ),
     pendingTransportOutage: undefined,
     consecutiveTransportFailures: 0,
     transportFailures: runners.filter(
@@ -223,6 +244,15 @@ export function resumeBudgetLedger(
         (observation.unknown_cost ?? observation.runner_unknown_cost)?.kind === "transport_error",
     ).length,
     transportWaitedSeconds: priorWaits.reduce((sum, wait) => sum + wait.waited_seconds, 0),
+    // The first process had these outcomes, also when the resumed run counts them as missing.
+    hasOutcome: runners.some(
+      ({ receipt, runner_report }) =>
+        receiptDisposition(receipt) !== "infra" ||
+        // A canceled attempt has no error in its report either.
+        (receipt.termination_reason === "completed" &&
+          runner_report !== undefined &&
+          reportsOutcome(runner_report)),
+    ),
     recordedAttempts: new Map(
       runners.map((observation) => {
         const usage = observation.runner_usage ?? observation.usage
@@ -236,6 +266,9 @@ export function resumeBudgetLedger(
             ...(observation.runner_report === undefined
               ? {}
               : { runnerReport: observation.runner_report }),
+            ...(observation.selected_model === undefined
+              ? {}
+              : { selectedModel: observation.selected_model }),
           },
         ] as const
       }),
@@ -243,12 +276,16 @@ export function resumeBudgetLedger(
   }
 }
 
+/**
+ * Counts the transport streak of a reused stage again, session by session in the order the
+ * sessions ran according to the sealed arm schedule of the plan.
+ */
 function restoreReusedStageTransportStreak(
   ledger: LocalRolloutBudgetLedger,
   observations: readonly LocalReceiptObservation[],
   stage: DevelopmentStage,
   approved: ApprovedEvalsetBundle,
-  repeats: number,
+  plan: LocalCyclePlan,
 ): void {
   const runners = new Map<string, LocalReceiptObservation>()
   for (const observation of observations) {
@@ -259,42 +296,47 @@ function restoreReusedStageTransportStreak(
     runners.set(key, observation)
   }
   const caseIds = orderedDevelopmentStageCaseIds(approved.partition, stage)
+  const schedule = localPlanArmSchedule(plan)
   let visited = 0
-  for (let repeatIndex = 0; repeatIndex < repeats; repeatIndex += 1) {
-    for (const arm of LOCAL_PAIRED_ARM_ORDER) {
-      for (const caseId of caseIds) {
-        const runner = runners.get(`${repeatIndex}\u0000${arm}\u0000${caseId}`)
-        if (runner === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
-        visited += 1
-        if ((runner.unknown_cost ?? runner.runner_unknown_cost)?.kind === "transport_error") {
-          settleTransportStreak(ledger, "transport_failure")
-        } else if (runner.usage !== undefined || runner.runner_usage !== undefined) {
-          settleTransportStreak(ledger, "usage_observed")
-        }
+  for (let repeatIndex = 0; repeatIndex < plan.repeats; repeatIndex += 1) {
+    const firstArms = sealedFirstArms(schedule, stage, repeatIndex, caseIds)
+    for (const { arm, caseId } of pairedSessionOrder(caseIds, firstArms)) {
+      const runner = runners.get(`${repeatIndex}\u0000${arm}\u0000${caseId}`)
+      if (runner === undefined) throw new LocalDockerStageError("EXECUTION_CONFLICT")
+      visited += 1
+      if ((runner.unknown_cost ?? runner.runner_unknown_cost)?.kind === "transport_error") {
+        settleTransportStreak(ledger, "transport_failure")
+      } else if (
+        runner.usage !== undefined ||
+        runner.runner_usage !== undefined ||
+        runner.unknown_cost?.kind === "open_request"
+      ) {
+        settleTransportStreak(ledger, "usage_observed")
       }
     }
   }
   if (visited !== runners.size) throw new LocalDockerStageError("EXECUTION_CONFLICT")
 }
 
-type LocalCycleInput = Readonly<{
-  projectRoot: string
-  plan: LocalCyclePlan
-  runAlias: string
-  resolveCredential: () => Promise<Readonly<Record<string, string>>>
-  dockerExecutable?: string
-  signal?: AbortSignal
-  onProgress?: (event: LocalExecutionProgressEvent) => void
-  transportWait?: TransportWaitPorts
-  pauseAfterStage?: LocalExecutionPauseStage
-  onSettledAnswer?: (fact: LocalSettledAnswer) => Promise<void> | void
-  /** Application composition seam for deterministic native process fixtures. */
-  nativeExecutor?: LocalNativeExecutor
-  /** Test-only crash seam after execution/capture and before immutable stage publication. */
-  beforeStagePublication?: () => void
-  /** Fixture seam: the package measurement that records each stage's build, not this process's. */
-  packageMeasurement?: PackageMeasurement
-}>
+type LocalCycleInput = GateStatement &
+  Readonly<{
+    projectRoot: string
+    plan: LocalCyclePlan
+    runAlias: string
+    resolveCredential: () => Promise<Readonly<Record<string, string>>>
+    dockerExecutable?: string
+    signal?: AbortSignal
+    onProgress?: (event: LocalExecutionProgressEvent) => void
+    transportWait?: TransportWaitPorts
+    pauseAfterStage?: LocalExecutionPauseStage
+    onSettledAnswer?: (fact: LocalSettledAnswer) => Promise<void> | void
+    /** Application composition seam for deterministic native process fixtures. */
+    nativeExecutor?: LocalNativeExecutor
+    /** Test-only crash seam after execution/capture and before immutable stage publication. */
+    beforeStagePublication?: () => void
+    /** Fixture seam: the package measurement that records each stage's build, not this process's. */
+    packageMeasurement?: PackageMeasurement
+  }>
 export function runLocalDockerCycle(
   input: LocalCycleInput & Readonly<{ plan: LocalDockerCyclePlan }>,
 ): Promise<LocalRunResult> {
@@ -315,11 +357,10 @@ export function runLocalNativeCycle(
 export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRunResult> {
   throwIfLocalExecutionCancelled(requested.signal)
   const plan = parseLocalCyclePlan(requested.plan)
-  const input =
-    plan.schema === "goppi.local_native_cycle_plan.v1"
-      ? { ...requested, projectRoot: await canonicalProjectRoot(requested.projectRoot) }
-      : requested
-  if (input.pauseAfterStage !== undefined && plan.schema !== "goppi.local_native_cycle_plan.v1")
+  const input = isLocalNativeCyclePlan(plan)
+    ? { ...requested, projectRoot: await canonicalProjectRoot(requested.projectRoot) }
+    : requested
+  if (input.pauseAfterStage !== undefined && !isLocalNativeCyclePlan(plan))
     throw new LocalExecutionScopeError("LOCAL_EXECUTION_SCOPE_INVALID")
   if (isLegacyPiRunnerProfile(plan.runner.profile)) {
     // An absent project has no stored alias to replay. Preserve the historical no-write
@@ -333,6 +374,12 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
   }
   const opened = await openLocalRun(input, plan)
   if (opened.sealed !== undefined) return opened.sealed
+  await checkExecutionPolicy(
+    input.projectRoot,
+    plan,
+    requested,
+    opened.prior === undefined ? "start" : "continue",
+  )
   // The refusals up to the claim only read, so they leave the project as they found it. A live
   // controller of the alias is refused first: it may still be initializing the inventory below.
   await assertLocalRunUnclaimed(input.projectRoot, input.runAlias)
@@ -362,11 +409,10 @@ export async function runLocalCycle(requested: LocalCycleInput): Promise<LocalRu
     const known = opened.prior === undefined ? await apiKey() : undefined
     claimed = { ...input, resolveCredential: async () => known ?? (await apiKey()) }
   }
-  if (plan.schema === "goppi.local_native_cycle_plan.v1")
-    await assertNativeAutomationAllowed(input.projectRoot)
+  if (isLocalNativeCyclePlan(plan)) await assertNativeAutomationAllowed(input.projectRoot)
   const config = await readCycleProjectConfig(input.projectRoot)
   if (
-    plan.schema !== "goppi.local_native_cycle_plan.v1" &&
+    !isLocalNativeCyclePlan(plan) &&
     (await readWorkspaceAuthority(input.projectRoot)) !== undefined
   )
     throw new WorkspaceAuthorityError("WORKSPACE_AUTHORITY_BACKEND_UNSUPPORTED")
@@ -395,16 +441,21 @@ async function runClaimedLocalCycle(
   if (opened.prior !== undefined) await assertResumable(input.projectRoot, opened.prior)
   const priorReservation = opened.prior?.reservation
   const existingKey = opened.prior?.key
-  const prepared =
-    plan.schema === "goppi.local_native_cycle_plan.v1"
-      ? { backend: "native" as const, ...(await prepareLocalNativeCycle({ ...input, plan })) }
-      : {
-          backend: "docker" as const,
-          plan,
-          ...(await prepareDockerRun({ ...input, plan }, priorReservation !== undefined)),
-        }
+  const prepared = isLocalNativeCyclePlan(plan)
+    ? { backend: "native" as const, ...(await prepareLocalNativeCycle({ ...input, plan })) }
+    : {
+        backend: "docker" as const,
+        plan,
+        ...(await prepareDockerRun({ ...input, plan }, priorReservation !== undefined)),
+      }
   assertCaseCostLimits(plan.runner, prepared.approved.evalset.cases)
+  assertCaseOutputLimits(plan.runner, prepared.approved.evalset.cases)
   throwIfLocalExecutionCancelled(input.signal)
+  // A sealed schedule must be for this partition, checked for every stage before any session.
+  assertArmScheduleCases(
+    localPlanArmSchedule(plan),
+    developmentStageCaseIds(prepared.approved.partition),
+  )
   const stageCaseCounts = {
     same_batch: orderedDevelopmentStageCaseIds(prepared.approved.partition, "same_batch").length,
     held_in: orderedDevelopmentStageCaseIds(prepared.approved.partition, "held_in").length,
@@ -507,6 +558,9 @@ async function runClaimedLocalCycle(
   let reservation = createLocalRunReservation({
     schema: "goppi.local_run_reservation.v3",
     ...reservationCore,
+    ...(plan.measurement_policy.schema === "goppi.measurement_policy.v2"
+      ? { for_self_improvement_gate: true as const }
+      : {}),
     result_contract: {
       schema: "goppi.local_run_result.v4",
       holdout_exposure: localPlanRequiresHoldoutReceipt(plan) ? "required" : "prohibited",
@@ -557,8 +611,7 @@ async function runClaimedLocalCycle(
   )
     throw new PairedTrajectoryStoreError("PAIRED_TRAJECTORY_ADMISSION_MISMATCH")
   const trajectoryPlan =
-    plan.schema === "goppi.local_native_cycle_plan.v1" &&
-    isExecutablePiRunnerProfile(plan.runner.profile)
+    isLocalNativeCyclePlan(plan) && isExecutablePiRunnerProfile(plan.runner.profile)
       ? plan
       : undefined
   const trajectoryRunner =
@@ -583,6 +636,18 @@ async function runClaimedLocalCycle(
     priorInventories.observations,
     priorInventories.transportWaits,
   )
+  // Set when a stage stopped early. From then on the stop is a fact: a signal no longer keeps the
+  // stage from closing or the result from being sealed, it only ends the grading. The grading runs
+  // after the stage is closed on disk, so a process that dies in it seals a later result without
+  // the grades and starts no session again.
+  let gradeStoppedStage: GradeStoppedStage | undefined
+  const throwIfCancelledBeforeStop = () => {
+    if (gradeStoppedStage === undefined) throwIfLocalExecutionCancelled(input.signal)
+  }
+  // Package scans follow the same cancellation boundary as publication. A stop owns its
+  // seal, so later cancellation must leave even an in-flight measurement running.
+  const { signal } = input
+  const measurementCancellation = new AbortController()
   const localStore = createLocalStageStore({
     projectRoot: input.projectRoot,
     key,
@@ -595,12 +660,13 @@ async function runClaimedLocalCycle(
         prepared.backend,
       ),
     beforePublish: () => {
-      throwIfLocalExecutionCancelled(input.signal)
+      throwIfCancelledBeforeStop()
       input.beforeStagePublication?.()
     },
-    afterBeforePublish: () => throwIfLocalExecutionCancelled(input.signal),
-    beforeSeal: () => throwIfLocalExecutionCancelled(input.signal),
-    beforeCommit: () => throwIfLocalExecutionCancelled(input.signal),
+    afterBeforePublish: throwIfCancelledBeforeStop,
+    beforeSeal: throwIfCancelledBeforeStop,
+    beforeCommit: throwIfCancelledBeforeStop,
+    ...(signal === undefined ? {} : { signal: measurementCancellation.signal }),
     ...(input.packageMeasurement === undefined
       ? {}
       : { packageMeasurement: input.packageMeasurement }),
@@ -643,7 +709,37 @@ async function runClaimedLocalCycle(
   // marker before its second clean-state audit, so neither side can miss the other.
   if (prepared.backend === "native")
     await assertPreparedAuthority(input.projectRoot, prepared.workspaceAuthorityBindingDigest)
+  const imageSlots = unplannedImageSlots({
+    plan,
+    result: { observations: priorInventories.observations },
+  })
+  // Nothing between here and the `finally` below may throw, or the listener would stay.
+  if (signal?.aborted) measurementCancellation.abort(signal.reason)
+  const abortMeasurement =
+    signal === undefined
+      ? undefined
+      : addAbortListener(signal, () => measurementCancellation.abort(signal.reason))
   const cycle = await runManualCycle(request, {
+    ...(plan.measurement_policy.schema === "goppi.measurement_policy.v3"
+      ? {
+          comparison: {
+            repeats: plan.repeats,
+            independenceDeclared: plan.independence_declared ?? null,
+            unplannedImage: (stage, id, arm, repeatIndex) =>
+              imageSlots.has(slotKey(stage, repeatIndex, id, arm)),
+            primary: async (stage, approved) => {
+              const facts = await readAuthenticatedPairedStageEvidence({
+                projectRoot: input.projectRoot,
+                stage,
+                context: { plan, approved, proposal: prepared.proposal, config },
+              })
+              const primary = facts.repeats[0]
+              if (!primary) throw new Error("LOCAL_REPEAT_STAGE_MISMATCH")
+              return primary
+            },
+          },
+        }
+      : {}),
     observeStageMicroseconds: () => Math.round(performance.now() * 1000),
     context: {
       projectFile: join(input.projectRoot, "goppi.project.json"),
@@ -695,7 +791,7 @@ async function runClaimedLocalCycle(
         priorInventories.observations,
         stage,
         approved,
-        plan.repeats,
+        plan,
       ),
     executeStage: async (stageRequest) => {
       if (prepared.backend === "native")
@@ -709,6 +805,7 @@ async function runClaimedLocalCycle(
       throwIfLocalExecutionCancelled(input.signal)
       // Entirely reusable stages never resolve a model credential or construct a Docker executor.
       const commonStage = {
+        ...(input.forSelfImprovementGate ? { forSelfImprovementGate: true } : {}),
         projectRoot: input.projectRoot,
         budgetLedger,
         ...(scope === undefined ? {} : { maxRunnerAttempts: scope.max_fresh_runner_attempts }),
@@ -723,14 +820,25 @@ async function runClaimedLocalCycle(
         ...(localPlanRequiresHoldoutReceipt(plan)
           ? { admitHeldOutRelease: admitHeldOutRelease(stageRequest) }
           : {}),
-        recordObservation: (observation: LocalReceiptObservation) =>
-          recordLocalObservation(input.projectRoot, reservation, observation, key),
+        recordObservation: async (observation: LocalReceiptObservation) => {
+          await recordLocalObservation(input.projectRoot, reservation, observation, key)
+          if (plan.measurement_policy.schema === "goppi.measurement_policy.v3")
+            for (const slot of unplannedImageSlots({
+              plan,
+              result: { observations: [observation] },
+            }))
+              imageSlots.add(slot)
+        },
         recordTransportWait: (wait: import("./transport-wait.js").TransportWaitRecord) =>
           recordLocalTransportWait(input.projectRoot, reservation, wait, key),
         ...(input.transportWait === undefined ? {} : { transportWait: input.transportWait }),
         ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
         recordResumeReplay: (attemptId: string) =>
           recordLocalResumeReplay(input.projectRoot, reservation, attemptId, key),
+        onStageStopped: (grade: GradeStoppedStage) => {
+          gradeStoppedStage = grade
+          abortMeasurement?.[Symbol.dispose]()
+        },
         ...(admittedTrajectory === undefined ||
         trajectoryPlan === undefined ||
         trajectoryRunner === undefined
@@ -885,7 +993,7 @@ async function runClaimedLocalCycle(
       if (prepared.backend === "native")
         await assertPreparedAuthority(input.projectRoot, prepared.workspaceAuthorityBindingDigest)
       if (credentialFailure !== undefined) throw credentialFailure
-      throwIfLocalExecutionCancelled(input.signal)
+      throwIfCancelledBeforeStop()
       reportLocalExecutionProgress(input.onProgress, {
         phase: "stage_completed",
         stage: stageRequest.stage,
@@ -918,7 +1026,8 @@ async function runClaimedLocalCycle(
         ]),
       })
     },
-  })
+  }).finally(() => abortMeasurement?.[Symbol.dispose]())
+  const stoppedStageGrades = await gradeStoppedStage?.()
   const finalInventories = await loadLocalRunInventories(input.projectRoot, reservation, key)
   const observations = finalInventories.observations
   // Sealed into the result so the downtime travels with the run rather than beside it. Omitted
@@ -927,7 +1036,7 @@ async function runClaimedLocalCycle(
   // Sealed for the same reason: a resumed run must say what the resume cost rather than let
   // those units read as infrastructure failures. Omitted for a run that never paid it.
   const resumeReplays = finalInventories.resumeReplays
-  throwIfLocalExecutionCancelled(input.signal)
+  throwIfCancelledBeforeStop()
   const common = {
     backend: prepared.backend,
     reservation,
@@ -939,6 +1048,9 @@ async function runClaimedLocalCycle(
     observations,
     ...(transportWaits.length === 0 ? {} : { transport_waits: transportWaits }),
     ...(resumeReplays.length === 0 ? {} : { resume_replays: resumeReplays }),
+    // Written only when a stage stopped and a session of it was graded or its grading was cut off,
+    // which keeps the bytes of every other result. The gate and the measurement never read it.
+    ...(stoppedStageGrades === undefined ? {} : { stopped_stage_grades: stoppedStageGrades }),
   } as const
   const persistResult = async (value: Parameters<typeof storeLocalRunResult>[1]) => {
     if (prepared.backend === "native")
@@ -1056,6 +1168,12 @@ async function openLocalRun(
     return { sealed: await replaySealedLocalCycle(input, plan, reservation, key) }
   if (reservation.schema !== "goppi.local_run_reservation.v3")
     throw new LocalRunInventoryPresenceError()
+  if (plan.measurement_policy.schema === "goppi.measurement_policy.v2")
+    assertGateStatement(
+      "continue",
+      input.forSelfImprovementGate,
+      reservation.for_self_improvement_gate,
+    )
   return { prior: { reservation, key } }
 }
 
@@ -1120,7 +1238,7 @@ function assertReservationMatchesPlan(
   reservation: LocalRunReservation,
   plan: LocalCyclePlan,
 ): void {
-  const backend = plan.schema === "goppi.local_native_cycle_plan.v1" ? "native" : "docker"
+  const backend = isLocalNativeCyclePlan(plan) ? "native" : "docker"
   if (
     reservation.plan_digest !== plan.content_digest ||
     (reservation.backend ?? "docker") !== backend

@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import type { PiInputTypes, PiRequestApi } from "./pi-declared-model.js"
+
 /**
  * The fixed kinds of a provider error, each with the short reason a screen shows. goppi keeps the
  * kind and the HTTP status code and never the text: a provider can quote a part of the API key in
@@ -100,18 +102,53 @@ export function describeProviderError(error: ProviderError): string {
   return `${PROVIDER_ERROR_REASONS[error.kind]} (${error.kind}, ${status})`
 }
 
-/** A provider can name the refused field only in its text, which Goppi does not keep. */
-const REFUSED_REQUEST_HELP =
-  "  Status code 400 can have one of these causes. The model does not accept the field of the output limit (see --output-limit-field). The model does not accept the reasoning field (see --reasoning-field). The model accepts tools only with the reasoning off, or only in the Responses API, and Goppi supports neither yet. At OpenAI, this is so for GPT-5.5 and later models. The input is too long for the model. The name of the model is wrong."
+/**
+ * What a status code can mean for the API of a run. A provider names the refused field only in its
+ * text, which Goppi does not keep, so each line gives possible causes and never the cause.
+ */
+const STATUS_HELP: Readonly<Record<PiRequestApi, Readonly<Record<number, string>>>> = {
+  chat_completions: {
+    400: "  Status code 400 can have one of these causes. The model does not accept the field of the output limit (see --output-limit-field). The model does not accept the reasoning field or this level (see --reasoning-field and --thinking-level). The model accepts tools only in the Responses API, or in Chat Completions only with the reasoning off (see --request-api responses, which Goppi does not support for OpenRouter). The input is too long for the model. The name of the model is wrong.",
+  },
+  responses: {
+    400: "  Status code 400 can have one of these causes. The model does not accept this reasoning level (see --thinking-level). The model does no reasoning, and Goppi asks for the encrypted reasoning in this API (see --request-api chat_completions). The model or the address does not accept the Responses API (see --request-api chat_completions). The output limit is too high for the model. The input is too long for the model. The name of the model is wrong.",
+    404: "  Status code 404 can also mean that this address has no Responses API (see --request-api chat_completions).",
+  },
+}
 
-/** The lines for counted provider errors, or none when no attempt recorded an error. */
-export function providerErrorLines(errors: ProviderErrorCounts | undefined): readonly string[] {
+/** The statuses with which a provider can refuse the content of a request, or a model for it (404). */
+const IMAGE_REFUSAL_STATUS: ReadonlySet<number | null> = new Set([400, 404, 413, 415, 422])
+const IMAGE_REFUSAL_HELP =
+  "  The plan declares that the model accepts images. If the agent opened an image, these errors can also mean that the model or the address accepts no images, or not this type, size or number of images. If the provider documents no image input for this model, make a new plan without --input-types (input_types in the plan) and use a new run alias. If it does, compare the type, the size and the number of the images with its limits."
+
+/** A failure in an open stream has no status code, so its kind cannot name a limit of the provider. */
+const RESPONSES_STREAM_HELP =
+  "  In the Responses API, incomplete_response can also mean that the provider ended the answer because of a rate limit, an internal failure or a refused prompt. Goppi does not store which one."
+
+/**
+ * The lines for counted provider errors, or none when no attempt recorded an error. `api` is absent
+ * for a runner whose plan cannot select an API, and `inputTypes` for a plan that does not state them.
+ */
+export function providerErrorLines(
+  errors: ProviderErrorCounts | undefined,
+  api: PiRequestApi = "chat_completions",
+  inputTypes?: PiInputTypes | undefined,
+): readonly string[] {
   return errors === undefined
     ? []
     : [
         "Recorded provider errors, counted by runner attempt and not by case:",
         ...errors.map((error) => `  ${error.attempts}: ${describeProviderError(error)}.`),
-        ...(errors.some((error) => error.status_code === 400) ? [REFUSED_REQUEST_HELP] : []),
+        ...errors.flatMap(({ status_code }) =>
+          status_code === null ? [] : (STATUS_HELP[api][status_code] ?? []),
+        ),
+        ...(api === "responses" && errors.some(({ kind }) => kind === "incomplete_response")
+          ? [RESPONSES_STREAM_HELP]
+          : []),
+        ...(inputTypes !== undefined &&
+        errors.some(({ status_code }) => IMAGE_REFUSAL_STATUS.has(status_code))
+          ? [IMAGE_REFUSAL_HELP]
+          : []),
       ]
 }
 

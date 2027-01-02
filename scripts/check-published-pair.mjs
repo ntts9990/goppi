@@ -15,20 +15,33 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual, promisify } from "node:util"
 
+import { isDirectRun } from "./direct-run.mjs"
+import {
+  CONTRACT_PATH,
+  contractContainmentProblems,
+  EOSA_CONTRACT_ROOT,
+  isCommit,
+  parseContractJson,
+} from "./exchange-contract.mjs"
 import { appendSummary, registryTarball, releasePairs } from "./release-workflow.mjs"
+import { versionLineCode } from "./version-line.mjs"
 
 const PACKAGE = "@ntts9990/goppi"
+const DEFAULT_GOPPI_CONTRACT_PATH = fileURLToPath(
+  new URL(`../fixtures/${CONTRACT_PATH}`, import.meta.url),
+)
 const execute = promisify(execFile)
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u
 const SHA = /^[a-f0-9]{64}$/u
-const COMMIT = /^[a-f0-9]{40}$/u
+const isVersion = (value) => typeof value === "string" && VERSION.test(value)
+const isSha256 = (value) => typeof value === "string" && SHA.test(value)
 
 export class PairError extends Error {}
 
 export function checkVersions(goppi, eosa, core, profile = "default") {
   const versions = [goppi, eosa, core]
-  if (versions.some((version) => !VERSION.test(version)))
+  if (versions.some((version) => !isVersion(version)))
     throw new PairError("all package versions must be canonical stable X.Y.Z versions")
   if (profile === "candidate") {
     if (new Set(versions).size !== 1)
@@ -51,8 +64,8 @@ export function checkCandidateRecord(record, fixture, versions, tarballSha256) {
   if (
     fixture.schema !== "eosa.goppi_execution_v2_fixture_pins.v1" ||
     fixture.producer?.goppi_version !== versions.goppi ||
-    !COMMIT.test(fixture.source_commit ?? "") ||
-    !SHA.test(fixture.goppi_tarball_sha256 ?? "") ||
+    !isCommit(fixture.source_commit) ||
+    !isSha256(fixture.goppi_tarball_sha256) ||
     !fixture.members ||
     typeof fixture.members !== "object" ||
     Object.keys(fixture.members).length === 0
@@ -68,12 +81,12 @@ export function checkCandidateRecord(record, fixture, versions, tarballSha256) {
     !evidence ||
     release.goppi_version !== versions.goppi ||
     evidence.goppi_version !== versions.goppi ||
-    !COMMIT.test(release.source_commit ?? "") ||
+    !isCommit(release.source_commit) ||
     release.source_commit !== evidence.source_commit ||
-    !SHA.test(release.tarball_sha256 ?? "") ||
+    !isSha256(release.tarball_sha256) ||
     release.tarball_sha256 !== tarballSha256 ||
     evidence.tarball_sha256 !== tarballSha256 ||
-    !SHA.test(evidence.package_json_sha256 ?? "") ||
+    !isSha256(evidence.package_json_sha256) ||
     evidence.status !== "match" ||
     evidence.schema !== "eosa.goppi_candidate_verification.v1"
   )
@@ -86,18 +99,22 @@ export function checkCandidateRecord(record, fixture, versions, tarballSha256) {
 function readOptions(args, allowed) {
   const options = {}
   for (let i = 0; i < args.length; i += 2) {
-    const key = args[i]?.slice(2)
+    const flag = args[i]
+    const value = args[i + 1]
+    const key = typeof flag === "string" ? flag.slice(2) : undefined
     if (
-      !args[i]?.startsWith("--") ||
-      !args[i + 1] ||
-      args[i + 1].startsWith("--") ||
+      typeof flag !== "string" ||
+      !flag.startsWith("--") ||
+      typeof value !== "string" ||
+      value.length === 0 ||
+      value.startsWith("--") ||
       !allowed.includes(key) ||
       options[key] !== undefined
     )
-      throw new PairError(`invalid argument ${args[i] ?? "(missing)"}`)
-    options[key] = args[i + 1]
+      throw new PairError(`invalid argument ${flag ?? "(missing)"}`)
+    options[key] = value
   }
-  if (options["goppi-sha256"] !== undefined && !SHA.test(options["goppi-sha256"]))
+  if (options["goppi-sha256"] !== undefined && !isSha256(options["goppi-sha256"]))
     throw new PairError("--goppi-sha256 must be 64 lowercase hex digits")
   return options
 }
@@ -115,7 +132,7 @@ export function parseArgs(args) {
     "eosa-wheel",
     "eosa-core-wheel",
   ])
-  if (!options.goppi || !options.eosa || !options["eosa-ref"] || !COMMIT.test(options["eosa-ref"]))
+  if (!options.goppi || !options.eosa || !isCommit(options["eosa-ref"]))
     throw new PairError("--goppi, --eosa and a full --eosa-ref are required")
   options.profile ??= "default"
   if (options.profile === "candidate" ? !options["candidate-pins"] : !!options["candidate-pins"])
@@ -134,7 +151,7 @@ export function parseArgs(args) {
 /** One checkPair() call for each installed pair of the release; its own goppi has one SHA-256. */
 export function parseReleaseArgs(args) {
   const options = readOptions(args, ["tag", "eosa-ref", "goppi-sha256", "goppi-tarball"])
-  if (!options.tag || !options["goppi-sha256"] || !COMMIT.test(options["eosa-ref"] ?? ""))
+  if (!options.tag || !options["goppi-sha256"] || !isCommit(options["eosa-ref"]))
     throw new PairError("release needs --tag, a full --eosa-ref and --goppi-sha256")
   const { tag, "eosa-ref": eosaRef, ...release } = options
   return releasePairs(tag).map(({ goppi, eosa, profile }) => ({
@@ -239,8 +256,8 @@ async function digest(path) {
 export async function loadCandidatePins(eosaSource, selection, versions, tarballSha256, work) {
   const patch = versions.goppi.split(".")[2].padStart(3, "0")
   const fixturePath = `fixtures/conformance/goppi-execution-v2-candidate-${patch}/pins.json`
-  const fixture = JSON.parse(
-    await readFile(join(eosaSource, fixturePath), "utf8").catch((error) => {
+  const fixture = parseContractJson(
+    await readFile(join(eosaSource, fixturePath)).catch((error) => {
       if (error.code !== "ENOENT") throw error
       throw new PairError(
         `this eosa commit has no candidate record for goppi ${versions.goppi} (${fixturePath}); name the eosa commit made for this release`,
@@ -251,7 +268,7 @@ export async function loadCandidatePins(eosaSource, selection, versions, tarball
   const recordPath = sourceRecord
     ? join(eosaSource, "fixtures/conformance/goppi-execution-v2/pins.json")
     : resolve(selection)
-  const record = JSON.parse(await readFile(recordPath, "utf8"))
+  const record = parseContractJson(await readFile(recordPath))
   const fields = sourceRecord
     ? { release: record.release, candidate_verification: record.candidate_verification }
     : record
@@ -275,7 +292,33 @@ async function candidateError(report, message) {
   )
 }
 
-export async function checkPair(options) {
+/**
+ * Verify that `eosaSource` still contains goppi's exchange contract unchanged and matches its own
+ * `pins.json`. Stops before any package install or publication when eosa dropped or altered files.
+ */
+export async function checkExchangeContractContainment(
+  eosaSource,
+  goppiContractPath = DEFAULT_GOPPI_CONTRACT_PATH,
+) {
+  let goppiContractBytes
+  try {
+    goppiContractBytes = await readFile(goppiContractPath)
+  } catch (error) {
+    throw new PairError(
+      `cannot read goppi exchange contract at ${goppiContractPath}: ${error.message}`,
+    )
+  }
+  const problems = await contractContainmentProblems(
+    goppiContractBytes,
+    join(eosaSource, EOSA_CONTRACT_ROOT),
+  )
+  if (problems.length > 0)
+    throw new PairError(
+      `eosa commit does not contain goppi's exchange contract: ${problems.join("; ")}. Update eosa's exchange contract copy with scripts/import_goppi_exchange_contract.py or pass an eosa commit that contains goppi's contract.`,
+    )
+}
+
+export async function checkPair(options, { contractPath = DEFAULT_GOPPI_CONTRACT_PATH } = {}) {
   const work = await realpath(await mkdtemp(join(tmpdir(), "goppi-published-pair-")))
   try {
     const { versions } = options
@@ -298,6 +341,7 @@ export async function checkPair(options) {
     const actualRef = await run("git", ["-C", eosaSource, "rev-parse", "HEAD"], work)
     if (actualRef !== options["eosa-ref"])
       throw new PairError("eosa source commit differs from pin")
+    await checkExchangeContractContainment(eosaSource, contractPath)
 
     let tarball = options["goppi-tarball"] && resolve(options["goppi-tarball"])
     let eosaWheel = options["eosa-wheel"] && resolve(options["eosa-wheel"])
@@ -353,8 +397,9 @@ export async function checkPair(options) {
     )
     const cli = join(consumer, "node_modules/.bin/goppi")
     const goppiVersion = await run(cli, ["--version"], work)
-    if (goppiVersion !== `@ntts9990/goppi ${versions.goppi}`)
-      throw new PairError(`installed ${goppiVersion}`)
+    const code = versionLineCode(goppiVersion, "@ntts9990/goppi", versions.goppi)
+    // Releases up to 0.0.6 print no code number. An installed package never has an unknown one.
+    if (code === undefined || code === "unknown") throw new PairError(`installed ${goppiVersion}`)
     checkVersions(versions.goppi, installed.eosa, installed["eosa-core"], options.profile)
     if (installed.eosa !== versions.eosa || installed["eosa-core"] !== versions.eosa_core)
       throw new PairError("installed Python versions differ from requested versions")
@@ -404,7 +449,14 @@ export async function checkPair(options) {
         // Read before the work directory goes. The end of eosa's long output does not hold the reason.
         throw await candidateError(report, error.message)
       })
-      candidateReport = JSON.parse(await readFile(report, "utf8"))
+      try {
+        candidateReport = JSON.parse(await readFile(report, "utf8"))
+        if (candidateReport === null) throw new Error("it is null")
+      } catch (error) {
+        throw new PairError(
+          `eosa's candidate check exited 0, but its report cannot be read: ${error.message}`,
+        )
+      }
       if (candidateReport.status !== "passed")
         throw await candidateError(report, "eosa installed candidate check failed")
     }
@@ -456,7 +508,7 @@ async function main([command, ...rest]) {
   if (reports.some(({ status }) => status !== "passed")) process.exitCode = 1
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectRun(import.meta)) {
   try {
     await main(process.argv.slice(2))
   } catch (error) {

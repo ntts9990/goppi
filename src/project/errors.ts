@@ -5,6 +5,9 @@ const PROJECT_ERROR_CODES = [
   "AUTHENTICATED_ARTIFACT_INVALID",
   "INTEGRITY_KEY_INVALID",
   "IMMUTABLE_CONFLICT",
+  // A lookup did not find a path that is there when the lookup ends: a folder above it moved away
+  // and back meanwhile, or another process has just made it. The caller may look again.
+  "LOOKUP_PATH_CHANGED",
   "PATH_INVALID",
   "PATH_SYMLINK_REJECTED",
   "PROJECT_CONFIG_INVALID",
@@ -18,6 +21,7 @@ export type ProjectErrorCode = (typeof PROJECT_ERROR_CODES)[number]
 
 /** The codes whose operation the caller may run again unchanged, as each one's note says. */
 const RETRYABLE_PROJECT_ERROR_CODES: ReadonlySet<ProjectErrorCode> = new Set([
+  "LOOKUP_PATH_CHANGED",
   "PUBLICATION_SCAN_BUDGET_EXHAUSTED",
 ])
 

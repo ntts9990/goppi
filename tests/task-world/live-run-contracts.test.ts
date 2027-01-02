@@ -42,6 +42,8 @@ import {
   taskWorldLiveBudgetExhausted,
   taskWorldLiveModelCompletionLabel,
   taskWorldLiveProviderContactLabel,
+  taskWorldLiveProviderError,
+  taskWorldLiveProviderErrorLines,
   taskWorldLiveWorkloadTimeoutReached,
 } from "../../src/contracts/task-world-live-attempt.js"
 import type { DockerPiLiveSnapshot } from "../../src/runtime/docker-pi-live-journal.js"
@@ -89,6 +91,52 @@ function dispatched(attempt: TaskWorldLiveAttemptRead): TaskWorldLiveRunResult {
     attempt,
   }
 }
+
+describe("the provider error of a live attempt", () => {
+  const received = (status: number, reason: string): TaskWorldLiveAttempt => ({
+    ...COMPLETE,
+    provider_contact: { state: "http_response_received", request: 1, status },
+    model_completion: { state: "incomplete", reason },
+  })
+  const unanswered = (reason: string): TaskWorldLiveAttempt => ({
+    ...COMPLETE,
+    provider_contact: { state: "contact_unknown_after_forward", request: 1, reason },
+    model_completion: { state: "incomplete", reason: "contact_unknown_after_forward" },
+  })
+
+  it.each([
+    [received(401, "http_status"), "authentication", 401],
+    [received(402, "http_status"), "payment_required", 402],
+    [received(408, "http_status"), "timeout", 408],
+    [received(429, "credential_withheld"), "rate_limited", 429],
+    [received(500, "oversize"), "provider_failure", 500],
+    [received(302, "http_status"), "unknown", null],
+    [received(200, "malformed_stream"), "incomplete_response", null],
+    [received(200, "provider_finish_reason"), "incomplete_response", null],
+    [received(200, "truncated"), "incomplete_response", null],
+    [received(200, "timeout"), "timeout", null],
+    [unanswered("timeout"), "timeout", null],
+    [unanswered("tls_failed"), "connection_failed", null],
+  ] as const)("names it from the status or the gateway's reason: %#", (live, kind, status) => {
+    expect(taskWorldLiveProviderError(live)).toEqual({ kind, status_code: status })
+    expect(taskWorldLiveProviderErrorLines(live).join()).toContain(
+      `(${kind}, ${status === null ? "no status code" : `status code ${status}`})`,
+    )
+  })
+
+  it.each([
+    COMPLETE,
+    TASK_WORLD_LIVE_ATTEMPT_NOT_STARTED,
+    received(200, "request_limit_reached"),
+    received(200, "exchange_budget_exceeded"),
+    received(200, "credential_withheld"),
+    unanswered("deadline"),
+    unanswered("unsettled"),
+  ])("names none for a complete turn, a limit of Goppi or an unknown end: %#", (live) => {
+    expect(taskWorldLiveProviderError(live)).toBeNull()
+    expect(taskWorldLiveProviderErrorLines(live)).toEqual([])
+  })
+})
 
 describe("task run exit status and outcome dimensions", () => {
   it("exits 0 only for a recorded, completed run with a complete provider turn", () => {
@@ -153,6 +201,13 @@ describe("task run exit status and outcome dimensions", () => {
       const report = taskWorldLiveRunReport(dispatched(attempt), null)
       expect(report.failure_reason, row).toBe(expectedReasons[index])
       expect(JSON.parse(report.json)).not.toHaveProperty("failure_reason")
+      const error = taskWorldLiveProviderError(attempt.live)
+      expect(report.provider_error, row).toBe(
+        error === null
+          ? undefined
+          : `${error.kind} (${error.status_code === null ? "no status code" : `status code ${error.status_code}`})`,
+      )
+      expect(JSON.parse(report.json)).not.toHaveProperty("provider_error")
     }
     // No dispatch: the grant may be consumed, but nothing ran.
     expect(

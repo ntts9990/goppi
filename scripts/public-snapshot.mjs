@@ -9,15 +9,20 @@
 // always yields the same tree. Every exclusion and overlay file carries a one-line reason.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
 import { lstat, mkdir, readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, posix, relative, sep } from "node:path"
-import { fileURLToPath } from "node:url"
+import { crc32, gunzipSync, inflateRawSync } from "node:zlib"
+import { isDirectRun } from "./direct-run.mjs"
 
 const MANIFEST_SCHEMA = "goppi.public_snapshot_manifest.v1"
 const usage =
   "Usage: node scripts/public-snapshot.mjs <build|check|check-commit> --commit <rev> --manifest <repo-path> (--out <new-dir> | --tree <dir>) [--repo <dir>]"
 const TEXT_PROBE_BYTES = 8192
+const GZIP_PATH = /\.gz$/i
+export const MAX_GZIP_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+export const MAX_GZIP_LINE_CHARS = 512 * 1024
+const GZIP_SCAN_OVERLAP_LINES = 2
+const UTF8_STRICT = new TextDecoder("utf-8", { fatal: true })
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const MARKDOWN_FILE = /\.md$/
 const WORKFLOW_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/
@@ -301,31 +306,40 @@ function sourceCandidates(resolved) {
   return candidates
 }
 
+/** The excluded paths that no public file has. */
+const hiddenPaths = (manifest, kept) =>
+  manifest.exclude.map((entry) => entry.path).filter((path) => !kept.has(path))
+
+/** Where `text` names an excluded path. */
+function excludedNames(text, manifest, kept) {
+  const found = []
+  for (const excluded of hiddenPaths(manifest, kept)) {
+    let index = text.indexOf(excluded)
+    while (index !== -1) {
+      if (!/[\w-]/.test(text[index - 1] ?? ""))
+        found.push({ index, detail: `names excluded path ${excluded}` })
+      index = text.indexOf(excluded, index + excluded.length)
+    }
+  }
+  return found
+}
+
 /**
- * Find public files that still point at excluded material, by path text and by resolved
- * relative links/imports, and check package.json and workflow policy.
+ * Find files that still point at excluded material, by path text and by resolved relative
+ * links/imports. `kept` holds the public paths.
  */
-export function checkReferences(files, manifest) {
+function checkExcludedNames(files, manifest, kept) {
   const findings = []
-  const kept = new Set(files.map((file) => file.path))
-  const excludedPaths = manifest.exclude
-    .map((entry) => entry.path)
-    .filter((path) => !kept.has(path))
+  const excludedPaths = hiddenPaths(manifest, kept)
   for (const file of files) {
     if (!file.text) continue
-    for (const excluded of excludedPaths) {
-      let index = file.text.indexOf(excluded)
-      while (index !== -1) {
-        if (!/[\w-]/.test(file.text[index - 1] ?? ""))
-          findings.push({
-            check: "reference",
-            path: file.path,
-            line: lineOf(file.text, index),
-            detail: `names excluded path ${excluded}`,
-          })
-        index = file.text.indexOf(excluded, index + excluded.length)
-      }
-    }
+    for (const { index, detail } of excludedNames(file.text, manifest, kept))
+      findings.push({
+        check: "reference",
+        path: file.path,
+        line: lineOf(file.text, index),
+        detail,
+      })
     for (const target of relativeTargets(file.path, file.text))
       if (
         sourceCandidates(target.resolved).some((candidate) =>
@@ -342,6 +356,13 @@ export function checkReferences(files, manifest) {
           detail: `links to excluded ${target.resolved}`,
         })
   }
+  return findings
+}
+
+/** Find public files that point at excluded material, and check package.json and workflow policy. */
+export function checkReferences(files, manifest) {
+  const kept = new Set(files.map((file) => file.path))
+  const findings = checkExcludedNames(files, manifest, kept)
   const packageFile = files.find((file) => file.path === "package.json")
   if (packageFile) {
     const pkg = JSON.parse(packageFile.text)
@@ -497,12 +518,6 @@ export function checkWorkflow(file) {
 }
 
 /**
- * Find internal identifiers in public file paths, text and link targets, after Unicode
- * normalization and removal of invisible characters, minus declared allowances and a marker's
- * `public` matches right after one of its public repository names. A file that is
- * not readable as text must be declared as a reviewed binary.
- */
-/**
  * Whether a match of the marker's `public` group comes right after one of its public repository
  * names. Other groups of the pattern, such as a development repository name, a URL or a comment
  * head, never pass this way.
@@ -514,44 +529,376 @@ function namesPublicRepository(marker, text, match) {
   return separator.test(before)
 }
 
+const normalize = (text) => text.normalize("NFKC").replace(INVISIBLE, "")
+
+const NAMED_ESCAPES = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", 0: "\0" }
+const unescapeOnce = (text) =>
+  text.replace(
+    /\\(?:u\{([\dA-Fa-f]{1,6})\}|u([\dA-Fa-f]{4})|x([\dA-Fa-f]{2})|([bfnrtv0\\"'`/]))/g,
+    (written, braced, four, two, single) => {
+      if (single) return NAMED_ESCAPES[single] ?? single
+      const code = Number.parseInt(braced ?? four ?? two, 16)
+      return code > 0x10ffff ? written : String.fromCodePoint(code)
+    },
+  )
+
+/**
+ * The normalized text of build output with its string escapes resolved once and twice, and the
+ * written line of each index. In `"by\nname"` the written n would join the name and hide it, and a
+ * bundler may write any letter as `\uXXXX`. A source map holds such strings inside a string.
+ */
+function unescapedViews(text) {
+  const views = []
+  let lines = text.split("\n")
+  for (let depth = 0; depth < 2; depth += 1) {
+    lines = lines.map(unescapeOnce)
+    const starts = []
+    let view = ""
+    for (const line of lines) {
+      starts.push(view.length)
+      view += `${normalize(line)}\n`
+    }
+    views.push({
+      text: view,
+      writtenLine: (index) => starts.findLastIndex((at) => at <= index) + 1,
+    })
+  }
+  return views
+}
+
+/**
+ * The source of a line in a bundle: the path in the bundler's `//#region <path>` comment that is
+ * still open there.
+ */
+function bundledSource(text, line) {
+  const above = text.split("\n", line)
+  const start = above.findLastIndex((candidate) => candidate.startsWith("//#region "))
+  if (start === -1 || above.lastIndexOf("//#endregion") > start) return undefined
+  return above[start].slice("//#region ".length)
+}
+
+/**
+ * Find internal identifiers in public file paths, text and link targets, after Unicode
+ * normalization and removal of invisible characters, minus declared allowances and a marker's
+ * `public` matches right after one of its public repository names. A file that is
+ * not readable as text must be declared as a reviewed binary.
+ *
+ * A file with `built: true` is build output. It is also read with its string escapes resolved, and
+ * an allowance for a source holds in that source's region of a bundle, for the same exact text.
+ */
 export function checkMarkers(files, manifest) {
   const findings = []
   const allowed = (path, marker, match) =>
     manifest.allow.some(
       (entry) => entry.path === path && entry.marker === marker && (entry.match ?? match) === match,
     )
-  const normalize = (text) => text.normalize("NFKC").replace(INVISIBLE, "")
   for (const file of files) {
-    if (file.text === undefined && !manifest.binary.some((entry) => entry.path === file.path))
+    const isGzip = isGzipFile(file)
+    if (
+      (file.text === undefined || isGzip) &&
+      !manifest.binary.some((entry) => entry.path === file.path)
+    )
       findings.push({
         check: "marker",
         path: file.path,
         line: 0,
         detail: "binary file is not declared in the manifest",
       })
+    const content = isGzip ? "" : normalize(file.text ?? "")
+    const views = [
+      { inPath: true, text: normalize(file.path) },
+      { text: content, writtenLine: (index) => lineOf(content, index) },
+    ]
+    if (file.built) views.push(...unescapedViews(content))
     for (const marker of manifest.markers) {
-      for (const [source, text] of [
-        ["path", normalize(file.path)],
-        ["text", normalize(file.text ?? "")],
-      ])
-        for (const match of text.matchAll(marker.regex))
-          if (
-            !allowed(file.path, marker.id, match[0]) &&
-            !namesPublicRepository(marker, text, match)
-          )
-            findings.push({
-              check: "marker",
-              path: file.path,
-              line: source === "path" ? 0 : lineOf(text, match.index),
-              detail: `${marker.id}: ${match[0]}${source === "path" ? " in the path" : ""}`,
-            })
+      const reported = new Set()
+      for (const { inPath, text, writtenLine } of views)
+        for (const match of text.matchAll(marker.regex)) {
+          if (allowed(file.path, marker.id, match[0]) || namesPublicRepository(marker, text, match))
+            continue
+          const line = inPath ? 0 : writtenLine(match.index)
+          if (file.built && !inPath) {
+            // The bundler may escape the quote after the text, which leaves its backslash behind.
+            const quoted = /["'`]/.test(text[match.index + match[0].length] ?? "")
+            const written = quoted ? match[0].replace(/\\$/, "") : match[0]
+            const source = bundledSource(content, line)
+            if (source !== undefined && allowed(source, marker.id, written)) continue
+          }
+          const finding = {
+            check: "marker",
+            path: file.path,
+            line,
+            detail: `${marker.id}: ${match[0]}${inPath ? " in the path" : ""}`,
+          }
+          // The readings of build output find most names more than once.
+          if (file.built && reported.has(formatFinding(finding))) continue
+          reported.add(formatFinding(finding))
+          findings.push(finding)
+        }
+    }
+  }
+  return findings
+}
+
+/**
+ * Check the files of a package against the rules of the public tree: every file outside the build
+ * output must be public, and names and content must hold no excluded path and no marker. `tracked`
+ * holds the repository's paths.
+ */
+export function checkPackage(files, tracked, manifest) {
+  const plan = planTree(
+    tracked.map((path) => ({ path })),
+    manifest,
+  )
+  const kept = new Set(plan.map((entry) => entry.path))
+  const findings = []
+  for (const file of files) {
+    const report = (line, detail) =>
+      findings.push({ check: "package", path: file.path, line, detail })
+    if (!file.built && !kept.has(file.path)) report(0, "the public tree excludes this packed file")
+    const inline = file.built ? (file.text?.search(/[#@]\s*sourceMappingURL=data:/i) ?? -1) : -1
+    if (inline !== -1)
+      report(lineOf(file.text, inline), "an inline source map hides its content from this check")
+  }
+  // Build output is read for excluded paths as written and with its string escapes resolved.
+  const names = new Map()
+  for (const file of files) {
+    const views = file.built ? unescapedViews(file.text ?? "") : []
+    const found = [
+      ...checkExcludedNames([file], manifest, kept),
+      ...views.flatMap(({ text, writtenLine }) =>
+        excludedNames(text, manifest, kept).map(({ index, detail }) => ({
+          check: "reference",
+          path: file.path,
+          line: writtenLine(index),
+          detail,
+        })),
+      ),
+    ]
+    for (const finding of found) names.set(formatFinding(finding), finding)
+  }
+  return [
+    ...findings,
+    ...names.values(),
+    ...checkMarkers(files, manifest),
+    ...checkGzipPayloads(files, manifest, kept),
+  ]
+}
+
+function isGzipFile(file) {
+  if (file.kind === "l" || file.bytes === undefined) return false
+  return (
+    GZIP_PATH.test(file.path) ||
+    (file.bytes.length >= 2 && file.bytes[0] === 0x1f && file.bytes[1] === 0x8b)
+  )
+}
+
+function gzipHeaderFindings(path, bytes) {
+  const flg = bytes[3]
+  const mtime = bytes.readUInt32LE(4)
+  if ((flg & 0xe0) !== 0)
+    return {
+      corrupt: true,
+      findings: [{ check: "marker", path, line: 0, detail: "corrupt gzip binary file" }],
+    }
+  const fields = []
+  if ((flg & 0x01) !== 0) fields.push("FTEXT")
+  if ((flg & 0x02) !== 0) fields.push("FHCRC")
+  if ((flg & 0x04) !== 0) fields.push("FEXTRA")
+  if ((flg & 0x08) !== 0) fields.push("FNAME")
+  if ((flg & 0x10) !== 0) fields.push("FCOMMENT")
+  if (mtime !== 0) fields.push("MTIME")
+  if (fields.length === 0) return { corrupt: false, findings: [] }
+  return {
+    corrupt: false,
+    findings: [
+      {
+        check: "marker",
+        path,
+        line: 0,
+        detail: `gzip header metadata is not allowed (${fields.join(", ")}); compress with gzip -n`,
+      },
+    ],
+  }
+}
+
+function unpackGzipFile(path, rawBytes) {
+  const bytes = Buffer.isBuffer(rawBytes)
+    ? rawBytes
+    : Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+  const finding = (detail) => ({ check: "marker", path, line: 0, detail })
+  if (bytes.length < 18 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || bytes[2] !== 0x08)
+    return { findings: [finding("corrupt gzip binary file")] }
+  const header = gzipHeaderFindings(path, bytes)
+  if (header.corrupt) return { findings: header.findings }
+  const findings = [...header.findings]
+  if (header.findings.length > 0) {
+    try {
+      const unpacked = gunzipSync(bytes, { maxOutputLength: MAX_GZIP_DECOMPRESSED_BYTES })
+      return { findings, unpacked }
+    } catch (error) {
+      findings.push(
+        finding(
+          error?.code === "ERR_BUFFER_TOO_LARGE"
+            ? `gzip payload exceeds maximum decompressed size (${MAX_GZIP_DECOMPRESSED_BYTES} bytes)`
+            : "corrupt gzip binary file",
+        ),
+      )
+      return { findings }
+    }
+  }
+  let result
+  try {
+    result = inflateRawSync(bytes.subarray(10), {
+      info: true,
+      maxOutputLength: MAX_GZIP_DECOMPRESSED_BYTES,
+    })
+  } catch (error) {
+    findings.push(
+      finding(
+        error?.code === "ERR_BUFFER_TOO_LARGE"
+          ? `gzip payload exceeds maximum decompressed size (${MAX_GZIP_DECOMPRESSED_BYTES} bytes)`
+          : "corrupt gzip binary file",
+      ),
+    )
+    return { findings }
+  }
+  const memberEnd = 10 + result.engine.bytesWritten + 8
+  if (memberEnd > bytes.length)
+    return { findings: [...findings, finding("corrupt gzip binary file")] }
+  if (memberEnd < bytes.length)
+    findings.push(finding("gzip binary file has trailing data or multiple members"))
+  const expectedCrc = bytes.readUInt32LE(memberEnd - 8)
+  const expectedSize = bytes.readUInt32LE(memberEnd - 4)
+  if (crc32(result.buffer) !== expectedCrc || result.buffer.length >>> 0 !== expectedSize)
+    return { findings: [...findings, finding("corrupt gzip binary file")] }
+  return { findings, unpacked: result.buffer }
+}
+
+function decodeStrictUtf8(bytes) {
+  if (bytes.includes(0)) return undefined
+  try {
+    return UTF8_STRICT.decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
+function scanGzipText(path, text, manifest, kept) {
+  const normalized = normalize(text)
+  const lines = normalized.split("\n")
+  const seen = new Set()
+  const findings = []
+  const add = (finding, baseLine) => {
+    const adjusted = finding.line > 0 ? { ...finding, line: finding.line + baseLine } : finding
+    const key = formatFinding(adjusted)
+    if (seen.has(key)) return
+    seen.add(key)
+    findings.push(adjusted)
+  }
+  const scanRange = (startLine, endLine) => {
+    const slice = lines.slice(startLine, endLine).join("\n")
+    for (const finding of checkExcludedNames([{ path, text: slice }], manifest, kept))
+      add(finding, startLine)
+    for (const finding of checkMarkers([{ path, text: slice }], manifest))
+      if (finding.line !== 0) add(finding, startLine)
+  }
+  let chunkStart = 0
+  let chunkChars = 0
+  for (let index = 0; index < lines.length; index += 1) {
+    const lineLen = lines[index].length
+    if (lineLen > MAX_GZIP_LINE_CHARS) {
+      if (index > chunkStart) scanRange(chunkStart, index)
+      add(
+        {
+          check: "marker",
+          path,
+          line: index + 1,
+          detail: `gzip payload exceeds maximum line length (${MAX_GZIP_LINE_CHARS} characters)`,
+        },
+        0,
+      )
+      chunkStart = index + 1
+      chunkChars = 0
+      continue
+    }
+    const added = chunkStart === index ? lineLen : lineLen + 1
+    if (index > chunkStart && chunkChars + added > MAX_GZIP_LINE_CHARS) {
+      scanRange(chunkStart, index)
+      // Overlap up to two complete prior lines so multi-line patterns (e.g. "eosa\nPR #150") stay intact.
+      let overlapStart = index
+      let overlapChars = lineLen
+      for (
+        let back = index - 1;
+        back >= chunkStart && index - back <= GZIP_SCAN_OVERLAP_LINES;
+        back -= 1
+      ) {
+        const nextChars = overlapChars + lines[back].length + 1
+        if (nextChars > MAX_GZIP_LINE_CHARS) break
+        overlapStart = back
+        overlapChars = nextChars
+      }
+      chunkStart = overlapStart
+      chunkChars = overlapChars
+    } else {
+      chunkChars += added
+    }
+  }
+  if (chunkStart < lines.length) scanRange(chunkStart, lines.length)
+  return findings
+}
+
+/**
+ * Validate deterministic single-member RFC 1952 headers, enforce a bounded decompressed size, and
+ * scan decompressed strict UTF-8 text payloads of gzip files for excluded paths and internal/secret
+ * markers so declaring a `.gz` archive under `manifest.binary` never bypasses content checks.
+ */
+function checkGzipPayloads(files, manifest, kept = new Set(files.map((file) => file.path))) {
+  const findings = []
+  for (const file of files) {
+    if (file.kind !== "l" && GZIP_PATH.test(file.path) && file.bytes === undefined) {
+      findings.push({
+        check: "marker",
+        path: file.path,
+        line: 0,
+        detail: "gzip binary file bytes were not provided",
+      })
+      continue
+    }
+    if (!isGzipFile(file)) continue
+    const unpackedResult = unpackGzipFile(file.path, file.bytes)
+    findings.push(...unpackedResult.findings)
+    if (unpackedResult.unpacked === undefined) continue
+    const text = decodeStrictUtf8(unpackedResult.unpacked)
+    if (text === undefined) {
+      findings.push({
+        check: "marker",
+        path: file.path,
+        line: 0,
+        detail: "gzip payload is not readable text",
+      })
+      continue
+    }
+    try {
+      findings.push(...scanGzipText(file.path, text, manifest, kept))
+    } catch {
+      findings.push({
+        check: "marker",
+        path: file.path,
+        line: 0,
+        detail: "gzip payload scan failed",
+      })
     }
   }
   return findings
 }
 
 export function runChecks(files, manifest) {
-  return [...checkReferences(files, manifest), ...checkMarkers(files, manifest)]
+  return [
+    ...checkReferences(files, manifest),
+    ...checkMarkers(files, manifest),
+    ...checkGzipPayloads(files, manifest),
+  ]
 }
 
 async function readTree(root) {
@@ -668,7 +1015,7 @@ export function formatFinding({ check, path, line, detail }) {
   return `${check}\t${path}${line ? `:${line}` : ""}\t${detail}`
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   try {
     const result = await main(process.argv.slice(2))
     for (const finding of result.findings) process.stderr.write(`${formatFinding(finding)}\n`)

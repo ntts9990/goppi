@@ -25,8 +25,8 @@ export function createProviderFixture(options: ProviderFixtureOptions = {}) {
     candidate_predeclared: options.candidatePredeclared ?? true,
     request: {
       input: {
-        schema: "goppi.measurement_input.v1",
-        profile: "stable",
+        schema: "goppi.measurement_input.v1" as const,
+        profile: "stable" as const,
         expected_repeats: 1,
         variants: {
           baseline: { config_digest: BASELINE_DIGEST },
@@ -43,8 +43,8 @@ export function createProviderFixture(options: ProviderFixtureOptions = {}) {
         ]),
       },
       policy: {
-        schema: "goppi.measurement_policy.v1",
-        profile: "stable",
+        schema: "goppi.measurement_policy.v2" as const,
+        profile: "stable" as const,
         expected_repeats: 1,
         stable_claims: [
           "catastrophe_absence",
@@ -54,11 +54,18 @@ export function createProviderFixture(options: ProviderFixtureOptions = {}) {
           "evaluation_reliability",
           "data_completeness",
           "selection_validity",
-        ],
-        primary_inference_repeat_index: 0,
-        confirmation: { mode: "disabled" },
+        ] as const,
+        primary_metric: {
+          kind: "paired_binary_task_success_rate" as const,
+          success_source: "independent_verifier" as const,
+          analysis_unit: "case" as const,
+          contrast: "candidate_minus_baseline" as const,
+        },
+        primary_inference_repeat_index: 0 as const,
+        confirmation: { mode: "disabled" as const },
         fixed_horizon: {
           alpha: 0.05,
+          minimum_meaningful_improvement: 0.05,
           non_inferiority_margin: options.margin ?? 0.1,
           minimum_pairs: options.minimumPairs ?? 40,
         },
@@ -81,6 +88,6 @@ function observation(
     variant,
     config_digest: configDigest,
     condition_digest: CONDITION_DIGEST,
-    outcome: { kind: "binary", value },
+    outcome: { kind: "binary" as const, value },
   }
 }

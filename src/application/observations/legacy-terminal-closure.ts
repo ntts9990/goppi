@@ -12,6 +12,10 @@ import { LocalAliasSchema } from "../../contracts/local-alias.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
 import { loadApprovedEvalset } from "../../evalset/storage.js"
 import {
+  assertNotRemovedGoppiDocumentVersion,
+  assertNotRemovedGoppiDocumentWithPolicy,
+} from "../../measurement/document-version.js"
+import {
   MeasurementReceiptV1Schema,
   MeasurementReceiptV2Schema,
 } from "../../measurement/receipts.js"
@@ -307,12 +311,7 @@ export async function createLegacyTerminalClosure(input: {
   if (result.reservation.execution_scope_digest !== undefined) {
     await collector.add(`.goppi/execution-scopes/${alias}.json`, "fixed_execution_scope")
   }
-  if (
-    (result.schema === "goppi.local_run_result.v3" ||
-      result.schema === "goppi.local_run_result.v4") &&
-    result.holdout_exposure !== undefined &&
-    result.holdout_exposure.status === "recorded"
-  ) {
+  if (result.holdout_exposure !== undefined && result.holdout_exposure.status === "recorded") {
     await collector.add(
       `.goppi/holdout-exposures/${result.cycle.run_id.slice(7)}/receipt.json`,
       "holdout_exposure_receipt",
@@ -617,6 +616,33 @@ export async function readRestoredLegacyTerminalClosure(
   return manifest
 }
 
+function decodeClosureBlobJson(blob: z.infer<typeof BlobSchema>): unknown {
+  try {
+    return JSON.parse(Buffer.from(blob.content_base64, "base64").toString("utf8"))
+  } catch {
+    throw new LegacyTerminalClosureError("LEGACY_TERMINAL_CLOSURE_INVALID")
+  }
+}
+
+function assertRestoredClosureVersions(
+  manifest: LegacyTerminalClosure,
+  objects: readonly z.infer<typeof BlobSchema>[],
+): unknown {
+  const resultEntry = manifest.entries.find((entry) => entry.roles.includes("authenticated_result"))
+  const resultObject = objects.find((object) => object.raw_sha256 === resultEntry?.raw_sha256)
+  let rawResult: unknown
+  if (resultObject !== undefined) {
+    rawResult = decodeClosureBlobJson(resultObject)
+    assertNotRemovedGoppiDocumentVersion(rawResult)
+  }
+  const planEntry = manifest.entries.find((entry) => entry.roles.includes("sealed_plan"))
+  const planObject = objects.find((object) => object.raw_sha256 === planEntry?.raw_sha256)
+  if (planObject !== undefined) {
+    assertNotRemovedGoppiDocumentWithPolicy(decodeClosureBlobJson(planObject))
+  }
+  return rawResult
+}
+
 export async function inspectRestoredLegacyTerminalClosure(
   destinationProjectRoot: string,
   closureId: string,
@@ -627,13 +653,10 @@ export async function inspectRestoredLegacyTerminalClosure(
     importedBase(manifest.closure_id),
     manifest,
   )
-  const resultEntry = manifest.entries.find((entry) => entry.roles.includes("authenticated_result"))
-  const resultObject = objects.find((object) => object.raw_sha256 === resultEntry?.raw_sha256)
-  if (resultObject === undefined)
+  const rawResult = assertRestoredClosureVersions(manifest, objects)
+  if (rawResult === undefined)
     throw new LegacyTerminalClosureError("LEGACY_TERMINAL_CLOSURE_INVALID")
-  const result = LocalRunResultSchema.parse(
-    JSON.parse(Buffer.from(resultObject.content_base64, "base64").toString("utf8")),
-  )
+  const result = LocalRunResultSchema.parse(rawResult)
   if (result.cycle.run_id !== manifest.run_id || result.reservation.alias !== manifest.alias)
     throw new LegacyTerminalClosureError("LEGACY_TERMINAL_CLOSURE_INVALID")
   return ReadOnlyLegacyTerminalProjectionSchema.parse({
@@ -669,6 +692,7 @@ export async function exportRestoredLegacyTerminalClosure(
     importedBase(manifest.closure_id),
     manifest,
   )
+  assertRestoredClosureVersions(manifest, objects)
   const base = archiveBase(manifest.closure_id)
   for (const object of objects) {
     await writeImmutableProjectJson(

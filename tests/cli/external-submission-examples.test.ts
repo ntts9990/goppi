@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import { afterAll, describe, expect, it } from "vitest"
 
 import { ExternalPairedSubmissionV2Schema } from "../../src/contracts/external-paired-submission.js"
@@ -226,7 +227,8 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
       const profile = readProfile(example.cliRuns()[0] ?? { args: [] })
       expect(profile).toMatch(/":workspace_roots"=\{"\."="(?:read|write)"\}\}\}$/u)
       const checks = readChecks(example)
-      expect(checks.map(readProfile)).toEqual(isLinux ? [profile] : [])
+      expect([...new Set(checks.map(readProfile))]).toEqual(isLinux ? [profile] : [])
+      expect(checks.every(({ args }) => args.includes("--include-managed-config"))).toBe(true)
       expect(JSON.stringify(checks)).not.toContain(SYNTHETIC_KEY)
       for (const { env } of checks) expect(env.HOME).not.toBe(example.home)
     })
@@ -238,18 +240,286 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
     })
 
     describe.runIf(isLinux)("on Linux", () => {
-      it("permits only the program that the sandbox did not find", async () => {
+      /** A small program at `path` that can start commands, as the program of Codex does. */
+      async function makeProgram(path: string) {
+        await mkdir(dirname(path), { recursive: true })
+        await copyFile("/bin/sh", path)
+        await chmod(path, 0o755)
+        return path
+      }
+      const placeOf = ({ control }: Example, name: string) =>
+        join(realpathSync(dirname(control)), name)
+
+      it.each([
+        ["its path", false],
+        ["a link to it", true],
+      ])("permits only the program of Codex when the sandbox names %s", async (_name, linked) => {
         const example = await prepare()
-        const program = join(dirname(example.control), "program of codex")
-        await writeFile(program, "")
-        example.behave({ sandbox: { program } })
+        const shell = await makeProgram(placeOf(example, "program of codex"))
+        const link = placeOf(example, "link")
+        await symlink(shell, link)
+        example.behave({ sandbox: { program: linked ? link : shell, shell } })
         const run = await example.runExample("codex.mjs", [...codexLimits, ...twoRuns])
+        expect(run.stderr).toMatch(/^6 runs were not started/u)
         expect(run.stdout).toContain("Submitted 2 of 8 slots.")
-        const [first = "", second, ...others] = readChecks(example).map(readProfile)
-        expect(first).not.toContain(program)
-        expect(second).toBe(first.replace(/\}\}$/u, `,"${program}"="read"}}`))
+        const profiles = new Set(readChecks(example).map(readProfile))
+        const [first = "", second, ...others] = profiles
+        expect(first).not.toContain(shell)
+        expect(second).toBe(first.replace(/\}\}$/u, `,"${shell}"="read"}}`))
         expect(others).toEqual([])
         expect(example.cliRuns().map(readProfile)).toEqual([second, second])
+      })
+
+      it.each([
+        ["is absent", () => undefined, false],
+        ["is /tmp", () => "/tmp", false],
+        ["is a directory in /tmp", (inTmp: string) => inTmp, false],
+        [
+          "is a link to a directory in /tmp",
+          async (inTmp: string, example: Example) => {
+            const link = placeOf(example, "tmp-link")
+            await symlink(inTmp, link)
+            return link
+          },
+          false,
+        ],
+        [
+          "is not in /tmp",
+          async () => {
+            const directory = await mkdtemp("/var/tmp/goppi-cli-example-")
+            roots.push(directory)
+            return directory
+          },
+          true,
+        ],
+      ] as const)("starts, and closes the temporary directory, if TMPDIR %s", async (...test) => {
+        const [, makeTemporary, listed] = test
+        const example = await prepare()
+        const inTmp = await mkdtemp("/tmp/goppi-cli-example-")
+        roots.push(inTmp)
+        const run = await example.runExample("codex.mjs", [...codexLimits, ...oneRun], {
+          extra: { TMPDIR: await makeTemporary(inTmp, example) },
+        })
+        expect(run.stdout).toContain("Submitted 1 of 8 slots.")
+        const profile = readProfile(example.cliRuns()[0] ?? { args: [] })
+        const denied = `${listed ? '":slash_tmp"="deny",' : ""}":tmpdir"="deny",":workspace_roots"`
+        expect(profile).toContain(`":minimal"="read",${denied}`)
+        // The second check makes sure that the other files are closed.
+        expect(readChecks(example).map(readProfile)).toEqual([profile, profile])
+        expect(readdirSync(inTmp)).toEqual([])
+      })
+
+      it("does not take a directory whose name starts with /tmp for one in /tmp", async () => {
+        const example = await prepare()
+        const directory = await mkdtemp("/var/tmp/goppi-cli-example-")
+        roots.push(directory)
+        // For this run, /tmp is a link to the same path without its last letter.
+        const url = pathToFileURL(resolve("tests/fixtures/external-submission/other-tmp.mjs"))
+        url.searchParams.set("tmp", directory.slice(0, -1))
+        const run = await example.runExample("codex.mjs", [...codexLimits, ...oneRun], {
+          extra: { TMPDIR: directory },
+          nodeOptions: ["--import", url.href],
+        })
+        expect(run.stdout).toContain("Submitted 1 of 8 slots.")
+        expect(readProfile(example.cliRuns()[0] ?? { args: [] })).toContain('":slash_tmp"="deny"')
+      })
+
+      it.each([
+        ["a system directory", false, "/tmp"],
+        ["another directory", true, "/tmp"],
+        ["a system directory", false, "/var/tmp"],
+        ["another directory", true, "/var/tmp"],
+      ])("starts nothing if Codex in %s (%s) can read another file in %s", async (...test) => {
+        const [, named, temporary] = test
+        const example = await prepare()
+        const shell = await makeProgram(placeOf(example, "codex"))
+        example.behave({ sandbox: { shell, open: true, ...(named ? { program: shell } : {}) } })
+        const refused = await example.runExample("codex.mjs", codexLimits, {
+          extra: { TMPDIR: temporary },
+        })
+        expect(refused).toMatchObject({ status: 2, stdout: "" })
+        expect(refused.stderr).toContain(
+          `files outside the workspace are closed to the commands of Codex. It used a test file in ${realpathSync(temporary)}. Nothing was started.`,
+        )
+        expect(refused.stderr).toContain("Ask the administrator to permit this profile.")
+        // The advice does not name a place that TMPDIR is not in.
+        const place = temporary === "/tmp" ? "/tmp" : "a system directory"
+        expect(refused.stderr).toContain(
+          `Set TMPDIR to a new empty directory that is not in ${place}.`,
+        )
+        expect(example.cliRuns()).toEqual([])
+      })
+
+      it("starts nothing if the check of the other files fails", async () => {
+        const example = await prepare()
+        const shell = await makeProgram(placeOf(example, "codex"))
+        example.behave({ sandbox: { shell, failAfter: 2 } })
+        const refused = await example.runExample("codex.mjs", codexLimits, {
+          extra: { TMPDIR: "/tmp" },
+        })
+        expect(refused).toMatchObject({ status: 2, stdout: "" })
+        expect(refused.stderr).toContain("cannot make sure that files outside the workspace")
+        expect(example.cliRuns()).toEqual([])
+      })
+
+      const inHidden = "in the Goppi project or in the harness repository"
+      const noProgram = "but it is not a program"
+      const refusedPaths: [string, (example: Example) => Promise<string>, string, number][] = [
+        [
+          "a directory",
+          async (example) => dirname(await makeProgram(placeOf(example, "codex/bin/codex"))),
+          ...([noProgram, 1] as const),
+        ],
+        [
+          "the saved sign-in of Codex",
+          async (example) => {
+            const file = join(realpathSync(example.home), "auth.json")
+            await writeFile(file, '{"token":"synthetic-token"}', { mode: 0o600 })
+            return file
+          },
+          ...([noProgram, 1] as const),
+        ],
+        [
+          "another program",
+          (example) => makeProgram(placeOf(example, "codex-other/bin/codex")),
+          ...(["but the file is not the program of Codex", 2] as const),
+        ],
+        [
+          "a program in the project",
+          ({ project }) => makeProgram(join(realpathSync(project), "node_modules/codex")),
+          ...([inHidden, 1] as const),
+        ],
+        [
+          "a link to a program in the project",
+          async (example) => {
+            const link = placeOf(example, "codex-link")
+            await symlink(await makeProgram(join(example.project, "node_modules/codex")), link)
+            return link
+          },
+          ...([inHidden, 1] as const),
+        ],
+        [
+          "a program behind a link to the harness repository",
+          async (example) => {
+            const link = placeOf(example, "linked-directory")
+            await symlink(example.harness, link)
+            await makeProgram(join(example.harness, "codex"))
+            return join(link, "codex")
+          },
+          ...([inHidden, 1] as const),
+        ],
+      ]
+      it.each(refusedPaths)(
+        "starts nothing if the sandbox names %s",
+        async (_name, makePath, reason, checks) => {
+          const example = await prepare()
+          const program = await makePath(example)
+          example.behave({ sandbox: { program } })
+          const refused = await example.runExample("codex.mjs", codexLimits)
+          expect(refused).toMatchObject({ status: 2, stdout: "" })
+          expect(refused.stderr).toContain(reason)
+          expect(refused.stderr).toContain(program)
+          expect(refused.stderr).toContain("Nothing was started.")
+          expect(refused.stderr).not.toContain("synthetic-token")
+          expect(readChecks(example)).toHaveLength(checks)
+          expect(example.cliRuns()).toEqual([])
+          expect(existsSync(filed(example.project, ""))).toBe(false)
+        },
+      )
+
+      it("starts nothing if the sandbox cannot show which program it started", async () => {
+        const example = await prepare()
+        const shell = await makeProgram(placeOf(example, "codex"))
+        example.behave({ sandbox: { program: shell, shell, noProc: true } })
+        const refused = await example.runExample("codex.mjs", codexLimits)
+        expect(refused).toMatchObject({ status: 2, stdout: "" })
+        expect(refused.stderr).toContain(
+          "It could not read /proc/<parent>/exe in the Codex sandbox",
+        )
+        // The error of readlink itself.
+        expect(refused.stderr).toMatch(/^.*\/absent\/\d+\/exe.*$/mu)
+        expect(refused.stderr).not.toContain("\n\n")
+        expect(refused.stderr).toContain("Nothing was started.")
+        expect(example.cliRuns()).toEqual([])
+      })
+
+      it.each([
+        ["first", 1],
+        ["second", 2],
+      ])(
+        "starts nothing if the %s check fails after the correct text",
+        async (_name, failAfter) => {
+          const example = await prepare()
+          const shell = await makeProgram(placeOf(example, "codex"))
+          const program = failAfter === 2 ? { program: shell } : {}
+          example.behave({ sandbox: { ...program, shell, failAfter } })
+          const refused = await example.runExample("codex.mjs", codexLimits)
+          expect(refused).toMatchObject({ status: 2, stdout: "" })
+          expect(refused.stderr).toContain("Codex cannot run a command in its sandbox")
+          expect(refused.stderr).toContain("\nexit 1\n")
+          expect(readChecks(example)).toHaveLength(failAfter)
+          expect(example.cliRuns()).toEqual([])
+        },
+      )
+
+      const shortCheck = (log: string) => {
+        const url = pathToFileURL(resolve("tests/fixtures/external-submission/short-check.mjs"))
+        url.searchParams.set("log", log)
+        return ["--import", url.href]
+      }
+
+      it.each([
+        ["first", 1],
+        ["second", 2],
+      ])("ends a sandbox that does not answer the %s check", async (_name, hang) => {
+        const example = await prepare()
+        const shell = await makeProgram(placeOf(example, "codex"))
+        const log = placeOf(example, "waits")
+        example.behave({ sandbox: { program: shell, shell, hang, slow: 1_000 } })
+        const start = Date.now()
+        const refused = await example.runExample("codex.mjs", codexLimits, {
+          nodeOptions: shortCheck(log),
+        })
+        // 2 seconds for the limit, 5 for the request to stop, and the time of a busy computer.
+        expect(Date.now() - start).toBeLessThan(40_000)
+        expect(refused).toMatchObject({ status: 2, stdout: "" })
+        expect(refused.stderr).toContain(
+          "The example stopped the check of the Codex sandbox, because it reached the time limit. The check has a limit of 60 seconds. Nothing was started.",
+        )
+        expect(refused.stderr).not.toContain("ETIMEDOUT")
+        expect(readStubborn(example).map(isAlive)).toEqual([false, false])
+        expect(example.cliRuns()).toEqual([])
+        expect(existsSync(filed(example.project, ""))).toBe(false)
+        // The two checks together have the limit.
+        const waits = readFileSync(log, "utf8").trimEnd().split("\n").map(Number)
+        expect(waits).toHaveLength(hang)
+        expect(waits[0]).toBeGreaterThan(59_000)
+        if (hang === 2) expect(waits[1]).toBeLessThanOrEqual(59_000)
+      })
+
+      it("ends a child that the sandbox left behind with the output open", async () => {
+        const example = await prepare()
+        example.behave({ sandbox: { leaveChild: true } })
+        const run = await example.runExample("codex.mjs", [...codexLimits, ...oneRun])
+        expect(run.stdout).toContain("Submitted 1 of 8 slots.")
+        expect(readStubborn(example).map(isAlive)).toEqual([false, false])
+      })
+
+      it("ends the check on Ctrl+C", async () => {
+        const example = await prepare()
+        example.behave({ sandbox: { hang: 1 } })
+        const stopped = await example.runExample("codex.mjs", codexLimits, {
+          started: async (child) => {
+            await waitForFile(join(example.control, "stubborn.json"))
+            child.kill("SIGINT")
+          },
+        })
+        expect(stopped).toMatchObject({ status: 130, stdout: "" })
+        expect(stopped.stderr).toBe(
+          "You stopped the check of the Codex sandbox. Nothing was started.\n",
+        )
+        expect(readStubborn(example).map(isAlive)).toEqual([false, false])
+        expect(existsSync(filed(example.project, ""))).toBe(false)
       })
 
       const failures: [string, Readonly<{ program?: string; error?: string }>, number][] = [
@@ -257,7 +527,7 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
         ["does not find a file that is absent", { program: "/absent/codex" }, 1],
         [
           "does not find another file after that",
-          { error: `bwrap: execvp ${process.execPath}: No such file or directory` },
+          { error: `bwrap: execvp ${realpathSync(process.execPath)}: No such file or directory` },
           2,
         ],
       ]
@@ -272,22 +542,6 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
         expect(readChecks(example)).toHaveLength(checks)
         expect(example.cliRuns()).toEqual([])
         expect(existsSync(filed(example.project, ""))).toBe(false)
-      })
-
-      it("starts nothing if the program is in the project", async () => {
-        const example = await prepare()
-        const program = join(realpathSync(example.project), "node_modules/codex")
-        await mkdir(dirname(program), { recursive: true })
-        await writeFile(program, "")
-        example.behave({ sandbox: { program } })
-        const refused = await example.runExample("codex.mjs", codexLimits)
-        expect(refused).toMatchObject({ status: 2, stdout: "" })
-        expect(refused.stderr).toContain(
-          "Codex is in the Goppi project or in the harness repository",
-        )
-        expect(refused.stderr).toContain("Install Codex in another directory. Nothing was started.")
-        expect(readChecks(example)).toHaveLength(1)
-        expect(example.cliRuns()).toEqual([])
       })
     })
   })
@@ -627,6 +881,14 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
             JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), runs: [] }),
           ),
       ],
+      [
+        "with a model that is not a text",
+        (path: string) => {
+          const ledger = JSON.parse(readFileSync(path, "utf8"))
+          ledger.runs[0].model = { name: "model" }
+          writeFileSync(path, JSON.stringify(ledger))
+        },
+      ],
     ])("starts nothing when the ledger is %s", async (_name, damage) => {
       const example = await prepare()
       await example.runExample("claude-code.mjs", [...claudeLimits, ...oneRun])
@@ -713,6 +975,20 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
       expect(readTool(example, "baseline-1")).not.toHaveProperty("model")
       const reason = 'the CLI reported more than one model ("small-model", "main-model")'
       expect(run.stderr.split(reason)).toHaveLength(6)
+    })
+
+    it.each([
+      ["a text", "abc"],
+      ["a list", ["a", "b"]],
+      ["a number", 12],
+    ])("is the one of --model if modelUsage is %s", async (_name, modelUsage) => {
+      const example = await prepare()
+      example.behave({ all: { modelUsage } })
+      const options = [...claudeLimits, ...oneRun, "--model", "alias"]
+      const run = await example.runExample("claude-code.mjs", options)
+      expect(run.stdout).toContain("Submitted 1 of 8 slots.")
+      expect(run.stderr).not.toContain("declares no model")
+      expect(readTool(example, "baseline-0").model).toBe("alias")
     })
 
     it("is absent, and the result is still filed, if the reported name cannot be used", async () => {
@@ -843,7 +1119,9 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
       const refused = await example.runExample(script, limits)
       expect(refused).toMatchObject({ status: 2, stdout: "" })
       expect(refused.stderr).toContain("does not show which --model and --artifact")
-      expect(refused.stderr).toContain("Make a plan with a new `id`")
+      expect(refused.stderr).toContain(
+        "Or grade the submissions that you have. The grading closes the empty slots, and no later run can fill them. Make a plan with a new `id`",
+      )
       expect(example.cliRuns()).toHaveLength(1)
       expect(readLedger(example)).toEqual(older)
     })
@@ -1076,6 +1354,84 @@ describe.concurrent("external submission examples with fake CLIs", { timeout: 24
       expect(run.stdout).toContain(`Submitted 0 of 8 slots.`)
       expect(run.stdout).toContain(grade)
       expect(run.stdout).not.toContain(warning)
+    })
+  })
+
+  it("warns about a Codex run whose commands all failed, and submits its result", async () => {
+    const example = await prepare()
+    example.behave({
+      1: { commands: ["failed", "refused"] },
+      2: { commands: ["failed", "completed"] },
+      3: { commands: ["refused"] },
+      4: { commands: ["failed"], answer: "environment" },
+      5: { commands: ["started"] },
+    })
+    const run = await example.runExample("codex.mjs", [...codexLimits, "--runs-now", "5"])
+    expect(run.stdout).toContain("Submitted 4 of 8 slots.")
+    expect(run.stderr).toContain("cannot be filed (API_KEY_IN_RESULT)")
+    const warnings = run.stderr.split("\n").filter((line) => line.includes("successful command"))
+    const text = (slot: string, count: number) =>
+      `count-orders ${slot}: Codex reports no successful command (${count} failed). It possibly answered without the files of the case. A search that found nothing also counts as failed. This warning does not change the result.`
+    expect(warnings).toEqual([
+      ...[text("baseline repeat 0", 2), text("baseline repeat 1", 1)],
+      text("candidate repeat 1", 1),
+    ])
+  })
+
+  it("has one space after a Codex run that gives no turn and no reason", async () => {
+    const example = await prepare()
+    example.behave({ 1: { noTurn: true } })
+    const run = await example.runExample("codex.mjs", [...codexLimits, ...oneRun])
+    expect(run.stderr).toContain(
+      "baseline repeat 0: Codex completed no turn. (usage unknown). The slot stays empty.",
+    )
+  })
+
+  it("records the cache writes of Codex if it reports them, and counts the same usage", async () => {
+    const example = await prepare()
+    const usage = (more: string) =>
+      `{"input_tokens":900,"cached_input_tokens":400,"output_tokens":100,"reasoning_output_tokens":30${more}}`
+    example.behave({
+      1: { usage: usage(',"cache_write_input_tokens":300') },
+      2: { usage: usage(',"cache_write_input_tokens":0') },
+      3: { usage: usage("") },
+      4: { usage: usage(',"cache_write_input_tokens":"300"') },
+      5: { usage: usage(',"cache_write_input_tokens":null') },
+      6: { usage: usage(',"cache_write_input_tokens":-1') },
+      7: { usage: usage(',"cache_write_input_tokens":0.5') },
+    })
+    const options = [...codexLimits, "--runs-now", "7"]
+    const run = await example.runExample("codex.mjs", options)
+    expect(run.stdout).toContain("Counted usage: 7,000 tokens of 80,000 tokens.")
+    const runs: { used: number; tokens: { cache_write_input_tokens?: unknown } }[] =
+      readLedger(example).runs
+    expect(runs.map(({ used }) => used)).toEqual(Array(7).fill(1_000))
+    const written = runs.map(({ tokens }) => tokens.cache_write_input_tokens)
+    expect(written).toEqual([300, 0, ...Array(5).fill(undefined)])
+  })
+
+  describe("the text on the screen", () => {
+    const unsafe = "\u001b[31m\u009b\u202e\u2028\r\u{e0041}x"
+    const shown = "\\u001b[31m\\u009b\\u202e\\u2028\\u000d\\u{e0041}x"
+
+    it("shows the control characters of a CLI as escapes", async () => {
+      const example = await prepare()
+      const problem = `first line\r\n\t모델 👩\u200d👧 ${unsafe}`
+      example.behave({ sandbox: { error: problem }, 1: { stderr: problem, exit: 1 } })
+      const runs = [await example.runExample("claude-code.mjs", [...claudeLimits, ...oneRun])]
+      if (process.platform === "linux")
+        runs.push(await example.runExample("codex.mjs", codexLimits))
+      for (const { stderr } of runs)
+        expect(stderr).toContain(`first line\n\t모델 👩\u200d👧 ${shown}`)
+    })
+
+    it("shows the control characters of an earlier --model as escapes", async () => {
+      const example = await prepare()
+      const options = [...claudeLimits, ...oneRun, "--model"]
+      await example.runExample("claude-code.mjs", [...options, "a\u009b\u202eb"])
+      const refused = await example.runExample("claude-code.mjs", [...options, "c"])
+      expect(refused.status).toBe(2)
+      expect(refused.stderr).toContain('Earlier runs: --model "a\\u009b\\u202eb"')
     })
   })
 

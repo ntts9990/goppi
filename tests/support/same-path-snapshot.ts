@@ -2,6 +2,12 @@ import { createHash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
 import { chmod, chown, cp, lstat, mkdir, readdir, readFile, readlink, rm } from "node:fs/promises"
 import { basename, join, resolve, sep } from "node:path"
+// Imported by name, so that the fake timers of a test do not stop a removal.
+import { setTimeout as sleep } from "node:timers/promises"
+
+/** The waits between the attempts are 0.6 seconds together, and `rm` waits as long in each one. */
+const REMOVE_ATTEMPTS = 4
+const REMOVE_RETRY_MS = 100
 
 /**
  * One directory tree copied beside itself once and put back at its own absolute path on demand,
@@ -194,7 +200,8 @@ function expectInventory(expected: readonly Entry[], actual: readonly Entry[], c
 
 /**
  * Removes a tree a test may have left unreadable: each directory gets its owner's rwx first. A
- * symbolic link is removed as a link, never followed.
+ * symbolic link is removed as a link, never followed. A child process of a test can still write or
+ * remove files there for a moment after the test, so it tries again before it throws.
  */
 export async function removeTree(path: string): Promise<void> {
   const openUp = async (directory: string): Promise<void> => {
@@ -203,6 +210,14 @@ export async function removeTree(path: string): Promise<void> {
     if ((stats.mode & 0o700) !== 0o700) await chmod(directory, (stats.mode & 0o7777) | 0o700)
     for (const name of await readdir(directory)) await openUp(join(directory, name))
   }
-  await openUp(path)
-  await rm(path, { recursive: true, force: true })
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await openUp(path)
+      await rm(path, { recursive: true, force: true, maxRetries: 3 })
+      return
+    } catch (cause) {
+      if (attempt === REMOVE_ATTEMPTS) throw cause
+      await sleep(attempt * REMOVE_RETRY_MS)
+    }
+  }
 }

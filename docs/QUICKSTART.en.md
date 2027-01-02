@@ -1,6 +1,6 @@
 # Quickstart: run Goppi and read the evidence
 
-This guide covers the shortest supported first use of Goppi `0.0.6`, published on npm as
+This guide covers the shortest supported first use of Goppi `0.0.7`, published on npm as
 `@ntts9990/goppi`. It runs a deterministic synthetic comparison without a model API key, stores the
 result locally, and shows how to read it. The result shows that this local workflow completed;
 it does not show that a real agent, model, or harness improved.
@@ -24,30 +24,33 @@ it does not show that a real agent, model, or harness improved.
 
 ```sh
 node --version
-npm install -g @ntts9990/goppi@0.0.6
+npm install -g @ntts9990/goppi@0.0.7
 goppi --version
 goppi try --human
 ```
 
-`goppi --version` prints `@ntts9990/goppi 0.0.6`. Install the scoped name `@ntts9990/goppi`.
+`goppi --version` prints `@ntts9990/goppi 0.0.7` and a
+[code number](PAIRED_EXPORT.md#installed-code-number), such as `(code 7172dc1addd1)`. Install the scoped name `@ntts9990/goppi`.
 
 `try` creates a new `goppi-try/` directory below the current directory. A later identical call can
 reuse Goppi's completed example, but unrelated existing content, files, and symbolic links are
 refused. It makes no model call and needs no provider credential.
 
-If you work in a Git repository, add the line `.goppi/` to `.gitignore` before the first commit. This
-folder holds your signing key and the hidden cases. Goppi does not write a `.gitignore`.
+The folder `.goppi/` holds your signing key and the hidden cases. Goppi writes `.goppi/.gitignore`,
+which keeps the folder out of `git add .`. If you use 0.0.6 or earlier in a Git repository, add the
+line `.goppi/` to `.gitignore` before the first commit.
 
-The first two result lines are:
+`try` runs the synthetic comparison (`measurement_policy.v3`), exports paired exchange v4, runs the installed `eosa check-result`, saves the raw `eosa` JSON to `goppi-try/.goppi/eosa-checks/try-1.json`, and prints one conclusion line, the reason, the JSON path, and the next action. With a matching `eosa` installed, the summary lines are:
 
 ```text
-Result: classification improvement_observed; observed change better; 36 paired / 0 missing (synthetic example, not model or harness evidence)
+Result: better; gate human_review_required; eosa checked (synthetic example, not model or harness evidence)
+Reason: improvement_met (held_in); eosa check passed and agreed with goppi.
+Eosa JSON: .../goppi-try/.goppi/eosa-checks/try-1.json
+Next: Inspect the stored report and the saved eosa JSON before deciding whether to adopt the change. Merge is not authorized.
 Authority: human_review required; merge authorized false; revert authorized false
 ```
 
-The generated candidate performed better in this fixture and met the improvement rule. The
-classification is `improvement_observed`: improvement observed, not confirmed. Confirmation is
-disabled. The 36 pairs are stage-level comparison units, not 36 independent cases.
+If `eosa` is not installed, `goppi try` reports `eosa not checked (eosa_not_found)` and installation instructions; if the first two version numbers of `goppi` and `eosa` differ, it skips the check and prints the reason and the selected `eosa` path. `goppi gate` rejects both with exit code 3, and returns exit code 4 (`human_review_required`) only when `eosa` checked the v4 exchange, passed, and agreed with `goppi`. Merge is still not authorized. For the legacy self-improvement gate fixture (`measurement_policy.v2`), pass `--scenario policy-better`.
 
 ## Read the stored result
 
@@ -243,9 +246,8 @@ run. They do not approve evaluation sets or start an evaluation. `--allow-execut
 explicit startup choice and still grants no merge or revert authority. See [MCP setup and trust
 boundaries](MCP.md) before enabling it.
 
-The selected runner for new work is Pi `1.8.0`; see [Install Pi](#install-pi). `0.0.3` is the first forward-compatibility
-baseline; compatibility with and migration from earlier specifications and records are outside the
-guarantee. Other AI
+The selected runner for new work is Pi `1.8.0`; see [Install Pi](#install-pi). Versions `0.0.x` do not keep
+backward compatibility; see [Versions and compatibility](../README.md#versions-and-compatibility). Other AI
 clients may inspect Goppi evidence through the CLI or MCP; that does not make them supported
 evaluation runners.
 

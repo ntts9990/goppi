@@ -5,7 +5,6 @@ import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-
 import { afterEach, describe, expect, it } from "vitest"
 import { RunSummaryError } from "../../scripts/run-summary-table/errors.js"
 import {
@@ -27,6 +26,7 @@ import { VerifierEvidenceBundleSchema } from "../../src/binding/types.js"
 import { COMPANION_TEST_VERIFIER_ID } from "../../src/evalset/companion-test-verifier-body.js"
 import { calculateEvalsetDigest } from "../../src/evalset/digests.js"
 import { type EvalCase, type Evalset, EvalsetSchema } from "../../src/evalset/types.js"
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 import { createEvalset } from "../evalset/fixtures.js"
 import { temporaryDirectory } from "../support/temporary-directory.js"
 import {
@@ -116,7 +116,10 @@ describe("run summary table: what an evaluated run renders", () => {
     )
     expect(labelled(built.policy, "runner thinking level")).toBe("high")
     expect(labelled(built.policy, "최소 쌍 수 (minimum_pairs)")).toBe(
-      String(created.plan.measurement_policy.fixed_horizon.minimum_pairs),
+      String(
+        MeasurementPolicyV2Schema.parse(created.plan.measurement_policy).fixed_horizon
+          .minimum_pairs,
+      ),
     )
     // Every case the sealed attestation names has a row, in both arms.
     if (built.cases.status !== "measured") throw new Error("expected sealed cases")
@@ -302,7 +305,8 @@ describe("run summary table: a repeated (v2) run, the shape every pilot plan use
     expect(created.result.cycle.schema).toBe("goppi.manual_cycle_result.v2")
     expect(built.caseScope.sealedRepeats).toEqual({ status: "measured", value: 2 })
     expect(built.caseScope.primaryInferenceRepeatIndex).toBe(
-      created.plan.measurement_policy.primary_inference_repeat_index,
+      MeasurementPolicyV2Schema.parse(created.plan.measurement_policy)
+        .primary_inference_repeat_index,
     )
     expect(rendered).toContain("**주 추론 repeat (색인 0) 기준**")
     expect(rendered).toContain("봉인된 repeat 수: 2회")

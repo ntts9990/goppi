@@ -25,9 +25,10 @@ export const BuildDigestSchema = z
 /**
  * Why a build has no digest. `source_checkout`: goppi ran from TypeScript source, or from a
  * directory beside `src`, `pnpm-lock.yaml` or `tsconfig.json`, built or not. `package_unverifiable`:
- * the installed package could not be measured to the end without a change, link or special file,
- * or it is not the running goppi's name and version. `package_changed_during_run`: the package
- * measured again at sealing differs from the one the process first measured.
+ * the installed package could not be measured to the end without a change, symbolic link or special
+ * file, or it is not the running goppi's name and version; another hard link to a file is no
+ * change. `package_changed_during_run`: the package measured again at sealing differs from the one
+ * the process first measured.
  */
 export const BuildDigestUnavailableReasonSchema = z.enum([
   "source_checkout",

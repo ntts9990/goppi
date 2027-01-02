@@ -107,8 +107,10 @@ const CLOSED_STAGE_REASON_EXPLANATIONS: Readonly<
     basis:
       "a declared budget for rollouts, tokens, cost or time was reached, so the remaining units were never run",
     retryable: true,
+    // The stop says nothing about the change, so this leaves the limit to a person, as the `Next:`
+    // line of a budget stop does.
     nextAction:
-      "raise the budget the sealed plan declares or reduce the case set, then evaluate a new run alias",
+      "review the recorded attempts and the reported cost; the same sealed plan has the same limit, so a person must decide whether to start a new run and which limit it has",
   },
 }
 

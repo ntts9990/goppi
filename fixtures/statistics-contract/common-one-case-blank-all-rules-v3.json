@@ -1,0 +1,149 @@
+{
+  "schema": "goppi_eosa.common_paired_fixture.v1",
+  "input": {
+    "schema": "goppi_eosa.paired_binary_common_input.v1",
+    "stage": "held_in",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "additional_repeat_slots_excluded": 0,
+    "cases": [
+      {
+        "case_id": "case-01",
+        "baseline": {
+          "status": "observed",
+          "value": 0
+        },
+        "candidate": {
+          "status": "missing",
+          "reason": "infra"
+        }
+      }
+    ]
+  },
+  "policy": {
+    "schema": "goppi_eosa.paired_binary_common_policy.v1",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "alpha": 0.05,
+    "case_order": "utf8_bytewise_ascending",
+    "independent_units": false,
+    "sign_flip_invariance": false,
+    "fixed_sample": false,
+    "pre_outcome_uniform_sampling": false,
+    "bootstrap_replicates": 64,
+    "bootstrap_indices": [
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0],
+      [0]
+    ],
+    "max_work": 1000000
+  },
+  "expected": {
+    "schema": "goppi_eosa.paired_binary_common_result.v3",
+    "method": "paired_case_mean_percentile_sign_flip.v1",
+    "state": "not_measured",
+    "reason": "insufficient_cases",
+    "reasons": [
+      "insufficient_cases",
+      "primary_unavailable",
+      "independent_units_unasserted",
+      "sign_flip_invariance_unasserted",
+      "fixed_sample_unasserted",
+      "pre_outcome_uniform_sampling_unasserted"
+    ],
+    "stage": "held_in",
+    "split": "explore",
+    "primary_repeat_index": 0,
+    "counts": {
+      "planned_cases": 1,
+      "complete_cases": 0,
+      "missing_cases": 1,
+      "planned_slots": 2,
+      "observed_zero_slots": 1,
+      "observed_one_slots": 0,
+      "endpoint_failure_slots": 0,
+      "missing_slots": 1,
+      "additional_repeat_slots_excluded": 0
+    },
+    "transitions": {
+      "fail_fail": 0,
+      "fail_pass": 0,
+      "pass_fail": 0,
+      "pass_pass": 0
+    },
+    "unavailable_by_reason": [
+      {
+        "source_status": "missing",
+        "reason": "infra",
+        "count": 1
+      }
+    ],
+    "effect": null,
+    "direction": null,
+    "interval": null,
+    "test": null,
+    "human_review": "required",
+    "merge_authorized": false,
+    "execution_authorized": false
+  }
+}

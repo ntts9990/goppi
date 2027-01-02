@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 
+import { getGate } from "../../scripts/quality.mjs"
 import { refreshVitestDurations } from "../../scripts/update-vitest-durations.mjs"
 import {
   DURATIONS_PATH,
@@ -18,32 +18,15 @@ import {
   refreshedDurations,
   shardSeconds,
 } from "../../scripts/vitest-shard-plan.mjs"
-
-const root = fileURLToPath(new URL("../..", import.meta.url))
-
-// Runners took up to 1.62 times the recorded speed in runs 45161293865 and 45172002941.
-const SLOW_RUNNER = 1.6
-
-/** The text of each CI workflow job, by job ID. */
-function workflowJobs(workflow) {
-  const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^(?= {2}[\w-]+:$)/m)
-  return new Map(jobs.slice(1).map((job) => [/^ {2}([\w-]+):/.exec(job)[1], job]))
-}
-
-/** Every Vitest test file under `tests/`, as vitest.config.ts includes them. */
-function testFiles() {
-  const files = []
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name)
-      if (entry.isDirectory()) visit(path)
-      else if (/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(entry.name))
-        files.push(relative(root, path).split("\\").join("/"))
-    }
-  }
-  visit(join(root, "tests"))
-  return files.sort()
-}
+import { workflowJobs } from "./ci-workflow.mjs"
+import {
+  NATIVE_IMPORT_SECONDS,
+  nativeStage,
+  root,
+  SLOW_RUNNER,
+  testFiles,
+  vitestMinutes,
+} from "./vitest-forecast.mjs"
 
 /**
  * Each sharded CI suite: its files as its package script selects them, its job's shard count and
@@ -392,4 +375,19 @@ test("models every sharded CI job within two thirds of its limit using duration 
         `of its ${suite.limitMinutes}-minute timeout after ${SLOW_RUNNER}x scaling`,
     )
   }
+})
+
+test("models the test:native stage within its limit on a slow runner", () => {
+  const { files, workers } = nativeStage()
+  const { timeoutMs } = getGate("acceptance").find(({ label }) => label === "test:native")
+  const recorded = readRecordedDurations(root)
+  const minutes = SLOW_RUNNER * vitestMinutes(files, recorded, workers, NATIVE_IMPORT_SECONDS)
+  // The limit of a stage is twice its longest measured time, so this forecast may use all of it.
+  // The two thirds above are the target for the number of shards.
+  assert.ok(
+    minutes < timeoutMs / 60_000,
+    `test:native: the forecast for ${files.length} files is ${minutes.toFixed(1)} minutes after ` +
+      `${SLOW_RUNNER}x scaling, not below its ${timeoutMs / 60_000}-minute limit; raise the limit ` +
+      "in scripts/quality.mjs and that of the acceptance job in both ci.yml files (docs/LOCAL_CI.md)",
+  )
 })

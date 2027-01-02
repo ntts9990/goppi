@@ -971,6 +971,21 @@ export async function verifyCanonicalEntry(path: string, artifact: string): Prom
   }
 }
 
+/**
+ * The last step of a lookup that found nothing at `path`. The lookup saw the absence at an earlier
+ * moment, and a folder above `path` can have moved away and back since. This one call decides on
+ * the state at the end: a path that is there now throws `LOOKUP_PATH_CHANGED`, which may be retried.
+ */
+export async function assertStillMissing(path: string, artifact: string): Promise<void> {
+  try {
+    await lstat(path)
+  } catch (cause) {
+    if (isMissing(cause)) return
+    throw cause
+  }
+  throw new ProjectError("LOOKUP_PATH_CHANGED", { artifact })
+}
+
 async function verifyHandleAtCanonicalPath(
   path: string,
   artifact: string,

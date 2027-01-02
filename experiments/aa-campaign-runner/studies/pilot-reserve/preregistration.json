@@ -1,0 +1,337 @@
+{
+  "schema": "goppi.aa_rate_preregistration.v1",
+  "study_id": "aa-rate-pilot-reserve",
+  "purpose": "pilot",
+  "assignment_digest": "sha256:0d9b58f2a636b70c0b7191338c5f66bbe07df482950e9680d9ac70acc70921d5",
+  "pins_digest": "sha256:d487069e8ed4bd2f91180efa067cd4c6dee604b1d070c0208ed23f0400674910",
+  "execution": {
+    "evidence": "local_model",
+    "approval": {
+      "status": "approved",
+      "reference": "Maintainer decision of 2026-12-22 for the full pilot: at most 480 sessions or 8 hours, one local model, no charge."
+    }
+  },
+  "configuration": {
+    "goppi": {
+      "version": "0.0.5",
+      "revision": "094ed76671572b7fe4731565d7b9a37ba8a3fc37"
+    },
+    "harness": {
+      "name": "aa-rate-text-answer",
+      "digest": "sha256:78f736a41e99ac59f3cd56edb764fc0fd9076e2e279ce1ed82a761fd022f3ce8",
+      "request_extension": {
+        "path": "harness/middleware/local-model.mjs",
+        "sha256": "sha256:9625336377a9b64992422d47f0ce4efff9e4101828b00cc54c9d14a48b0d9c93"
+      }
+    },
+    "agent_cli": {
+      "name": "pi",
+      "version": "1.8.0",
+      "executable_sha256": "sha256:e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774"
+    },
+    "model": "qwen4-35b-a3b:q4_k_xl",
+    "sampling": [
+      {
+        "name": "temperature",
+        "value": "1"
+      },
+      {
+        "name": "top_p",
+        "value": "1"
+      },
+      {
+        "name": "presence_penalty",
+        "value": "0"
+      },
+      {
+        "name": "frequency_penalty",
+        "value": "0"
+      },
+      {
+        "name": "reasoning_effort",
+        "value": "none"
+      },
+      {
+        "name": "max_tokens",
+        "value": "512"
+      },
+      {
+        "name": "seed",
+        "value": "not_set"
+      },
+      {
+        "name": "server_top_k",
+        "value": "20"
+      },
+      {
+        "name": "server_context_length",
+        "value": "32768"
+      }
+    ],
+    "evaluator": {
+      "name": "aa-rate-tasks grade",
+      "version": "1",
+      "digest": "sha256:03ff74e9206e79edbd38e1713c4cf03bbcd5d217ba7face0111bfd9a1374b4f1"
+    },
+    "execution_path": "one goppi baseline run for each arm run, native, in a sandbox without a network"
+  },
+  "tasks": [
+    {
+      "id": "tracking-three-83",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_three_objects.json#83",
+      "digest": "sha256:95c878262b6d44fa694e0b73bd621a7d2688c8bd744736721ca4f9d49b11c0ae"
+    },
+    {
+      "id": "tracking-three-132",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_three_objects.json#132",
+      "digest": "sha256:e6f3c5c34f05e4f831eefbe38c089394742ffa9c5d8f44143bf4fe2c6d4c6c1f"
+    },
+    {
+      "id": "tracking-three-149",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_three_objects.json#149",
+      "digest": "sha256:1470eecbc39cd5379fb55b3f704c79dfefb9c421b1afeffce96bcdb003d83f12"
+    },
+    {
+      "id": "tracking-three-5",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_three_objects.json#5",
+      "digest": "sha256:741ff7dde4f89a05b70e65833c2758078b99acdeb0137ba2c3649349d0a8b123"
+    },
+    {
+      "id": "tracking-three-10",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_three_objects.json#10",
+      "digest": "sha256:eeed8e132e294a58a28358c84dd2882688d44f18ba6850eb390a772d19b83899"
+    },
+    {
+      "id": "tracking-three-20",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_three_objects.json#20",
+      "digest": "sha256:7279df702913d91bc74e09c3b64a35f02ce6381fc54f961841eae390be8b71ad"
+    },
+    {
+      "id": "tracking-five-108",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_five_objects.json#108",
+      "digest": "sha256:9ae608fbe8ce47686dcbf8ae0ab92c97788443284e6c3bfba20ea4adda5c1f68"
+    },
+    {
+      "id": "tracking-five-240",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/tracking_shuffled_objects_five_objects.json#240",
+      "digest": "sha256:5e2a2bc6bfaec4d5ac1da871017f73874ce2817e2c053c0024c913afbfda35e2"
+    },
+    {
+      "id": "ordering-five-77",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/logical_deduction_five_objects.json#77",
+      "digest": "sha256:fb624c8eb83bd9f1c0c0f00c5c1b801b6791bc06f3157822d18e49ef1d3d0963"
+    },
+    {
+      "id": "ordering-five-96",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/logical_deduction_five_objects.json#96",
+      "digest": "sha256:b9d4bf66ceedbbac3fb4c4e6e304430c32c38ec359e504e46d1d320f52b97331"
+    },
+    {
+      "id": "ordering-five-22",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/logical_deduction_five_objects.json#22",
+      "digest": "sha256:72281b43cb4c649cc7fb173e668441e0cc642ac631de4200dca30640f476e734"
+    },
+    {
+      "id": "ordering-five-168",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/logical_deduction_five_objects.json#168",
+      "digest": "sha256:1fa31db8084116eb01665ce715fdd635eb2b8e49b525373d6656c03b1219d451"
+    },
+    {
+      "id": "ordering-five-10",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/logical_deduction_five_objects.json#10",
+      "digest": "sha256:b31345d591b6c1e204dd5fea04184a1dcd779c1ba97956ef43349045971b7277"
+    },
+    {
+      "id": "ordering-seven-127",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/logical_deduction_seven_objects.json#127",
+      "digest": "sha256:7dd0aa83517e829ba0e67b2602ff082fd6f22489c89f4bd56016dcc00a65d8e7"
+    },
+    {
+      "id": "counting-118",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/object_counting.json#118",
+      "digest": "sha256:d6b5a973a8fa186b11e34be6751299194cc1e828c2633abf3f24d09a388f8c98"
+    },
+    {
+      "id": "counting-194",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/object_counting.json#194",
+      "digest": "sha256:53f086ee36883d5c597fc133e1d0c9c155303fdd8ccf6c626a2b9af2454d4da5"
+    },
+    {
+      "id": "counting-56",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/object_counting.json#56",
+      "digest": "sha256:bc23ef93bc3eb13d573166e4db371e1f21916c28bfa410279b4d5fe81251e731"
+    },
+    {
+      "id": "counting-70",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/object_counting.json#70",
+      "digest": "sha256:423d66a93b73ddbd40e3868ddd09dc87ad70629f2f184be670bfa8ec2d0b5b15"
+    },
+    {
+      "id": "counting-197",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/object_counting.json#197",
+      "digest": "sha256:8bbe1909c32d7a989065fd2ed3298ee9fb16cb9ff36af3584b6ccac1278208af"
+    },
+    {
+      "id": "counting-232",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/object_counting.json#232",
+      "digest": "sha256:a3b82aa9a832cc001f9c2d64fc7641b61197a2a65c44636dbd71e32e7d5fc193"
+    },
+    {
+      "id": "navigate-69",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/navigate.json#69",
+      "digest": "sha256:2153098ffda4b0c55a427dc8db810a0a5280584354e52b32b303084935ce0022"
+    },
+    {
+      "id": "navigate-82",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/navigate.json#82",
+      "digest": "sha256:c329313c434faf004ec4daf43cdfaea5c4f08c0e3ff0ebf802abfdcbcd3b122a"
+    },
+    {
+      "id": "navigate-81",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/navigate.json#81",
+      "digest": "sha256:8e0e79897942784bd870a26c3b57565c663743c587edb40b6b82543e188a3557"
+    },
+    {
+      "id": "navigate-68",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/navigate.json#68",
+      "digest": "sha256:26e435472aefa67e117b0d9cb34bbe9db0c65b0a21695b26262a0079ddd3e9b2"
+    },
+    {
+      "id": "navigate-240",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/navigate.json#240",
+      "digest": "sha256:1a6ca02612a918f0f930e15c19434999b46a64d279166d4d0f2f298fffa19a0e"
+    },
+    {
+      "id": "truth-chain-249",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/web_of_lies.json#249",
+      "digest": "sha256:8c8d0a8599df485c69d2594b860b73db121f04884fa6b54347e1e317a479b76e"
+    },
+    {
+      "id": "truth-chain-168",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/web_of_lies.json#168",
+      "digest": "sha256:52b99021dd7629e5c2f9cf0897ee73ca6848cbdd90b3aa1daca485a5d0ccc05e"
+    },
+    {
+      "id": "truth-chain-175",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/web_of_lies.json#175",
+      "digest": "sha256:4ce6d4568cc7b868c5ff4b1a82cd116afb73c2112989ca056be402c7b44694f2"
+    },
+    {
+      "id": "truth-chain-7",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/web_of_lies.json#7",
+      "digest": "sha256:0a00acca2dd3482ffcc8bf7bb425fc81060de2b2abf98e4139208956047b2823"
+    },
+    {
+      "id": "truth-chain-135",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/web_of_lies.json#135",
+      "digest": "sha256:99b8eab542e7c64a744058a860de7cbe49c14856c100f5116bfd36112feaf420"
+    },
+    {
+      "id": "sorting-59",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/word_sorting.json#59",
+      "digest": "sha256:cedb762d460b7346460bada5ee40fe8264fe265a47c164c806c43147363f1de7"
+    },
+    {
+      "id": "sorting-40",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/word_sorting.json#40",
+      "digest": "sha256:206bb18d7289402699936aeb37bb0254c4a8faf51833f211ebe962a5c5acd899"
+    },
+    {
+      "id": "sorting-214",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/word_sorting.json#214",
+      "digest": "sha256:a86e7ceaec3bdaaa3c4988baf1f4eef3842309084a2f6f538753ee28b37c7979"
+    },
+    {
+      "id": "sorting-6",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/word_sorting.json#6",
+      "digest": "sha256:312ebfe1b0a1c757e0d3c616ca67cd0346dc585becabb7df45123b34362ceea9"
+    },
+    {
+      "id": "sorting-49",
+      "source": "suzgunmirac/BIG-Bench-Hard@9ee07bd481feebf959a6b59d61ea57bdcf30964d:bbh/word_sorting.json#49",
+      "digest": "sha256:b6c7ce0973fd0fb705bd9b165016c22cd1ac0c9a39a5950b9061cedea0ed3003"
+    },
+    {
+      "id": "multiplication-699",
+      "source": "google/BIG-bench@092b196c1f8f14a54bbc62f24759d43bde46dd3b:bigbench/benchmark_tasks/arithmetic/3_digit_multiplication/task.json#699",
+      "digest": "sha256:3fc91cf1e23ac177a7584d034b326cda20acc495e19e354825336c9555ce7bd6"
+    },
+    {
+      "id": "multiplication-475",
+      "source": "google/BIG-bench@092b196c1f8f14a54bbc62f24759d43bde46dd3b:bigbench/benchmark_tasks/arithmetic/3_digit_multiplication/task.json#475",
+      "digest": "sha256:1bb8e3d583de4a6b7fa2e1835fbe42b4aff83814890fc1bdb3c1d1ba63bb6b81"
+    },
+    {
+      "id": "multiplication-612",
+      "source": "google/BIG-bench@092b196c1f8f14a54bbc62f24759d43bde46dd3b:bigbench/benchmark_tasks/arithmetic/3_digit_multiplication/task.json#612",
+      "digest": "sha256:e581c00898255a82101981f8c6bf56093df90094c2db2187b467615bb1153982"
+    },
+    {
+      "id": "multiplication-204",
+      "source": "google/BIG-bench@092b196c1f8f14a54bbc62f24759d43bde46dd3b:bigbench/benchmark_tasks/arithmetic/3_digit_multiplication/task.json#204",
+      "digest": "sha256:373c0b731582f05853152cde122eed53b7ca4fcfaf3c1e2d896cb28c8f9c4533"
+    },
+    {
+      "id": "multiplication-519",
+      "source": "google/BIG-bench@092b196c1f8f14a54bbc62f24759d43bde46dd3b:bigbench/benchmark_tasks/arithmetic/3_digit_multiplication/task.json#519",
+      "digest": "sha256:71e86c87530169a2c9aec4db3c03d24f63056ca31a1899d8c1eafb1099049271"
+    }
+  ],
+  "limits": {
+    "campaign": {
+      "sessions": 400,
+      "turns": 400,
+      "duration_ms": 21600000,
+      "bundle_reserve_ms": 5290000,
+      "cost": {
+        "amount": "4.00",
+        "currency": "USD"
+      }
+    },
+    "session": {
+      "turns": 1,
+      "duration_ms": 120000,
+      "cost": {
+        "amount": "0.01",
+        "currency": "USD"
+      },
+      "worst_case_cost": {
+        "amount": "0.01",
+        "currency": "USD"
+      },
+      "worst_case": "verified"
+    }
+  },
+  "analysis": {
+    "sources": {
+      "path": "experiments/aa-rate",
+      "files": 20,
+      "sha256": "sha256:b4d4e99c4c5c0b980ead39711b10b4994f4e5a3ec79b3a2ab28eaf9b49175040"
+    },
+    "document": {
+      "path": "experiments/aa-rate/PREREGISTRATION.md",
+      "sha256": "sha256:28e3fda5e5935109e28ccb4482e3eb5ac887b38283685ab5fa09ee3979038c1b"
+    }
+  },
+  "task_selection": {
+    "bundles": 10,
+    "minimum_complete_bundles": 8,
+    "first_range": {
+      "minimum_pass_rate": "0.3",
+      "maximum_pass_rate": "0.7"
+    },
+    "fallback_range": {
+      "minimum_pass_rate": "0.2",
+      "maximum_pass_rate": "0.8"
+    },
+    "order": "nearest_to_half_then_list_order",
+    "tasks_needed": 12
+  },
+  "main_size": {
+    "sessions_per_bundle": 24,
+    "duration_ms": 172800000,
+    "run_overhead_ms": 75000,
+    "review_session_duration_ms": 30000,
+    "bundle_counts": [150, 91]
+  }
+}

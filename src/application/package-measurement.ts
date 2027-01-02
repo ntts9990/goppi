@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto"
+import { addAbortListener } from "node:events"
+import type { BigIntStats } from "node:fs"
 import { lstat, opendir, realpath } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -15,7 +17,7 @@ import {
   type ProducerBuild,
 } from "../contracts/producer-build.js"
 import { PACKAGE_NAME, PACKAGE_VERSION } from "../package-info.js"
-import { readStableRegularFile } from "../project/file-descriptors.js"
+import { readStableRegularFile, sameFileState } from "../project/file-descriptors.js"
 
 /** Entries directly in a package root that mark a source checkout, whatever their kind. */
 const CHECKOUT_MARKERS = ["src", "pnpm-lock.yaml", "tsconfig.json"] as const
@@ -27,6 +29,9 @@ const PACKAGE_MAX_FILES = 10_000
 const PACKAGE_MAX_BYTES = 256 * 1024 * 1024
 /** Also bounds empty directories and other non-file entries during recursive traversal. */
 const PACKAGE_MAX_ENTRIES = 50_000
+/** Passes over files whose links change: enough to outlast an installation in another project. */
+const PACKAGE_MAX_PASSES = 300
+const PACKAGE_MEASUREMENT_MAX_MS = 5_000
 
 /**
  * The goppi that runs: one of its module URLs and the npm package name and version it was built
@@ -39,21 +44,23 @@ export type PackageMeasurementSource = Readonly<{
   packageVersion: string
 }>
 
-/** Fixture seams: smaller limits, and a step after each file's bytes are read. */
+/** Fixture seams: smaller limits, and a step after each read of a file's bytes. */
 export type PackageMeasurementHooks = Readonly<{
   maxFiles?: number
   maxBytes?: number
   maxEntries?: number
+  maxPasses?: number
   afterFileRead?: (name: string) => Promise<void> | void
 }>
 
 /**
- * `start` measures once per measurement and `confirm` measures again to compare. Neither rejects:
- * every failure is a reason in the returned build.
+ * `start` measures once per measurement and `confirm` measures again to compare. The initial
+ * scan keeps its original owner and result. Other callers can cancel their wait for it.
+ * Failures are reasons in the returned build.
  */
 export type PackageMeasurement = Readonly<{
-  start: () => Promise<ProducerBuild>
-  confirm: () => Promise<ProducerBuild>
+  start: (signal?: AbortSignal) => Promise<ProducerBuild>
+  confirm: (signal?: AbortSignal) => Promise<ProducerBuild>
 }>
 
 type Measured = Readonly<{ dirHash: string }> | Readonly<{ reason: BuildDigestUnavailableReason }>
@@ -70,10 +77,17 @@ export function createPackageMeasurement(
   source: PackageMeasurementSource,
   hooks: PackageMeasurementHooks = {},
 ): PackageMeasurement {
-  let started: Promise<Measured> | undefined
-  const first = () => {
-    started ??= measurePackage(source, hooks)
-    return started
+  let started: { result: Promise<Measured>; signal: AbortSignal | undefined } | undefined
+  const first = async (signal: AbortSignal | undefined) => {
+    started ??= { result: measurePackage(source, hooks, signal), signal }
+    if (signal === undefined || started.signal === signal) return started.result
+    const cancelled = Promise.withResolvers<Measured>()
+    const listener = addAbortListener(signal, () => cancelled.resolve(UNVERIFIABLE))
+    try {
+      return await Promise.race([started.result, cancelled.promise])
+    } finally {
+      listener[Symbol.dispose]()
+    }
   }
   const build = (measured: Measured): ProducerBuild => ({
     package_name: PRODUCER_PACKAGE_NAME,
@@ -82,12 +96,17 @@ export function createPackageMeasurement(
     build_digest_unavailable_reason: "reason" in measured ? measured.reason : null,
   })
   return Object.freeze({
-    start: async () => build(await first()),
-    confirm: async () => {
-      const initial = await first()
+    start: async (signal?: AbortSignal) => {
+      const measured = signal?.aborted ? UNVERIFIABLE : await first(signal)
+      return build(signal?.aborted ? UNVERIFIABLE : measured)
+    },
+    confirm: async (signal?: AbortSignal) => {
+      if (signal?.aborted) return build(UNVERIFIABLE)
+      const initial = await first(signal)
+      if (signal?.aborted) return build(UNVERIFIABLE)
       if (!("dirHash" in initial)) return build(initial)
-      const current = await measurePackage(source, hooks)
-      if (!("dirHash" in current)) return build(UNVERIFIABLE)
+      const current = await measurePackage(source, hooks, signal)
+      if (signal?.aborted || !("dirHash" in current)) return build(UNVERIFIABLE)
       return build(
         current.dirHash === initial.dirHash ? initial : { reason: "package_changed_during_run" },
       )
@@ -103,8 +122,8 @@ export const processPackageMeasurement: PackageMeasurement = createPackageMeasur
 })
 
 /** Starts this process's measurement; a long-lived host calls it once it starts serving. */
-export function startPackageMeasurement(): Promise<ProducerBuild> {
-  return processPackageMeasurement.start()
+export function startPackageMeasurement(signal?: AbortSignal): Promise<ProducerBuild> {
+  return processPackageMeasurement.start(signal)
 }
 
 /**
@@ -115,35 +134,67 @@ export function startPackageMeasurement(): Promise<ProducerBuild> {
 async function measurePackage(
   source: PackageMeasurementSource,
   hooks: PackageMeasurementHooks,
+  externalSignal: AbortSignal | undefined,
 ): Promise<Measured> {
+  const deadline = performance.now() + PACKAGE_MEASUREMENT_MAX_MS
+  const timeout = new AbortController()
+  const signal =
+    externalSignal === undefined
+      ? timeout.signal
+      : AbortSignal.any([externalSignal, timeout.signal])
+  const checkBudget = () => {
+    signal.throwIfAborted()
+    if (performance.now() >= deadline) throw new TypeError("PACKAGE_MEASUREMENT_TIME_LIMIT")
+  }
+  // Interrupt an active file read's retry delay as well as checking elapsed time between steps.
+  const timer = setTimeout(() => timeout.abort(), PACKAGE_MEASUREMENT_MAX_MS)
+  timer.unref()
   try {
+    checkBudget()
     const url = new URL(source.moduleUrl)
     if (url.protocol !== "file:") return UNVERIFIABLE
     const modulePath = fileURLToPath(url)
     if (/\.[cm]?ts$/u.test(modulePath)) return SOURCE_CHECKOUT
     const module = await realpath(modulePath)
-    const root = await packageRoot(dirname(module), source.packageName, source.packageVersion)
+    const root = await packageRoot(dirname(module), source.packageName, source.packageVersion, {
+      signal,
+      checkBudget,
+    })
+    checkBudget()
     if (root === undefined || !module.startsWith(`${join(root, "dist")}${sep}`)) return UNVERIFIABLE
-    for (const marker of CHECKOUT_MARKERS)
-      if (await present(join(root, marker))) return SOURCE_CHECKOUT
-    return { dirHash: calculateDirHash(await packageFiles(root, hooks)) }
+    for (const marker of CHECKOUT_MARKERS) {
+      const found = await present(join(root, marker))
+      checkBudget()
+      if (found) return SOURCE_CHECKOUT
+    }
+    const dirHash = calculateDirHash(await packageFiles(root, hooks, { signal, checkBudget }))
+    checkBudget()
+    return { dirHash }
   } catch {
     return UNVERIFIABLE
+  } finally {
+    clearTimeout(timer)
   }
 }
+
+type MeasurementBudget = Readonly<{ signal: AbortSignal; checkBudget: () => void }>
 
 async function packageRoot(
   directory: string,
   name: string,
   version: string,
+  { signal, checkBudget }: MeasurementBudget,
 ): Promise<string | undefined> {
   let candidate = directory
   for (let level = 0; level <= PACKAGE_ROOT_LEVELS; level += 1) {
+    checkBudget()
     const manifestPath = join(candidate, "package.json")
     if (await present(manifestPath)) {
+      checkBudget()
       const manifest = parseUtf8Json(
-        await readStableRegularFile(manifestPath, PACKAGE_MANIFEST_MAX_BYTES),
+        await readStableRegularFile(manifestPath, PACKAGE_MANIFEST_MAX_BYTES, { signal }),
       )
+      checkBudget()
       return typeof manifest === "object" &&
         manifest !== null &&
         "name" in manifest &&
@@ -158,116 +209,118 @@ async function packageRoot(
   return undefined
 }
 
-async function packageFiles(root: string, hooks: PackageMeasurementHooks): Promise<DirHashFile[]> {
+/**
+ * The SHA-256 of every file that counts. After the first reads, a pass over all files must find each
+ * one as it was before its last read, and then each directory as it was listed. So the package had
+ * exactly these files at one moment: when that pass began.
+ *
+ * As in `readStableRegularFile`, a changed change time alone means another read of the file, whose
+ * content must be the same, and then another pass: a package store that hard-links the file into
+ * another project changes that time. A directory has no hard links, so any change to it is refused.
+ */
+async function packageFiles(
+  root: string,
+  hooks: PackageMeasurementHooks,
+  { signal, checkBudget }: MeasurementBudget,
+): Promise<DirHashFile[]> {
   const maxFiles = hooks.maxFiles ?? PACKAGE_MAX_FILES
   const maxEntries = hooks.maxEntries ?? PACKAGE_MAX_ENTRIES
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > PACKAGE_MAX_ENTRIES)
     throw new TypeError("PACKAGE_ENTRY_LIMIT_INVALID")
   let remainingBytes = BigInt(hooks.maxBytes ?? PACKAGE_MAX_BYTES)
-  const files: DirHashFile[] = []
-  const entries: PackageEntrySnapshot[] = []
+  const files: (DirHashFile & Seen)[] = []
+  const directories: Seen[] = []
   let visitedEntries = 0
+  const fileSha256 = async (name: string, maxBytes: bigint): Promise<string> => {
+    const bytes = await readStableRegularFile(join(root, name), maxBytes, {
+      signal,
+      afterRead: () => hooks.afterFileRead?.(name),
+    })
+    checkBudget()
+    return createHash("sha256").update(bytes).digest("hex")
+  }
   const visit = async (relative: string): Promise<void> => {
+    checkBudget()
     const directory = relative === "" ? root : join(root, relative)
     const before = await lstat(directory, { bigint: true })
+    checkBudget()
     if (!before.isDirectory()) throw new TypeError("PACKAGE_DIRECTORY_CHANGED")
     const directoryEntries = await opendir(directory)
     const names: string[] = []
     try {
-      let entry = await directoryEntries.read()
-      while (entry !== null) {
+      for (;;) {
+        checkBudget()
+        const entry = await directoryEntries.read()
+        if (entry === null) break
         if (!(relative === "" && entry.name === "node_modules")) {
           visitedEntries += 1
           if (visitedEntries > maxEntries) throw new TypeError("PACKAGE_ENTRY_LIMIT_EXCEEDED")
           names.push(entry.name)
         }
-        entry = await directoryEntries.read()
       }
     } finally {
       await directoryEntries.close()
     }
+    checkBudget()
     const after = await lstat(directory, { bigint: true })
-    if (!sameDirectoryIdentity(before, after)) throw new TypeError("PACKAGE_DIRECTORY_CHANGED")
-    entries.push(packageEntrySnapshot(directory, after, "directory"))
+    if (!sameDirectory(before, after)) throw new TypeError("PACKAGE_DIRECTORY_CHANGED")
+    directories.push({ name: relative, stats: after })
     for (const entry of names) {
+      checkBudget()
       const name = relative === "" ? entry : `${relative}/${entry}`
       if (!isDirHashName(name)) throw new TypeError("PACKAGE_NAME_INVALID")
       const path = join(root, name)
       const stats = await lstat(path, { bigint: true })
+      checkBudget()
       if (stats.isDirectory()) await visit(name)
       else if (stats.isFile() && files.length < maxFiles) {
-        const bytes = await readStableRegularFile(path, remainingBytes, {
-          afterRead: () => hooks.afterFileRead?.(name),
-        })
-        const current = await lstat(path, { bigint: true })
-        if (!sameEntrySnapshot(stats, current, "file")) throw new TypeError("PACKAGE_FILE_CHANGED")
-        entries.push(packageEntrySnapshot(path, stats, "file"))
-        remainingBytes -= BigInt(bytes.length)
-        files.push({ name, sha256: createHash("sha256").update(bytes).digest("hex") })
+        const sha256 = await fileSha256(name, remainingBytes)
+        remainingBytes -= stats.size
+        files.push({ name, stats, sha256 })
       } else throw new TypeError("PACKAGE_ENTRY_INVALID")
     }
   }
-  await visit("")
-  for (const entry of entries) {
-    const current = await lstat(entry.path, { bigint: true })
-    if (!sameEntrySnapshot(entry, current, entry.kind)) throw new TypeError("PACKAGE_ENTRY_CHANGED")
+  /** Whether no file changed since its last read. One that may have changed is read again. */
+  const filesUnchanged = async (): Promise<boolean> => {
+    let unchanged = true
+    for (const file of files) {
+      checkBudget()
+      const current = await lstat(join(root, file.name), { bigint: true })
+      checkBudget()
+      if (!sameFileState(file.stats, current)) throw new TypeError("PACKAGE_FILE_CHANGED")
+      if (file.stats.ctimeNs === current.ctimeNs) continue
+      if ((await fileSha256(file.name, current.size)) !== file.sha256)
+        throw new TypeError("PACKAGE_FILE_CHANGED")
+      file.stats = current
+      unchanged = false
+    }
+    return unchanged
   }
+  await visit("")
+  // Without a pause, because no file may change between its last read and the end of the last pass.
+  for (let passes = 1; !(await filesUnchanged()); passes += 1)
+    if (passes >= (hooks.maxPasses ?? PACKAGE_MAX_PASSES))
+      throw new TypeError("PACKAGE_FILE_CHANGED")
+  for (const { name, stats } of directories) {
+    checkBudget()
+    if (!sameDirectory(stats, await lstat(join(root, name), { bigint: true })))
+      throw new TypeError("PACKAGE_DIRECTORY_CHANGED")
+  }
+  checkBudget()
   return files
 }
 
-type PackageEntryKind = "directory" | "file"
-type PackageEntryMetadata = Readonly<{
-  dev: bigint
-  ino: bigint
-  size: bigint
-  mtimeNs: bigint
-  ctimeNs: bigint
-}>
-type PackageEntrySnapshot = PackageEntryMetadata &
-  Readonly<{ path: string; kind: PackageEntryKind }>
+/** A file before its last read, or a directory when it was listed; the name is relative to the root. */
+type Seen = { readonly name: string; stats: BigIntStats }
 
-function packageEntrySnapshot(
-  path: string,
-  stats: PackageEntryMetadata,
-  kind: PackageEntryKind,
-): PackageEntrySnapshot {
-  return {
-    path,
-    kind,
-    dev: stats.dev,
-    ino: stats.ino,
-    size: stats.size,
-    mtimeNs: stats.mtimeNs,
-    ctimeNs: stats.ctimeNs,
-  }
-}
-
-function sameDirectoryIdentity(
-  before: PackageEntryMetadata & { isDirectory: () => boolean },
-  after: PackageEntryMetadata & { isDirectory: () => boolean },
-): boolean {
+function sameDirectory(seen: BigIntStats, current: BigIntStats): boolean {
   return (
-    before.isDirectory() &&
-    after.isDirectory() &&
-    before.dev === after.dev &&
-    before.ino === after.ino &&
-    before.mtimeNs === after.mtimeNs &&
-    before.ctimeNs === after.ctimeNs
-  )
-}
-
-function sameEntrySnapshot(
-  expected: PackageEntryMetadata,
-  current: PackageEntryMetadata & { isDirectory: () => boolean; isFile: () => boolean },
-  kind: PackageEntryKind,
-): boolean {
-  return (
-    (kind === "directory" ? current.isDirectory() : current.isFile()) &&
-    expected.dev === current.dev &&
-    expected.ino === current.ino &&
-    expected.size === current.size &&
-    expected.mtimeNs === current.mtimeNs &&
-    expected.ctimeNs === current.ctimeNs
+    current.isDirectory() &&
+    seen.dev === current.dev &&
+    seen.ino === current.ino &&
+    seen.size === current.size &&
+    seen.mtimeNs === current.mtimeNs &&
+    seen.ctimeNs === current.ctimeNs
   )
 }
 

@@ -52,12 +52,15 @@ try {
   assert.match(cli(["aa", "--help"]), /conformance/)
   const args = [
     "aa",
+    "--for-self-improvement-gate",
     "--plan",
     ".goppi/examples/local/policy-better/aa-plan-authoring.json",
     "--run",
     "aa-demo",
     "--json",
   ]
+  const unstated = args.filter((arg) => arg !== "--for-self-improvement-gate")
+  assert.equal(JSON.parse(cli(unstated, 3)).code, "VERSION_ONLY_FOR_THE_GATE")
   const first = cli(args)
   const summary = JSON.parse(first)
   assert.equal(summary.schema, "goppi.local_aa_pair_summary.v2")
@@ -71,8 +74,15 @@ try {
   assert.ok(summary.execution_assurance.distinct_verifier_process_instances >= 2)
   const before = await readdir(join(project, ".goppi/native-attempts"))
   assert.equal(cli(args), first)
+  assert.equal(cli(unstated), first)
   assert.deepEqual(await readdir(join(project, ".goppi/native-attempts")), before)
-  for (const name of ["plan.json", "enrollment.json", "result.json", "completed.json"]) {
+  for (const name of [
+    "plan.json",
+    "plan.gate.json",
+    "enrollment.json",
+    "result.json",
+    "completed.json",
+  ]) {
     const bytes = await readFile(join(project, ".goppi/aa-pairs/aa-demo", name), "utf8")
     assert.ok(!bytes.includes(fixture.canaries.verifier), `private verifier body in ${name}`)
     assert.ok(!bytes.includes(fixture.canaries.privateInput), `private heldout input in ${name}`)

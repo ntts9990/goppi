@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process"
 import {
+  chmod,
   link,
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
+  stat,
   symlink,
   unlink,
   utimes,
@@ -15,9 +18,24 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 
 import { createPackageMeasurement } from "../../src/application/package-measurement.js"
+import { laterFileTime } from "../support/file-time.js"
+
+const retryDelay = vi.hoisted(() => ({ started: undefined as (() => void) | undefined }))
+
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:timers/promises")>()
+  return {
+    ...actual,
+    setTimeout: (...args: Parameters<typeof actual.setTimeout>) => {
+      const pending = actual.setTimeout(...args)
+      retryDelay.started?.()
+      return pending
+    },
+  }
+})
 
 type Vector = Readonly<{
   files: readonly Readonly<{ name: string; content: string }>[]
@@ -30,7 +48,12 @@ const vector = JSON.parse(
     "utf8",
   ),
 ) as Vector
+const VECTOR_BYTES = vector.files.reduce(
+  (total, { content }) => total + Buffer.byteLength(content),
+  0,
+)
 const roots: string[] = []
+const AGED = new Date(1_000_000_000_000)
 
 afterAll(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -203,17 +226,16 @@ describe("measuring the installed goppi package", () => {
   it("records package_unverifiable above the measurer's file and byte limits", async () => {
     const { moduleUrl } = await installedVector()
     const files = vector.files.length
-    const bytes = vector.files.reduce((total, file) => total + Buffer.byteLength(file.content), 0)
     await expect(measure(moduleUrl, { maxFiles: files }).start()).resolves.toEqual(
       recorded(vector.dir_hash),
     )
     await expect(measure(moduleUrl, { maxFiles: files - 1 }).start()).resolves.toEqual(
       unavailable("package_unverifiable"),
     )
-    await expect(measure(moduleUrl, { maxBytes: bytes }).start()).resolves.toEqual(
+    await expect(measure(moduleUrl, { maxBytes: VECTOR_BYTES }).start()).resolves.toEqual(
       recorded(vector.dir_hash),
     )
-    await expect(measure(moduleUrl, { maxBytes: bytes - 1 }).start()).resolves.toEqual(
+    await expect(measure(moduleUrl, { maxBytes: VECTOR_BYTES - 1 }).start()).resolves.toEqual(
       unavailable("package_unverifiable"),
     )
   })
@@ -250,6 +272,158 @@ describe("measuring the installed goppi package", () => {
 })
 
 describe("start and confirm", () => {
+  it.each([
+    [4_999, recorded(vector.dir_hash)],
+    [5_000, unavailable("package_unverifiable")],
+    [5_001, unavailable("package_unverifiable")],
+  ] as const)(
+    "applies a fresh five-second budget to each scan at %i ms",
+    async (elapsed, expected) => {
+      const { moduleUrl } = await installedVector()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      let now = 0
+      let sealing = false
+      let sealingReads = 0
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now)
+      try {
+        const measurement = createPackageMeasurement(source(moduleUrl), {
+          afterFileRead: () => {
+            if (sealing) sealingReads += 1
+            now = sealing ? 60_000 + elapsed : 4_999
+          },
+        })
+        await expect(measurement.start()).resolves.toEqual(recorded(vector.dir_hash))
+        expect(vi.getTimerCount()).toBe(0)
+        sealing = true
+        now = 60_000
+        await expect(measurement.confirm()).resolves.toEqual(expected)
+        expect(sealingReads).toBe(elapsed < 5_000 ? vector.files.length : 1)
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        clock.mockRestore()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("refuses a same-size rewrite with restored mtime just before the deadline", async () => {
+    const { root, moduleUrl } = await agedVector()
+    let now = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now)
+    const measurement = createPackageMeasurement(source(moduleUrl), {
+      afterFileRead: async (name) => {
+        if (name !== "README.md" || now !== 0) return
+        const path = join(root, name)
+        await laterFileTime(dirname(root))
+        await writeFile(path, "x".repeat((await stat(path)).size))
+        await utimes(path, AGED, AGED)
+        now = 4_999
+      },
+    })
+    try {
+      await expect(measurement.start()).resolves.toEqual(unavailable("package_unverifiable"))
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it("wakes a pending hard-link retry when the scan deadline expires", async () => {
+    const { root, moduleUrl } = await agedVector()
+    const waiting = Promise.withResolvers<void>()
+    retryDelay.started = waiting.resolve
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    let attempts = 0
+    const measurement = createPackageMeasurement(source(moduleUrl), {
+      afterFileRead: async (name) => {
+        if (name !== "README.md") return
+        attempts += 1
+        if (attempts !== 1) return
+        await laterFileTime(dirname(root))
+        await link(join(root, name), join(root, "../retry-link"))
+      },
+    })
+    const pending = measurement.start()
+    try {
+      const reachedDelay = await Promise.race([
+        waiting.promise.then(() => true),
+        pending.then(() => false),
+      ])
+      expect(reachedDelay).toBe(true)
+      vi.advanceTimersByTime(5_000)
+      await expect(pending).resolves.toEqual(unavailable("package_unverifiable"))
+      expect(attempts).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      retryDelay.started = undefined
+      await pending
+      vi.useRealTimers()
+    }
+  })
+
+  it("cancels a caller's wait while the initial scan continues for its owner", async () => {
+    const { moduleUrl } = await installedVector()
+    const owner = new AbortController()
+    const joiner = new AbortController()
+    const reading = Promise.withResolvers<void>()
+    const continueReading = Promise.withResolvers<void>()
+    const measurement = createPackageMeasurement(source(moduleUrl), {
+      afterFileRead: async () => {
+        reading.resolve()
+        await continueReading.promise
+      },
+    })
+    const initial = measurement.start(owner.signal)
+    try {
+      await reading.promise
+      const joined = Promise.all([
+        measurement.start(joiner.signal),
+        measurement.confirm(joiner.signal),
+      ])
+      joiner.abort()
+      const nextTurn = new Promise((resolve) => setImmediate(() => resolve("scan still pending")))
+      await expect(Promise.race([joined, nextTurn])).resolves.toEqual([
+        unavailable("package_unverifiable"),
+        unavailable("package_unverifiable"),
+      ])
+    } finally {
+      continueReading.resolve()
+      await initial
+    }
+    await expect(initial).resolves.toEqual(recorded(vector.dir_hash))
+  })
+
+  it.each(["start", "confirm"] as const)("abandons %s after a repeated abort", async (step) => {
+    const { moduleUrl } = await installedVector()
+    const controller = new AbortController()
+    let scanning = step === "start"
+    let reads = 0
+    const measurement = createPackageMeasurement(source(moduleUrl), {
+      afterFileRead: () => {
+        if (!scanning) return
+        reads += 1
+        controller.abort()
+        controller.abort()
+      },
+    })
+    if (step === "confirm") {
+      await expect(measurement.start()).resolves.toEqual(recorded(vector.dir_hash))
+      scanning = true
+    }
+    await expect(measurement[step](controller.signal)).resolves.toEqual(
+      unavailable("package_unverifiable"),
+    )
+    expect(reads).toBe(1)
+    await expect(measurement.start(controller.signal)).resolves.toEqual(
+      unavailable("package_unverifiable"),
+    )
+    await expect(measurement.confirm(controller.signal)).resolves.toEqual(
+      unavailable("package_unverifiable"),
+    )
+    expect(reads).toBe(1)
+    if (step === "start")
+      await expect(measurement.confirm()).resolves.toEqual(unavailable("package_unverifiable"))
+  })
+
   it("measures once at start, however often a process starts it, and again to confirm", async () => {
     const { moduleUrl } = await installedVector()
     const reads: string[] = []
@@ -317,6 +491,203 @@ describe("start and confirm", () => {
   })
 })
 
+const FILE_CHANGES: Change[] = [
+  [
+    "its content at the same size, with the modification time set back",
+    async (path) => {
+      await writeFile(path, "x".repeat((await stat(path)).size))
+      await utimes(path, AGED, AGED)
+    },
+  ],
+  [
+    "the file for another one with the same content and modification time",
+    async (path, root) => {
+      const replacement = join(root, "../replacement")
+      await writeFile(replacement, await readFile(path))
+      await utimes(replacement, AGED, AGED)
+      await rename(replacement, path)
+    },
+  ],
+  ["its mode", (path) => chmod(path, 0o755)],
+  ["its modification time", (path) => utimes(path, new Date(0), new Date(0))],
+]
+
+describe("files that a package store hard-links into other projects", () => {
+  it.each(["start", "confirm"] as const)(
+    "records the digest although installations in another project meet two readings of each file in %s",
+    async (step) => {
+      const { root, moduleUrl } = await installedVector()
+      const elsewhere = join(await temporary("gp-elsewhere-"), "node_modules/goppi")
+      const reads = new Map<string, number>()
+      let installing = step === "start"
+      const measurement = createPackageMeasurement(source(moduleUrl), {
+        // Each file counts once towards the limit, however often it is read.
+        maxBytes: VECTOR_BYTES,
+        afterFileRead: async (name) => {
+          const read = (reads.get(name) ?? 0) + 1
+          reads.set(name, read)
+          // A reading ends at a read that nothing meets: the second, the fourth and the fifth.
+          if (!installing || (read !== 1 && read !== 3)) return
+          await laterFileTime(dirname(root))
+          // As pnpm does it: remove the other project's package and link all files again.
+          await rm(elsewhere, { recursive: true, force: true })
+          for (const file of vector.files) {
+            await mkdir(dirname(join(elsewhere, file.name)), { recursive: true })
+            await link(join(root, file.name), join(elsewhere, file.name))
+          }
+        },
+      })
+      await expect(measurement.start()).resolves.toEqual(recorded(vector.dir_hash))
+      if (step === "confirm") {
+        reads.clear()
+        installing = true
+        await expect(measurement.confirm()).resolves.toEqual(recorded(vector.dir_hash))
+      }
+      expect([...reads.values()]).toEqual(vector.files.map(() => 5))
+    },
+  )
+
+  describe.each<[string, Moment]>([
+    ["while a file is read", 1],
+    ["after a file was read", "between"],
+    ["while a file is read again", 2],
+  ])("%s", (_name, moment) => {
+    it.each<Change>([
+      ...FILE_CHANGES,
+      // In the package root, which is listed before any file is read.
+      [
+        "the package by one more file, with the modification time of its directory set back",
+        async (_path, root) => {
+          await writeFile(join(root, "new.md"), "")
+          await utimes(root, AGED, AGED)
+        },
+      ],
+      ["the package by one file less", (_path, root) => unlink(join(root, "a.b"))],
+    ])("records package_unverifiable for a change of %s", async (_change, change) => {
+      const { root, moduleUrl } = await agedVector()
+      const measurement = createPackageMeasurement(source(moduleUrl), {
+        afterFileRead: followOneFile(root, async (at, path) => {
+          if (at === moment) await change(path, root)
+          else if (at === "between") await link(path, join(root, "../linked"))
+        }),
+      })
+      await expect(measurement.start()).resolves.toEqual(unavailable("package_unverifiable"))
+    })
+  })
+
+  describe("after a file was compared, while a later one is read again", () => {
+    it.each(FILE_CHANGES)(
+      "records package_unverifiable for a change of %s",
+      async (_name, change) => {
+        const { root, moduleUrl } = await agedVector()
+        const names: string[] = []
+        const measurement = createPackageMeasurement(source(moduleUrl), {
+          afterFileRead: async (name) => {
+            names.push(name)
+            const compared = names.find(hasContent) ?? ""
+            await laterFileTime(dirname(root))
+            // A link that meets the last file's first read: it is read again at once, and once more
+            // after all other files were compared.
+            if (names.length === vector.files.length)
+              await link(join(root, name), join(root, "../linked"))
+            if (names.length === vector.files.length + 2) await change(join(root, compared), root)
+          },
+        })
+        await expect(measurement.start()).resolves.toEqual(unavailable("package_unverifiable"))
+        expect(names.length).toBeGreaterThanOrEqual(vector.files.length + 2)
+      },
+    )
+  })
+
+  it("reads a file that changes again and again a limited number of times", async () => {
+    const measured = async (
+      changes: (read: number) => boolean,
+      limits: Readonly<{ maxPasses?: number }> = {},
+    ) => {
+      const { root, moduleUrl } = await installedVector()
+      let reads = 0
+      const measurement = createPackageMeasurement(source(moduleUrl), {
+        ...limits,
+        afterFileRead: followOneFile(root, async (at, path) => {
+          if (at !== "between") reads = at
+          if (at === "between" || changes(at)) await link(path, join(root, `../linked-${at}`))
+        }),
+      })
+      const build = await measurement.start()
+      return [build.build_digest_unavailable_reason, reads]
+    }
+    await expect(
+      Promise.all([
+        // The first reading does not end, then the second one.
+        measured(() => true),
+        measured((read) => read > 1),
+        // Every reading ends, after two reads, but the file has changed again before the next pass.
+        measured((read) => read % 2 === 0, { maxPasses: 3 }),
+        // The same for 20 passes, and then the file rests.
+        measured((read) => read % 2 === 0 && read <= 40),
+      ]),
+    ).resolves.toEqual([
+      ["package_unverifiable", 10],
+      ["package_unverifiable", 11],
+      ["package_unverifiable", 7],
+      [null, 42],
+    ])
+  })
+
+  it("does not see content that was changed and restored between two readings, with its time set back", async () => {
+    // Nothing that the file shows separates this from a hard link. Both readings saw the same bytes.
+    const { root, moduleUrl } = await agedVector()
+    const moments: Moment[] = []
+    const measurement = createPackageMeasurement(source(moduleUrl), {
+      afterFileRead: followOneFile(root, async (at, path) => {
+        moments.push(at)
+        if (at !== "between") return
+        const content = await readFile(path)
+        await writeFile(path, "changed")
+        await writeFile(path, content)
+        await utimes(path, AGED, AGED)
+      }),
+    })
+    await expect(measurement.start()).resolves.toEqual(recorded(vector.dir_hash))
+    expect(moments).toEqual([1, "between", 2])
+  })
+})
+
+type Change = [name: string, change: (path: string, root: string) => Promise<void>]
+
+/** The number of a read of the followed file, or the time after its first read. */
+type Moment = number | "between"
+
+/**
+ * Follows the first file read that has content: calls `step` after each of its reads, and once
+ * between them, after the first read of the file that comes next. What `step` changes gets a later
+ * time than everything before it.
+ */
+function followOneFile(
+  root: string,
+  step: (at: Moment, path: string) => Promise<void>,
+): (name: string) => Promise<void> {
+  let followed: string | undefined
+  let reads = 0
+  let between = false
+  return async (name) => {
+    if (followed === undefined && hasContent(name)) followed = name
+    if (followed === undefined) return
+    let at: Moment = "between"
+    if (name === followed) {
+      reads += 1
+      at = reads
+    } else if (between) return
+    else between = true
+    await laterFileTime(dirname(root))
+    await step(at, join(root, followed))
+  }
+}
+
+function hasContent(name: string): boolean {
+  return name !== "docs/.keep"
+}
+
 function measure(
   moduleUrl: string,
   limits: Readonly<{ maxFiles?: number; maxBytes?: number; maxEntries?: number }> = {},
@@ -337,6 +708,17 @@ async function installedVector(): Promise<Readonly<{ root: string; moduleUrl: st
   const root = join(await temporary("gp-"), "p")
   await writeTree(root, vectorTree())
   return { root, moduleUrl: pathToFileURL(join(root, "dist/cli.mjs")).href }
+}
+
+/** The installed vector, with modification times that `utimes` can set back exactly. */
+async function agedVector(): Promise<Readonly<{ root: string; moduleUrl: string }>> {
+  const installed = await installedVector()
+  await Promise.all(
+    ["", ...vector.files.map(({ name }) => name)].map((name) =>
+      utimes(join(installed.root, name), AGED, AGED),
+    ),
+  )
+  return installed
 }
 
 async function withManifest(content: string | Buffer | undefined): Promise<string> {

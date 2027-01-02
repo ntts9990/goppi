@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
@@ -47,6 +47,17 @@ describe("temporaryDirectory", () => {
   it("removed it although the test had failed", () => {
     expect(presentInAfterEach).toBe(true)
     expect(existsSync(created)).toBe(false)
+  })
+
+  it("creates a directory whose place a link to another one takes", async () => {
+    created = await temporaryDirectory(PREFIX)
+    await rm(created, { recursive: true })
+    await symlink(neighbour, created)
+  })
+
+  it("removed that link and did not follow it", async () => {
+    expect(await lstat(created).catch((cause) => cause.code)).toBe("ENOENT")
+    expect(await readFile(join(neighbour, "kept"), "utf8")).toBe("not this test's\n")
   })
 
   it("left a directory it had not created, with the same prefix and behind a link", async () => {

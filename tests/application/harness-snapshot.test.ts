@@ -7,8 +7,10 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -100,6 +102,39 @@ describe("immutable harness snapshots", () => {
 
     await writeFile(join(root, "harness/system-prompt.md"), Buffer.from([0xc3, 0x28]))
     await expect(inventoryHarness(root, "harness")).rejects.toThrow()
+  })
+
+  it("names a link in the harness by its path from the project", async () => {
+    const { root } = await fixtureProject()
+    await mkdir(join(root, "harness/tools/lib"), { recursive: true })
+    const named = (path: string, kind: string) => ({
+      context: { remediation: expect.stringContaining(`"${path}" is a ${kind}`) },
+    })
+    for (const target of [join(root, "package.json"), "../../system-prompt.md", ".", "absent"]) {
+      await symlink(target, join(root, "harness/tools/lib/x.md"))
+      const refused = await inventoryHarness(root, "harness").catch((cause: unknown) => cause)
+      expect(refused).toMatchObject({
+        message: "HARNESS_ENTRY_INVALID",
+        ...named("harness/tools/lib/x.md", "symbolic link"),
+      })
+      expect(JSON.stringify(refused)).not.toContain(root)
+      await rm(join(root, "harness/tools/lib/x.md"))
+    }
+    await link(join(root, "harness/system-prompt.md"), join(root, "harness/AGENTS.instructions.md"))
+    await expect(inventoryHarness(root, "harness")).rejects.toMatchObject(
+      named("harness/AGENTS.instructions.md", "file with more than one name (a hard link)"),
+    )
+    await rm(join(root, "harness/AGENTS.instructions.md"))
+    const odd = join(root, "harness/tools/lib/\u009b\u202e.md")
+    await symlink("absent", odd)
+    await expect(inventoryHarness(root, "harness")).rejects.toMatchObject(
+      named("harness/tools/lib/\\u009b\\u202e.md", "symbolic link"),
+    )
+    await rename(join(root, "harness"), join(root, "elsewhere"))
+    await symlink("elsewhere", join(root, "harness"))
+    await expect(inventoryHarness(root, "harness")).rejects.toMatchObject(
+      named("harness", "symbolic link"),
+    )
   })
 
   it("rejects hard-linked and unrecognized harness files", async () => {

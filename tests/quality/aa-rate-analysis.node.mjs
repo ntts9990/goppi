@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { gunzipSync } from "node:zlib"
 
 import { amountText, micros } from "../../experiments/aa-rate/lib/amount.mjs"
 import {
@@ -20,6 +21,7 @@ import { schemaErrors } from "../../experiments/aa-rate/lib/json-schema-subset.m
 import {
   analysisSources,
   documentValueErrors,
+  hasFrozenRule,
   preregistrationErrors,
   ruleSources,
 } from "../../experiments/aa-rate/lib/preregistration.mjs"
@@ -2325,6 +2327,187 @@ test("analyze.mjs prints the report, or reports files that are not valid or not 
     )
     assert.equal(stopped.status, 3, stopped.stderr)
     assert.equal(JSON.parse(stopped.stdout).status, "too_few_tasks")
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("stored compressed aa-rate-main result and report verify, reproduce 11/150, and fail on corrupted inputs", () => {
+  const mainStudy = fileURLToPath(
+    new URL("../../experiments/aa-campaign-runner/studies/main/", import.meta.url),
+  )
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
+  const resultGz = readFileSync(join(mainStudy, "result.json.gz"))
+  const reportGz = readFileSync(join(mainStudy, "report.json.gz"))
+  assert.equal(sha256(resultGz), "1334418e69b17be7b42f7c5ba75620cbd1762bc5c58cf2f73bce821051115762")
+  assert.equal(sha256(reportGz), "4881a2d33dcc9e46beb841d3accf85ac7eaa7e8b35bcfea8cb08683bc0a9bfdc")
+  const resultBytes = gunzipSync(resultGz)
+  const reportBytes = gunzipSync(reportGz)
+
+  assert.equal(
+    sha256(resultBytes),
+    "36e0e45ca6cd9d464d74d2a6387358333aa33d4d0e4227c688e0e0cb647cef78",
+  )
+  assert.equal(
+    sha256(reportBytes),
+    "dfcba7a741e7204e769f63da5c8bef102322ab98cfc3da23741d9a187cf36242",
+  )
+
+  const frozenReport = JSON.parse(reportBytes.toString("utf8"))
+  assert.deepEqual(schemaErrors(ANALYSIS_SCHEMA, frozenReport), [])
+  assert.equal(
+    frozenReport.result_digest,
+    "sha256:70a6d3f7d1c3c71bf690f9eb0ca8ba1ffe97ab4df9ad0de7aad11f668ab92305",
+  )
+  assert.equal(frozenReport.analysis.code, "frozen")
+  assert.equal(frozenReport.judgement.rule, "frozen")
+  assert.equal(frozenReport.bundle_counts.planned, 150)
+  assert.equal(frozenReport.bundle_counts.judged, 150)
+  assert.equal(frozenReport.bundle_counts.not_available, 0)
+  assert.equal(frozenReport.false_improvement.signals, 11)
+  assert.equal(frozenReport.false_improvement.rate, "0.073333")
+  assert.equal(frozenReport.false_improvement.interval.low, "0.037175")
+  assert.equal(frozenReport.false_improvement.interval.high, "0.127424")
+  assert.equal(frozenReport.false_improvement.excess_test.p_value, "0.018527")
+  assert.equal(frozenReport.false_improvement.excess_test.excess, true)
+  assert.equal(frozenReport.false_worsening.signals, 4)
+  assert.deepEqual(frozenReport.gate_budget, {
+    status: "not_set",
+    reason: "rate_above_theory",
+    per_call_charge: "0.0587",
+  })
+
+  const directory = mkdtempSync(join(tmpdir(), "aa-rate-main-archive-"))
+  try {
+    const resultPath = join(directory, "result.json")
+    writeFileSync(resultPath, resultBytes)
+    const assignmentPath = join(mainStudy, "assignment.json")
+    const preregistrationPath = join(mainStudy, "preregistration.json")
+
+    const validated = spawnSync(
+      process.execPath,
+      [join(study, "validate.mjs"), "result", resultPath, "--assignment", assignmentPath],
+      { encoding: "utf8" },
+    )
+    assert.equal(validated.status, 0, validated.stdout + validated.stderr)
+    assert.equal(
+      validated.stdout,
+      "valid\nresult_digest sha256:70a6d3f7d1c3c71bf690f9eb0ca8ba1ffe97ab4df9ad0de7aad11f668ab92305\n",
+    )
+
+    const releaseRun = spawnSync(
+      process.execPath,
+      [
+        join(study, "analyze.mjs"),
+        "--preregistration",
+        preregistrationPath,
+        "--assignment",
+        assignmentPath,
+        "--result",
+        resultPath,
+        "--release-rule",
+      ],
+      { encoding: "utf8" },
+    )
+    assert.equal(releaseRun.status, 0, releaseRun.stdout + releaseRun.stderr)
+    const releaseReport = JSON.parse(releaseRun.stdout)
+    assert.deepEqual(schemaErrors(ANALYSIS_SCHEMA, releaseReport), [])
+    assert.equal(releaseReport.analysis.code, "frozen")
+    assert.equal(releaseReport.result_digest, frozenReport.result_digest)
+    assert.deepEqual(releaseReport.false_improvement, frozenReport.false_improvement)
+    assert.deepEqual(releaseReport.false_worsening, frozenReport.false_worsening)
+    assert.deepEqual(releaseReport.bundles, frozenReport.bundles)
+
+    const preregistration = JSON.parse(readFileSync(preregistrationPath, "utf8"))
+    if (hasFrozenRule(preregistration)) {
+      assert.deepEqual(releaseReport, frozenReport)
+    } else {
+      assert.equal(releaseReport.judgement.rule, "checkout")
+      assert.deepEqual(releaseReport.gate_budget, {
+        status: "not_set",
+        reason: "not_the_frozen_rule",
+        per_call_charge: "0.0587",
+      })
+      const { judgement: _fj, gate_budget: _fg, ...frozenRest } = frozenReport
+      const { judgement: _rj, gate_budget: _rg, ...releaseRest } = releaseReport
+      assert.deepEqual(releaseRest, frozenRest)
+
+      const strictRun = spawnSync(
+        process.execPath,
+        [
+          join(study, "analyze.mjs"),
+          "--preregistration",
+          preregistrationPath,
+          "--assignment",
+          assignmentPath,
+          "--result",
+          resultPath,
+        ],
+        { encoding: "utf8" },
+      )
+      assert.equal(strictRun.status, 1)
+      assert.match(strictRun.stdout, /preregistration: \$\.judgement\.sources:/)
+    }
+
+    // Corrupted, truncated, empty, and tampered inputs fail cleanly without producing a report.
+    const corruptedResult = Buffer.from(resultGz)
+    corruptedResult[Math.floor(corruptedResult.length / 2)] ^= 0xff
+    assert.throws(() => gunzipSync(corruptedResult))
+    assert.throws(() => gunzipSync(resultGz.subarray(0, 64)))
+    const corruptedReport = Buffer.from(reportGz)
+    corruptedReport[Math.floor(corruptedReport.length / 2)] ^= 0xff
+    assert.throws(() => gunzipSync(corruptedReport))
+    assert.throws(() => gunzipSync(reportGz.subarray(0, 64)))
+    assert.throws(() => gunzipSync(Buffer.from("not-gzip")))
+
+    const emptyPath = join(directory, "empty.json")
+    writeFileSync(emptyPath, "")
+    assert.equal(
+      spawnSync(
+        process.execPath,
+        [join(study, "validate.mjs"), "result", emptyPath, "--assignment", assignmentPath],
+        { encoding: "utf8" },
+      ).status,
+      2,
+    )
+    assert.equal(
+      spawnSync(
+        process.execPath,
+        [
+          join(study, "analyze.mjs"),
+          "--preregistration",
+          preregistrationPath,
+          "--assignment",
+          assignmentPath,
+          "--result",
+          emptyPath,
+          "--release-rule",
+        ],
+        { encoding: "utf8" },
+      ).status,
+      2,
+    )
+
+    const tampered = JSON.parse(resultBytes.toString("utf8"))
+    tampered.preregistration_digest = `sha256:${"0".repeat(64)}`
+    const tamperedPath = join(directory, "tampered.json")
+    writeFileSync(tamperedPath, JSON.stringify(tampered))
+    const tamperedRun = spawnSync(
+      process.execPath,
+      [
+        join(study, "analyze.mjs"),
+        "--preregistration",
+        preregistrationPath,
+        "--assignment",
+        assignmentPath,
+        "--result",
+        tamperedPath,
+        "--release-rule",
+      ],
+      { encoding: "utf8" },
+    )
+    assert.equal(tamperedRun.status, 1)
+    assert.match(tamperedRun.stdout, /result: \$\.preregistration_digest:/)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

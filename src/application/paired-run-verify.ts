@@ -11,25 +11,34 @@ import {
   PAIRED_EXECUTION_SCHEMA,
   PAIRED_EXECUTION_SCHEMA_V2,
   PAIRED_EXECUTION_SCHEMA_V3,
+  PAIRED_EXECUTION_SCHEMA_V4,
   PAIRED_MANIFEST_SCHEMA,
   PAIRED_MAX_EXECUTION_BYTES,
   PAIRED_MAX_MANIFEST_BYTES,
   PAIRED_MAX_OUTPUT_BYTES,
   PAIRED_MAX_ROWS,
   PAIRED_MAX_SCHEMA_BYTES,
+  PAIRED_RESULT_FILES,
   type PairedExchangeBytes,
   PairedRunExchangeExecutionSchema,
   PairedRunExchangeExecutionV2Schema,
   PairedRunExchangeExecutionV3Schema,
+  PairedRunExchangeExecutionV4Schema,
   PairedRunExchangeManifestSchema,
   PairedRunExchangeRowSchema,
   PairedRunExchangeRowV2Schema,
+  PairedRunExchangeRowV3Schema,
+  pairedComparisonResultBytes,
   validatePairedExchangeClosure,
   validatePairedExchangeClosureV2,
   validatePairedExchangeClosureV3,
+  validatePairedExchangeClosureV4,
 } from "./paired-run-exchange.js"
 
 const DEFAULT_READ_MS = 30_000
+/** For an exchange of any kind: without its exact file set, Goppi cannot tell which kind it is. */
+const INPUT_INVALID_REMEDIATION =
+  "Goppi could not read the directory as one complete exchange, so it verified nothing. The path is wrong, or a file is missing, added, not readable, a link, or changed while Goppi read it. Some systems add a file such as .DS_Store. Give the absolute path of the exchange directory. Copy the complete exchange directory again without a change. If Goppi refuses it again, export it again in the source project to a new output directory."
 export class PairedRunVerifyError extends Error {
   readonly name = "PairedRunVerifyError"
   constructor(
@@ -41,17 +50,21 @@ export class PairedRunVerifyError extends Error {
   ) {
     super(code, options)
   }
+  get remediation(): string | undefined {
+    return this.code === "PAIRED_VERIFY_INPUT_INVALID" ? INPUT_INVALID_REMEDIATION : undefined
+  }
 }
 
 export async function readPairedRunExchange(
   input: Readonly<{
     inputRoot: string
+    resultExchange?: boolean
     maxBytes?: number
     maxReadMs?: number
     maxRows?: number
   }>,
   injected: Readonly<{
-    afterRead?: (name: (typeof PAIRED_ALL_FILES)[number]) => void | Promise<void>
+    afterRead?: (name: (typeof PAIRED_RESULT_FILES)[number]) => void | Promise<void>
   }> = {},
 ) {
   const maxBytes = limit(input.maxBytes, PAIRED_MAX_OUTPUT_BYTES)
@@ -61,7 +74,10 @@ export async function readPairedRunExchange(
     const read = await readStableDirectory(
       {
         root: input.inputRoot,
-        files: PAIRED_ALL_FILES.map((name) => ({ name, maxBytes: fileLimit(name) })),
+        files: (input.resultExchange ? PAIRED_RESULT_FILES : PAIRED_ALL_FILES).map((name) => ({
+          name,
+          maxBytes: fileLimit(name),
+        })),
         maxBytes,
         maxReadMs,
       },
@@ -72,6 +88,32 @@ export async function readPairedRunExchange(
     const manifestValue = parseJson(bytes["manifest.json"])
     const executionValue = parseJson(bytes["execution.json"])
     const executionSchema = schemaId(executionValue)
+    if (input.resultExchange) {
+      if (executionSchema !== PAIRED_EXECUTION_SCHEMA_V4)
+        throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+      const rows = parseRows(
+        bytes["rows.jsonl"],
+        maxRows,
+        assertWithinDeadline,
+        PairedRunExchangeRowV3Schema,
+      )
+      const execution = PairedRunExchangeExecutionV4Schema.parse(executionValue)
+      const manifest = PairedRunExchangeManifestSchema.parse(manifestValue)
+      validatePairedExchangeClosureV4({ rows, execution, manifest, bytes })
+      if (!pairedComparisonResultBytes(execution, rows).equals(bytes["result.json"]))
+        throw new PairedRunVerifyError("PAIRED_VERIFY_EXCHANGE_INVALID")
+      return {
+        format: "v4" as const,
+        rows,
+        execution,
+        manifest,
+        bytes,
+        totalBytes: Object.values(bytes).reduce((sum, file) => sum + file.byteLength, 0),
+        privateDefaultsMatch: read.privateDefaultsMatch,
+        assertUnchanged: read.assertUnchanged,
+        assertWithinDeadline,
+      }
+    }
     // The exact installed contract is chosen from both schema IDs and the schema.json bytes.
     const schemaBytesSupported =
       executionSchema === PAIRED_EXECUTION_SCHEMA
@@ -177,8 +219,9 @@ function parseJson(bytes: Buffer): unknown {
   return JSON.parse(bytes.toString("utf8"))
 }
 
-function fileLimit(name: (typeof PAIRED_ALL_FILES)[number]): number {
+function fileLimit(name: (typeof PAIRED_RESULT_FILES)[number]): number {
   switch (name) {
+    case "result.json":
     case "execution.json":
       return PAIRED_MAX_EXECUTION_BYTES
     case "schema.json":

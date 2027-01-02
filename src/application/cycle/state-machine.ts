@@ -37,13 +37,8 @@ export function advanceCycle(state: CycleMachineState, artifact: StageArtifact):
   if (artifact.status === "closed") {
     return { kind: "terminal", classification: artifact.classification, state: nextState }
   }
-  if (
-    artifact.decision.classification === "rejected" ||
-    artifact.decision.classification === "indeterminate"
-  ) {
-    return { kind: "terminal", classification: artifact.decision.classification, state: nextState }
-  }
-  if (artifact.stage === "held_out") {
+  // The v3 held-in screen and v2 gate both seal "screened" as the only opening mark.
+  if (artifact.stage === "held_out" || artifact.decision.classification !== "screened") {
     return { kind: "terminal", classification: artifact.decision.classification, state: nextState }
   }
   return { kind: "continue", state: nextState }

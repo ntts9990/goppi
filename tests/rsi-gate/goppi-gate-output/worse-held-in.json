@@ -38,6 +38,9 @@
         "estimate": -0.5
       }
     },
+    "unplanned_image_failures": {
+      "status": "not_applicable"
+    },
     "evidence_scope": {
       "schema": "goppi.local_evidence_scope.v1",
       "subject": {

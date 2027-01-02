@@ -18,24 +18,23 @@ Pi 1.8.0은 명시한 OpenAI 호환 엔드포인트로 새 paired cycle과 기�
 Claude Code로도 native 기준선과 paired 실행을 할 수 있습니다. Claude 경로에는 Goppi가 시험한
 [Claude Code 버전](SUPPORT_MATRIX.md#claude-code-versions)과 API 키가 필요합니다.
 `claude.ai` 로그인은 아직 지원하지 않습니다.
-구 Claude preview의 과거 기록은 읽을 수 있습니다. 구 preview의 새 호출은 거부합니다.
-`0.0.3`이 호환성을 유지하는 최초 사양입니다. 이전 사양·기록과의 호환성 및 마이그레이션은 보장하지 않습니다.
+구 Claude preview의 기준 실행 기록은 읽을 수 있습니다. 구 preview의 새 호출은 거부합니다.
+`0.0.x` 버전은 과거 버전과의 호환성을 유지하지 않습니다. [버전과 호환성](../README.ko.md#버전과-호환성)을 참고하세요.
 CLI와 MCP를 사용하는 다른 AI 클라이언트는 저장 근거를 읽을 수 있지만, 그 사실만으로 해당
 클라이언트가 평가 runner로 검증된 것은 아닙니다.
 
 ## 가장 빠른 시작: goppi try
 
-npm에 게시된 `@ntts9990/goppi` `0.0.6`을 설치하고 합성 예제를 실행합니다. Node.js 24.x 또는
+npm에 게시된 `@ntts9990/goppi` `0.0.7`을 설치하고 합성 예제를 실행합니다. Node.js 24.x 또는
 26.15.1 이상의 26.x가 필요하며, 모델 키는 필요하지 않습니다. 설치할 Node.js 조건은 아래 [준비물](#사용할-패키지와-준비물)을
 확인하세요.
 
 ```sh
-npm install -g @ntts9990/goppi@0.0.6
+npm install -g @ntts9990/goppi@0.0.7
 goppi try --human
 ```
 
-`goppi try`는 아래 2~5단계의 합성 예제 전체를 한 명령으로 실행하고 결과 요약과 보고서 조회 명령을
-보여 줍니다. 전체 보고서는 완료 후 출력된 `goppi report` 명령으로 확인합니다.
+`goppi try`는 합성 비교(`measurement_policy.v3`) 실행, v4 내보내기, 설치된 `eosa check-result` 검사까지 한 명령으로 수행하고, 결론 한 줄·까닭·다음 행동과 저장된 `eosa` JSON 파일 경로(`.goppi/eosa-checks/try-1.json`)를 보여 줍니다. `eosa`가 없으면 `eosa not checked`와 설치 안내를 표시하고, 앞 두 자리 버전이 다르면 검사하지 않고 까닭과 실제로 찾은 `eosa` 경로를 알립니다. `goppi gate`는 `eosa` 미설치·버전 불일치·검사 실패·거부·불일치에서 모두 종료 코드 3으로 거부하며, 양측이 일치하고 `human_review_required`일 때만 종료 코드 4를 반환합니다(병합 권한은 발급하지 않음). 전체 보고서는 완료 후 출력된 `goppi report` 명령으로 확인합니다. 기존 자기 개선 관문 예제(`measurement_policy.v2`)는 `--scenario policy-better`로 실행할 수 있습니다.
 
 - 현재 디렉터리 아래의 새 `goppi-try/`에서 합성 예제를 만들고 실행합니다. 기존 파일과 심볼릭 링크는 거부합니다. `--dir`, `--scenario`, `--run`으로 대상과 실행 이름을 바꿀 수 있습니다.
 - Node 24.x 또는 26.15.1 이상의 26.x의 native 프로세스로 실행하며 모델 API 키 없이 사용할 수 있습니다. 이 예제에는 Pi가 필요하지 않습니다.
@@ -44,7 +43,7 @@ goppi try --human
 - 실행 중 `SIGINT`/`SIGTERM`의 셸 종료 코드는 130/143입니다. 강제 종료 후에는 기록을 검증하고 모호한 시도를 다시 실행하지 않습니다. 임시 파일·잠금 오류는 안내된 복구 경로를 따르세요.
 - native는 사용자 권한의 호스트 파일·네트워크 접근을 허용합니다. 시간·출력 한도와 소유 프로세스 그룹 정리만 제공합니다. 메모리·CPU·PID·네트워크 격리가 필요하면 [Docker 경로](LOCAL_DOCKER_EVALUATION.md)를 선택합니다. 자세한 한계는 [native 실행 계약](LOCAL_NATIVE_EVALUATION.md)에 있습니다.
 - native 프로세스는 프로젝트 밖에서 시작합니다. 그래도 절대 경로로 프로젝트를 열 수 있습니다. 그러면 비공개 평가 자료와 서명 키를 읽을 수 있습니다. [native 프로세스가 도는 곳](https://github.com/ntts9990/goppi/blob/main/docs/EXECUTION_BOUNDARIES.ko.md#native-프로세스가-도는-곳)을 확인하세요.
-- Git 저장소 안에서 실행한다면 첫 커밋 전에 `.gitignore`에 `.goppi/` 줄을 추가하세요. 이 폴더에는 서명 키와 숨긴 사례가 있습니다. Goppi는 `.gitignore`를 만들지 않습니다.
+- `.goppi/` 폴더에는 서명 키와 숨긴 사례가 있습니다. Goppi는 `.goppi/.gitignore`를 만들어 이 폴더가 `git add .`에 들어가지 않게 합니다. 0.0.6 이하를 Git 저장소 안에서 쓴다면 첫 커밋 전에 `.gitignore`에 `.goppi/` 줄을 추가하세요.
 
 에이전트가 `goppi try --json`을 호출하면 결과의 `next_command_working_directory`에서
 `next_commands`를 실행하고, 절대경로 `documentation`을 열 수 있습니다. 후속 명령은
@@ -64,7 +63,7 @@ node dist/cli.mjs try --human
 
 ## 사용할 패키지와 준비물
 
-이 안내는 npm에 게시된 `@ntts9990/goppi` **`0.0.6`**을 기준으로 합니다. 다른 버전을 설치했다면
+이 안내는 npm에 게시된 `@ntts9990/goppi` **`0.0.7`**을 기준으로 합니다. 다른 버전을 설치했다면
 그 패키지에 포함된 문서를 따르세요.
 
 - macOS 또는 Linux, Node.js **24.x 또는 26.15.1 이상의 26.x**, npm. 0.0.6부터 26.15.1보다 낮은 26.x는 `NODE_VERSION_UNSUPPORTED`로 거부합니다. 26.15.1은 `JSON.parse()`의 CVE-2026-143945를 고친 버전입니다. 설치본은 Node 24의 **24.20.0**과 하한 **24.0.0**에서 확인했습니다. 26.14.0에서 확인한 기록은 하한을 올리기 전의 것이며 지금은 지원하지 않습니다. WSL2는 아직 검증하지 않은 호환 경로이며 native Windows는 지원하지 않습니다.
@@ -72,7 +71,7 @@ node dist/cli.mjs try --human
 - 패키지 의존성 설치를 위한 인터넷 연결·디스크 여유.
 - 예제에는 Pi나 모델 API 키가 필요하지 않습니다. 직접 만든 평가를 Pi로 실행하려면 [Pi를 설치](#pi-설치)하세요.
 
-모델 API 호출 없이 로컬 프로세스로 24개 합성 사례를 실행합니다. runner 72회와 verifier 최대 72회를 사용하며 실행 시간은 장비에 따라 달라집니다.
+모델 API 호출 없이 로컬 프로세스로 24개 합성 사례를 실행합니다. runner와 verifier를 각각 최대 72회 사용하며 실행 시간은 장비에 따라 달라집니다.
 
 ```sh
 node --version
@@ -133,7 +132,7 @@ mkdir goppi-preview-consumer
 cd goppi-preview-consumer
 pwd
 npm init -y
-npm install --ignore-scripts --no-audit --no-fund @ntts9990/goppi@0.0.6
+npm install --ignore-scripts --no-audit --no-fund @ntts9990/goppi@0.0.7
 export PATH="$PWD/node_modules/.bin:$PATH"
 mkdir example-project
 cd example-project
@@ -145,7 +144,8 @@ cd example-project
 `sha256sum`)으로 값을 대조한 뒤 패키지 이름 대신 그 tarball의 절대 경로로 설치합니다.
 
 설치한 패키지를 `goppi --version`으로 확인합니다. 이 안내의 예상 출력은
-`@ntts9990/goppi 0.0.6`입니다. 이 명령은 프로젝트 초기화나 Docker 실행을 하지 않습니다.
+`@ntts9990/goppi 0.0.7`이고, 뒤에 `(code 7172dc1addd1)`처럼
+[설치된 코드의 번호](PAIRED_EXPORT.md#installed-code-number)가 붙습니다. 0.0.6까지는 번호가 없습니다. 이 명령은 프로젝트 초기화나 Docker 실행을 하지 않습니다.
 
 ```sh
 goppi --version
@@ -196,18 +196,27 @@ goppi evalset approve --draft synthetic-local-better-v1 --spec .goppi/examples/l
 
 ## 4. 비교할 변경과 실행 계획 고정
 
+이 합성 예제는 자기 개선 관문을 연습합니다. 정책 v2는 이 관문에서만 쓰므로 봉인과 실행 모두
+`--for-self-improvement-gate`로 용도를 밝힙니다. `goppi try`는 합성 예제에서 두 단계를 대신합니다.
+일반 비교는 [정책 v3](MEASUREMENT_PROFILES.md#comparison-policy-v3)를 `--for-self-improvement-gate` 없이
+봉인·실행·재개하며, 비교 결과(`goppi.local_run_view.v7`)는 `goppi run show`와 `goppi report`에서 읽습니다.
+
 ```sh
 goppi propose import --spec .goppi/examples/local/better/proposal-import.json --human
-goppi config plan seal --spec .goppi/examples/local/better/native-plan-authoring.json --human
+goppi config plan seal --spec .goppi/examples/local/better/native-plan-authoring.json --for-self-improvement-gate --human
 ```
 
 각 명령의 `success`와 봉인된 계획 alias를 확인합니다. 아직 모델 호출이나 평가 실행을 시작한 것은
 아닙니다. 예제 파일을 수정한 경우 원래 결과와 같다고 가정하지 마세요.
 
+봉인 화면에는 `Limitation:` 줄이 하나 나옵니다. 오류가 아니라 미리 알리는 한계입니다. 이 예제의 held-out
+사례는 12개입니다. 두 버전의 결과가 모두 같으면 이 수로는 “나빠지지 않음” 기준을 통과할 수 없습니다.
+자세한 설명은 [Too few approved cases](MEASUREMENT_PROFILES.md#too-few-approved-cases)에 있습니다.
+
 ## 5. 실행하고 결과 읽기
 
 ```sh
-goppi cycle --plan synthetic-local-better-proposal-v1-native-plan --run preview-1 --human
+goppi cycle --plan synthetic-local-better-proposal-v1-native-plan --run preview-1 --for-self-improvement-gate --human
 goppi report --run preview-1 --human
 goppi gate --run preview-1 --human
 ```

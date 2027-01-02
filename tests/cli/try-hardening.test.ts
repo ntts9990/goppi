@@ -362,8 +362,8 @@ describe("goppi try: signals outside the cycle", { timeout: 30_000 }, () => {
     expect(output.stdout).toContain(
       "goppi try: refused (TRY_INTERRUPTED)\nRemediation: goppi try stopped on SIGINT after `goppi propose import",
     )
-    expect(output.stderr).toContain("[5/7]")
-    expect(output.stderr).not.toContain("[6/7]")
+    expect(output.stderr).toContain("[5/8]")
+    expect(output.stderr).not.toContain("[6/8]")
   })
 
   it("kills the preflight's Docker CLI when a signal arrives", async () => {
@@ -1023,7 +1023,7 @@ describe("goppi try: round-two findings", { timeout: 30_000 }, () => {
     expect(result.remediation).toContain("pass --dir <path> naming a new or empty directory")
   })
 
-  it("does not call a run clean when the report carries no run view it can read", async () => {
+  it("refuses a stored run whose view it cannot read, and does not call it clean", async () => {
     const cwd = await directory()
     const unreadable = { schema: "goppi.local_run_view.v9" }
     const run = recordingService({
@@ -1032,13 +1032,15 @@ describe("goppi try: round-two findings", { timeout: 30_000 }, () => {
     })
     const output = capture()
 
-    expect(await runTry(["--json"], context(output, cwd), preparedDocker(cwd, run))).toBe(0)
-    expect(JSON.parse(output.stdout)).toMatchObject({
-      run_clean: false,
-      run_warning: {
-        problems: [expect.stringContaining("cannot show that the stored run is clean")],
-      },
+    expect(await runTry(["--json"], context(output, cwd), preparedDocker(cwd, run))).toBe(3)
+    const result = JSON.parse(output.stdout)
+    expect(result).toMatchObject({
+      status: "refused",
+      failure_code: "LOCAL_RUN_VIEW_UNREADABLE",
+      failed_command: { argv: ["cycle", ...result.failed_command.argv.slice(1)], exit_code: 3 },
     })
+    expect(result).not.toHaveProperty("run_clean")
+    expect(result).not.toHaveProperty("report")
   })
 
   it("writes its marker and lock with mode 600 whatever the umask", async () => {

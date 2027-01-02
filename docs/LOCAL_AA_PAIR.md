@@ -30,15 +30,19 @@ goppi evalset draft --spec .goppi/examples/local/policy-better/evalset-authoring
 
 ```sh
 goppi evalset approve --draft synthetic-local-policy-better-v1 --spec .goppi/examples/local/policy-better/evalset-approval.json --human
-goppi aa --plan .goppi/examples/local/policy-better/aa-plan-authoring.json --run aa-demo-1
+goppi aa --plan .goppi/examples/local/policy-better/aa-plan-authoring.json --run aa-demo-1 --for-self-improvement-gate
 ```
 
 `init example`이 만든 `aa-plan-authoring.json`에는 native v2 실행 정체성, 동일 하네스의 두 arm,
-순서·단일 반복·예산·policy v2가 들어 있다. 실행 전에 검토한다. 같은 파일과 alias로 다시 호출하면
+순서·단일 반복·예산·policy v2가 들어 있다. 정책 v2는 자기 개선 관문만 허용한다.
+새 A/A 시험을 시작하거나 재개할 때는 `--for-self-improvement-gate`가 필요하며
+`plan.json` 옆에 보관하는 `plan.gate.json`을 유지한다. 실행 전에 검토한다. 같은 파일과 alias로 다시 호출하면
 이미 완료된 실행은 저장 결과를 읽는다. 임의 하네스에서는 승인된 평가셋과 독립 verifier에 맞게
 엄격한 v2 authoring 파일을 작성해야 하며, 합성 예제의 수치 기준은 고객 기준 추천이 아니다.
 
-`--plan`은 프로젝트 내부 private JSON 경로이며 파일 권한은 `0600`이어야 한다. 절대 경로, `..`,
+`--plan`은 프로젝트 내부 private JSON 경로이며 파일 권한은 `0600`이어야 한다. 파일을 바로 담은
+폴더의 권한은 `0700`이어야 한다. 파일이 프로젝트 폴더에 바로 있으면 프로젝트 폴더가 그렇다. 그렇지 않으면
+`LOCAL_AA_INPUT_INVALID`로 거부한다. 절대 경로, `..`,
 알 수 없는 옵션, 모델 자격증명, 메모리·CPU·PID·네트워크 격리 필드, 다중 반복은 거부한다.
 `GOPPI_DOCKER_EXECUTABLE` 같은 환경 변수로 native 실행기를 바꾸지 않는다.
 A/A 실행 권한은 공개 SDK로 노출하지 않으며 MCP·Pi slash command에 A/A 실행 명령을 추가하지 않는다.
@@ -105,6 +109,7 @@ JSON을 반환한다. 실행기, 자격증명, 현재 하네스·설정·승인 
 | 완료 참조는 있지만 결과가 없거나 손상됨 | 거부; 재실행·복구 덮어쓰기 없음 |
 | 유효한 결과만 있고 완료 참조가 없음 | 일반 실행은 거부; 아래 명시적 finalization 사용 |
 | enrollment만 있고 실행 중 중단됨 | 기존 기록을 먼저 검증하고 소유권을 획득한 뒤 미시작 작업만 재개 |
+| `0.0.6`까지의 goppi가 시작했고 결과가 없음(계획만 있는 것도 포함) | `VERSION_ONLY_FOR_THE_GATE`, 종료 코드 3. `--for-self-improvement-gate`를 붙여도 이 버전은 이어 하지 못하고 아무것도 실행하지 않는다. 시작한 버전으로 끝내거나 새 alias로 다시 시작 |
 | 중단된 쌍의 runner 요청 argv가 지금 만들 argv와 다름(다른 goppi의 고정 runner 프로그램, 또는 native 쌍의 다른 프로젝트 위치. native runner argv는 하네스를 절대 경로로 부른다) | `LOCAL_AA_RUNNER_PROGRAM_CHANGED`; 소유권을 잡기 전에 거부하고 아무것도 실행하지 않는다. 한 쌍에 두 프로그램을 섞지 않으려는 것이다. 시작한 goppi와 프로젝트 위치로 끝내거나 새 alias로 다시 시작 |
 | 계획만 있고 스냅숏·enrollment가 없음 | 동일 authoring 계획으로 준비 재시도 가능 |
 | 스냅숏은 있지만 enrollment가 없음 | `LOCAL_AA_ENROLLMENT_INCOMPLETE`; 자동 추측·삭제·보수 없음. 원래 자료를 보존하고 새 alias로 시작 |

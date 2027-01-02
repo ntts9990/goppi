@@ -19,19 +19,23 @@ export const GateClaimRequirementSchema = z
 
 export type GateClaimRequirement = z.infer<typeof GateClaimRequirementSchema>
 
-const RequirementListSchema = z
-  .array(GateClaimRequirementSchema)
-  .min(1)
-  .max(64)
-  .readonly()
-  .refine(
-    (requirements) =>
-      new Set(requirements.map((item) => item.claim_id)).size === requirements.length,
-    {
-      message: "gate claim IDs must be unique within a development stage",
-    },
-  )
-
+function requirementList(list: z.ZodArray<typeof GateClaimRequirementSchema>) {
+  return list
+    .max(64)
+    .readonly()
+    .refine(
+      (requirements) =>
+        new Set(requirements.map((item) => item.claim_id)).size === requirements.length,
+      {
+        message: "gate claim IDs must be unique within a development stage",
+      },
+    )
+}
+// The comparison rule checks exact names. Trimming could turn a disallowed claim into a pass.
+const ComparisonRequirementListSchema = requirementList(
+  z.array(GateClaimRequirementSchema.unwrap().extend({ claim_id: z.string() }).readonly()),
+)
+const RequirementListSchema = requirementList(z.array(GateClaimRequirementSchema).min(1))
 const RequiredClaimsSchema = z
   .object({
     same_batch: RequirementListSchema,
@@ -51,17 +55,34 @@ export const GateClaimPolicyPayloadSchema = z
   .strict()
   .readonly()
 
+/** Only plans using measurement policy v3 can have empty lists. */
+export const ComparisonGatePayloadSchema = GateClaimPolicyPayloadSchema.unwrap()
+  .extend({
+    required_claims: z
+      .strictObject({
+        same_batch: ComparisonRequirementListSchema,
+        held_in: ComparisonRequirementListSchema,
+        held_out: ComparisonRequirementListSchema,
+      })
+      .readonly(),
+  })
+  .readonly()
+
 export type GateClaimPolicyPayload = z.infer<typeof GateClaimPolicyPayloadSchema>
 
-export const GateClaimPolicySchema = GateClaimPolicyPayloadSchema.unwrap()
-  .extend({ content_digest: DigestSchema })
-  .strict()
-  .readonly()
-  .refine((policy) => policy.content_digest === calculateGateClaimPolicyDigest(policy), {
-    message: "gate claim policy content digest does not match contents",
-    path: ["content_digest"],
-  })
-
+function sealedGate(schema: typeof GateClaimPolicyPayloadSchema) {
+  return schema
+    .unwrap()
+    .extend({ content_digest: DigestSchema })
+    .strict()
+    .readonly()
+    .refine((policy) => policy.content_digest === calculateGateClaimPolicyDigest(policy), {
+      message: "gate claim policy content digest does not match contents",
+      path: ["content_digest"],
+    })
+}
+export const GateClaimPolicySchema = sealedGate(GateClaimPolicyPayloadSchema)
+export const ComparisonGateSchema = sealedGate(ComparisonGatePayloadSchema)
 export type GateClaimPolicy = z.infer<typeof GateClaimPolicySchema>
 
 export function calculateGateClaimPolicyDigest(policy: GateClaimPolicyPayload): string {
@@ -73,10 +94,12 @@ export function calculateGateClaimPolicyDigest(policy: GateClaimPolicyPayload): 
   ])
 }
 
-export function sealGateClaimPolicy(input: unknown): GateClaimPolicy {
-  const parsed = GateClaimPolicyPayloadSchema.parse(input)
+export function sealGateClaimPolicy(input: unknown, comparison = false): GateClaimPolicy {
+  const parsed = (comparison ? ComparisonGatePayloadSchema : GateClaimPolicyPayloadSchema).parse(
+    input,
+  )
   const payload = normalizePolicy(parsed)
-  return GateClaimPolicySchema.parse({
+  return (comparison ? ComparisonGateSchema : GateClaimPolicySchema).parse({
     ...payload,
     content_digest: calculateGateClaimPolicyDigest(payload),
   })

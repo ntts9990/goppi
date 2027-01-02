@@ -29,6 +29,7 @@ describe("local A/A authenticated store", () => {
   it("AA-STORE-001/008 stores and authenticates private immutable plan bytes", async () => {
     const { root, plan: authoring, authored } = await fixture()
     const plan = createLocalAaPairPlan({
+      forSelfImprovementGate: true,
       authoring,
       approvedDraftDigest: authored.draft.content_digest,
       integrityKey: KEY,
@@ -41,8 +42,15 @@ describe("local A/A authenticated store", () => {
       key: KEY,
       budget: metadataBudget(),
     })
-    await store.writePlan(plan)
-    await store.writePlan(plan)
+    const denied = { code: "VERSION_ONLY_FOR_THE_GATE" }
+    await expect(store.writePlan(plan)).rejects.toMatchObject(denied)
+    await store.writePlan(plan, { forSelfImprovementGate: true })
+    await store.writePlan(plan, { forSelfImprovementGate: true })
+    await unlink(join(root, store.paths.gate))
+    await expect(store.writePlan(plan, { forSelfImprovementGate: true })).rejects.toMatchObject(
+      denied,
+    )
+    await expect(stat(join(root, store.paths.gate))).rejects.toMatchObject({ code: "ENOENT" })
 
     expect(await store.readPlan()).toEqual(plan)
     expect((await stat(join(root, store.paths.plan))).mode & 0o777).toBe(0o600)
@@ -60,11 +68,13 @@ describe("local A/A authenticated store", () => {
   it("AA-STORE-009 never replaces an existing non-identical artifact", async () => {
     const { root, plan: authoring, authored } = await fixture()
     const first = createLocalAaPairPlan({
+      forSelfImprovementGate: true,
       authoring,
       approvedDraftDigest: authored.draft.content_digest,
       integrityKey: KEY,
     })
     const second = createLocalAaPairPlan({
+      forSelfImprovementGate: true,
       authoring: { ...authoring, arm_order: ["candidate", "baseline"] },
       approvedDraftDigest: authored.draft.content_digest,
       integrityKey: KEY,
@@ -75,8 +85,8 @@ describe("local A/A authenticated store", () => {
       key: KEY,
       budget: metadataBudget(),
     })
-    await store.writePlan(first)
-    await expect(store.writePlan(second)).rejects.toMatchObject({
+    await store.writePlan(first, { forSelfImprovementGate: true })
+    await expect(store.writePlan(second, { forSelfImprovementGate: true })).rejects.toMatchObject({
       code: "LOCAL_AA_IDENTITY_CONFLICT",
     })
     expect(await store.readPlan()).toEqual(first)
@@ -85,6 +95,7 @@ describe("local A/A authenticated store", () => {
   it("AA-CON-011 enforces per-file and shared metadata read ceilings", async () => {
     const { root, plan: authoring, authored } = await fixture()
     const plan = createLocalAaPairPlan({
+      forSelfImprovementGate: true,
       authoring,
       approvedDraftDigest: authored.draft.content_digest,
       integrityKey: KEY,
@@ -95,7 +106,7 @@ describe("local A/A authenticated store", () => {
       key: KEY,
       budget: metadataBudget(),
     })
-    await writer.writePlan(plan)
+    await writer.writePlan(plan, { forSelfImprovementGate: true })
     const bytes = Buffer.byteLength(await readFile(join(root, writer.paths.plan), "utf8"), "utf8")
     const bounded = createLocalAaStore({
       projectRoot: root,
@@ -158,7 +169,7 @@ describe("local A/A authenticated store", () => {
       key: KEY,
       budget: metadataBudget(),
     })
-    await store.writePlan(plan)
+    await store.writePlan(plan, { forSelfImprovementGate: true })
     await store.writeEnrollment(enrollment)
     for (const outcome of [...generated.parsedOutcomes].reverse())
       await store.writeParsedOutcome(outcome)

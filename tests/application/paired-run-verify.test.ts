@@ -16,7 +16,6 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-
 import { afterEach, describe, expect, test } from "vitest"
 import {
   type ApplicationCommandRequest,
@@ -28,6 +27,10 @@ import { parseStageExecution } from "../../src/application/cycle/boundaries.js"
 import { executionBindingDigest } from "../../src/application/cycle/execution-attestation.js"
 import { runManualCycle } from "../../src/application/cycle/service.js"
 import { initializeProject } from "../../src/application/init.js"
+import {
+  calculateArmScheduleSeed,
+  createArmSchedule,
+} from "../../src/application/live-execution/arm-schedule.js"
 import { createLocalDockerCommandPort } from "../../src/application/live-execution/command.js"
 import { fillLocalExampleApproval } from "../../src/application/live-execution/example.js"
 import { loadLocalIntegrityKey } from "../../src/application/live-execution/integrity-key.js"
@@ -61,6 +64,7 @@ import { canonicalJson } from "../../src/content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../src/content-addressing/length-prefixed-sha256.js"
 import { partitionForDevelopmentStage } from "../../src/evalset/stage-partition.js"
 import { loadApprovedEvalset } from "../../src/evalset/storage.js"
+import { MeasurementPolicyV2Schema } from "../../src/measurement/policy.js"
 import {
   sealMeasurementReceiptReference,
   sealStageExecutionAttestation,
@@ -343,10 +347,10 @@ describe("portable paired exchange verification", () => {
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" })
   }, 30_000)
 
-  test("advertises v1 as the default paired format and v2 or v3 only as an explicit choice", () => {
+  test("advertises v1 as the default paired format and v2 through v4 only as an explicit choice", () => {
     const usage = commandUsage("run")
     expect(usage).toContain(
-      "goppi run export-paired --run <safe-alias> --output <new-absolute-directory> [--exchange-format v1 | --exchange-format <v2|v3> --assignment-salt-output <new-absolute-directory>] [--json|--human|--json-envelope]",
+      "goppi run export-paired --run <safe-alias> --output <new-absolute-directory> [--exchange-format v1 | --exchange-format <v2|v3|v4> --assignment-salt-output <new-absolute-directory>] [--json|--human|--json-envelope]",
     )
     expect(usage).toContain(
       "goppi run export-baseline --run <baseline-alias> --output <new-absolute-directory> [--include-answers] [--json|--human|--json-envelope]",
@@ -665,7 +669,10 @@ describe("portable paired exchange verification", () => {
     expect(refused).toMatchObject({
       status: "refused",
       code: "COMMAND_FAILED",
-      data: { storage_code: "PAIRED_VERIFY_INPUT_INVALID" },
+      data: {
+        storage_code: "PAIRED_VERIFY_INPUT_INVALID",
+        remediation: expect.stringContaining("missing, added"),
+      },
     })
     expect(JSON.stringify(refused)).not.toContain(extra)
 
@@ -826,7 +833,13 @@ async function authenticatedPiStoredRun(
     `${base}/evalset-approval.json`,
   ])
   await runCommand("propose", ["import", "--spec", `${base}/proposal-import.json`])
-  await runCommand("config", ["plan", "seal", "--spec", `${base}/native-plan-authoring.json`])
+  await runCommand("config", [
+    "plan",
+    "seal",
+    "--for-self-improvement-gate",
+    "--spec",
+    `${base}/native-plan-authoring.json`,
+  ])
 
   const originalDigest = await resolveLocalReference(
     project,
@@ -839,12 +852,16 @@ async function authenticatedPiStoredRun(
   const {
     measurement_policy_digest: _measurementDigest,
     gate_policy_digest: _policyDigest,
+    arm_schedule: armSchedule,
     ...authoring
   } = storedPlan
+  const stageCases = Object.fromEntries(
+    armSchedule.stages.map((stage) => [stage.stage, stage.case_ids]),
+  ) as NonNullable<Parameters<typeof createLocalNativeCyclePlan>[1]["stageCases"]>
   const selectedPlan = createLocalNativeCyclePlan(
     {
       ...authoring,
-      schema: "goppi.local_native_cycle_plan_authoring.v1",
+      schema: "goppi.local_native_cycle_plan_authoring.v2",
       plan_id: "paired-pi13-export",
       runner: {
         ...authoring.runner,
@@ -856,29 +873,42 @@ async function authenticatedPiStoredRun(
       },
       gate_policy: gatePolicy,
     },
-    { approvedDraftDigest: original.approved_draft, proposalDigest: original.proposal },
+    {
+      forSelfImprovementGate: true,
+      approvedDraftDigest: original.approved_draft,
+      proposalDigest: original.proposal,
+      stageCases,
+    },
   )
   let plan = selectedPlan
   if (profile !== "pi_1_8_0") {
     // Model already-stored profile identities; historical runtimes are never installed or executed.
-    const { content_digest: _digest, ...payload } = selectedPlan
-    const historicalPayload = {
-      ...payload,
+    const { content_digest: _digest, arm_schedule: _schedule, ...content } = selectedPlan
+    const historicalContent = {
+      ...content,
       runner: {
-        ...payload.runner,
+        ...content.runner,
         profile,
         profile_identity_digest: `sha256:${"d".repeat(64)}`,
       },
     }
+    const historicalPayload = {
+      ...historicalContent,
+      arm_schedule: createArmSchedule({
+        seed: calculateArmScheduleSeed(historicalContent),
+        repeats: historicalContent.repeats,
+        stageCases,
+      }),
+    }
     plan = LocalNativeCyclePlanSchema.parse({
       ...historicalPayload,
       content_digest: calculateLengthPrefixedSha256([
-        "goppi:local-native-cycle-plan:v1",
+        "goppi:local-native-cycle-plan:v2",
         canonicalJson(historicalPayload),
       ]),
     })
   }
-  await storeLocalNativeCyclePlan(project, plan)
+  await storeLocalNativeCyclePlan(project, plan, { forSelfImprovementGate: true })
   const approved = await loadApprovedEvalset(`${project}/goppi.project.json`, plan.approved_draft)
   const proposal = await loadStoredProposal(project, plan.proposal)
   const config = ProjectConfigSchema.parse(
@@ -900,7 +930,7 @@ async function authenticatedPiStoredRun(
       context: {
         projectFile: join(project, "goppi.project.json"),
         projectConfigDigest: config.content_digest,
-        measurementPolicy: plan.measurement_policy,
+        measurementPolicy: MeasurementPolicyV2Schema.parse(plan.measurement_policy),
         gatePolicy: plan.gate_policy,
         artifactAttestationKey: artifactKey,
       },

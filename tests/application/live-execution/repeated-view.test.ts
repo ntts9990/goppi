@@ -1,8 +1,8 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
 
 vi.mock("../../../src/application/live-execution/repeat-replay.js", () => ({
   findCandidateCodeFailureClaimInLocalRunEvidence: vi.fn(async () => false),
@@ -37,6 +37,7 @@ import {
   publishHistoricalLocalRunReservation,
   publishHistoricalLocalRunResult,
 } from "./historical-run-artifacts.js"
+import { defaultFixtureStageCases } from "./stored-run-fixtures.js"
 
 const KEY = new Uint8Array(32).fill(7)
 const roots = new Set<string>()
@@ -148,37 +149,38 @@ async function storedResult(options: {
     createLocalDockerCyclePlan(
       {
         ...authoring,
-        schema: options.declared
-          ? "goppi.local_docker_cycle_plan_authoring.v3"
-          : "goppi.local_docker_cycle_plan_authoring.v2",
+        schema: "goppi.local_docker_cycle_plan_authoring.v5",
         repeats: options.repeats,
         measurement_policy: {
           ...authoring.measurement_policy,
           expected_repeats: options.repeats,
-          fixed_horizon: { ...authoring.measurement_policy.fixed_horizon, minimum_pairs: 1 },
+          fixed_horizon: {
+            ...MeasurementPolicyV2Schema.parse(authoring.measurement_policy).fixed_horizon,
+            minimum_pairs: 1,
+          },
         },
       },
       {
+        forSelfImprovementGate: true,
         approvedDraftDigest: cycleFixture.input.approved_draft_digest,
         proposalDigest: cycleFixture.input.patch.content_digest,
+        stageCases: defaultFixtureStageCases(),
       },
     ),
+    { forSelfImprovementGate: true },
   )
-  if (
-    (options.declared && plan.schema !== "goppi.local_docker_cycle_plan.v3") ||
-    (!options.declared && plan.schema !== "goppi.local_docker_cycle_plan.v2")
-  ) {
+  if (plan.schema !== "goppi.local_docker_cycle_plan.v5") {
     throw new Error("unexpected plan schema")
   }
   const measurementPolicy = options.stagePolicyMismatch
     ? {
-        ...plan.measurement_policy,
+        ...MeasurementPolicyV2Schema.parse(plan.measurement_policy),
         fixed_horizon: {
-          ...plan.measurement_policy.fixed_horizon,
+          ...MeasurementPolicyV2Schema.parse(plan.measurement_policy).fixed_horizon,
           minimum_meaningful_improvement: 0.06,
         },
       }
-    : plan.measurement_policy
+    : MeasurementPolicyV2Schema.parse(plan.measurement_policy)
   const cycle = await runManualCycle(
     { ...cycleFixture.input, pause_after_stage: "same_batch" },
     {

@@ -910,7 +910,8 @@ describe("paired exchange v2", () => {
       ["--assignment-salt-output", join(parent, "salt-only")],
       ["--exchange-format", "v1", "--assignment-salt-output", join(parent, "salt-v1")],
       ["--exchange-format", "v3"],
-      ["--exchange-format", "v4", "--assignment-salt-output", join(parent, "salt-v4")],
+      ["--exchange-format", "v4"],
+      ["--exchange-format", "v5", "--assignment-salt-output", join(parent, "salt-v5")],
       ["--exchange-format", "v2", "--assignment-salt-output", "relative-salt"],
       ["--exchange-format"],
     ]) {
@@ -933,27 +934,30 @@ describe("paired exchange v2", () => {
     expect((await readdir(parent)).sort()).toEqual(["exchange", "salt"])
   }, 60_000)
 
-  it("refuses v3 for a run whose plan sealed no analysis plan, before writing anything", async () => {
-    const parent = await temporary("goppi-paired-v3-without-plan-")
-    const refused = await executeApplicationCommand(
-      runRequest(source.projectRoot, [
-        "export-paired",
-        "--run",
-        source.alias,
-        "--output",
-        join(parent, "exchange"),
-        "--exchange-format",
-        "v3",
-        "--assignment-salt-output",
-        join(parent, "salt"),
-      ]),
-    )
-    expect(refused).toMatchObject({
-      status: "refused",
-      data: { storage_code: "PAIRED_EXPORT_UNSUPPORTED_SOURCE" },
-    })
-    expect(await readdir(parent)).toEqual([])
-  })
+  it.each(["v3", "v4"])(
+    "refuses %s without its required plan before writing anything",
+    async (format) => {
+      const parent = await temporary("goppi-paired-v3-without-plan-")
+      const refused = await executeApplicationCommand(
+        runRequest(source.projectRoot, [
+          "export-paired",
+          "--run",
+          source.alias,
+          "--output",
+          join(parent, "exchange"),
+          "--exchange-format",
+          format,
+          "--assignment-salt-output",
+          join(parent, "salt"),
+        ]),
+      )
+      expect(refused).toMatchObject({
+        status: "refused",
+        data: { storage_code: "PAIRED_EXPORT_UNSUPPORTED_SOURCE" },
+      })
+      expect(await readdir(parent)).toEqual([])
+    },
+  )
 
   it("writes the default v1 bytes when v1 is named explicitly", async () => {
     const parent = await temporary("goppi-paired-v1-named-")

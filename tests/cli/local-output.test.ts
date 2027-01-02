@@ -10,10 +10,10 @@ import { runCli } from "../../src/cli/run.js"
 
 describe("local CLI output", () => {
   it.each([
-    [["--help"], "c1d0a2e1c800916fa495e40a895046e7c268aea5748aef0b5902f7d135ebf6cd"],
-    [["run", "--help"], "0d68ea43291b48fdfc65480380b0f07988cdebae1442ec1eadd8b97b4570e300"],
-    [["evalset", "--help"], "06c00017376313115b095a3a69d149501393fcbee5cc4398482ae60db405a482"],
-    [["baseline", "--help"], "6528e7200e381b05b0376c6d3ce310bfca3a88dc97ea78c27868db6f60921244"],
+    [["--help"], "966c5bcd28a2172ea0b448772e4b91aeeeb9bb95b32162abc649aec8cc6a8c2c"],
+    [["run", "--help"], "111f481488de77976b0d7fac0654df727923ffe531147b0279f6f57d3feaff5a"],
+    [["evalset", "--help"], "360e11b11ba59a419b0c8404bdff2e8cdaf482ce075e1b2a13cee30472552ece"],
+    [["baseline", "--help"], "07fd2c1bd95686bebc3175add50109b58c94814c7103b7a5cac5d84c238f9097"],
   ] as const)("pins the complete %j help bytes", async (args, sha256) => {
     const output = capture()
     expect(await runCli(args, context(output))).toBe(0)
@@ -245,6 +245,24 @@ function runResult(
         : classification === "improvement_observed"
           ? 4
           : 2
+  const comparisonResultReason =
+    classification === "incomplete"
+      ? "evidence_incomplete"
+      : classification === "rejected"
+        ? "decline_rule_met"
+        : classification === "indeterminate"
+          ? "no_observed_difference"
+          : classification === "improvement_observed"
+            ? "improvement_rule_met"
+            : "sealed_classification_applies"
+  const comparisonResult =
+    comparisonResultReason === "improvement_rule_met"
+      ? "better"
+      : comparisonResultReason === "decline_rule_met"
+        ? "worse"
+        : comparisonResultReason === "no_observed_difference"
+          ? "unchanged"
+          : "not_available"
   return sealApplicationCommandResult({
     schema: "goppi.command_result.v1",
     command: "gate",
@@ -252,13 +270,34 @@ function runResult(
     code: "COMMAND_COMPLETED",
     exit_code: 0,
     data: {
-      schema: declared ? "goppi.local_run_view.v3" : "goppi.local_run_view.v1",
+      schema: "goppi.local_run_view.v6",
       action: "gate",
       run_id: `sha256:${"a".repeat(64)}`,
       run_alias: "demo-1",
       command_completed: true,
       classification,
       quality_exit_code: quality,
+      comparison_result: comparisonResult,
+      comparison_result_reason: comparisonResultReason,
+      hard_failures: [],
+      evidence_scope: {
+        schema: "goppi.local_evidence_scope.v1",
+        subject: {
+          run_id: `sha256:${"a".repeat(64)}`,
+          reservation_digest: `sha256:${"a".repeat(64)}`,
+          cycle_digest: `sha256:${"a".repeat(64)}`,
+          result_payload_digest: `sha256:${"a".repeat(64)}`,
+        },
+        result_authentication: "not_checked",
+        stages: [],
+        producer_origin: "not_established",
+        limits: {
+          verifier_validity: "not_established",
+          statistical_independence: "not_established",
+          operator_independence: "not_established",
+          container_identity_separation: "not_compared",
+        },
+      },
       profile: options.profile ?? "synthetic_conformance",
       observed_change:
         classification === "incomplete"

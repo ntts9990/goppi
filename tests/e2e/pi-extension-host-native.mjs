@@ -46,7 +46,9 @@ try {
   let host = await createHost(project, "agent-one")
   // When the public slash command evaluates and queries its durable evidence.
   const evaluated = sdk.resultMessage(
-    await host.prompt(`/goppi-evaluate --plan ${fixture.plan} --run native-pi`),
+    await host.prompt(
+      `/goppi-evaluate --plan ${fixture.plan} --for-self-improvement-gate --run native-pi`,
+    ),
   )
   assert.equal(evaluated.status, "success")
   const report = sdk.resultMessage(await host.prompt("/goppi-report --run native-pi"))
@@ -59,7 +61,9 @@ try {
   // Then a fresh host replays the same identity without provider or auth calls.
   host = await createHost(project, "agent-two")
   const replay = sdk.resultMessage(
-    await host.prompt(`/goppi-evaluate --plan ${fixture.planDigest} --run native-pi`),
+    await host.prompt(
+      `/goppi-evaluate --plan ${fixture.planDigest} --for-self-improvement-gate --run native-pi`,
+    ),
   )
   assert.equal(replay.status, "success")
   assert.equal(replay.data.run_id, evaluated.data.run_id)
@@ -74,7 +78,7 @@ try {
   })
   const cancelHost = await createHost(cancellationProject, "agent-cancel")
   const evaluating = cancelHost.prompt(
-    `/goppi-evaluate --plan ${cancelFixture.plan} --run cancelled`,
+    `/goppi-evaluate --plan ${cancelFixture.plan} --for-self-improvement-gate --run cancelled`,
   )
   const owned = await sdk.waitFor(async () => {
     try {
@@ -94,7 +98,9 @@ try {
   hosts.delete(cancelHost)
   const fresh = await createHost(cancellationProject, "agent-recover")
   const recovered = sdk.resultMessage(
-    await fresh.prompt(`/goppi-evaluate --plan ${cancelFixture.planDigest} --run cancelled`),
+    await fresh.prompt(
+      `/goppi-evaluate --plan ${cancelFixture.planDigest} --for-self-improvement-gate --run cancelled`,
+    ),
   )
   assert.equal(recovered.status, "success")
   const shutdownProject = join(root, "shutdown")
@@ -108,7 +114,7 @@ try {
   })
   const shutdownHost = await createHost(shutdownProject, "agent-shutdown")
   const shuttingEvaluation = shutdownHost.session.prompt(
-    `/goppi-evaluate --plan ${shutdownFixture.plan} --run shutdown`,
+    `/goppi-evaluate --plan ${shutdownFixture.plan} --for-self-improvement-gate --run shutdown`,
   )
   const shutdownOwned = await sdk.waitFor(async () => {
     try {

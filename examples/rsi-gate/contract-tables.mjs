@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import {
+  BASELINE_NEXT_STEPS,
   COMPARISON_REASONS,
   CONCLUSION_TABLE,
   CONDITION_RULES,
@@ -137,6 +138,11 @@ export const CONTRACT_TABLES = {
       ]),
     ),
   "setup-rejection-reasons": () => described("setup_rejection_reason", ["Code", "Rule"]),
+  "baseline-next-steps": () =>
+    table(
+      ["Code", "Next step"],
+      BASELINE_NEXT_STEPS.map((entry) => [code(entry.reason_code), entry.next_step]),
+    ),
   "sealed-rejection-reasons": () => described("sealed_rejection_reason", ["Code", "Rule"]),
   "review-reasons": () => described("review_reason", ["Code", "Meaning"]),
   "evidence-grades": () => described("evidence_grade", ["`evidence_grade`", "Meaning"]),
@@ -159,11 +165,13 @@ export const CONTRACT_TABLES = {
   "budget-calls": () =>
     table(
       [
+        "Complete pairs",
         "Nominal alpha",
         "False pass probability of one call",
         `Calls that a budget of ${DEFAULT_SIGNIFICANCE_BUDGET.loop_budget} allows`,
       ],
-      FALSE_PASS_TABLE.filter((row) => row.pairs === DEFAULT_COMPARISON_DESIGN.pairs).map((row) => [
+      FALSE_PASS_TABLE.map((row) => [
+        row.pairs,
         row.nominal_alpha,
         percent(row.calculated),
         callsInBudget(row.max_false_pass_probability, DEFAULT_SIGNIFICANCE_BUDGET.loop_budget),

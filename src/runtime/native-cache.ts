@@ -12,7 +12,7 @@ import {
   rmdir,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { z } from "zod"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../contracts/common.js"
@@ -23,6 +23,7 @@ import {
   PRIVATE_DIRECTORY_MODE,
   verifyPrivateDirectory,
 } from "../project/private-filesystem.js"
+import { isNoSpace } from "./native-full-place.js"
 import {
   calculateNativeExecutableClosureDigest,
   digestOpenFile,
@@ -30,6 +31,8 @@ import {
   type NativeFileMaterial,
   type NativeLibraryMaterial,
   NativeMaterialError,
+  NativeSnapshotReadError,
+  readNativeExecutable,
 } from "./native-material.js"
 import {
   filesReadFromAbove,
@@ -109,13 +112,35 @@ export async function placeNativeExecutable(
   input: NativeExecutableSnapshotInput & Readonly<{ unlisted?: boolean }>,
   bases: readonly string[] = nativeExecutableBases(),
 ): Promise<string> {
+  const selected = await withSnapshotPlace(projectRoot, input.unlisted, bases, async (place) => ({
+    executable: await cacheNativeExecutable(place, input),
+  }))
+  return selected.executable
+}
+
+// Another snapshot base cannot fix a source read. Preserve the original error for
+// the executor, just as when it reads the source before placing a new snapshot.
+class SourceReadFailure extends Error {
+  constructor(readonly original: Error) {
+    super("SOURCE_READ_FAILED")
+  }
+}
+
+async function withSnapshotPlace<T extends { executable: string } | undefined>(
+  projectRoot: string,
+  unlisted: boolean | undefined,
+  bases: readonly string[],
+  select: (place: string) => Promise<T>,
+  beforeFallback?: () => Promise<void>,
+): Promise<T> {
   const readFromAbove = new Set<string>()
+  const full = new Set<string>()
   for (const base of bases) {
     try {
-      const root = await usableSnapshotRoot(projectRoot, base)
+      const root = await usableSnapshotRoot(projectRoot, base, full)
       if (root === undefined) continue
       let place = root
-      if (input.unlisted === true) {
+      if (unlisted === true) {
         place = join(root, UNLISTED_SNAPSHOTS)
         await prepareUnlistedDirectory(place)
       }
@@ -123,16 +148,95 @@ export async function placeNativeExecutable(
       // evaluated process can also have written beside an executable that is already there.
       let found = await filesReadFromAbove(place, READ_ABOVE_AN_EXECUTABLE)
       if (found.length === 0) {
-        const executable = await cacheNativeExecutable(place, input)
-        found = await filesReadFromAbove(dirname(executable), READ_ABOVE_AN_EXECUTABLE)
-        if (found.length === 0) return executable
+        const selected = await select(place)
+        if (selected === undefined) return selected
+        found = await filesReadFromAbove(dirname(selected.executable), READ_ABOVE_AN_EXECUTABLE)
+        if (found.length === 0) return selected
       }
       for (const path of found) readFromAbove.add(path)
     } catch (cause) {
+      if (cause instanceof SourceReadFailure) throw cause.original
       if (cause instanceof NativeMaterialError || !(cause instanceof Error)) throw cause
+      if (isNoSpace(cause)) full.add(base)
+      // A failed snapshot read can interrupt source verification. Finish it outside
+      // the placement try block so its errors cannot be mistaken for a bad base.
+      await beforeFallback?.()
     }
   }
-  throw new NativeRunDirectoryError([...readFromAbove])
+  // There may have been no usable base at which to call select at all.
+  await beforeFallback?.()
+  throw new NativeRunDirectoryError([...readFromAbove], [...full])
+}
+
+function snapshotDirectory(parent: string, digest: string, name: string): string {
+  const key = calculateLengthPrefixedSha256(["goppi:native-executable-snapshot:v1", digest, name])
+  return join(parent, key.slice("sha256:".length))
+}
+
+/**
+ * For a repeated single-file launch, check the source and the first snapshot together.
+ * No earlier check vouches for either file. Leave creation, recovery of incomplete copies
+ * and library closures to the ordinary path.
+ */
+export async function reuseNativeExecutable(
+  projectRoot: string,
+  request: Parameters<typeof readNativeExecutable>[0],
+  maxBytes: number | undefined,
+  unlisted: boolean,
+  bases: readonly string[] = nativeExecutableBases(),
+): Promise<Readonly<{ executable: string; material: NativeExecutableMaterial }> | undefined> {
+  const name = executableNameSchema.parse(basename(request.executable.path))
+  const digest = DigestSchema.parse(request.executable.content_digest)
+  let verified: NativeExecutableMaterial | undefined
+  const readSource = async (snapshot?: FileHandle) => {
+    try {
+      const current = await readNativeExecutable(request, maxBytes, snapshot)
+      if (
+        current.executionSource !== "private_content_snapshot" ||
+        current.libraries.length !== 0 ||
+        current.file.digest !== digest
+      )
+        throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+      verified = current
+      return current
+    } catch (cause) {
+      if (cause instanceof NativeSnapshotReadError) throw cause.original
+      if (
+        snapshot === undefined ||
+        cause instanceof NativeMaterialError ||
+        !(cause instanceof Error)
+      )
+        throw cause
+      throw new SourceReadFailure(cause)
+    }
+  }
+  const select = async (place: string) => {
+    // After a failed placement use the source verified for this launch, just as
+    // the ordinary path does when trying a later base.
+    if (verified) {
+      const executable = await cacheNativeExecutable(place, { digest, name, material: verified })
+      return { executable, material: verified }
+    }
+    const snapshots = snapshotDirectory(place, digest, name)
+    const snapshot = join(snapshots, "0")
+    if (await isAbsent(snapshots)) return undefined
+    await verifyUnlistedDirectory(place)
+    await verifyPrivateDirectory(snapshots, "native-executable-cache")
+    if (await isAbsent(snapshot)) return undefined
+    await verifyPrivateDirectory(snapshot, "native-executable-cache")
+    const executable = join(snapshot, "bin", name)
+    if (await isAbsent(executable)) return undefined
+    const material = await validateCachedBytes(executable, async (handle, size) => {
+      const current = await readSource(handle)
+      if (BigInt(current.file.sizeBytes) !== size)
+        throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
+      return current
+    })
+    return { executable, material }
+  }
+  return withSnapshotPlace(projectRoot, unlisted, bases, select, async () => {
+    if (!verified) await readSource()
+  })
 }
 
 /**
@@ -146,25 +250,31 @@ export async function assertNativeRunPlaces(
 ): Promise<void> {
   await locateNativeRunRoot(projectRoot)
   const readFromAbove = new Set<string>()
+  const full = new Set<string>()
   for (const base of bases) {
     try {
-      const root = await usableSnapshotRoot(projectRoot, base)
+      const root = await usableSnapshotRoot(projectRoot, base, full)
       if (root === undefined) continue
       const found = await filesReadFromAbove(root, READ_ABOVE_AN_EXECUTABLE)
       if (found.length === 0) return
       for (const path of found) readFromAbove.add(path)
     } catch (cause) {
       if (!(cause instanceof Error)) throw cause
+      if (isNoSpace(cause)) full.add(base)
     }
   }
-  throw new NativeRunDirectoryError([...readFromAbove])
+  throw new NativeRunDirectoryError([...readFromAbove], [...full])
 }
 
-async function usableSnapshotRoot(projectRoot: string, base: string): Promise<string | undefined> {
+async function usableSnapshotRoot(
+  projectRoot: string,
+  base: string,
+  full: Set<string>,
+): Promise<string | undefined> {
   const root = join(await realpath(base), `goppi-${process.geteuid?.()}-executables`)
   if (!(await standsOutsideProject(projectRoot, dirname(root)))) return undefined
   await ensurePrivateDirectory(root)
-  return (await permitsExecution(root)) ? root : undefined
+  return (await permitsExecution(root, full)) ? root : undefined
 }
 
 type NativeExecutableSnapshotInput = Readonly<{
@@ -219,10 +329,9 @@ export async function cacheNativeExecutable(
   // its own directory, so no requested name can meet a file that this cache keeps for itself.
   const files: readonly NativeLibraryMaterial[] = [{ ...file, path: `bin/${name}` }, ...libraries]
   // One fixed-length key per (digest, name). The digest covers the pinned libraries.
-  const key = calculateLengthPrefixedSha256(["goppi:native-executable-snapshot:v1", digest, name])
   const parent = await realpath(directory)
   await verifyUnlistedDirectory(parent)
-  const snapshots = join(parent, key.slice("sha256:".length))
+  const snapshots = snapshotDirectory(parent, digest, name)
   await ensurePrivateDirectory(snapshots)
   for (let copy = 0; copy < SNAPSHOT_COPIES; copy += 1) {
     const snapshot = join(snapshots, String(copy))
@@ -263,11 +372,12 @@ async function inspectSnapshot(
   for (const file of files) if (await isAbsent(join(snapshot, file.path))) return "incomplete"
   for (const file of files) {
     const target = join(snapshot, file.path)
-    await validateCachedBytes({
-      directory: dirname(target),
-      executable: target,
-      digest: file.digest,
-      size: file.sizeBytes,
+    await validateCachedBytes(target, async (handle, size) => {
+      if (
+        size !== BigInt(file.sizeBytes) ||
+        (await digestOpenFile(handle, file.sizeBytes)) !== file.digest
+      )
+        throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
     })
   }
   return "complete"
@@ -360,13 +470,15 @@ async function removeEmptyDirectories(directory: string): Promise<void> {
   }
 }
 
-async function validateCachedBytes(
-  input: Readonly<{ directory: string; executable: string; digest: string; size: number }>,
-): Promise<void> {
-  await verifyPrivateDirectory(input.directory, "native-executable-cache")
-  if ((await realpath(input.executable)) !== input.executable)
+async function validateCachedBytes<T>(
+  executable: string,
+  verify: (handle: FileHandle, size: bigint) => Promise<T>,
+): Promise<T> {
+  const directory = dirname(executable)
+  await verifyPrivateDirectory(directory, "native-executable-cache")
+  if ((await lstat(executable)).isSymbolicLink() || (await realpath(executable)) !== executable)
     throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-  const handle = await openNonBlockingNoFollow(input.executable)
+  const handle = await openNonBlockingNoFollow(executable)
   try {
     const before = await handle.stat({ bigint: true })
     const uid = BigInt(process.geteuid?.() ?? process.getuid?.() ?? -1)
@@ -374,21 +486,21 @@ async function validateCachedBytes(
       !before.isFile() ||
       before.nlink !== 1n ||
       before.uid !== uid ||
-      (before.mode & 0o777n) !== 0o500n ||
-      before.size !== BigInt(input.size)
+      (before.mode & 0o777n) !== 0o500n
     )
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    const digest = await digestOpenFile(handle, input.size)
+    const result = await verify(handle, before.size)
     const [after, current] = await Promise.all([
       handle.stat({ bigint: true }),
-      lstat(input.executable, { bigint: true }),
+      lstat(executable, { bigint: true }),
     ])
     if (
-      digest !== input.digest ||
       before.dev !== after.dev ||
       before.ino !== after.ino ||
       before.size !== after.size ||
       before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs ||
+      after.ctimeNs !== current.ctimeNs ||
       after.dev !== current.dev ||
       after.ino !== current.ino ||
       current.isSymbolicLink() ||
@@ -397,7 +509,8 @@ async function validateCachedBytes(
       (current.mode & 0o777n) !== 0o500n
     )
       throw new NativeMaterialError("EXECUTABLE_IDENTITY_MISMATCH")
-    await verifyPrivateDirectory(input.directory, "native-executable-cache")
+    await verifyPrivateDirectory(directory, "native-executable-cache")
+    return result
   } finally {
     await handle.close()
   }

@@ -93,7 +93,8 @@ export async function mapProductBaselineExchangeToEosa(exchangeRoot) {
     assumptions: {
       independent_units: false,
       sign_flip_invariance: false,
-      fixed_sample: true,
+      // A missing row, for example of a run that stopped early, is not missing by chance.
+      fixed_sample: exchange.rows.every((row) => row.outcome.primary_status !== "missing"),
     },
   }
   const familyGroups = groups(exchange.scope.cases, "family")

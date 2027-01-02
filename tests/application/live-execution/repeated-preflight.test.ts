@@ -9,11 +9,15 @@ import { initLocalExample } from "../../../src/application/live-execution/exampl
 import {
   createLocalDockerCyclePlan,
   type LocalDockerCyclePlan,
+  storeLocalDockerCyclePlan,
 } from "../../../src/application/live-execution/plan.js"
 import { prepareLocalDockerCycle } from "../../../src/application/live-execution/preparation.js"
 import { importLocalProposal } from "../../../src/application/live-execution/proposal-import.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../../src/evalset/local-authoring.js"
-import { partitionForDevelopmentStage } from "../../../src/evalset/stage-partition.js"
+import {
+  developmentStageCaseIds,
+  partitionForDevelopmentStage,
+} from "../../../src/evalset/stage-partition.js"
 
 const roots = new Set<string>()
 
@@ -27,6 +31,7 @@ describe("repeated local preparation preflight", () => {
     const fixture = await repeatedFixture(2, "equal", true)
     await expect(
       prepareLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         runAlias: "missing-image",
@@ -41,6 +46,7 @@ describe("repeated local preparation preflight", () => {
     const fixture = await repeatedFixture(2, "equal")
 
     const prepared = await prepareLocalDockerCycle({
+      forSelfImprovementGate: true,
       projectRoot: fixture.root,
       plan: fixture.plan,
       runAlias: "repeat-equal",
@@ -59,6 +65,7 @@ describe("repeated local preparation preflight", () => {
 
     await expect(
       prepareLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: fixture.root,
         plan: fixture.plan,
         runAlias: "repeat-over",
@@ -122,16 +129,19 @@ async function repeatedFixture(repeats: number, budget: "equal" | "over", omitIm
     {
       ...authoring,
       ...(omitImage ? { case_images: caseImages.slice(0, -1) } : {}),
-      schema: "goppi.local_docker_cycle_plan_authoring.v2",
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       repeats,
       measurement_policy: { ...authoring.measurement_policy, expected_repeats: repeats },
     },
     {
+      forSelfImprovementGate: true,
       approvedDraftDigest: authored.draft.content_digest,
       proposalDigest: proposal.artifact.content_digest,
+      stageCases: developmentStageCaseIds(approved.partition),
     },
   )
-  if (plan.schema !== "goppi.local_docker_cycle_plan.v2") {
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
+  if (plan.schema !== "goppi.local_docker_cycle_plan.v5") {
     throw new Error("expected repeated local Docker plan")
   }
   return {

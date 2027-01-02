@@ -210,14 +210,22 @@ it("prepares both native arms from approved example assets without Docker", asyn
       (await command("propose", ["import", "--spec", `${prefix}/proposal-import.json`])).status,
     ).toBe("success")
     expect(
-      (await command("config", ["plan", "seal", "--spec", `${prefix}/native-plan-authoring.json`]))
-        .status,
+      (
+        await command("config", [
+          "plan",
+          "seal",
+          "--for-self-improvement-gate",
+          "--spec",
+          `${prefix}/native-plan-authoring.json`,
+        ])
+      ).status,
     ).toBe("success")
     const plan = await loadLocalNativeCyclePlan(
       root,
       await resolveLocalReference(root, "plan", "synthetic-local-better-proposal-v1-native-plan"),
     )
     const prepared = await prepareLocalNativeCycle({
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan,
       runAlias: "native-prepared",
@@ -232,8 +240,14 @@ it("prepares both native arms from approved example assets without Docker", asyn
       prepared.snapshots.candidate.reference.source_digest,
     )
     expect(
-      (await prepareLocalNativeCycle({ projectRoot: root, plan, runAlias: "native-prepared" }))
-        .executionIdentityDigest,
+      (
+        await prepareLocalNativeCycle({
+          forSelfImprovementGate: true,
+          projectRoot: root,
+          plan,
+          runAlias: "native-prepared",
+        })
+      ).executionIdentityDigest,
     ).toBe(prepared.executionIdentityDigest)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -328,6 +342,7 @@ it("refuses an under-budget native plan before persisting plan, alias, or worksp
     const sealed = await command("config", [
       "plan",
       "seal",
+      "--for-self-improvement-gate",
       "--spec",
       `${prefix}/native-plan-authoring.json`,
     ])
@@ -433,12 +448,18 @@ it("refuses a stored legacy under-budget native plan before creating execution s
       "synthetic-local-better-proposal-v1",
     )
 
+    const { developmentStageCaseIds } = await import("../../../src/evalset/stage-partition.js")
     // Models a valid content-addressed plan persisted before seal-time budget validation existed.
     const plan = createLocalNativeCyclePlan(
       JSON.parse(await readFile(join(root, prefix, "native-plan-authoring.json"), "utf8")),
-      { approvedDraftDigest: draftDigest, proposalDigest },
+      {
+        forSelfImprovementGate: true,
+        approvedDraftDigest: draftDigest,
+        proposalDigest,
+        stageCases: developmentStageCaseIds(approved.partition),
+      },
     )
-    await storeLocalNativeCyclePlan(root, plan)
+    await storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
     await storeLocalReference(root, "plan", plan.plan_id, plan.content_digest, {
       backend: "native",
     })
@@ -454,7 +475,13 @@ it("refuses a stored legacy under-budget native plan before creating execution s
       durablePaths.map((relative) => readFile(join(root, relative))),
     )
 
-    const cycled = await command("cycle", ["--plan", plan.plan_id, "--run", "under-budget"])
+    const cycled = await command("cycle", [
+      "--plan",
+      plan.plan_id,
+      "--for-self-improvement-gate",
+      "--run",
+      "under-budget",
+    ])
 
     expect(cycled).toMatchObject({
       status: "refused",

@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, relative, resolve, sep } from "node:path"
+import { join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isDirectRun } from "./direct-run.mjs"
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url))
 const usage =
@@ -71,12 +72,10 @@ export function missingShardProblems(reports) {
 /**
  * Everything wrong with one merged shard run: shard reports that do not form one complete `i/N`
  * set, an empty merged report, and product test files that did not run, ran more than once, or
- * are not product tests. A missing shard is the only problem reported then, because the merged
- * report lacks that shard's files too.
+ * are not product tests. When a shard is missing, only the problems of the shard reports are
+ * listed, because the merged report lacks that shard's files too.
  */
 export function shardRunProblems({ expected, reported, reports }) {
-  const missing = missingShardProblems(reports)
-  if (missing.length > 0) return missing
   const problems = reports
     .filter((name) => !SHARD_REPORT.test(name))
     .map((name) => `not a shard report: ${name}`)
@@ -87,6 +86,8 @@ export function shardRunProblems({ expected, reported, reports }) {
   else
     for (const { index, count } of shards)
       if (index > count) problems.push(`shard ${index}/${count} out of range`)
+  const missing = missingShardProblems(reports)
+  if (missing.length > 0) return [...problems, ...missing]
   // Vitest 4.1.11 merges shard reports into an empty report when it runs from another checkout
   // path than the shards did; listing every product test file as not run would hide that.
   if (reported.length === 0) {
@@ -112,7 +113,7 @@ function repositoryPath(root, file) {
   return relative(root, file).split(sep).join("/")
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   const [reportDirectory, mergedReport, ...rest] = process.argv.slice(2)
   if (reportDirectory === undefined || mergedReport === undefined || rest.length > 0) {
     console.error(usage)
@@ -120,18 +121,18 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   }
   // Without any report the download leaves no directory, and the merge writes no merged report.
   const reports = existsSync(reportDirectory) ? readdirSync(reportDirectory).sort() : []
-  const problems = missingShardProblems(reports)
-  if (problems.length === 0) {
-    const expected = productTestFiles()
-    const reported = JSON.parse(readFileSync(mergedReport, "utf8")).testResults.map((result) =>
-      repositoryPath(repositoryRoot, result.name),
-    )
-    problems.push(...shardRunProblems({ expected, reported, reports }))
-    if (problems.length === 0)
-      console.log(
-        `goppi: ${reports.length} shards ran each of the ${expected.length} product test files once`,
+  const complete = missingShardProblems(reports).length === 0
+  const expected = complete ? productTestFiles() : []
+  const reported = complete
+    ? JSON.parse(readFileSync(mergedReport, "utf8")).testResults.map((result) =>
+        repositoryPath(repositoryRoot, result.name),
       )
-  }
+    : []
+  const problems = shardRunProblems({ expected, reported, reports })
+  if (problems.length === 0)
+    console.log(
+      `goppi: ${reports.length} shards ran each of the ${expected.length} product test files once`,
+    )
   for (const problem of problems) console.error(`goppi: ${problem}`)
   if (problems.length > 0) process.exitCode = 1
 }

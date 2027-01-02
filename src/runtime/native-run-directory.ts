@@ -28,6 +28,7 @@ import {
   verifyPrivateDirectory,
 } from "../project/private-filesystem.js"
 import { NativeAttemptIdSchema } from "./native-contracts.js"
+import { isNoSpace } from "./native-full-place.js"
 import { NATIVE_RUN_DIRECTORY_NAME_LENGTH, type NativeAttemptStore } from "./native-store.js"
 
 /**
@@ -68,19 +69,31 @@ export const READ_ABOVE_AN_EXECUTABLE = ["node_modules", PACKAGE_FILE] as const
 
 /**
  * No directory outside the project can hold the run or the copy of its executable. The run does not
- * start inside the project. `readFromAbove` are the files that made Goppi leave a directory.
+ * start inside the project. `readFromAbove` are the files that made Goppi leave a directory, and
+ * `full` the directories that had no free space.
  */
 export class NativeRunDirectoryError extends Error {
   readonly name = "NativeRunDirectoryError"
   readonly code = "RUN_DIRECTORY_UNAVAILABLE"
   readonly context: Readonly<{ remediation: string }> | undefined
-  constructor(readFromAbove: readonly string[] = []) {
+  constructor(
+    readFromAbove: readonly string[] = [],
+    readonly full: readonly string[] = [],
+  ) {
     super("RUN_DIRECTORY_UNAVAILABLE")
+    const noSpace =
+      full.length === 0
+        ? ""
+        : `There is no free space in ${full.join(" and ")}. Make space there, or make a private directory with a short path on another file system and name it in TMPDIR. `
     this.context =
       readFromAbove.length === 0
-        ? undefined
+        ? noSpace === ""
+          ? undefined
+          : Object.freeze({
+              remediation: `Goppi did not start the process, and its attempt was not reserved. Goppi looked in TMPDIR, /var/tmp and /tmp for a directory outside the project. ${noSpace}The directory needs a file system that permits execution (not mounted noexec), and a short path. Then run the same command again.`,
+            })
         : Object.freeze({
-            remediation: `Goppi did not start the process, and its attempt was not reserved. JavaScript runtimes look for packages in each directory above the code that they run, so the process could load code that is not part of the harness. Goppi found ${readFromAbove.join(" and ")}. Find out who made it. Remove it if nothing needs it, or make a private directory that is not below ${[...new Set(readFromAbove.map((path) => dirname(path)))].join(" or ")} and name it in TMPDIR. Then run the same command again.`,
+            remediation: `${noSpace}Goppi did not start the process, and its attempt was not reserved. JavaScript runtimes look for packages in each directory above the code that they run, so the process could load code that is not part of the harness. Goppi found ${readFromAbove.join(" and ")}. Find out who made it. Remove it if nothing needs it, or make a private directory that is not below ${[...new Set(readFromAbove.map((path) => dirname(path)))].join(" or ")} and name it in TMPDIR. Then run the same command again.`,
           })
   }
 }
@@ -130,14 +143,15 @@ export async function locateNativeRunRoot(
   const user = process.geteuid?.()
   if (user === undefined) throw new NativeRunDirectoryError()
   const readFromAbove = new Set<string>()
+  const full = new Set<string>()
   for (const base of bases) {
-    const root = await usableRunRoot(projectRoot, base, `goppi-${user}`)
+    const root = await usableRunRoot(projectRoot, base, `goppi-${user}`, full)
     if (root === undefined) continue
     const found = await filesReadFromAbove(root, READ_ABOVE_A_RUN)
     if (found.length === 0) return root
     for (const path of found) readFromAbove.add(path)
   }
-  throw new NativeRunDirectoryError([...readFromAbove])
+  throw new NativeRunDirectoryError([...readFromAbove], [...full])
 }
 
 /**
@@ -162,6 +176,7 @@ async function usableRunRoot(
   projectRoot: string,
   base: string,
   name: string,
+  full: Set<string>,
 ): Promise<string | undefined> {
   try {
     const root = join(await realpath(base), name)
@@ -169,8 +184,9 @@ async function usableRunRoot(
     if (Buffer.byteLength(longest) > NATIVE_RUN_DIRECTORY_MAX_BYTES) return undefined
     if (!(await standsOutsideProject(projectRoot, dirname(root)))) return undefined
     await prepareUnlistedDirectory(root)
-    return (await permitsExecution(root)) ? root : undefined
+    return (await permitsExecution(root, full)) ? root : undefined
   } catch (cause) {
+    if (isNoSpace(cause)) full.add(base)
     // A base that is missing, unwritable or held by another user is one that cannot be used.
     if (cause instanceof Error) return undefined
     throw cause
@@ -178,11 +194,15 @@ async function usableRunRoot(
 }
 
 /**
- * Whether files can be written and executed below the directory. A full disk refuses the bytes.
+ * Whether files can be written and executed below the directory. A full disk refuses the bytes, and
+ * its base is then added to `full`.
  * Linux refuses X_OK for a regular file on a file system that is mounted `noexec`, whatever the
  * mode of the file (access(2), EACCES).
  */
-export async function permitsExecution(directory: string): Promise<boolean> {
+export async function permitsExecution(
+  directory: string,
+  full: Set<string> = new Set(),
+): Promise<boolean> {
   const probe = join(directory, `probe-${randomUUID()}`)
   const handle = await openExclusiveFile(probe)
   try {
@@ -191,6 +211,7 @@ export async function permitsExecution(directory: string): Promise<boolean> {
     await access(probe, constants.X_OK)
     return true
   } catch (cause) {
+    if (isNoSpace(cause)) full.add(dirname(directory))
     if (cause instanceof Error) return false
     throw cause
   } finally {

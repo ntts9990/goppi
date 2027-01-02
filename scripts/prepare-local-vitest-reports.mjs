@@ -1,6 +1,7 @@
 import { lstat, mkdir, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isDirectRun } from "./direct-run.mjs"
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -51,7 +52,7 @@ export async function prepareLocalVitestReports(root = repositoryRoot) {
   return paths
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isDirectRun(import.meta)) {
   if (process.argv.length !== 2) {
     console.error("Usage: node scripts/prepare-local-vitest-reports.mjs")
     process.exitCode = 2

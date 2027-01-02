@@ -35,7 +35,7 @@ describe("native public trust boundary", () => {
 it("documents A/A through the installed CLI and generated private authoring", async () => {
   const guide = await readFile("docs/LOCAL_AA_PAIR.md", "utf8")
   expect(guide).toContain(
-    "goppi aa --plan .goppi/examples/local/policy-better/aa-plan-authoring.json --run aa-demo-1",
+    "goppi aa --plan .goppi/examples/local/policy-better/aa-plan-authoring.json --run aa-demo-1 --for-self-improvement-gate",
   )
   expect(guide).toContain("goppi aa --run aa-demo-1 --finalize-existing-result")
   expect(guide).toContain("goppi init example --scenario policy-better")

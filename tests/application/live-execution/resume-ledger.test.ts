@@ -95,6 +95,36 @@ describe("resumed rollout budget ledger", () => {
     })
   })
 
+  it("knows whether an attempt of the first process had an outcome", () => {
+    type Report = LocalReceiptObservation["runner_report"]
+    const ended = (reason: "completed" | "aborted" | "timeout", runner_report?: Report) => {
+      const observation = runner("attempt-1", {})
+      const { content_digest: _digest, ...receipt } = observation.receipt
+      return resumeBudgetLedger({ profile: "claude_code_2_1_341_native" }, [
+        {
+          ...observation,
+          receipt: sealDockerProcessReceipt({
+            ...(receipt as Parameters<typeof sealDockerProcessReceipt>[0]),
+            termination_reason: reason,
+          }),
+          ...(runner_report === undefined ? {} : { runner_report }),
+        },
+      ]).hasOutcome
+    }
+    expect(resumeBudgetLedger(PI_1_3_0, []).hasOutcome).toBe(false)
+    expect(ended("completed", { cli_version: "2.1.341" })).toBe(true)
+    expect(
+      ended("completed", { error: "error_max_turns", exit_code: 1, agent_failure: "agent_budget" }),
+    ).toBe(true)
+    expect(ended("timeout", {})).toBe(true)
+    // Missing: an error of the provider, a refusal of the model, a stop, and Ctrl-C.
+    expect(ended("completed", { error: "overloaded", http_status: 529 })).toBe(false)
+    expect(ended("completed", { exit_code: 1 })).toBe(false)
+    expect(ended("completed", { stop: "tools_changed" })).toBe(false)
+    expect(ended("aborted", { cli_version: "2.1.341" })).toBe(false)
+    expect(ended("completed")).toBe(false)
+  })
+
   it("ignores verifier attempts, which never spend runner budget", () => {
     const ledger = resumeBudgetLedger(PI_1_3_0, [
       { ...runner("attempt-verifier", {}), operation: "verifier" as const },

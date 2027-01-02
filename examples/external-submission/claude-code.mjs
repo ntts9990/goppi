@@ -94,7 +94,9 @@ await runPairedExample({
  * the main one is not clear.
  */
 function findModel(modelUsage, stopFile) {
-  const names = Object.keys(modelUsage ?? {})
+  // A value of another kind names no model.
+  const isRecord = modelUsage?.constructor === Object
+  const names = isRecord ? Object.keys(modelUsage) : []
   if (names.length < 2) return names[0]
   const main = readMainModel(stopFile)
   return names.includes(main) ? main : names

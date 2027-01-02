@@ -5,9 +5,13 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema } from "../../contracts/common.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
-import { ResponseModelRecordSchema } from "../../contracts/response-model.js"
+import {
+  ResponseModelRecordSchema,
+  SelectedModelRecordSchema,
+} from "../../contracts/response-model.js"
 import { DevelopmentStageSchema } from "../../contracts/stage.js"
 import { partitionForDevelopmentStage } from "../../evalset/stage-partition.js"
+import { assertNotRemovedGoppiDocumentVersion } from "../../measurement/document-version.js"
 import {
   projectFileContentEquals,
   projectFileExists,
@@ -43,6 +47,7 @@ import { type LocalExecutionScope, loadLocalExecutionScope } from "./execution-s
 import { assertLocalRunFixedProgramEvidenceReplayable } from "./fixed-program-version.js"
 import { verifyHoldoutExposureBinding } from "./holdout-exposure.js"
 import { HoldoutExposureBindingSchema } from "./holdout-exposure-contracts.js"
+import { ImageDeliverySchema } from "./image-delivery.js"
 import {
   createLocalRunInventoryPresenceMarker,
   initializeLocalRunInventoryPresence,
@@ -50,6 +55,7 @@ import {
   verifyLocalRunInventoryPresence,
 } from "./inventory-presence.js"
 import { PairedTrajectoryAdmissionSchema } from "./paired-trajectory-store.js"
+import { StoppedStageGradesSchema, validateStoppedStageGrades } from "./stopped-stage-grades.js"
 import {
   type LocalTransportWait,
   LocalTransportWaitSchema,
@@ -85,6 +91,8 @@ const ReservationPayloadV2Schema = ReservationCoreSchema.extend({
   trajectory_admission: PairedTrajectoryAdmissionSchema,
 }).strict()
 const ReservationPayloadV3Schema = ReservationCoreSchema.extend({
+  // Covered by the reservation digest and authenticated inventory marker. Older records omit it.
+  for_self_improvement_gate: z.literal(true).optional(),
   schema: z.literal("goppi.local_run_reservation.v3"),
   backend: z.enum(["native", "docker"]),
   result_contract: z
@@ -114,10 +122,6 @@ const LocalRunReservationV2Schema = ReservationPayloadV2Schema.extend({
 const LocalRunReservationV3Schema = ReservationPayloadV3Schema.safeExtend({
   content_digest: DigestSchema,
 }).strict()
-const HistoricalLocalRunReservationSchema = z
-  .discriminatedUnion("schema", [LocalRunReservationV1Schema, LocalRunReservationV2Schema])
-  .readonly()
-  .superRefine(validateReservationDigest)
 export const CurrentLocalRunReservationSchema =
   LocalRunReservationV3Schema.readonly().superRefine(validateReservationDigest)
 export const LocalRunReservationSchema = z
@@ -182,8 +186,10 @@ function validateLocalReceiptObservation(
     runner_unknown_cost?: Readonly<{ completed_assistant_messages: number }> | undefined
     provider_outage?: unknown
     answer_stop?: unknown
+    image_delivery?: unknown
     runner_report?: unknown
     response_model?: unknown
+    selected_model?: unknown
     raw_stdout?: unknown
   }>,
   context: z.RefinementCtx,
@@ -226,6 +232,16 @@ function validateLocalReceiptObservation(
     })
   }
   if (
+    observation.image_delivery !== undefined &&
+    (observation.operation !== "runner" || !hasCompletedMessage(observation))
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["image_delivery"],
+      message: "images need a runner attempt with a completed message",
+    })
+  }
+  if (
     observation.response_model !== undefined &&
     (observation.operation !== "runner" || !hasCompletedMessage(observation))
   ) {
@@ -233,6 +249,13 @@ function validateLocalReceiptObservation(
       code: "custom",
       path: ["response_model"],
       message: "response model names need a runner attempt with a completed message",
+    })
+  }
+  if (observation.selected_model !== undefined && observation.operation !== "runner") {
+    context.addIssue({
+      code: "custom",
+      path: ["selected_model"],
+      message: "selected models belong only to a runner attempt",
     })
   }
 }
@@ -263,10 +286,14 @@ export const LocalReceiptObservationV1Schema = z
     provider_outage: ProviderOutageSchema.optional(),
     /** How the last model message ended. Never defaulted: a record without it was not checked. */
     answer_stop: AnswerStopSchema.optional(),
+    /** Only an attempt with an image has it. Goppi 0.0.6 and earlier did not count the images. */
+    image_delivery: ImageDeliverySchema.optional(),
     /** Optional and never defaulted: observations sealed before it existed omit the key. */
     runner_report: RunnerReportSchema.optional(),
     /** Other model names in the completed messages. Goppi 0.0.5 and earlier did not check them. */
     response_model: ResponseModelRecordSchema.optional(),
+    /** Models that Pi named in the assistant messages. Goppi 0.0.6 and earlier did not store them per attempt. */
+    selected_model: SelectedModelRecordSchema.optional(),
     /** Authenticated local raw-chunk capture of the stdout bytes the Docker receipt hashes. */
     raw_stdout: CandidateRawStdoutSchema.optional(),
   })
@@ -290,12 +317,12 @@ export const LocalReceiptObservationSchema = z.union([
 ])
 export type LocalReceiptObservation = z.infer<typeof LocalReceiptObservationSchema>
 
-const RunPayloadV1Schema = z
+const RunPayloadV4Schema = z
   .object({
-    schema: z.literal("goppi.local_run_result.v1"),
-    backend: z.literal("native").optional(),
-    reservation: HistoricalLocalRunReservationSchema,
-    cycle: ManualCycleResultV1Schema,
+    schema: z.literal("goppi.local_run_result.v4"),
+    backend: z.enum(["native", "docker"]),
+    reservation: CurrentLocalRunReservationSchema,
+    cycle: z.union([ManualCycleResultV1Schema, ManualCycleResultV2Schema]),
     profile: z.enum([
       "pi_0_84_4",
       "pi_1_3_0",
@@ -303,7 +330,7 @@ const RunPayloadV1Schema = z
       "claude_code_2_1_341_native",
       "synthetic_conformance",
     ]),
-    observations: z.array(LocalReceiptObservationV1Schema).readonly(),
+    observations: z.array(LocalReceiptObservationSchema).readonly(),
     /**
      * Optional and never defaulted, written only when the run waited at least once: results
      * sealed before connectivity waits existed omit the key and keep their exact bytes.
@@ -315,50 +342,16 @@ const RunPayloadV1Schema = z
      * so a reader can tell a resumed run's lost units from infrastructure failures.
      */
     resume_replays: z.array(z.string().min(1)).min(1).readonly().optional(),
+    holdout_exposure: HoldoutExposureBindingSchema.optional(),
+    /**
+     * The grades of the sessions that had finished when a stage stopped early. Optional and never
+     * defaulted, written only when a stage stopped and at least one of its sessions was graded:
+     * every result sealed before it existed omits the key and keeps its exact bytes and its tag.
+     * Nothing that decides the run reads it.
+     */
+    stopped_stage_grades: StoppedStageGradesSchema.optional(),
   })
   .strict()
-const RunPayloadV2Schema = RunPayloadV1Schema.extend({
-  schema: z.literal("goppi.local_run_result.v2"),
-  cycle: ManualCycleResultV2Schema,
-  observations: z.array(LocalReceiptObservationV2Schema).readonly(),
-}).strict()
-
-const RunPayloadV3Schema = RunPayloadV1Schema.extend({
-  schema: z.literal("goppi.local_run_result.v3"),
-  cycle: z.union([ManualCycleResultV1Schema, ManualCycleResultV2Schema]),
-  observations: z.array(LocalReceiptObservationSchema).readonly(),
-  holdout_exposure: HoldoutExposureBindingSchema,
-}).strict()
-const RunPayloadV4Schema = RunPayloadV1Schema.extend({
-  schema: z.literal("goppi.local_run_result.v4"),
-  backend: z.enum(["native", "docker"]),
-  reservation: CurrentLocalRunReservationSchema,
-  cycle: z.union([ManualCycleResultV1Schema, ManualCycleResultV2Schema]),
-  observations: z.array(LocalReceiptObservationSchema).readonly(),
-  holdout_exposure: HoldoutExposureBindingSchema.optional(),
-}).strict()
-export const LocalRunResultV1Schema = RunPayloadV1Schema.extend({
-  authentication_tag: DigestSchema,
-})
-  .strict()
-  .readonly()
-  .superRefine(validateRunResult)
-export const LocalRunResultV2Schema = RunPayloadV2Schema.extend({
-  authentication_tag: DigestSchema,
-})
-  .strict()
-  .readonly()
-  .superRefine(validateRunResult)
-export const LocalRunResultV3Schema = RunPayloadV3Schema.extend({
-  authentication_tag: DigestSchema,
-})
-  .strict()
-  .readonly()
-  .superRefine((result, context) => {
-    validateRunResult(result, context)
-    validateResultObservationGeneration(result, context)
-    validateHeldoutExposureRequirement(result, context)
-  })
 export const LocalRunResultV4Schema = RunPayloadV4Schema.extend({
   authentication_tag: DigestSchema,
 })
@@ -367,6 +360,7 @@ export const LocalRunResultV4Schema = RunPayloadV4Schema.extend({
   .superRefine((result, context) => {
     validateRunResult(result, context)
     validateResultObservationGeneration(result, context)
+    validateStoppedStageGrades(result, context)
     if (result.reservation.result_contract.holdout_exposure === "required")
       validateHeldoutExposureRequirement(result, context)
     if (
@@ -375,19 +369,11 @@ export const LocalRunResultV4Schema = RunPayloadV4Schema.extend({
     )
       context.addIssue({ code: "custom", message: "local run holdout exposure contract mismatch" })
   })
-export const LocalRunResultSchema = z.discriminatedUnion("schema", [
-  LocalRunResultV1Schema,
-  LocalRunResultV2Schema,
-  LocalRunResultV3Schema,
-  LocalRunResultV4Schema,
-])
+export const LocalRunResultSchema = LocalRunResultV4Schema
 export type LocalRunResult = z.infer<typeof LocalRunResultSchema>
-export type CurrentLocalRunResult = Extract<
-  LocalRunResult,
-  { readonly schema: "goppi.local_run_result.v4" }
->
+export type CurrentLocalRunResult = LocalRunResult
 
-/** Repeated results carry manual-cycle v2 evidence; result v3 may be either form. */
+/** Repeated results carry manual-cycle v2 evidence. */
 export function isRepeatedLocalRunResult(
   result: LocalRunResult,
 ): result is LocalRunResult & { readonly cycle: z.infer<typeof ManualCycleResultV2Schema> } {
@@ -395,9 +381,6 @@ export function isRepeatedLocalRunResult(
 }
 
 const AUTHENTICATION_DOMAINS = {
-  "goppi.local_run_result.v1": "goppi:local-run-result:v1\0",
-  "goppi.local_run_result.v2": "goppi:local-run-result:v2\0",
-  "goppi.local_run_result.v3": "goppi:local-run-result:v3\0",
   "goppi.local_run_result.v4": "goppi:local-run-result:v4\0",
 } as const satisfies Readonly<Record<LocalRunResult["schema"], string>>
 
@@ -480,6 +463,11 @@ function validateRunResult(
     reports.some((report) => report !== undefined)
   )
     context.addIssue({ code: "custom", message: "only a Claude run has runner reports" })
+  if (
+    !["pi_0_84_4", "pi_1_3_0", "pi_1_8_0"].includes(result.profile) &&
+    result.observations.some((observation) => observation.selected_model !== undefined)
+  )
+    context.addIssue({ code: "custom", message: "only a Pi run has selected model records" })
   if (!usesOneCliVersion(reports))
     context.addIssue({
       code: "custom",
@@ -551,7 +539,7 @@ function validateTransportWaits(
 
 /** A result's observation generation must match its cycle generation and repeat set. */
 function validateResultObservationGeneration(
-  result: z.output<typeof RunPayloadV3Schema> | z.output<typeof RunPayloadV4Schema>,
+  result: z.output<typeof RunPayloadV4Schema>,
   context: z.RefinementCtx,
 ): void {
   const repeated = result.cycle.schema === "goppi.manual_cycle_result.v2"
@@ -570,7 +558,7 @@ function validateResultObservationGeneration(
 }
 
 function validateHeldoutExposureRequirement(
-  result: z.output<typeof RunPayloadV3Schema> | z.output<typeof RunPayloadV4Schema>,
+  result: z.output<typeof RunPayloadV4Schema>,
   context: z.RefinementCtx,
 ): void {
   if (
@@ -723,6 +711,7 @@ export async function storeLocalRunResult(
   input: unknown,
   key: Uint8Array,
 ): Promise<CurrentLocalRunResult> {
+  assertNotRemovedGoppiDocumentVersion(input)
   const payload = RunPayloadV4Schema.parse(input)
   const result = LocalRunResultV4Schema.parse({
     ...payload,
@@ -782,14 +771,14 @@ export async function loadLocalRunResultRecord(
     ...(options.reservationMaxBytes === undefined ? {} : { maxBytes: options.reservationMaxBytes }),
     ...(options.readBudget === undefined ? {} : { budget: options.readBudget }),
   })
-  const result = LocalRunResultSchema.parse(
-    JSON.parse(
-      await readProjectFile(root, resultPath(reservation.run_id), {
-        ...(options.resultMaxBytes === undefined ? {} : { maxBytes: options.resultMaxBytes }),
-        ...(options.readBudget === undefined ? {} : { budget: options.readBudget }),
-      }),
-    ),
+  const rawResult: unknown = JSON.parse(
+    await readProjectFile(root, resultPath(reservation.run_id), {
+      ...(options.resultMaxBytes === undefined ? {} : { maxBytes: options.resultMaxBytes }),
+      ...(options.readBudget === undefined ? {} : { budget: options.readBudget }),
+    }),
   )
+  assertNotRemovedGoppiDocumentVersion(rawResult)
+  const result = LocalRunResultSchema.parse(rawResult)
   const { authentication_tag, ...payload } = result
   if (
     result.reservation.content_digest !== reservation.content_digest ||
@@ -898,11 +887,6 @@ async function verifyResultHoldoutExposure(
   key: Uint8Array,
   options: Readonly<{ budget?: ReadProjectByteBudget }> = {},
 ): Promise<void> {
-  if (
-    result.schema !== "goppi.local_run_result.v3" &&
-    result.schema !== "goppi.local_run_result.v4"
-  )
-    return
   if (result.holdout_exposure === undefined) return
   await verifyHoldoutExposureBinding(
     root,

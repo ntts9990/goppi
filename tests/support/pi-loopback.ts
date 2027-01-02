@@ -22,13 +22,17 @@ export async function loopbackFaultPlan(
     content_digest: _digest,
     measurement_policy_digest: _measurement,
     gate_policy_digest: _gateDigest,
+    arm_schedule: armSchedule,
     ...stored
   } = original
   const { content_digest: _gate, ...gatePolicy } = stored.gate_policy
+  const stageCases = Object.fromEntries(
+    armSchedule.stages.map((stage) => [stage.stage, stage.case_ids]),
+  ) as Parameters<typeof createLocalNativeCyclePlan>[1]["stageCases"]
   const plan = createLocalNativeCyclePlan(
     {
       ...stored,
-      schema: "goppi.local_native_cycle_plan_authoring.v1",
+      schema: "goppi.local_native_cycle_plan_authoring.v2",
       runner: {
         ...stored.runner,
         provider: "openai_compatible",
@@ -40,9 +44,14 @@ export async function loopbackFaultPlan(
       },
       gate_policy: gatePolicy,
     },
-    { approvedDraftDigest: stored.approved_draft, proposalDigest: stored.proposal },
+    {
+      forSelfImprovementGate: true,
+      approvedDraftDigest: stored.approved_draft,
+      proposalDigest: stored.proposal,
+      ...(stageCases === undefined ? {} : { stageCases }),
+    },
   )
-  await storeLocalNativeCyclePlan(root, plan)
+  await storeLocalNativeCyclePlan(root, plan, { forSelfImprovementGate: true })
   return plan
 }
 

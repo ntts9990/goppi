@@ -3,7 +3,7 @@
 Goppi는 [Apache License 2.0](LICENSE)으로 배포합니다. 별도로 명시하지 않는 한,
 프로젝트에 포함하려고 제출한 기여에도 같은 라이선스가 적용됩니다.
 
-Goppi의 현재 범위는 npm에 게시된 Apache-2.0 `@ntts9990/goppi` `0.0.6`입니다. 먼저 [첫 실행](docs/QUICKSTART.md)과
+Goppi의 현재 범위는 npm에 게시된 Apache-2.0 `@ntts9990/goppi` `0.0.7`입니다. 먼저 [첫 실행](docs/QUICKSTART.md)과
 [지원 범위](docs/SUPPORT_MATRIX.md)를 확인하세요.
 
 버그를 보고할 때는 `goppi --version` 출력과 설치 경로(npm 게시본, 소스 커밋, 관리자가 준 후보

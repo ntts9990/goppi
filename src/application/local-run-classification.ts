@@ -1,9 +1,9 @@
 import { z } from "zod"
 
-import type { RunResponseModel } from "../contracts/response-model.js"
+import type { RunResponseModel, RunSelectedModel } from "../contracts/response-model.js"
 import { DevelopmentStageSchema } from "../contracts/stage.js"
 import { EvaluationClassificationSchema } from "../lifecycle/classification.js"
-import { runResponseModelLines } from "./response-model-text.js"
+import { runResponseModelLines, runSelectedModelLines } from "./response-model-text.js"
 
 /**
  * The local execution evidence classification. `incomplete` and `improvement_observed` are
@@ -13,6 +13,19 @@ export const LocalRunClassificationSchema = z.enum([
   ...EvaluationClassificationSchema.options,
   "incomplete",
   "improvement_observed",
+])
+
+export const ComparisonResultSchema = z.enum([
+  "better",
+  "worse",
+  "not_worse",
+  "unchanged",
+  "inconclusive",
+  "not_available",
+])
+export const RunOutcomeSchema = z.enum([
+  ...LocalRunClassificationSchema.options,
+  ...ComparisonResultSchema.options,
 ])
 
 export type LocalRunClassification = z.infer<typeof LocalRunClassificationSchema>
@@ -78,6 +91,10 @@ export const LOCAL_RUN_COMPARISON_RESULT_REASONS = {
     result: "unchanged",
     text: "unchanged (observed better, but the improvement rule was not met; this is not proof of no difference)",
   },
+  observed_better_too_few_pairs: {
+    result: "unchanged",
+    text: "unchanged (observed better, but held-in has fewer complete pairs than the minimum_pairs of the plan, so the improvement rule cannot be met; this is not proof of no difference)",
+  },
   observed_better_held_in_not_evaluated: {
     result: "unchanged",
     text: "unchanged (observed better, but held-in was not evaluated, so the improvement rule was not read; this is not proof of no difference)",
@@ -85,6 +102,10 @@ export const LOCAL_RUN_COMPARISON_RESULT_REASONS = {
   observed_worse_rule_not_met: {
     result: "unchanged",
     text: "unchanged (observed worse, but the improvement rule was not met with the two arms exchanged; this is not proof of no difference)",
+  },
+  observed_worse_too_few_pairs: {
+    result: "unchanged",
+    text: "unchanged (observed worse, but each stage that the rule reads has fewer complete pairs than the minimum_pairs of the plan, so the rule cannot be met with the two arms exchanged; this is not proof of no difference)",
   },
   held_in_met_held_out_opposite: {
     result: "unchanged",
@@ -165,6 +186,31 @@ export function localRunComparisonLines(
         ]
       : []),
   ]
+}
+
+/**
+ * The lines about the models that the harness selected. Callers place them after any plan-limit
+ * stop lines so the stop notice and its factual explanation remain directly below the comparison
+ * result.
+ */
+export function localRunSelectedModelLines(
+  view: Readonly<{
+    comparison_result_reason?: LocalRunComparisonResultReason | undefined
+    response_model?: RunResponseModel | undefined
+    selected_model?: RunSelectedModel | undefined
+    /** Both views have it. Without it, a line about the selected models stays. */
+    observed_change?: Parameters<typeof showsObservedComparison>[0] | undefined
+  }>,
+): readonly string[] {
+  const reason = view.comparison_result_reason
+  const hasResult =
+    reason !== undefined && LOCAL_RUN_COMPARISON_RESULT_REASONS[reason].result !== "not_available"
+  const compared =
+    view.observed_change === undefined || showsObservedComparison(view.observed_change)
+  return runSelectedModelLines(view.selected_model, {
+    effect: hasResult ? "comparison result" : compared ? "observed change" : undefined,
+    responseModel: view.response_model,
+  })
 }
 
 /**

@@ -56,6 +56,7 @@ import {
   TaskWorldTaskIdSchema,
 } from "../contracts/task-world-task.js"
 import {
+  ensureIgnoreFile,
   readProjectFile,
   resolveOptionalProjectDirectoryWithIdentity,
 } from "../project/artifacts.js"
@@ -765,6 +766,7 @@ export async function openTaskWorldExecutionStore(
         seal.content_digest !== record.patch_seal_digest
       )
         throw new TypeError("TASK_WORLD_EVALUATION_NOT_RUN_UNBOUND")
+      await ensureIgnoreFile(root, evaluationNotRunPath)
       await atomicReplaceCanonicalJson({
         target: join(root, evaluationNotRunPath),
         value: record,

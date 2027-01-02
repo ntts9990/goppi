@@ -80,7 +80,7 @@ it("keeps list, detail, and diagnosis consistent when a completed Docker plan is
   const root = await mkdtemp(join(tmpdir(), "goppi-diagnostic-single-plan-"))
   roots.add(root)
   const key = await loadLocalIntegrityKey(root, { create: true })
-  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1))
+  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1))
   const alias = "a-complete"
   const reservation = await reserveFixtureRun(root, plan, cycle, alias)
   await publishHistoricalLocalRunResult(

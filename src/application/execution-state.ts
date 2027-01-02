@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
-import { LocalRunClassificationSchema } from "./local-run-classification.js"
+import { RunOutcomeSchema } from "./local-run-classification.js"
 import { GetRunResultDataSchema } from "./usability-contracts.js"
 
 /** A read projection, never a replacement for sealed run results or process inspection. */
@@ -11,7 +11,7 @@ export const ExecutionStateSchema = z
     run_alias: LocalAliasSchema,
     result_record: z.enum(["complete", "unfinished", "unavailable", "invalid"]),
     activity: z.literal("unknown"),
-    decision: LocalRunClassificationSchema.nullable(),
+    decision: RunOutcomeSchema.nullable(),
     fresh_attempts_started: z.literal(0),
     resume_possible: z.enum(["requires_validation", "not_applicable", "no", "unknown"]),
     cleanup_state: z.literal("unknown"),
@@ -43,7 +43,8 @@ export function projectExecutionState(runAlias: string, input: unknown) {
       run.storage_state === "reserved"
         ? run.next_actions.some((action) => action.action === "evaluate")
           ? "requires_validation"
-          : run.reason_codes.includes("run_fixed_program_changed")
+          : run.reason_codes.includes("run_fixed_program_changed") ||
+              run.reason_codes.includes("gate_lock_missing")
             ? "no"
             : "unknown"
         : run.storage_state === "complete"

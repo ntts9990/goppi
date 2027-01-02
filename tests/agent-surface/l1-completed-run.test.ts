@@ -45,7 +45,7 @@ describe("a completed synthetic run made by goppi try (AX-1 review M8)", () => {
           status: "complete",
           verdict: {
             kind: "run_classification",
-            value: "incomplete",
+            value: "unchanged",
             authority: "local_result_authenticated",
             reason_codes: [],
           },

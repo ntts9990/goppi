@@ -1,4 +1,6 @@
-import type { PiCostSource } from "../../contracts/pi-declared-model.js"
+import { z } from "zod"
+
+import type { PiCostSource, PiInputTypes, PiRequestApi } from "../../contracts/pi-declared-model.js"
 import {
   type PiModelRunner,
   type PiObservedUsage,
@@ -111,6 +113,80 @@ export function costSourceText(source: PiCostSource | null | undefined): string 
   return source === "provider_reported" ? "reported by the provider for each response" : ""
 }
 
+export function requestApiText(api: PiRequestApi): string {
+  return `API of the model requests: ${api === "responses" ? "Responses" : "Chat Completions"}`
+}
+
+/** Goppi shows this only for a plan that states it. The words do not say that the provider agrees. */
+export function inputTypesText(types: PiInputTypes): string {
+  return `Input types that the plan declares for the model: ${types.join(", ")}`
+}
+
+/** Pi 1.8.0 does not give Goppi the model name of a response of this API, so a result says so. */
+export function uncheckedModelNameLines(api: PiRequestApi | undefined): readonly string[] {
+  return api === "responses"
+    ? ["Response model names: not checked. Pi does not report them for the Responses API."]
+    : []
+}
+
 export function thinkingLevelText(level: SentThinkingLevel): string {
   return `Reasoning level in the model requests: ${level === "not_sent" ? "not sent" : level}`
+}
+
+/**
+ * Sessions whose cost is unknown and the total maximum that the budget counted for them. Kept
+ * apart from any reported cost: this is an upper bound for budget admission, not a bill or a
+ * reported estimate.
+ */
+export const UnknownCostBudgetSchema = z
+  .object({
+    unknown_cost_sessions: z.number().int().positive(),
+    sessions_counted_at_maximum: z.number().int().positive(),
+    budget_counted_maximum_usd: z.number().finite().nonnegative(),
+  })
+  .strict()
+  .readonly()
+  .refine(
+    (value) => value.sessions_counted_at_maximum <= value.unknown_cost_sessions,
+    "counted sessions cannot exceed unknown-cost sessions",
+  )
+export type UnknownCostBudget = z.infer<typeof UnknownCostBudgetSchema>
+
+export function summarizeUnknownCostBudget(
+  unknownCostSessions: number,
+  openRequestCosts: readonly Readonly<{
+    kind: string
+    at_most?: Readonly<{ cost_usd: number }>
+  }>[],
+): UnknownCostBudget | undefined {
+  let counted = 0
+  let maxUsd = 0
+  for (const cost of openRequestCosts) {
+    if (cost.kind !== "open_request" || cost.at_most === undefined) continue
+    counted += 1
+    maxUsd += cost.at_most.cost_usd
+  }
+  if (counted === 0 || !Number.isFinite(maxUsd)) return undefined
+  return {
+    unknown_cost_sessions: Math.max(unknownCostSessions, counted),
+    sessions_counted_at_maximum: counted,
+    budget_counted_maximum_usd: maxUsd,
+  }
+}
+
+/**
+ * One line for screens and reports when the budget counted at least one unknown-cost session at
+ * its calculated maximum. Uses "at most" and never presents the amount as a reported cost.
+ */
+export function unknownCostBudgetLines(summary: UnknownCostBudget | undefined): readonly string[] {
+  if (summary === undefined) return []
+  const amount = costText(summary.budget_counted_maximum_usd)
+  const uncounted = summary.unknown_cost_sessions - summary.sessions_counted_at_maximum
+  if (uncounted === 0)
+    return [
+      `Unknown-cost sessions: ${summary.unknown_cost_sessions} (budget counted at most ${amount}; not included in reported cost).`,
+    ]
+  return [
+    `Unknown-cost sessions: ${summary.unknown_cost_sessions} (${summary.sessions_counted_at_maximum} counted against the budget at most ${amount}; ${uncounted} without a calculated maximum; not included in reported cost).`,
+  ]
 }

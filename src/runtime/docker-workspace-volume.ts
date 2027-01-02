@@ -141,18 +141,28 @@ export type TaskWorldWorkspaceSeedResult =
   | DockerUnavailable
 
 /**
- * Seeds an empty volume with a roster of regular files read from `source`, then checks the volume
- * with `statfs` against the initial limits. The roster is checked before any Docker call; each
- * file is reread with the workspace reader's stable read and must still match the roster's size
- * and digest, or the seed stops as `WORKSPACE_SOURCE_INVALID`. Bytes stream through the exec's
- * stdin; no temporary file holds them. A seed that fails may leave entries in the volume, and the
- * seeder refuses a non-empty volume (`SEED_VOLUME_NOT_EMPTY`), so the volume is removed and
- * created again rather than seeded twice.
+ * Seeds an empty volume with a roster of regular files from `source`, then checks the volume with
+ * `statfs` against the initial limits. A `source` that is a directory is read with the workspace
+ * reader's stable read; a function answers the bytes of a file that the caller holds in memory, so
+ * no host file system has to hold the file's name. The roster is checked before any Docker call,
+ * and each file must match the roster's size and digest when it is read, or the seed stops as
+ * `WORKSPACE_SOURCE_INVALID`. Bytes stream through the exec's stdin; no temporary file holds them.
+ * A seed that fails may leave entries in the volume, and the seeder refuses a non-empty volume
+ * (`SEED_VOLUME_NOT_EMPTY`), so the volume is removed and created again rather than seeded twice.
  */
 export async function seedTaskWorldWorkspaceVolume(
   input: Docker &
-    Readonly<{ holder: string; source: string; files: readonly TaskWorldObservedFile[] }>,
+    Readonly<{
+      holder: string
+      source: string | ((path: string) => Uint8Array)
+      files: readonly TaskWorldObservedFile[]
+    }>,
 ): Promise<TaskWorldWorkspaceSeedResult> {
+  const { source } = input
+  const read =
+    typeof source === "string"
+      ? (path: string): Uint8Array => readTaskWorldWorkspaceFile(source, path)
+      : source
   const checked = checkTaskWorldWorkspaceRoster(input.files)
   if (checked.kind === "refused") return checked
   let changed = false
@@ -161,9 +171,9 @@ export async function seedTaskWorldWorkspaceVolume(
     for (const path of roster.directories)
       yield taskWorldWorkspaceFrameLine({ type: "dir", path, mode: 0o755 })
     for (const file of roster.files) {
-      let bytes: Buffer
+      let bytes: Uint8Array
       try {
-        bytes = readTaskWorldWorkspaceFile(input.source, file.path)
+        bytes = read(file.path)
       } catch {
         changed = true
         throw new Error("WORKSPACE_SOURCE_INVALID")
@@ -173,7 +183,12 @@ export async function seedTaskWorldWorkspaceVolume(
         throw new Error("WORKSPACE_SOURCE_INVALID")
       }
       const mode = file.mode === "100755" ? 0o755 : 0o644
-      yield taskWorldWorkspaceFrameLine({ type: "file", path: file.path, mode, size: bytes.length })
+      yield taskWorldWorkspaceFrameLine({
+        type: "file",
+        path: file.path,
+        mode,
+        size: bytes.byteLength,
+      })
       yield bytes
     }
     yield taskWorldWorkspaceFrameLine({

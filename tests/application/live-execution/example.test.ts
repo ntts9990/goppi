@@ -14,9 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-
 import { describe, expect, it } from "vitest"
-
 import {
   assertLocalExampleUnchanged,
   fillLocalExampleApproval,
@@ -28,6 +26,8 @@ import {
   authorLocalEvalset,
   LocalEvalsetApprovalSpecSchema,
 } from "../../../src/evalset/local-authoring.js"
+import { MeasurementPolicyV2Schema } from "../../../src/measurement/policy.js"
+import { GOPPI_IGNORE_FILE } from "../../../src/project/layout.js"
 import { generateEvolveBlockEdit } from "../../../src/proposals/diff.js"
 import { temporaryDirectory } from "../../support/temporary-directory.js"
 
@@ -56,7 +56,7 @@ describe("local deterministic example", () => {
     const plan = LocalDockerCyclePlanAuthoringSchema.parse(
       JSON.parse(await readFile(join(root, result.paths.docker_plan_authoring), "utf8")),
     )
-    expect(plan.schema).toBe("goppi.local_docker_cycle_plan_authoring.v3")
+    expect(plan.schema).toBe("goppi.local_docker_cycle_plan_authoring.v5")
     expect(plan.measurement_policy).toMatchObject({
       schema: "goppi.measurement_policy.v2",
       confirmation: { mode: "disabled" },
@@ -102,13 +102,14 @@ describe("local deterministic example", () => {
       expect(authored.partition.explore_case_ids).toHaveLength(12)
       expect(authored.partition.confirm_case_ids).toHaveLength(12)
       expect(authored.partition.explore_case_ids.length).toBeGreaterThanOrEqual(
-        plan.measurement_policy.fixed_horizon.minimum_pairs,
+        MeasurementPolicyV2Schema.parse(plan.measurement_policy).fixed_horizon.minimum_pairs,
       )
       expect(authored.partition.confirm_case_ids.length).toBeGreaterThanOrEqual(
-        plan.measurement_policy.fixed_horizon.minimum_pairs,
+        MeasurementPolicyV2Schema.parse(plan.measurement_policy).fixed_horizon.minimum_pairs,
       )
-      expect(plan.measurement_policy.fixed_horizon).toEqual({
+      expect(MeasurementPolicyV2Schema.parse(plan.measurement_policy).fixed_horizon).toEqual({
         alpha: 0.05,
+        minimum_meaningful_improvement: 0.05,
         non_inferiority_margin: 0.1,
         minimum_pairs: 12,
       })
@@ -270,7 +271,10 @@ describe("local deterministic example", () => {
     const example = await initLocalExample(root, { scenario: "better" })
     const approval = { reviewer_id: "example-driver", decided_at: "2026-09-10T02:00:00Z" }
 
+    // A project of an earlier version has no ignore file: the fill adds it.
+    await rm(join(root, GOPPI_IGNORE_FILE.path))
     expect(await fillLocalExampleApproval(root, { scenario: "better", approval })).toBe("filled")
+    expect(await readFile(join(root, GOPPI_IGNORE_FILE.path), "utf8")).toBe("*\n")
     const filled = await readFile(join(root, example.paths.evalset_approval), "utf8")
     expect(LocalEvalsetApprovalSpecSchema.parse(JSON.parse(filled))).toMatchObject({
       reviewer_id: "example-driver",

@@ -8,9 +8,9 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { prepareExternalSubmissionExample } from "./external-submission-example.mjs"
 
-const EOSA_SHA = "db51b1b0690b76de7b2e3711039386c4a646603a"
-const EOSA_WHEEL_SHA = "05bf66ef130727340b26573676814a0664dc6a6eed90014be20f53f6a10385a3"
-const EOSA_CORE_WHEEL_SHA = "3b58f4d897c2646a8257b955b04a8e0fc749161c7ac826304cfaebb13401b8f7"
+const EOSA_SHA = "cacc784b65e5ad26bfd5712cbc6aa3b65d5c63d0"
+const EOSA_WHEEL_SHA = "6114ec000df421b8f6a14199304fb64ee79ac08643e891af6518766d81942fdc"
+const EOSA_CORE_WHEEL_SHA = "4facd0b0c097ae48ca8325758d037499b79bd8c745322b72a48b46e867439b1b"
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url))
 const head = run("git", ["rev-parse", "HEAD"], repositoryRoot).trim()
 const temporary = await mkdtemp(join(tmpdir(), "goppi-statistics-cross-"))
@@ -94,6 +94,12 @@ for (const name of [
   "common-negative-v1.json",
   "common-threshold-equal-v1.json",
   "common-threshold-below-v1.json",
+  "common-one-rule-v1.json",
+  "common-blank-one-rule-v3.json",
+  "common-blank-all-rules-v3.json",
+  "common-one-case-one-rule-v3.json",
+  "common-one-case-blank-all-rules-v3.json",
+  "common-two-rules-v3.json",
 ]) {
   const fixture = await readFixture(name)
   const { input, policy } = await writePair(crossRoot, name, fixture.input, fixture.policy)
@@ -137,7 +143,12 @@ for (const vector of invalid.cases) {
   assert.equal(eosaRefusal.status, 2)
   assert.equal(JSON.parse(goppiRefusal.stdout).data.storage_code, "COMMON_PAIRED_INPUT_INVALID")
   assert.equal(JSON.parse(eosaRefusal.stderr).schema, "evidence_error.v2")
-  assert.equal(JSON.parse(eosaRefusal.stderr).code, "INVALID_INPUT")
+  // Eosa has its own code for the work limit. Goppi has one code for every invalid input.
+  assert.equal(
+    JSON.parse(eosaRefusal.stderr).code,
+    vector.id === "work_limit_exceeded" ? "COMPUTATION_LIMIT_EXCEEDED" : "INVALID_INPUT",
+    vector.id,
+  )
 }
 
 const missing = await readFixture("common-missing-v1.json")

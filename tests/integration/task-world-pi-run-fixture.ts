@@ -145,7 +145,9 @@ const defaultCleanupOps: PiRunCleanupOps = {
       deadline,
     ),
   removeRoot: (root) => rm(root, { recursive: true, force: true }),
-  disposeGate: disposePiRunGate,
+  disposeGate: async (gate, settlement, removedAttached) => {
+    await disposePiRunGate(gate, settlement, removedAttached)
+  },
 }
 let cleanupOps = defaultCleanupOps
 let resolveAttemptExecutable = (_projectRoot: string) => resolveDockerExecutable(dockerExecutable)

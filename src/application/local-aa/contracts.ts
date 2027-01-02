@@ -6,9 +6,14 @@ import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-p
 import { DigestSchema, HarnessManifestSchema } from "../../contracts/common.js"
 import { HarnessPathSchema } from "../../contracts/harness-path.js"
 import { LocalAliasSchema } from "../../contracts/local-alias.js"
+import { PrivateDataAccessSchema } from "../../contracts/private-data-access.js"
 import { EvalsetApprovalReceiptSchema } from "../../evalset/authoring.js"
 import { AuthoringViewSchema, EvalsetSchema, PartitionReceiptSchema } from "../../evalset/types.js"
 import { PlannedUnitDispositionV1Schema } from "../../measurement/contracts.js"
+import {
+  assertGateStatement,
+  assertNotRemovedGoppiDocumentWithPolicy,
+} from "../../measurement/document-version.js"
 import { AGENT_ANSWER_REJECTIONS } from "../../measurement/observation-contracts.js"
 import {
   calculateMeasurementPolicyDigest,
@@ -764,6 +769,7 @@ export const LocalAaPairSummaryV1Schema = z
       .readonly(),
     execution_assurance: LocalAaExecutionAssuranceV1Schema,
     limitations: z.array(LocalAaLimitationSchema).readonly().refine(isSortedUnique),
+    private_data_access: PrivateDataAccessSchema.optional(),
     artifacts: z
       .object({
         plan: z.string(),
@@ -820,6 +826,8 @@ export function createLocalAaPairSummary(
     },
     execution_assurance: result.execution_assurance,
     limitations: result.limitations,
+    private_data_access:
+      result.execution_assurance.started_runner_attempts === 0 ? "unknown" : "blocked",
     artifacts: {
       plan: `${root}/plan.json`,
       enrollment: `${root}/enrollment.json`,
@@ -834,17 +842,21 @@ export function serializeLocalAaPairSummary(summaryInput: unknown): string {
 }
 
 export function calculateLocalAaAuthoringDigest(input: unknown): string {
+  assertNotRemovedGoppiDocumentWithPolicy(input)
   const authoring = LocalAaPairPlanAuthoringV1Schema.parse(input)
   return contentDigest(LOCAL_AA_DOMAINS.authoring, authoring)
 }
 
 export function createLocalAaPairPlan(
   input: Readonly<{
-    authoring: unknown
+    forSelfImprovementGate?: boolean
+    readonly authoring: unknown
     approvedDraftDigest: string
     integrityKey: Uint8Array
   }>,
 ): LocalAaPairPlanV1 {
+  assertNotRemovedGoppiDocumentWithPolicy(input.authoring)
+  assertGateStatement("lock", input.forSelfImprovementGate)
   const authoring = LocalAaPairPlanAuthoringV1Schema.parse(input.authoring)
   const approvedDraft = DigestSchema.parse(input.approvedDraftDigest)
   const payload = LocalAaPairPlanPayloadV1Schema.parse({
@@ -987,7 +999,11 @@ export const sealLocalAaPairCompletion = sealer(
   LOCAL_AA_DOMAINS.completionAuth,
 )
 
-export const verifyLocalAaPairPlan = verifier(LocalAaPairPlanV1Schema, LOCAL_AA_DOMAINS.planAuth)
+const verifyDockerAaPairPlan = verifier(LocalAaPairPlanV1Schema, LOCAL_AA_DOMAINS.planAuth)
+export const verifyLocalAaPairPlan = (input: unknown, key: Uint8Array): LocalAaPairPlanV1 => {
+  assertNotRemovedGoppiDocumentWithPolicy(input)
+  return verifyDockerAaPairPlan(input, key)
+}
 export const verifyLocalAaPairEnrollment = verifier(
   LocalAaPairEnrollmentV1Schema,
   LOCAL_AA_DOMAINS.enrollmentAuth,

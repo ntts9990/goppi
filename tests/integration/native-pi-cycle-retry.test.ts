@@ -46,6 +46,7 @@ describe("Pi 1.8.0 transport faults through one native application attempt", () 
         const runAlias = `p2-${mode.replaceAll("_", "-")}`
         await expect(
           runLocalNativeCycle({
+            forSelfImprovementGate: true,
             projectRoot: root,
             plan,
             runAlias,
@@ -97,6 +98,7 @@ describe("Pi 1.8.0 transport faults through one native application attempt", () 
         expect(await readdir(join(root, ".goppi/native-attempts"))).toEqual([attemptId])
 
         const result = await runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: root,
           plan,
           runAlias,
@@ -141,6 +143,7 @@ describe("Pi 1.8.0 transport faults through one native application attempt", () 
       const plan = await loopbackFaultPlan(root, fixture.plan)
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: root,
           plan,
           runAlias: "p2-tool-control",
@@ -193,6 +196,7 @@ describe("Pi 1.8.0 transport faults through one native application attempt", () 
       const runAlias = "p2-corrupt-observation"
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: root,
           plan,
           runAlias,
@@ -226,6 +230,7 @@ describe("Pi 1.8.0 transport faults through one native application attempt", () 
       let credentialCalls = 0
       await expect(
         runLocalNativeCycle({
+          forSelfImprovementGate: true,
           projectRoot: root,
           plan,
           runAlias,

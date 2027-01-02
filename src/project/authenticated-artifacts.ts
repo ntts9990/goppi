@@ -71,6 +71,13 @@ export async function readAuthenticatedArtifact<T>(
 }
 
 export async function writeAuthenticatedArtifact<T>(
+  ...args: Parameters<typeof publishAuthenticatedArtifact<T>>
+): Promise<void> {
+  await publishAuthenticatedArtifact(...args)
+}
+
+/** Return publication ownership to callers that also record a one-time declaration. */
+export async function publishAuthenticatedArtifact<T>(
   projectRoot: string,
   path: string,
   schema: ZodType<T>,
@@ -79,7 +86,7 @@ export async function writeAuthenticatedArtifact<T>(
   maxBytes: number,
   input: T,
   budget: ReadProjectByteBudget,
-): Promise<void> {
+): Promise<"created" | "existing"> {
   assertIntegrityKey(key)
   const inputCanonical = canonicalOrInvalid(input)
   const value = schema.parse(input)
@@ -97,6 +104,7 @@ export async function writeAuthenticatedArtifact<T>(
     if (existing !== content) throw new ProjectError("IMMUTABLE_CONFLICT", {})
   }
   await syncDirectory(dirname(target))
+  return state
 }
 
 function assertIntegrityKey(key: Uint8Array): void {

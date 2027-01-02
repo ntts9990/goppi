@@ -46,6 +46,28 @@ export function assessBinaryMissingnessSensitivity(
   tasks: readonly PlannedPairedBinaryTask[],
   policy: MissingnessSensitivityPolicy,
 ): MissingnessSensitivityResult {
+  const facts = countBinaryMissingness(tasks)
+  const armDifference = facts.missingness.arm_missing_rate_difference
+  const worstCaseCounts = facts.counts.candidate_worst_baseline_best
+  const worstCaseInterval = tangoScoreInterval(worstCaseCounts, 2 * policy.one_sided_alpha)
+  const reasons: MissingnessSensitivityReason[] = []
+  if (!(worstCaseInterval.low > -policy.non_inferiority_margin)) {
+    reasons.push("worst_case_non_inferiority_not_established")
+  }
+  if (!(Math.abs(armDifference) <= policy.maximum_arm_missing_rate_difference)) {
+    reasons.push("arm_missing_rate_difference_exceeds_limit")
+  }
+
+  return {
+    ...facts,
+    worst_case_interval: worstCaseInterval,
+    confirmation_eligible: reasons.length === 0,
+    reasons: reasons.sort(compareText),
+  }
+}
+
+/** Descriptive counts only. A comparison has no gate interval or confirmation test. */
+export function countBinaryMissingness(tasks: readonly PlannedPairedBinaryTask[]) {
   const completePairs: (readonly [boolean, boolean])[] = []
   const worstPairs: (readonly [boolean, boolean])[] = []
   const bestPairs: (readonly [boolean, boolean])[] = []
@@ -73,15 +95,6 @@ export function assessBinaryMissingnessSensitivity(
   const candidateMissingRate = plannedCases === 0 ? 0 : candidateMissing / plannedCases
   const armDifference = candidateMissingRate - baselineMissingRate
   const worstCaseCounts = countPairedBinary(worstPairs)
-  const worstCaseInterval = tangoScoreInterval(worstCaseCounts, 2 * policy.one_sided_alpha)
-  const reasons: MissingnessSensitivityReason[] = []
-  if (!(worstCaseInterval.low > -policy.non_inferiority_margin)) {
-    reasons.push("worst_case_non_inferiority_not_established")
-  }
-  if (!(Math.abs(armDifference) <= policy.maximum_arm_missing_rate_difference)) {
-    reasons.push("arm_missing_rate_difference_exceeds_limit")
-  }
-
   return {
     planned_cases: plannedCases,
     complete_cases: completePairs.length,
@@ -98,9 +111,6 @@ export function assessBinaryMissingnessSensitivity(
       arm_missing_rate_difference: armDifference,
       absolute_arm_missing_rate_difference: Math.abs(armDifference),
     },
-    worst_case_interval: worstCaseInterval,
-    confirmation_eligible: reasons.length === 0,
-    reasons: reasons.sort(compareText),
   }
 }
 

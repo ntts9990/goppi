@@ -5,6 +5,11 @@ type Finished = Readonly<{ status: number | null; stdout: string; stderr: string
 /** What a fake CLI does in a run. `answer`, `error` and `stderr` accept the text "environment". */
 type Behaviour = Readonly<{
   answer?: string | number
+  /**
+   * The status of each command that Codex reports, "refused" before its start, or "started" if Codex
+   * does not report its end.
+   */
+  commands?: readonly string[]
   error?: string
   exit?: number
   hang?: true
@@ -12,6 +17,10 @@ type Behaviour = Readonly<{
   loads?: "nothing" | "hooks"
   /** The models that Claude Code reports. Without this, it is the one of `--model` or a default. */
   models?: readonly string[]
+  /** A `modelUsage` of another kind than the one of Claude Code. */
+  modelUsage?: unknown
+  /** Codex ends without a result and without a reason. */
+  noTurn?: true
   /** The status and the message of an API that refuses the request. */
   refused?: string
   /** The two models and the reason, if Codex reports that the API answered with another model. */
@@ -39,7 +48,17 @@ export declare function prepareExternalSubmissionExample(
       behaviour: Readonly<{
         version?: string
         /** What `codex sandbox` does. Without this, it runs the command. */
-        sandbox?: Readonly<{ program?: string; error?: string }>
+        sandbox?: Readonly<{
+          program?: string
+          error?: string
+          shell?: string
+          hang?: number
+          slow?: number
+          leaveChild?: boolean
+          noProc?: boolean
+          open?: boolean
+          failAfter?: number
+        }>
         all?: Behaviour
         [run: number]: Behaviour
       }>,
@@ -49,7 +68,8 @@ export declare function prepareExternalSubmissionExample(
       script: "codex.mjs" | "claude-code.mjs",
       args: readonly string[],
       options?: Readonly<{
-        extra?: Readonly<Record<string, string>>
+        extra?: Readonly<Record<string, string | undefined>>
+        nodeOptions?: readonly string[]
         /** Gives the example its own process group, as a shell does for a command. */
         detached?: boolean
         started?: (child: ChildProcess) => Promise<void>

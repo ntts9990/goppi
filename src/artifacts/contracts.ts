@@ -3,7 +3,7 @@ import { z } from "zod"
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../content-addressing/length-prefixed-sha256.js"
 import { DigestSchema, HardFailureSchema } from "../contracts/common.js"
-import { DevelopmentStageSchema } from "../contracts/stage.js"
+import { DevelopmentStageSchema, stageStopCode } from "../contracts/stage.js"
 import { EvidenceBundleV2Schema } from "../evidence/evidence-contract.js"
 import { AcceptanceDecisionSchema } from "../gates/decision-contract.js"
 import { PatchLifecycleStateSchema } from "../lifecycle/state.js"
@@ -126,12 +126,7 @@ const ClosedStageArtifactPayloadSchema = z
   .readonly()
   .superRefine((artifact, context) => {
     const rejected = artifact.classification === "rejected"
-    const expectedReason =
-      artifact.stop_receipt.reason === "partial"
-        ? "partial_stage"
-        : artifact.stop_receipt.reason === "budget"
-          ? "budget_stop"
-          : "hard_failure"
+    const expectedReason = stageStopCode[artifact.stop_receipt.reason]
     if (rejected !== (artifact.next_state === "rejected")) {
       context.addIssue({ code: "custom", message: "closed stage lifecycle does not match" })
     }

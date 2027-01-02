@@ -63,12 +63,15 @@ export type DockerEngineOpenResult =
   | DockerEngineRefused
   | DockerEngineUnavailable
 
+/** This flag means the credential-bearing request may have reached Docker. */
+type DockerEngineCreateFailure = (DockerEngineRefused | DockerEngineUnavailable) &
+  Readonly<{ outcomeUnconfirmed?: true }>
+
 export type DockerEngineCreateResult =
   | Readonly<{ kind: "created"; id: string }>
   /** The name is taken; its owner decides by inspecting it through the CLI. */
   | Readonly<{ kind: "name_conflict" }>
-  | DockerEngineRefused
-  | DockerEngineUnavailable
+  | DockerEngineCreateFailure
 
 export type DockerEngineStartResult =
   | Readonly<{ kind: "started" }>
@@ -129,17 +132,31 @@ export async function createDockerEngineContainer(
   const create = dockerEngineCreateRequest(spec)
   if (create.kind === "refused") return create
   try {
-    return await checkedAction(connection, limits, async (engine) => {
-      const response = await engineRequest(engine, "POST", create.path, create.body, limits)
-      if (response.kind !== "response") return response
-      return (): DockerEngineCreateResult => {
-        if (response.status === 409) return { kind: "name_conflict" }
-        if (response.status === 404) return refused("DOCKER_ENGINE_IMAGE_MISSING")
-        if (response.status !== 201) return statusFailure(response.status)
-        const id = dockerEngineContainerId(parseJson(response.body)?.["Id"])
-        return id === null ? unavailable("DOCKER_ENGINE_RESPONSE_INVALID") : { kind: "created", id }
-      }
-    })
+    return await checkedAction(
+      connection,
+      limits,
+      async (engine) => {
+        if (limits.signal?.aborted) return unavailable("ABORTED")
+        const response = await engineRequest(engine, "POST", create.path, create.body, limits)
+        if (response.kind !== "response")
+          return response.code === "DOCKER_ENGINE_CONNECTION_LOST"
+            ? response
+            : unconfirmedCreate(response)
+        return (): DockerEngineCreateResult => {
+          if (response.status === 409) return { kind: "name_conflict" }
+          if (response.status === 404) return refused("DOCKER_ENGINE_IMAGE_MISSING")
+          if (response.status !== 201) {
+            const failure = statusFailure(response.status)
+            return failure.kind === "refused" ? failure : unconfirmedCreate(failure)
+          }
+          const id = dockerEngineContainerId(parseJson(response.body)?.["Id"])
+          return id === null
+            ? unconfirmedCreate(unavailable("DOCKER_ENGINE_RESPONSE_INVALID"))
+            : { kind: "created", id }
+        }
+      },
+      unconfirmedCreate,
+    )
   } finally {
     create.body.fill(0)
   }
@@ -178,6 +195,9 @@ async function checkedAction<T>(
   connection: DockerEngineConnection,
   limits: DockerEngineLimits,
   action: (engine: PinnedAgent) => Promise<DockerEngineUnavailable | (() => T)>,
+  unconfirmed: (
+    failure: DockerEngineRefused | DockerEngineUnavailable,
+  ) => DockerEngineRefused | DockerEngineUnavailable = (failure) => failure,
 ): Promise<T | DockerEngineRefused | DockerEngineUnavailable> {
   if ((await trustedSocketPath(connection.socketPath)) !== connection.socketPath)
     return refused("DOCKER_ENGINE_SOCKET_UNTRUSTED")
@@ -188,8 +208,16 @@ async function checkedAction<T>(
     if (typeof answer !== "function") return answer
     const after = await confirmEngine(connection.session, engine, limits)
     if (after === null) return answer()
-    return after.kind === "refused" ? after : unavailable("DOCKER_ENGINE_OUTCOME_UNCONFIRMED")
+    return unconfirmed(
+      after.kind === "refused" ? after : unavailable("DOCKER_ENGINE_OUTCOME_UNCONFIRMED"),
+    )
   })
+}
+
+function unconfirmedCreate<T extends DockerEngineRefused | DockerEngineUnavailable>(
+  failure: T,
+): T & Readonly<{ outcomeUnconfirmed: true }> {
+  return { ...failure, outcomeUnconfirmed: true }
 }
 
 /**

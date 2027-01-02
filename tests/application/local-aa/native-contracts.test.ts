@@ -35,11 +35,15 @@ describe("native A/A contracts", () => {
     const value = await createNativeAaFixture()
     roots.push(value.root)
     // When the plan is sealed for one operator.
-    const plan = createNativeAaPairPlan({
+    const input = {
       authoring: value.plan,
       approvedDraftDigest: value.plan.approved_draft,
       integrityKey: key,
-    })
+    }
+    expect(() => createNativeAaPairPlan(input)).toThrow(
+      expect.objectContaining({ code: "VERSION_ONLY_FOR_THE_GATE" }),
+    )
+    const plan = createNativeAaPairPlan({ ...input, forSelfImprovementGate: true })
     // Then only the same key authenticates it; native and Docker attempts have distinct domains.
     expect(verifyNativeAaPairPlan(plan, key)).toEqual(plan)
     expect(() => verifyNativeAaPairPlan(plan, new Uint8Array(32).fill(5))).toThrow(

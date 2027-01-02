@@ -17,7 +17,7 @@ process.on("message", (message: unknown) => {
     message.type !== "start"
   )
     return
-  runLocalAaPair({ projectRoot, dockerExecutable, plan, alias }).then(
+  runLocalAaPair({ forSelfImprovementGate: true, projectRoot, dockerExecutable, plan, alias }).then(
     (result) => process.send?.({ type: "result", result }, () => process.disconnect?.()),
     (cause: unknown) =>
       process.send?.(

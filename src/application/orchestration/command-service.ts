@@ -1,3 +1,4 @@
+import { DocumentVersionError } from "../../measurement/document-version.js"
 import { ProjectError } from "../../project/errors.js"
 import { ProjectDataIdentityError } from "../../project/project-identity-store.js"
 import { WorkspaceAuthorityError } from "../../project/workspace-authority-store.js"
@@ -11,6 +12,7 @@ import {
 } from "../command-contracts.js"
 import { commandUsage } from "../command-usage.js"
 import { checkConfigMigration } from "../config.js"
+import { executeCostScoreCommand, isCostScoreCommand } from "../cost-score-command.js"
 import { diagnoseProject } from "../doctor.js"
 import { ApplicationError } from "../errors.js"
 import { inspectApprovedEvalset, isEvalsetInspectionCommand } from "../evalset-inspection.js"
@@ -31,6 +33,8 @@ import {
   observationFailureCode,
   observationFailureDetails,
 } from "../observation-command.js"
+import { executeExternalCommand } from "../offline-assessment/external-run/command.js"
+import { ExternalRunError, externalRemediation } from "../offline-assessment/external-run/errors.js"
 import { ProjectAdoptionError } from "../project-adoption.js"
 import { executeReadQuery } from "../run-query.js"
 import type { ReadQueryInput } from "../usability-contracts.js"
@@ -102,6 +106,12 @@ async function executeApplicationCommandWith(
                 "Preserve the project evidence. Run goppi run list --human to inspect saved aliases.",
             }
           : {}
+    if (cause instanceof DocumentVersionError)
+      return result(request, "refused", "COMMAND_INPUT_INVALID", 3, {
+        failure_code: cause.code,
+        message: cause.message,
+        remediation: cause.remediation,
+      })
     if (
       cause instanceof ProjectDataIdentityError ||
       cause instanceof WorkspaceAuthorityError ||
@@ -136,6 +146,20 @@ async function executeApplicationCommandWith(
         ...failureGuidance,
       })
     }
+    if (cause instanceof ExternalRunError)
+      return result(
+        request,
+        cause.incomplete ? "setup_incomplete" : "refused",
+        cause.incomplete ? "COMMAND_COMPLETED" : "COMMAND_FAILED",
+        cause.incomplete ? 2 : 3,
+        {
+          failure_code: cause.code,
+          remediation: externalRemediation(
+            cause.code,
+            request.args[0]?.startsWith("staged-") === true,
+          ),
+        },
+      )
     return result(request, "refused", "COMMAND_FAILED", 3, {
       failure: "redacted",
       ...failureGuidance,
@@ -148,6 +172,8 @@ async function executeTrustedCommand(
   executeLiveCommand: LiveCommandPort,
   executeLocalCommand?: LocalCommandPort,
 ): Promise<ApplicationCommandResult> {
+  if (isCostScoreCommand(request))
+    return sealLocalCommandOutcome(request, await executeCostScoreCommand(request.args))
   if (
     request.command === "run" &&
     (request.args[0] === "list" ||
@@ -164,6 +190,18 @@ async function executeTrustedCommand(
       "COMMAND_COMPLETED",
       0,
       await executeObservationCommand(request),
+    )
+  }
+  if (request.command === "external") {
+    const data = await executeExternalCommand(request)
+    const incomplete =
+      typeof data === "object" && data !== null && "state" in data && data.state === "incomplete"
+    return result(
+      request,
+      incomplete ? "setup_incomplete" : "success",
+      "COMMAND_COMPLETED",
+      incomplete ? 2 : 0,
+      data,
     )
   }
   if (executeLocalCommand !== undefined && isLocalCommand(request) && !isFixtureCommand(request)) {

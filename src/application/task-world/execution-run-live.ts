@@ -20,6 +20,7 @@ import type {
   TaskWorldPiDockerRequestV6,
   TaskWorldPiLiveTestPrograms,
 } from "../../runtime/docker-pi-live-contracts.js"
+import { taskWorldPiLiveGatewayCreateUnresolved } from "../../runtime/docker-pi-live-journal.js"
 import { openDockerAttemptReader } from "../../runtime/docker-store.js"
 import { openTaskWorldExecutionStore } from "../../runtime/task-world-execution-store.js"
 import {
@@ -636,7 +637,7 @@ export type TaskWorldLiveRecoveryRefusal =
 export type TaskWorldLiveRecoveryResult = Readonly<{
   task_id: string
   attempt_id: string | null
-  /** `recovered`: the owner's recovery ran; `already_recorded`: the journal was already settled. */
+  /** `recovered`: the owner recovered the attempt; `already_recorded`: the journal was settled. */
   recovery: "recovered" | "already_recorded" | "refused"
   refusal: TaskWorldLiveRecoveryRefusal | null
   grant_consumption: TaskWorldLiveGrantConsumption
@@ -667,10 +668,10 @@ export async function recoverTaskWorldLiveAttempt(
     refusal: TaskWorldLiveRecoveryRefusal | null,
     executor: TaskWorldPiRecoveryResult | null = null,
   ): Promise<TaskWorldLiveRecoveryResult> => {
-    if (recovery !== "refused")
+    if (recovery !== "refused" || executor !== null)
       await observeTaskWorldLiveAttempt(projectRoot, taskId).catch(() => null)
     const attempt =
-      recovery === "refused"
+      recovery === "refused" && executor === null
         ? before
         : await readTaskWorldLiveAttempt(projectRoot, taskId, Date.now(), hostStore)
     return {
@@ -710,6 +711,8 @@ export async function recoverTaskWorldLiveAttempt(
     dockerExecutable: resolveDockerExecutable(input.docker_executable) ?? input.docker_executable,
     ...(workspaceRoot === null ? {} : { workspaceRoot }),
   }).recoverTaskWorldPiLive(before.attempt_id)
+  if (recovered.kind === "unavailable" && taskWorldPiLiveGatewayCreateUnresolved(snapshot))
+    return answer("refused", null, recovered)
   return answer("recovered", null, recovered)
 }
 

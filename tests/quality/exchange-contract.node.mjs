@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { runExchangeContract } from "../../scripts/exchange-contract.mjs"
+import { acceptedEosaCommit, runExchangeContract } from "../../scripts/exchange-contract.mjs"
 
 const fixturesRoot = fileURLToPath(new URL("../../fixtures", import.meta.url))
 const contractBytes = await readFile(join(fixturesRoot, "exchange-contract/contract.json"))
@@ -223,6 +223,40 @@ test("the online check reads no other repository", async () => {
     "exchange contract: eosa-acceptance.json: unknown repository",
     `exchange contract: eosa-acceptance.json: refuse to read example.com/other@${acceptance.commit}`,
   ])
+})
+
+test("a contract file without a JSON object stops with its name, not with a crash", async () => {
+  for (const name of ["contract.json", "eosa-acceptance.json"]) {
+    const root = await copyOfFixtures()
+    const file = join(root, "exchange-contract", name)
+    for (const text of ["null", "[]", '"text"', "1"]) {
+      await writeFile(file, text)
+      const problem = `fixtures/exchange-contract/${name} is not a JSON object`
+      assert.deepEqual(await acceptedEosaCommit(root), { problem })
+      const { exit, lines } = await run("check", root)
+      assert.equal(exit, 1)
+      assert.deepEqual(lines.slice(0, -1), [`exchange contract: ${problem}`])
+    }
+    await writeFile(file, "{")
+    assert.match((await run("check", root)).lines[0], new RegExp(`${name} is not JSON: `))
+  }
+})
+
+test("a recorded commit that is not a string is refused, also before a read of eosa", async () => {
+  const root = await copyOfFixtures()
+  const path = join(root, "exchange-contract/eosa-acceptance.json")
+  const acceptance = JSON.parse(await readFile(path, "utf8"))
+  for (const commit of [[acceptance.commit], { 0: acceptance.commit }, null, 1]) {
+    await writeFile(path, JSON.stringify({ ...acceptance, commit }))
+    const problem = "eosa-acceptance.json: commit must be 40 lowercase hex characters"
+    assert.deepEqual(await acceptedEosaCommit(root), { problem })
+    const { exit, lines } = await run("check-eosa", root, {
+      fetchImplementation: async () => assert.fail("no request is expected"),
+    })
+    assert.equal(exit, 1)
+    assert.equal(lines[0], `exchange contract: ${problem}`)
+    assert.match(lines[1], /refuse to read /)
+  }
 })
 
 test("an unknown mode is refused", async () => {

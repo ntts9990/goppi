@@ -1,5 +1,7 @@
 import { z } from "zod"
+import { assertNotRemovedGoppiDocumentWithPolicy } from "../../measurement/document-version.js"
 import type { ReadProjectFileOptions } from "../../project/artifacts.js"
+import type { ArmSchedule } from "./arm-schedule.js"
 import {
   type LocalNativeCyclePlan,
   LocalNativeCyclePlanSchema,
@@ -9,10 +11,12 @@ import {
   type LocalDockerCyclePlan,
   LocalDockerCyclePlanSchema,
   loadLocalDockerCyclePlan,
+  requiresHoldoutExposureReceipt,
 } from "./plan.js"
 export type LocalCyclePlan = LocalDockerCyclePlan | LocalNativeCyclePlan
 const LocalCyclePlanSchema = z.union([LocalDockerCyclePlanSchema, LocalNativeCyclePlanSchema])
 export function parseLocalCyclePlan(input: unknown): LocalCyclePlan {
+  assertNotRemovedGoppiDocumentWithPolicy(input)
   return LocalCyclePlanSchema.parse(input)
 }
 /** Backend is persisted in the authenticated reservation; a missing native plan never falls back. */
@@ -31,10 +35,18 @@ export function loadLocalCyclePlan(
       return assertNever(backend)
   }
 }
+/** Every native plan version declares its backend; no Docker plan has the field. */
+export function isLocalNativeCyclePlan(plan: LocalCyclePlan): plan is LocalNativeCyclePlan {
+  return "backend" in plan
+}
 export function localPlanRequiresHoldoutReceipt(plan: LocalCyclePlan): boolean {
-  return plan.schema === "goppi.local_native_cycle_plan.v1"
+  return isLocalNativeCyclePlan(plan)
     ? plan.holdout_exposure !== undefined
-    : plan.schema === "goppi.local_docker_cycle_plan.v4"
+    : requiresHoldoutExposureReceipt(plan)
+}
+/** The sealed arm schedule of a plan. Every supported plan version seals one. */
+export function localPlanArmSchedule(plan: LocalCyclePlan): ArmSchedule {
+  return plan.arm_schedule
 }
 function assertNever(value: never): never {
   throw new TypeError(`Unexpected local plan: ${JSON.stringify(value)}`)

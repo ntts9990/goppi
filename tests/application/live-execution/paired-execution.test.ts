@@ -80,8 +80,10 @@ const roots = new Set<string>()
 
 type PairedTestArmInput = (PairedExecutionInput extends infer Input
   ? Input extends PairedExecutionInput
-    ? Omit<Input, "harnesses"> &
+    ? Omit<Input, "harnesses" | "identity"> &
         Readonly<{
+          identity: Omit<Input["identity"], "firstArms"> &
+            Readonly<{ firstArms?: Input["identity"]["firstArms"] }>
           arm: PairedArm
           armPosition: 0 | 1
           harness: Input["harnesses"][PairedArm]
@@ -94,9 +96,14 @@ type PairedTestArmInput = (PairedExecutionInput extends infer Input
       fact: ArmUnitTerminalFact,
       context: ArmTerminalUnitContext,
     ) => void | Promise<void>
+    gradeFinishedOnStop?: true
   }>
 
 function armTestInput(input: PairedTestArmInput) {
+  const pairedIdentity = {
+    ...input.identity,
+    firstArms: input.identity.firstArms ?? input.privateCases.map(() => input.identity.armOrder[0]),
+  }
   const identity = {
     evidenceRunId: input.identity.repeat?.runId ?? input.identity.runId,
     progressRunId: input.identity.runId,
@@ -112,7 +119,7 @@ function armTestInput(input: PairedTestArmInput) {
       : {
           recordArmCapture: (fact: ArmCapture<PairedArm, 0 | 1>) =>
             input.recordPairedTrajectory?.({
-              identity: input.identity,
+              identity: pairedIdentity,
               ...fact,
               armPosition: input.armPosition,
             }),
@@ -517,7 +524,7 @@ describe("paired local execution", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "PAIRED_TRAJECTORY_STORAGE_FAILED" })
-    expect(requests).toHaveLength(fixture.input.privateCases.length * 2)
+    expect(requests).toHaveLength(fixture.input.privateCases.length * 3)
   })
 
   it("selects each approved case image for both arms and binds the verifier runtime", async () => {
@@ -687,10 +694,12 @@ describe("paired local execution", () => {
     const armSequence = processFacts
       .filter((fact) => fact.operation === "runner")
       .map((fact) => fact.arm)
-    expect(armSequence).toEqual([
-      ...fixture.input.privateCases.map(() => "candidate" as const),
-      ...fixture.input.privateCases.map(() => "baseline" as const),
-    ])
+    expect(armSequence).toEqual(
+      fixture.input.identity.firstArms.flatMap((arm) => [
+        arm,
+        arm === "baseline" ? "candidate" : "baseline",
+      ]),
+    )
   })
 
   it("hands off a settled answer before a verifier failure", async () => {
@@ -2147,6 +2156,480 @@ describe("endpoint failure cost accounting", () => {
     expect(requests).toEqual([`runner:${fixture.caseIds[0]}`])
   })
 
+  describe("sessions that finished before an early stop", () => {
+    const gradesOf = async (result: Awaited<ReturnType<typeof executeTestArm>>) => {
+      if (result.kind !== "stopped") throw new Error("expected a stopped arm")
+      if (result.gradeFinished === undefined) throw new Error("expected a grading step")
+      const { outcomes, ...end } = await result.gradeFinished()
+      return { outcomes: outcomes.map(({ case_id, outcome }) => ({ case_id, outcome })), ...end }
+    }
+    /** The grades of a stopped arm whose grading was not cut off. */
+    const outcomesOf = async (result: Awaited<ReturnType<typeof executeTestArm>>) => {
+      const { outcomes, ...end } = await gradesOf(result)
+      expect(end).toEqual({})
+      return outcomes
+    }
+    const recording = (delegate: LocalDockerExecutor) => {
+      const requests: string[] = []
+      const executor: LocalDockerExecutor = {
+        ...delegate,
+        execute: (request, options) => {
+          requests.push(processRequestKey(request))
+          return delegate.execute(request, options)
+        },
+      }
+      return { requests, executor }
+    }
+
+    it("grades them when a later session leaves the cost unknown, and starts no session", async () => {
+      const fixture = await piFixture(4)
+      const [first, second] = fixture.caseIds
+      const parsed: PairedParsedOutcomeFact[] = []
+      const { requests, executor } = recording(
+        piExecutor({ timeoutCaseId: second, completedAssistantMessages: 0 }),
+      )
+      let terminalUnits = 0
+      let captures = 0
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        execute: executor,
+        recordParsedOutcome: (fact) => {
+          parsed.push(fact)
+        },
+        recordTerminalUnit: () => {
+          terminalUnits += 1
+        },
+        recordPairedTrajectory: () => {
+          captures += 1
+        },
+      })
+
+      expect(result).toMatchObject({
+        kind: "stopped",
+        reason: "partial",
+        cause: "cost_unknown",
+        limitation: "Prior paid runner usage is unavailable; no fresh attempt started.",
+      })
+      // The stop is returned before a verifier starts, so the caller can store it first.
+      expect(requests).toEqual([`runner:${first}`, `runner:${second}`])
+      expect(await outcomesOf(result)).toEqual([
+        { case_id: first, outcome: { kind: "binary", value: true } },
+        { case_id: second, outcome: { kind: "unknown", reason: "agent_timeout" } },
+      ])
+      // Two sessions started and the verifier ran once: grading added no runner request.
+      expect(requests).toEqual([`runner:${first}`, `runner:${second}`, `verifier:${first}`])
+      expect(fixture.input.budgetLedger.attempts).toBe(2)
+      expect(fixture.input.budgetLedger.piReportedCostUsd).toBeCloseTo(0.125, 12)
+      expect(fixture.input.budgetLedger.costUnknown).toBe(true)
+      expect(parsed.map((fact) => fact.caseId)).toEqual([first])
+      // A stopped arm is not a completed arm: neither completed-arm sink is called.
+      expect(terminalUnits).toBe(0)
+      expect(captures).toBe(0)
+    })
+
+    it("keeps a failed verdict failed and leaves the sessions that never started without an outcome", async () => {
+      const fixture = await piFixture(4)
+      const [first, second] = fixture.caseIds
+      const base = piExecutor({ timeoutCaseId: second, completedAssistantMessages: 0 })
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        execute: {
+          ...base,
+          execute: async (request, options) => {
+            if (request.operation === "runner") return base.execute(request, options)
+            const validated = validateDockerProcessRequest(request)
+            if (!validated.ok) throw new Error(validated.code)
+            return observed(
+              request,
+              validated.requestDigest,
+              JSON.stringify({
+                ...JSON.parse(verifierResponse(request)),
+                outcome: { kind: "binary", value: false },
+              }),
+              "completed",
+              0,
+            )
+          },
+        },
+      })
+
+      expect(await outcomesOf(result)).toEqual([
+        { case_id: first, outcome: { kind: "binary", value: false } },
+        { case_id: second, outcome: { kind: "unknown", reason: "agent_timeout" } },
+      ])
+    })
+
+    it("grades them when the rollout budget ends the run", async () => {
+      const fixture = await piFixture(4, undefined, undefined, { maxRunnerAttempts: 2 })
+      const [first, second] = fixture.caseIds
+      const { requests, executor } = recording(
+        piExecutor({ timeoutCaseId: "none", completedAssistantMessages: 0 }),
+      )
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        execute: executor,
+      })
+
+      expect(result).toMatchObject({ kind: "stopped", reason: "budget", cause: "rollout_budget" })
+      expect(await outcomesOf(result)).toEqual([
+        { case_id: first, outcome: { kind: "binary", value: true } },
+        { case_id: second, outcome: { kind: "binary", value: true } },
+      ])
+      expect(requests.filter((key) => key.startsWith("runner:"))).toHaveLength(2)
+      expect(fixture.input.budgetLedger.attempts).toBe(2)
+    })
+
+    it("grades them when the runner becomes unavailable, and keeps that stop reason", async () => {
+      const fixture = await piFixture(4)
+      const [first, second, third] = fixture.caseIds
+      const base = piExecutor({ timeoutCaseId: "none", completedAssistantMessages: 0 })
+      const { requests, executor } = recording({
+        ...base,
+        execute: (request, options) =>
+          request.operation === "runner" && JSON.parse(request.stdin.content).case_id === third
+            ? Promise.resolve({
+                kind: "unavailable" as const,
+                code: "STORAGE_FAILED" as const,
+                retryable: false,
+              })
+            : base.execute(request, options),
+      })
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        execute: executor,
+      })
+
+      expect(result).toMatchObject({
+        kind: "stopped",
+        reason: "partial",
+        cause: "runner_unavailable",
+        limitation: "runner unavailable",
+      })
+      expect(await outcomesOf(result)).toEqual([
+        { case_id: first, outcome: { kind: "binary", value: true } },
+        { case_id: second, outcome: { kind: "binary", value: true } },
+      ])
+      expect(requests).toEqual([
+        `runner:${first}`,
+        `runner:${second}`,
+        `runner:${third}`,
+        `verifier:${first}`,
+        `verifier:${second}`,
+      ])
+    })
+
+    it("grades nothing and starts no verifier when no session had finished", async () => {
+      const fixture = await piFixture(4)
+      const [first] = fixture.caseIds
+      const base = piExecutor({ timeoutCaseId: "none", completedAssistantMessages: 0 })
+      const { requests, executor } = recording({
+        ...base,
+        execute: (request, options) =>
+          request.operation === "runner"
+            ? Promise.resolve({
+                kind: "unavailable" as const,
+                code: "STORAGE_FAILED" as const,
+                retryable: false,
+              })
+            : base.execute(request, options),
+      })
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        execute: executor,
+      })
+
+      expect(result).toMatchObject({
+        kind: "stopped",
+        reason: "partial",
+        cause: "runner_unavailable",
+      })
+      expect(await outcomesOf(result)).toEqual([])
+      expect(requests).toEqual([`runner:${first}`])
+    })
+
+    const PASSED = { kind: "binary", value: true } as const
+    const TRANSPORT = { kind: "unknown", reason: "agent_transport" } as const
+
+    /**
+     * Every transport reason ends the loop at the same place as the cost and budget reasons. A
+     * session that failed at transport level keeps the outcome it has today, and a session that
+     * finished between the failures is graded.
+     */
+    it.each([
+      {
+        cause: "transport_streak",
+        fixture: () => piFixture(4, undefined, 2),
+        probes: [true, true],
+        failing: [1, 2],
+        expected: [PASSED, TRANSPORT, TRANSPORT],
+      },
+      {
+        cause: "transport_total",
+        fixture: () => piFixture(4, undefined, 3, { maxTransportFailures: 2 }),
+        probes: [true],
+        failing: [0, 2],
+        expected: [TRANSPORT, PASSED, TRANSPORT],
+      },
+      {
+        cause: "transport_outage",
+        fixture: () => piFixture(4, 30),
+        probes: [],
+        failing: [1],
+        expected: [PASSED, TRANSPORT],
+      },
+      {
+        cause: "transport_wait_ceiling",
+        fixture: () => piFixture(4, 100, undefined, { transportWaitTotalSeconds: 50 }),
+        probes: [false, true],
+        failing: [0, 2],
+        expected: [TRANSPORT, PASSED, TRANSPORT],
+      },
+    ] as const)("grades them when the run stops for $cause", async (scenario) => {
+      const fixture = await scenario.fixture()
+      const ports = recordingPorts(scenario.probes)
+      const { requests, executor } = recording(
+        piExecutor({
+          timeoutCaseId: "none",
+          completedAssistantMessages: 0,
+          transportCaseIds: scenario.failing.map((index) => fixture.caseIds[index] as string),
+        }),
+      )
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        transportWait: ports.ports,
+        execute: executor,
+      })
+
+      expect(result).toMatchObject({ kind: "stopped", reason: "partial", cause: scenario.cause })
+      expect(await outcomesOf(result)).toEqual(
+        scenario.expected.map((outcome, index) => ({ case_id: fixture.caseIds[index], outcome })),
+      )
+      // One session for each outcome, and one verdict for each session that finished.
+      expect(requests.filter((key) => key.startsWith("runner:"))).toHaveLength(
+        scenario.expected.length,
+      )
+      expect(requests.filter((key) => key.startsWith("verifier:"))).toEqual(
+        scenario.expected.flatMap((outcome, index) =>
+          outcome === PASSED ? [`verifier:${fixture.caseIds[index]}`] : [],
+        ),
+      )
+    })
+
+    it("grades them when a later task is over the size limit of the runner", async () => {
+      const fixture = await piFixture(4)
+      const [first, second, third] = fixture.caseIds
+      const { requests, executor } = recording(
+        piExecutor({ timeoutCaseId: "none", completedAssistantMessages: 0 }),
+      )
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        // One byte over the 131071 bytes a Pi instruction may have.
+        privateCases: fixture.input.privateCases.map((privateCase) =>
+          privateCase.case_id === third
+            ? { ...privateCase, instruction: "x".repeat(131_072) }
+            : privateCase,
+        ),
+        execute: executor,
+      })
+
+      expect(result).toMatchObject({
+        kind: "stopped",
+        reason: "partial",
+        cause: "instruction_unrepresentable",
+      })
+      expect(await outcomesOf(result)).toEqual([
+        { case_id: first, outcome: PASSED },
+        { case_id: second, outcome: PASSED },
+      ])
+      expect(requests).toEqual([
+        `runner:${first}`,
+        `runner:${second}`,
+        `verifier:${first}`,
+        `verifier:${second}`,
+      ])
+    })
+
+    it("keeps the first stop reason and today's outcomes when the verifier is lost while grading", async () => {
+      const fixture = await piFixture(4)
+      const [first, second, third] = fixture.caseIds
+      if (third === undefined) throw new Error("expected at least three cases")
+      const base = piExecutor({ timeoutCaseId: third, completedAssistantMessages: 0 })
+      const { requests, executor } = recording({
+        ...base,
+        execute: (request, options) =>
+          request.operation === "verifier"
+            ? Promise.resolve({
+                kind: "unavailable" as const,
+                code: "STORAGE_FAILED" as const,
+                retryable: false,
+              })
+            : base.execute(request, options),
+      })
+
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        execute: executor,
+      })
+
+      expect(result).toMatchObject({
+        kind: "stopped",
+        reason: "partial",
+        cause: "cost_unknown",
+        limitation: "Prior paid runner usage is unavailable; no fresh attempt started.",
+      })
+      // The timed-out session keeps the outcome it has today; the two finished sessions stay
+      // without one, which a consumer reads as missing, never as a pass or a failure.
+      expect(await gradesOf(result)).toEqual({
+        outcomes: [{ case_id: third, outcome: { kind: "unknown", reason: "agent_timeout" } }],
+        endedBy: "verifier_unavailable",
+      })
+      // The lost verifier is asked once, not once per finished session.
+      expect(requests.filter((key) => key.startsWith("verifier:"))).toEqual([`verifier:${first}`])
+      expect(requests).not.toContain(`verifier:${second}`)
+    })
+
+    /**
+     * Of five sessions, three finish and the fourth times out, so the fifth does not start. The
+     * event arrives in the second of the three verifier calls: the first verdict and the timeout
+     * are kept, and no third verifier starts.
+     */
+    async function gradeWithEvent(
+      duringSecondVerifier: (
+        controller: AbortController,
+        run: () => ReturnType<LocalDockerExecutor["execute"]>,
+      ) => ReturnType<LocalDockerExecutor["execute"]>,
+    ) {
+      const fixture = await piFixture(5)
+      const controller = new AbortController()
+      const base = piExecutor({
+        timeoutCaseId: fixture.caseIds[3] ?? "",
+        completedAssistantMessages: 0,
+      })
+      let verifiers = 0
+      const { requests, executor } = recording({
+        ...base,
+        execute: (request, options) => {
+          const run = () => base.execute(request, options)
+          if (request.operation !== "verifier" || ++verifiers !== 2) return run()
+          return duringSecondVerifier(controller, run)
+        },
+      })
+      const result = await executeTestArm({
+        ...fixture.input,
+        gradeFinishedOnStop: true,
+        signal: controller.signal,
+        execute: executor,
+      })
+      expect(result).toMatchObject({ kind: "stopped", reason: "partial", cause: "cost_unknown" })
+      return { fixture, requests, result }
+    }
+
+    it.each([
+      {
+        name: "a signal",
+        endedBy: "cancelled",
+        event: (
+          controller: AbortController,
+          run: () => ReturnType<LocalDockerExecutor["execute"]>,
+        ) => {
+          controller.abort("SIGINT")
+          return run()
+        },
+      },
+      {
+        name: "a signal whose cleanup is not confirmed",
+        endedBy: "cancelled_cleanup_pending",
+        event: async (controller: AbortController) => {
+          controller.abort("SIGINT")
+          return { kind: "unavailable", code: "STORAGE_FAILED", retryable: false } as const
+        },
+      },
+      {
+        name: "an error after a signal",
+        endedBy: "cancelled_cleanup_pending",
+        event: async (controller: AbortController) => {
+          controller.abort("SIGINT")
+          throw new Error("synthetic grader error")
+        },
+      },
+      {
+        name: "an error thrown by the grader",
+        endedBy: "grader_error",
+        event: async () => {
+          throw new Error("synthetic grader error")
+        },
+      },
+      {
+        name: "an execution conflict of the grader",
+        endedBy: "grader_error",
+        event: async () =>
+          ({ kind: "unavailable", code: "ATTEMPT_CONFLICT", retryable: false }) as const,
+      },
+    ])(
+      "ends only the grading on $name, and keeps the grades so far",
+      async ({ event, endedBy }) => {
+        const { fixture, requests, result } = await gradeWithEvent(event)
+        const [first, second, , fourth] = fixture.caseIds
+
+        expect(await gradesOf(result)).toEqual({
+          outcomes: [
+            { case_id: first, outcome: { kind: "binary", value: true } },
+            { case_id: fourth, outcome: { kind: "unknown", reason: "agent_timeout" } },
+          ],
+          endedBy,
+        })
+        expect(requests.filter((key) => key.startsWith("verifier:"))).toEqual([
+          `verifier:${first}`,
+          `verifier:${second}`,
+        ])
+        expect(requests.filter((key) => key.startsWith("runner:"))).toHaveLength(4)
+      },
+    )
+
+    it.each(["CREDENTIAL_LEAK_DETECTED", "CREDENTIAL_SCAN_FAILED"] as const)(
+      "still ends without grades when the grading reports %s",
+      async (code) => {
+        const { result } = await gradeWithEvent(async () => {
+          throw new LocalDockerStageError(code)
+        })
+        await expect(gradesOf(result)).rejects.toMatchObject({ code })
+      },
+    )
+
+    it("leaves a stopped arm as it is today when the caller does not ask for grading", async () => {
+      const fixture = await piFixture(4)
+      const [first, second] = fixture.caseIds
+      const { requests, executor } = recording(
+        piExecutor({ timeoutCaseId: second, completedAssistantMessages: 0 }),
+      )
+
+      const result = await executeTestArm({ ...fixture.input, execute: executor })
+
+      if (result.kind !== "stopped") throw new Error("expected a stopped arm")
+      expect(result.reason).toBe("partial")
+      expect(result).not.toHaveProperty("gradeFinished")
+      expect(result.partialOutcomes.map(({ case_id, outcome }) => ({ case_id, outcome }))).toEqual([
+        { case_id: second, outcome: { kind: "unknown", reason: "agent_timeout" } },
+      ])
+      expect(requests).toEqual([`runner:${first}`, `runner:${second}`])
+    })
+  })
+
   it("totals the ledger as the timed-out lower bound plus the completed attempt", async () => {
     const fixture = await piFixture()
 
@@ -3547,6 +4030,7 @@ async function piFixture(
       stageInputDigest: DIGEST,
       projectConfigDigest: DIGEST,
       armOrder: ["candidate", "baseline"],
+      firstArms: privateCases.map(() => "candidate"),
       harnessIdentities: {
         baseline: { harnessVersion: DIGEST, manifest: snapshot.manifest },
         candidate: { harnessVersion: DIGEST, manifest: snapshot.manifest },
@@ -4089,6 +4573,7 @@ async function pairedFixture() {
       stageInputDigest: DIGEST,
       projectConfigDigest: DIGEST,
       armOrder: ["candidate", "baseline"],
+      firstArms: privateCases.map(() => "candidate"),
       harnessIdentities: {
         baseline: { harnessVersion: DIGEST, manifest: snapshot.manifest },
         candidate: { harnessVersion: DIGEST, manifest: snapshot.manifest },

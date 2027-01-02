@@ -118,8 +118,8 @@ export function taskWorldWorkspaceVolumeCreateArgv(names: TaskWorldWorkspaceName
 }
 
 /** `nocopy`: Docker would otherwise copy image content at the mount point into an empty volume. */
-function volumeMount(volume: string, target: string): string {
-  return `type=volume,src=${volume},dst=${target},volume-nocopy=true`
+function volumeMount(volume: string, target: string, readOnly = false): string {
+  return `type=volume,src=${volume},dst=${target},volume-nocopy=true${readOnly ? ",readonly" : ""}`
 }
 
 export function taskWorldWorkspaceHolderCreateArgv(
@@ -182,10 +182,16 @@ export function taskWorldWorkspaceExecArgv(
  * The candidate's workspace mount and memory: the volume is its only workspace (no host bind), and
  * its cgroup, which tmpfs charges for the pages it writes, holds the whole mount beside the
  * process's own working set. Swap equals memory, so a full volume ends in ENOSPC, not swap or an
- * OOM kill that would hide the quota breach.
+ * OOM kill that would hide the quota breach. `readOnly` mounts the volume read-only, for a
+ * container that only uses what an earlier container left there.
  */
 export function taskWorldWorkspaceCandidateArgs(
-  input: Readonly<{ volume: string; target: string; workingSetBytes: number }>,
+  input: Readonly<{
+    volume: string
+    target: string
+    workingSetBytes: number
+    readOnly?: boolean
+  }>,
 ): string[] {
   if (!DOCKER_NAME.test(input.volume)) throw new TypeError("TASK_WORLD_WORKSPACE_NAME_INVALID")
   if (!/^\/[a-z0-9/_-]{1,63}$/u.test(input.target) || input.target.includes("//"))
@@ -195,7 +201,7 @@ export function taskWorldWorkspaceCandidateArgs(
   const memory = String(TASK_WORLD_WORKSPACE_MOUNT.bytes + input.workingSetBytes)
   return [
     "--mount",
-    volumeMount(input.volume, input.target),
+    volumeMount(input.volume, input.target, input.readOnly === true),
     "--memory",
     memory,
     "--memory-swap",

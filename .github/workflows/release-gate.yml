@@ -21,7 +21,8 @@ jobs:
   gate:
     name: Release gate / Linux
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # Two agent runs of at most 20 minutes each, and 25 minutes for all other steps.
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

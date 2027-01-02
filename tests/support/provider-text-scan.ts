@@ -30,6 +30,18 @@ export function providerTextIn(text: string): readonly string[] {
   return PROVIDER_TEXT_MARKERS.filter((marker) => text.includes(marker))
 }
 
+/** A run of base64 that is long enough to hold a marker. */
+const BASE64_RUN = /[A-Za-z0-9+/]{12,}={0,2}/gu
+
+/** The text and every text that is base64 inside it, at any depth. */
+export function decodedLayers(text: string, depth = 6): readonly string[] {
+  if (depth === 0) return [text]
+  const decoded = [...text.matchAll(BASE64_RUN)].map(([run]) =>
+    Buffer.from(run, "base64").toString("latin1"),
+  )
+  return [text, ...decoded.flatMap((inner) => decodedLayers(inner, depth - 1))]
+}
+
 /** Every file below `root` whose bytes hold a part of the key or of the provider's text. */
 export async function filesWithProviderText(root: string): Promise<{
   scanned: number

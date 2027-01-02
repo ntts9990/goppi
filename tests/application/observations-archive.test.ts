@@ -74,7 +74,10 @@ describe("portable private observation archives", () => {
     await expect(readPortableObservationArchive(archiveRoot, archive.archive_id)).resolves.toEqual(
       archive,
     )
-    expect(await readdir(join(archiveRoot, ".goppi"))).toEqual(["observation-archives"])
+    expect((await readdir(join(archiveRoot, ".goppi"))).sort()).toEqual([
+      ".gitignore",
+      "observation-archives",
+    ])
 
     const restored = await restorePortableObservationArchiveReadOnly(
       archiveRoot,
@@ -104,7 +107,10 @@ describe("portable private observation archives", () => {
     await expect(
       readBaselineObservation(destination, audit.observation_id),
     ).resolves.toBeUndefined()
-    expect(await readdir(join(destination, ".goppi"))).toEqual(["imported-observations"])
+    expect((await readdir(join(destination, ".goppi"))).sort()).toEqual([
+      ".gitignore",
+      "imported-observations",
+    ])
 
     const copiedCompletion = join(
       destination,

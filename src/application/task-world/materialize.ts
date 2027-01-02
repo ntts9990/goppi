@@ -6,20 +6,23 @@ import { z } from "zod"
 
 import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { calculateLengthPrefixedSha256 } from "../../content-addressing/length-prefixed-sha256.js"
-import { isSupportedTaskWorldPath } from "../../contracts/task-world-path.js"
 import { findTrustedGitExecutable } from "../../evalset/git-executable.js"
 import {
-  executeReadOnlyGitProcess,
   GitHistoryImportError,
   GitHistoryImportErrorCode,
   type ResourceLimitExceeded,
-  readGitBlobBatch,
 } from "../../evalset/git-read-process.js"
 import {
   canonicalizeGitRepositoryPath,
   createInventoryGitReadSession,
   readGitTopLevel,
 } from "../../evalset/git-read-runtime.js"
+import {
+  GitRegularTreeError,
+  type GitRegularTreeFile,
+  readGitRegularTree,
+  readVerifiedGitBlobs,
+} from "../../evalset/git-regular-tree.js"
 import { runWorkspaceGit } from "../../runtime/task-world-git-process.js"
 import {
   createTaskWorldDirectory,
@@ -28,16 +31,12 @@ import {
   publishTaskWorldGitStaging,
   writeTaskWorldBaseFile,
 } from "../../runtime/task-world-workspace-writer.js"
-import { createTaskWorldDraft, parseTreeEntry, TaskWorldDraftRequestSchema } from "./draft.js"
+import { createTaskWorldDraft, TaskWorldDraftError, TaskWorldDraftRequestSchema } from "./draft.js"
 import {
   type TaskWorldWorkspaceGit,
   taskWorldObjectFormat,
   taskWorldWorkspaceGit,
 } from "./workspace-git.js"
-
-const MAX_FILE_COUNT = 5_000
-const MAX_BLOB_BYTES = 8 * 1024 * 1024
-const MAX_TREE_BYTES = 64 * 1024 * 1024
 
 export const TaskWorldMaterializeRequestSchema = z
   .object({
@@ -242,68 +241,15 @@ export function validateOutputPath(input: string, sourceRoot: string): string {
   }
 }
 
-export type TreeFile = Readonly<{
-  mode: "100644" | "100755"
-  oid: string
-  size: number
-  path: string
-}>
+export type TreeFile = GitRegularTreeFile
 
+/** The base tree as `evalset/git-regular-tree.ts` admits it, refused with this feature's errors. */
 export function readSupportedTaskWorldTree(
   sourceRoot: string,
   baseCommit: string,
   session: ReturnType<typeof createInventoryGitReadSession>,
 ): Readonly<{ files: readonly TreeFile[]; byteCount: number }> {
-  return parseSupportedTree(
-    executeReadOnlyGitProcess(
-      sourceRoot,
-      ["ls-tree", "-r", "-z", "--full-tree", "--long", baseCommit],
-      session,
-    ),
-  )
-}
-
-function parseSupportedTree(
-  output: string,
-): Readonly<{ files: readonly TreeFile[]; byteCount: number }> {
-  const entries = output.split("\0").filter((entry) => entry.length > 0)
-  if (entries.length > MAX_FILE_COUNT) {
-    throwTreeLimit("task_world_file_count", entries.length, MAX_FILE_COUNT)
-  }
-  let byteCount = 0
-  const seen = new Set<string>()
-  const files = entries.map((entry): TreeFile => {
-    const parsed = parseTreeEntry(entry)
-    if (
-      parsed.type !== "blob" ||
-      (parsed.mode !== "100644" && parsed.mode !== "100755") ||
-      !isSupportedTaskWorldPath(parsed.path) ||
-      seen.has(parsed.path)
-    ) {
-      throw new TaskWorldMaterializeError("unsupported_tree_entry")
-    }
-    seen.add(parsed.path)
-    if (parsed.size > MAX_BLOB_BYTES)
-      throwTreeLimit("task_world_blob_bytes", parsed.size, MAX_BLOB_BYTES)
-    byteCount += parsed.size
-    if (!Number.isSafeInteger(byteCount) || byteCount > MAX_TREE_BYTES) {
-      throwTreeLimit("task_world_tree_bytes", byteCount, MAX_TREE_BYTES)
-    }
-    return { mode: parsed.mode, oid: parsed.oid, size: parsed.size, path: parsed.path }
-  })
-  return { files, byteCount }
-}
-
-function throwTreeLimit(name: string, value: number, limit: number): never {
-  throw new TaskWorldMaterializeError("resource_limit", undefined, undefined, {
-    name,
-    value,
-    limit,
-  })
-}
-
-function throwBlobReadFailure(): never {
-  throw new TaskWorldMaterializeError("blob_read_failed")
+  return withTaskWorldTreeErrors(() => readGitRegularTree(sourceRoot, baseCommit, session))
 }
 
 /**
@@ -317,40 +263,19 @@ export function readVerifiedTaskWorldBaseBlobs<
   files: readonly File[],
   session: ReturnType<typeof createInventoryGitReadSession>,
 ): { file: File; bytes: Buffer }[] {
-  let blobs: Buffer[]
-  try {
-    blobs = readGitBlobBatch(
-      repository,
-      files.map((file) => file.oid),
-      session,
-    )
-  } catch (cause) {
-    if (
-      cause instanceof GitHistoryImportError &&
-      cause.code === GitHistoryImportErrorCode.resource_limit
-    )
-      throw cause
-    throw new TaskWorldMaterializeError("blob_read_failed", undefined, cause)
-  }
-  if (blobs.length !== files.length) throwBlobReadFailure()
-  return files.map((file, index) => {
-    const bytes = blobs[index]
-    if (
-      bytes === undefined ||
-      bytes.byteLength !== file.size ||
-      gitBlobOid(bytes, file.oid.length) !== file.oid
-    )
-      throwBlobReadFailure()
-    return { file, bytes }
-  })
+  return withTaskWorldTreeErrors(() => readVerifiedGitBlobs(repository, files, session))
 }
 
-function gitBlobOid(bytes: Buffer, length: number): string {
-  const algorithm = length === 64 ? "sha256" : "sha1"
-  return createHash(algorithm)
-    .update(`blob ${bytes.byteLength}\0`, "utf8")
-    .update(bytes)
-    .digest("hex")
+/** Keeps the error each tree refusal had before the shared reader owned the rule. */
+function withTaskWorldTreeErrors<Result>(read: () => Result): Result {
+  try {
+    return read()
+  } catch (cause) {
+    if (!(cause instanceof GitRegularTreeError)) throw cause
+    if (cause.code === "malformed_tree_entry")
+      throw new TaskWorldDraftError("unsupported_tree_entry")
+    throw new TaskWorldMaterializeError(cause.code, undefined, cause.cause, cause.limit)
+  }
 }
 
 /**

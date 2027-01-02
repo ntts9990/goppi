@@ -67,11 +67,32 @@ async function setup() {
 }
 
 describe("standalone A/A pair lifecycle", () => {
+  it("requires both statements for a new or interrupted Docker A/A pair", async () => {
+    const { root, plan } = await setup()
+    const input = { projectRoot: root, plan, alias: "gate" }
+    const denied = { code: "VERSION_ONLY_FOR_THE_GATE" }
+    await expect(runLocalAaPair(input)).rejects.toMatchObject(denied)
+    const first = await runLocalAaPair({ ...input, forSelfImprovementGate: true })
+    await rm(join(root, first.artifacts.completion))
+    await rm(join(root, first.artifacts.result))
+    factory.create.mockClear()
+    await expect(runLocalAaPair(input)).rejects.toMatchObject(denied)
+    await rm(join(root, ".goppi/aa-pairs/gate/plan.gate.json"))
+    await expect(runLocalAaPair({ ...input, forSelfImprovementGate: true })).rejects.toMatchObject(
+      denied,
+    )
+    expect(factory.create).not.toHaveBeenCalled()
+  })
   it.each(["opendir", "lstat"] as const)(
     "refuses a lost owner journal before dispatch or result publication (%s)",
     async (point) => {
       const { root, plan } = await setup()
-      const first = await runLocalAaPair({ projectRoot: root, plan, alias: "owner-loss" })
+      const first = await runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan,
+        alias: "owner-loss",
+      })
       await rm(join(root, first.artifacts.result))
       await rm(join(root, first.artifacts.completion))
       await rm(join(root, ".goppi/aa-pairs/owner-loss/observations"), { recursive: true })
@@ -87,7 +108,12 @@ describe("standalone A/A pair lifecycle", () => {
       }
 
       await expect(
-        runLocalAaPair({ projectRoot: root, plan, alias: "owner-loss" }),
+        runLocalAaPair({
+          forSelfImprovementGate: true,
+          projectRoot: root,
+          plan,
+          alias: "owner-loss",
+        }),
       ).rejects.toThrow("LOCAL_AA_HISTORY_INVALID")
       expect(point === "opendir" ? ownerOpenFault.armed : ownerResolverFault.armed).toBe(false)
       expect(factory.create).not.toHaveBeenCalled()
@@ -105,16 +131,21 @@ describe("standalone A/A pair lifecycle", () => {
     const { root, plan } = await createAaServiceFixture({ longCaseId: true })
     roots.push(root)
     const before = await snapshotFiles(root, ".goppi")
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "long" })).rejects.toThrow(
-      "LOCAL_AA_INPUT_INVALID",
-    )
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "long" }),
+    ).rejects.toThrow("LOCAL_AA_INPUT_INVALID")
     expect(await snapshotFiles(root, ".goppi")).toEqual(before)
     expect(factory.create).not.toHaveBeenCalled()
   })
 
   it("refuses even authenticated new history injected between validation and ownership", async () => {
     const { root, plan } = await setup()
-    const completed = await runLocalAaPair({ projectRoot: root, plan, alias: "between" })
+    const completed = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "between",
+    })
     const result = JSON.parse(await readFile(join(root, completed.artifacts.result), "utf8"))
     const observationPath = `.goppi/aa-pairs/between/observations/${result.process_observation_references[0].attempt_id}.json`
     const observation = await readFile(join(root, observationPath), "utf8")
@@ -129,9 +160,9 @@ describe("standalone A/A pair lifecycle", () => {
       return lease
     })
     factory.create.mockClear()
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "between" })).rejects.toThrow(
-      "LOCAL_AA_HISTORY_INVALID",
-    )
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "between" }),
+    ).rejects.toThrow("LOCAL_AA_HISTORY_INVALID")
     expect(factory.create).not.toHaveBeenCalled()
     await expect(stat(join(root, completed.artifacts.result))).rejects.toMatchObject({
       code: "ENOENT",
@@ -141,9 +172,9 @@ describe("standalone A/A pair lifecycle", () => {
   it("rejects scalar cases before creating keys, enrollment or an executor", async () => {
     const { root, plan } = await createAaServiceFixture({ scalar: true })
     roots.push(root)
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "scalar" })).rejects.toThrow(
-      "LOCAL_AA_INPUT_INVALID",
-    )
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "scalar" }),
+    ).rejects.toThrow("LOCAL_AA_INPUT_INVALID")
     expect(factory.create).not.toHaveBeenCalled()
     await expect(stat(join(root, ".goppi/local-integrity"))).rejects.toMatchObject({
       code: "ENOENT",
@@ -155,21 +186,36 @@ describe("standalone A/A pair lifecycle", () => {
     const { root, plan } = await setup()
     await storeLocalReference(root, "draft", "approved", plan.approved_draft)
     const authored = { ...plan, approved_draft: "approved" }
-    const first = await runLocalAaPair({ projectRoot: root, plan: authored, alias: "reference" })
+    const first = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan: authored,
+      alias: "reference",
+    })
     await rm(join(root, ".goppi/local-references/draft/approved.json"))
     factory.create.mockClear()
-    expect(await runLocalAaPair({ projectRoot: root, plan: authored, alias: "reference" })).toEqual(
-      first,
-    )
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "reference" })).rejects.toThrow(
-      "LOCAL_AA_IDENTITY_CONFLICT",
-    )
+    expect(
+      await runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan: authored,
+        alias: "reference",
+      }),
+    ).toEqual(first)
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "reference" }),
+    ).rejects.toThrow("LOCAL_AA_IDENTITY_CONFLICT")
     expect(factory.create).not.toHaveBeenCalled()
   })
 
   it("runs identical harness bindings, persists private-safe evidence, and replays frozen state", async () => {
     const { root, plan, fake } = await setup()
-    const first = await runLocalAaPair({ projectRoot: root, plan, alias: "one" })
+    const first = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "one",
+    })
     expect(first).toMatchObject({
       status: "complete",
       planned_pairs: 2,
@@ -209,6 +255,7 @@ describe("standalone A/A pair lifecycle", () => {
     await writeFile(join(root, "harness/tools/task-runner.mjs"), "changed working harness\n")
     factory.create.mockClear()
     const replay = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan,
       alias: "one",
@@ -221,22 +268,34 @@ describe("standalone A/A pair lifecycle", () => {
 
   it("rejects changed authoring and damaged committed references without execution", async () => {
     const { root, plan } = await setup()
-    await runLocalAaPair({ projectRoot: root, plan, alias: "two" })
+    await runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "two" })
     factory.create.mockClear()
     await expect(
-      runLocalAaPair({ projectRoot: root, plan: { ...plan, plan_id: "changed" }, alias: "two" }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan: { ...plan, plan_id: "changed" },
+        alias: "two",
+      }),
     ).rejects.toThrow("LOCAL_AA_IDENTITY_CONFLICT")
     const observations = join(root, ".goppi/aa-pairs/two/observations")
     const name = (await readdir(observations))[0]
     if (!name) throw new Error("expected observation")
     await rm(join(observations, name))
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "two" })).rejects.toThrow()
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "two" }),
+    ).rejects.toThrow()
     expect(factory.create).not.toHaveBeenCalled()
   })
 
   it("refuses a damaged frozen snapshot rather than using current harness bytes", async () => {
     const { root, plan } = await setup()
-    const result = await runLocalAaPair({ projectRoot: root, plan, alias: "snapshot" })
+    const result = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "snapshot",
+    })
     const enrollment = JSON.parse(await readFile(join(root, result.artifacts.enrollment), "utf8"))
     const target = join(
       root,
@@ -247,25 +306,32 @@ describe("standalone A/A pair lifecycle", () => {
     await writeFile(target, "export function runTask(){return 'tampered'}\n")
     await chmod(target, 0o444)
     factory.create.mockClear()
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "snapshot" })).rejects.toThrow()
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "snapshot" }),
+    ).rejects.toThrow()
     expect(factory.create).not.toHaveBeenCalled()
   })
 
   it("refuses a deleted committed result and supports only explicit valid partial finalization", async () => {
     const { root, plan } = await setup()
-    const first = await runLocalAaPair({ projectRoot: root, plan, alias: "three" })
+    const first = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "three",
+    })
     const resultPath = join(root, first.artifacts.result)
     const bytes = await readFile(resultPath)
     await rm(resultPath)
     factory.create.mockClear()
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "three" })).rejects.toThrow(
-      "LOCAL_AA_COMMITTED_RESULT_INVALID",
-    )
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "three" }),
+    ).rejects.toThrow("LOCAL_AA_COMMITTED_RESULT_INVALID")
     await writeFile(resultPath, bytes, { mode: 0o600 })
     await rm(join(root, first.artifacts.completion))
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "three" })).rejects.toThrow(
-      "LOCAL_AA_FINALIZATION_INCOMPLETE",
-    )
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "three" }),
+    ).rejects.toThrow("LOCAL_AA_FINALIZATION_INCOMPLETE")
     expect(await finalizeLocalAaPairCommit({ projectRoot: root, alias: "three" })).toEqual(first)
     expect(factory.create).not.toHaveBeenCalled()
   })
@@ -273,6 +339,7 @@ describe("standalone A/A pair lifecycle", () => {
   it("keeps the planned denominator when the budget stops one arm", async () => {
     const { root, plan, fake } = await setup()
     const result = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: root,
       alias: "budget",
       plan: { ...plan, rollout_budget: { max_runner_attempts: 1, max_cost_usd: 0 } },
@@ -303,11 +370,22 @@ describe("standalone A/A pair lifecycle", () => {
     })
     factory.create.mockReturnValue(fake.executor)
     await expect(
-      runLocalAaPair({ projectRoot: root, plan, alias: "prefix", signal: abort.signal }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan,
+        alias: "prefix",
+        signal: abort.signal,
+      }),
     ).rejects.toThrow()
     expect(fake.requests).toHaveLength(1)
     const firstAttempt = fake.requests[0]?.attempt_id
-    const resumed = await runLocalAaPair({ projectRoot: root, plan, alias: "prefix" })
+    const resumed = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "prefix",
+    })
     expect(resumed).toMatchObject({
       status: "partial",
       complete_pairs: 1,
@@ -333,7 +411,13 @@ describe("standalone A/A pair lifecycle", () => {
     })
     factory.create.mockReturnValue(fake.executor)
     await expect(
-      runLocalAaPair({ projectRoot: root, plan, alias: "program", signal: abort.signal }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan,
+        alias: "program",
+        signal: abort.signal,
+      }),
     ).rejects.toThrow()
     expect(fake.requests).toHaveLength(1)
     // As another goppi's fixed runner program would start the remaining cases.
@@ -342,9 +426,9 @@ describe("standalone A/A pair lifecycle", () => {
       .mockReturnValue(["--input-type=module", "-e", "another runner program"])
     const owner = vi.spyOn(ownerStore, "acquireLocalAaOwner")
     try {
-      await expect(runLocalAaPair({ projectRoot: root, plan, alias: "program" })).rejects.toThrow(
-        expect.objectContaining({ code: "LOCAL_AA_RUNNER_PROGRAM_CHANGED" }),
-      )
+      await expect(
+        runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "program" }),
+      ).rejects.toThrow(expect.objectContaining({ code: "LOCAL_AA_RUNNER_PROGRAM_CHANGED" }))
       // Refused before the pair's owner is taken.
       expect(owner).not.toHaveBeenCalled()
     } finally {
@@ -354,7 +438,7 @@ describe("standalone A/A pair lifecycle", () => {
     expect(fake.requests).toHaveLength(1)
     // The program that began the pair still finishes it.
     await expect(
-      runLocalAaPair({ projectRoot: root, plan, alias: "program" }),
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "program" }),
     ).resolves.toMatchObject({ status: "partial", complete_pairs: 1 })
   })
 
@@ -370,7 +454,13 @@ describe("standalone A/A pair lifecycle", () => {
     })
     factory.create.mockReturnValue(fake.executor)
     await expect(
-      runLocalAaPair({ projectRoot: root, plan, alias: "finished", signal: abort.signal }),
+      runLocalAaPair({
+        forSelfImprovementGate: true,
+        projectRoot: root,
+        plan,
+        alias: "finished",
+        signal: abort.signal,
+      }),
     ).rejects.toThrow()
     const requests = fake.requests.length
     const argv = vi
@@ -379,7 +469,12 @@ describe("standalone A/A pair lifecycle", () => {
     try {
       // No runner would start, so nothing would mix: the pair is finished from its record.
       await expect(
-        runLocalAaPair({ projectRoot: root, plan, alias: "finished" }),
+        runLocalAaPair({
+          forSelfImprovementGate: true,
+          projectRoot: root,
+          plan,
+          alias: "finished",
+        }),
       ).resolves.toMatchObject({ planned_pairs: 2 })
     } finally {
       argv.mockRestore()
@@ -398,7 +493,9 @@ describe("standalone A/A pair lifecycle", () => {
       },
     })
     factory.create.mockReturnValue(fake.executor)
-    await expect(runLocalAaPair({ projectRoot: root, plan, alias: "parsed" })).rejects.toThrow()
+    await expect(
+      runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "parsed" }),
+    ).rejects.toThrow()
     const directory = join(root, ".goppi/aa-pairs/parsed/outcomes")
     const before = await snapshotFiles(root, ".goppi/aa-pairs/parsed/outcomes")
     expect(await readdir(directory)).toHaveLength(1)
@@ -406,7 +503,12 @@ describe("standalone A/A pair lifecycle", () => {
       expect(JSON.parse(content)).not.toHaveProperty("answer")
     }
     crash = false
-    const result = await runLocalAaPair({ projectRoot: root, plan, alias: "parsed" })
+    const result = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "parsed",
+    })
     expect(result).toMatchObject({ status: "partial", complete_pairs: 1, missing_pairs: 1 })
     const after = await snapshotFiles(root, ".goppi/aa-pairs/parsed/outcomes")
     for (const [path, content] of before) expect(after.get(path)).toBe(content)
@@ -435,7 +537,12 @@ describe("standalone A/A pair lifecycle", () => {
     })
     factory.create.mockReturnValue(fake.executor)
 
-    const summary = await runLocalAaPair({ projectRoot: root, plan, alias: "refusal" })
+    const summary = await runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "refusal",
+    })
 
     expect(summary).toMatchObject({
       status: "partial",
@@ -473,6 +580,7 @@ describe("standalone A/A pair lifecycle", () => {
     expect(await readdir(join(root, ".goppi/aa-pairs/refusal/outcomes"))).toHaveLength(3)
 
     const replay = await runLocalAaPair({
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan,
       alias: "refusal",
@@ -502,7 +610,12 @@ describe("standalone A/A pair lifecycle", () => {
       },
     })
     factory.create.mockReturnValue(fake.executor)
-    const winner = runLocalAaPair({ projectRoot: root, plan, alias: "race" })
+    const winner = runLocalAaPair({
+      forSelfImprovementGate: true,
+      projectRoot: root,
+      plan,
+      alias: "race",
+    })
     await Promise.race([
       started,
       winner.then(() => {
@@ -510,9 +623,9 @@ describe("standalone A/A pair lifecycle", () => {
       }),
     ])
     try {
-      await expect(runLocalAaPair({ projectRoot: root, plan, alias: "race" })).rejects.toThrow(
-        "LOCAL_AA_BUSY",
-      )
+      await expect(
+        runLocalAaPair({ forSelfImprovementGate: true, projectRoot: root, plan, alias: "race" }),
+      ).rejects.toThrow("LOCAL_AA_BUSY")
       await expect(readFile(join(root, ".goppi/aa-pairs/race/result.json"))).rejects.toMatchObject({
         code: "ENOENT",
       })

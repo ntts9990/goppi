@@ -8,6 +8,7 @@ import { canonicalJson } from "../../content-addressing/canonical-json.js"
 import { assignSplit } from "../../evalset/split.js"
 import {
   atomicWriteCanonicalJson,
+  ensureIgnoreFile,
   ensurePrivateProjectDirectory,
   ensurePrivateProjectJsonTemplate,
   readProjectFile,
@@ -105,6 +106,8 @@ export type LocalExampleResult = Readonly<{
     aa_plan_authoring: string
     native_plan_authoring: string
     docker_plan_authoring: string
+    comparison_native_plan_authoring: string
+    comparison_docker_plan_authoring: string
     synthetic_evidence: string
     task_runner: string
   }>
@@ -147,6 +150,8 @@ function localExamplePaths(scenario: LocalExampleScenario): LocalExampleResult["
     aa_plan_authoring: `${prefix}/aa-plan-authoring.json`,
     native_plan_authoring: `${prefix}/native-plan-authoring.json`,
     docker_plan_authoring: `${prefix}/docker-plan-authoring.json`,
+    comparison_native_plan_authoring: `${prefix}/comparison-native-plan-authoring.json`,
+    comparison_docker_plan_authoring: `${prefix}/comparison-docker-plan-authoring.json`,
     synthetic_evidence: `${prefix}/evidence/synthetic-hypothesis.json`,
     task_runner: "harness/tools/task-runner.mjs",
   }
@@ -163,6 +168,14 @@ async function jsonTemplates(scenario: LocalExampleScenario, limits: ExampleTime
     [paths.proposal_import, proposalSpec(scenario, proposalId, paths.synthetic_evidence)],
     [paths.docker_plan_authoring, dockerPlanSpec(evalsetId, proposalId, scenario, limits)],
     [paths.native_plan_authoring, await nativePlanSpec(evalsetId, proposalId, scenario, limits)],
+    [
+      paths.comparison_docker_plan_authoring,
+      comparisonDockerPlanSpec(evalsetId, proposalId, scenario, limits),
+    ],
+    [
+      paths.comparison_native_plan_authoring,
+      await comparisonNativePlanSpec(evalsetId, proposalId, scenario, limits),
+    ],
     [paths.aa_plan_authoring, await nativeAaPlanSpec(evalsetId, proposalId, scenario, limits)],
   ] as const
 }
@@ -230,6 +243,7 @@ export async function fillLocalExampleApproval(
   const current = canonicalJson(await readProjectJson(projectRoot, paths.evalset_approval))
   if (current === canonicalJson(filled)) return "already_filled"
   if (current !== canonicalJson(template)) throw new LocalExampleError("EXAMPLE_TEMPLATE_CHANGED")
+  await ensureIgnoreFile(projectRoot, paths.evalset_approval)
   await atomicWriteCanonicalJson({
     target: await resolveProjectArtifactPath(projectRoot, paths.evalset_approval),
     value: filled,
@@ -425,11 +439,11 @@ function proposalSpec(scenario: LocalExampleScenario, proposalId: string, eviden
 function dockerPlanSpec(
   evalsetId: string,
   proposalId: string,
-  scenario: LocalExampleScenario,
+  _scenario: LocalExampleScenario,
   limits: ExampleTimeLimits,
 ) {
-  const plan = {
-    schema: "goppi.local_docker_cycle_plan_authoring.v1",
+  return {
+    schema: "goppi.local_docker_cycle_plan_authoring.v5",
     plan_id: `${proposalId}-plan`,
     approved_draft: evalsetId,
     proposal: proposalId,
@@ -460,7 +474,7 @@ function dockerPlanSpec(
     },
     repeats: 1,
     measurement_policy: {
-      schema: "goppi.measurement_policy.v1",
+      schema: "goppi.measurement_policy.v2",
       profile: "stable",
       expected_repeats: 1,
       stable_claims: [
@@ -472,9 +486,20 @@ function dockerPlanSpec(
         "data_completeness",
         "selection_validity",
       ],
+      primary_metric: {
+        kind: "paired_binary_task_success_rate",
+        success_source: "independent_verifier",
+        analysis_unit: "case",
+        contrast: "candidate_minus_baseline",
+      },
       primary_inference_repeat_index: 0,
       confirmation: { mode: "disabled" },
-      fixed_horizon: { alpha: 0.05, non_inferiority_margin: 0.1, minimum_pairs: 12 },
+      fixed_horizon: {
+        alpha: 0.05,
+        minimum_meaningful_improvement: 0.05,
+        non_inferiority_margin: 0.1,
+        minimum_pairs: 12,
+      },
       completeness: { maximum_case_drop_rate: 0 },
       aa: { alpha: 0.05, minimum_splits: 20, minimum_agreement: 0.8 },
     },
@@ -495,25 +520,6 @@ function dockerPlanSpec(
           { claim_id: "non_regression", effect: "disqualifying" },
           { claim_id: "confirmation_readiness", effect: "validity" },
         ],
-      },
-    },
-  }
-  if (scenario !== "policy-better") return plan
-  return {
-    ...plan,
-    schema: "goppi.local_docker_cycle_plan_authoring.v3",
-    measurement_policy: {
-      ...plan.measurement_policy,
-      schema: "goppi.measurement_policy.v2",
-      primary_metric: {
-        kind: "paired_binary_task_success_rate",
-        success_source: "independent_verifier",
-        analysis_unit: "case",
-        contrast: "candidate_minus_baseline",
-      },
-      fixed_horizon: {
-        ...plan.measurement_policy.fixed_horizon,
-        minimum_meaningful_improvement: 0.05,
       },
     },
   }
@@ -725,6 +731,61 @@ export class LocalExampleError extends Error {
   }
 }
 
+const COMPARISON_MEASUREMENT_POLICY_V3 = {
+  schema: "goppi.measurement_policy.v3",
+  question: "improvement",
+  one_means: "pass",
+  error_per_direction: "0.05",
+  improvement_threshold: "0.05",
+  missing_outcomes: "count_against_candidate",
+  minimum_pairs: 12,
+  maximum_case_drop_rate: "0",
+} as const
+
+const COMPARISON_GATE_POLICY = {
+  schema: "goppi.gate_claim_policy.v1",
+  required_claims: {
+    same_batch: [],
+    held_in: [
+      { claim_id: "data_completeness", effect: "validity" },
+      { claim_id: "target_improvement", effect: "disqualifying" },
+    ],
+    held_out: [],
+  },
+} as const
+
+function comparisonDockerPlanSpec(
+  evalsetId: string,
+  proposalId: string,
+  scenario: LocalExampleScenario,
+  limits: ExampleTimeLimits,
+) {
+  const base = dockerPlanSpec(evalsetId, proposalId, scenario, limits)
+  return {
+    ...base,
+    plan_id: `${proposalId}-comparison-docker-plan`,
+    measurement_policy: COMPARISON_MEASUREMENT_POLICY_V3,
+    independence_declared: true,
+    gate_policy: COMPARISON_GATE_POLICY,
+  }
+}
+
+async function comparisonNativePlanSpec(
+  evalsetId: string,
+  proposalId: string,
+  scenario: LocalExampleScenario,
+  limits: ExampleTimeLimits,
+) {
+  const base = await nativePlanSpec(evalsetId, proposalId, scenario, limits)
+  return {
+    ...base,
+    plan_id: `${proposalId}-comparison-native-plan`,
+    measurement_policy: COMPARISON_MEASUREMENT_POLICY_V3,
+    independence_declared: true,
+    gate_policy: COMPARISON_GATE_POLICY,
+  }
+}
+
 async function nativePlanSpec(
   evalsetId: string,
   proposalId: string,
@@ -736,7 +797,7 @@ async function nativePlanSpec(
   const nodeDigest = inspectedExecutable.contentDigest
   const executable = { path: process.execPath, content_digest: nodeDigest }
   return {
-    schema: "goppi.local_native_cycle_plan_authoring.v1",
+    schema: "goppi.local_native_cycle_plan_authoring.v2",
     backend: "native",
     plan_id: `${proposalId}-native-plan`,
     approved_draft: evalsetId,

@@ -109,7 +109,7 @@ export function openLedger({
   function requireSameConditions() {
     if (ledger.model === undefined || ledger.artifact === undefined)
       refuse(
-        `The ledger ${path} does not show which --model and --artifact the earlier runs used, because an older version of this example made it. To complete this plan, use that version with the same options. Or grade the submissions that you have. ${restart}`,
+        `The ledger ${path} does not show which --model and --artifact the earlier runs used, because an older version of this example made it. To complete this plan, use that version with the same options. Or grade the submissions that you have. The grading closes the empty slots, and no later run can fill them. ${restart}`,
       )
     if (ledger.model !== conditions.model || ledger.artifact !== conditions.artifact)
       refuse(
@@ -199,7 +199,9 @@ function readLedger(path) {
         typeof run?.slot === "string" &&
         OUTCOMES.includes(run.outcome) &&
         isCount(run.reserved) &&
-        (run.used === null || isCount(run.used)),
+        (run.used === null || isCount(run.used)) &&
+        // An older ledger, a failed run, and a run that has not ended have no model.
+        (run.model === undefined || run.model === null || typeof run.model === "string"),
     )
   return complete ? ledger : undefined
 }

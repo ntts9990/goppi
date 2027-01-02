@@ -242,6 +242,7 @@ export function createClaudeAgentCaptureController(
   input: Readonly<{
     maxSteps: number
     abortController: AbortController
+    hasOutcome?: boolean
   }>,
 ): AgentRunnerCaptureController {
   const decoder = new TextDecoder("utf-8", { fatal: true })
@@ -272,9 +273,13 @@ export function createClaudeAgentCaptureController(
         event,
       })
       events.push(capture)
-      // Claude Code retries a refused API key up to ten times. The key does not change, so the
-      // first refusal ends the attempt.
-      if (isRetryEvent(event) && isRefusal(claudeError([capture]))) input.abortController.abort()
+      // Claude Code can retry a refused request up to ten times. The key, the account and the model
+      // do not change, so the first refusal ends the attempt.
+      if (
+        isRetryEvent(event) &&
+        providerStop(claudeError([capture]), input.hasOutcome) !== undefined
+      )
+        input.abortController.abort()
       if (event.type === "assistant") turnStarts += 1
     } catch {
       fail()
@@ -533,7 +538,13 @@ export const claudeCodeNativeAgentRunner: AgentRunnerAdapter = Object.freeze({
  * What the model did with a correct stream is not judged here; `parseClaudeAgentExecution` does.
  */
 export function reportClaudeNativeRun(
-  input: Readonly<{ context: unknown; capture: AgentRunnerCapture; end: RunnerProcessEnd }>,
+  input: Readonly<{
+    context: unknown
+    capture: AgentRunnerCapture
+    end: RunnerProcessEnd
+    errorOutput: string | null
+    hasOutcome?: boolean
+  }>,
 ): RunnerReport {
   const context = ClaudeAgentTraceContextSchema.parse(input.context)
   const state = CaptureStateSchema.parse(input.capture.captures)
@@ -549,6 +560,8 @@ export function reportClaudeNativeRun(
     cliVersion: version.data,
     error,
     end: input.end,
+    errorOutput: input.errorOutput,
+    hasOutcome: input.hasOutcome,
     capture: input.capture,
   })
   // A killed process is Goppi's doing, so its events do not say how the agent ended.
@@ -590,6 +603,8 @@ function nativeRunStop(
     cliVersion: string | undefined
     error: ClaudeError | undefined
     end: RunnerProcessEnd
+    errorOutput: string | null
+    hasOutcome: boolean | undefined
     capture: AgentRunnerCapture
   }>,
 ): RunnerStop | undefined {
@@ -605,10 +620,16 @@ function nativeRunStop(
       return "tools_changed"
     if (effective.kind !== "supported" || effective.sessionId !== context.claude_session_id)
       return "output_changed"
-    if (needsWorkspace(input.error)) return "workspace_required"
-    if (isRefusal(input.error)) return "api_key_refused"
+    const refused = providerStop(input.error, input.hasOutcome)
+    if (refused !== undefined) return refused
   }
   const terminals = state.events.filter((capture) => capture.event.type === "result")
+  if (
+    state.events.length === 0 &&
+    input.end.kind === "failed" &&
+    needsBubblewrap(input.errorOutput)
+  )
+    return "bubblewrap_required"
   // A CLI that crashed or refused its options left out the result for that reason.
   if (input.end.kind === "failed" && terminals.length === 0) return "cli_failed"
   if (state.unreadable_line === true) return "output_changed"
@@ -706,7 +727,32 @@ function claudeError(events: readonly CaptureEnvelope[]): ClaudeError | undefine
     .find((value) => value !== undefined)
   if (kind === undefined && status === undefined) return undefined
   const text = field(result, "result")
-  return { kind, status, text: typeof text === "string" ? text : "" }
+  return {
+    kind:
+      kind === "unknown" && status === undefined && endedStartedAnswer(events, message)
+        ? "error_after_answer_start"
+        : kind,
+    status,
+    text: typeof text === "string" ? text : "",
+  }
+}
+
+/**
+ * Whether the CLI wrote this error message directly after a part of an answer. The provider can end
+ * an answer that it started with an error. The CLI then names no kind and no HTTP status.
+ */
+function endedStartedAnswer(
+  events: readonly CaptureEnvelope[],
+  message: z.infer<typeof JsonEventSchema> | undefined,
+): boolean {
+  if (message === undefined || field(message, "api_error") != null) return false
+  const before = events
+    .slice(
+      0,
+      events.findIndex(({ event }) => event === message),
+    )
+    .findLast(({ event }) => event.type === "assistant" || event.type === "user")?.event
+  return before?.type === "assistant" && !isCliMessage(before)
 }
 
 function field(event: z.infer<typeof JsonEventSchema> | undefined, name: string): unknown {
@@ -719,6 +765,24 @@ const REFUSED_KINDS: ReadonlySet<RunnerErrorKind> = new Set([
   "oauth_org_not_allowed",
   "account_on_hold",
 ])
+
+/**
+ * The refusal of the provider that every later case of the run would get too. A balance can also end
+ * in the middle of a run. A stop would then leave out every later case, and those cases cost only the
+ * time of a request, so a refused payment or model stops only a run without an outcome.
+ */
+function providerStop(error: ClaudeError | undefined, hasOutcome = false): RunnerStop | undefined {
+  if (needsWorkspace(error)) return "workspace_required"
+  if (isRefusal(error)) return "api_key_refused"
+  if (hasOutcome) return undefined
+  // A provider can also refuse an account without credit with HTTP 400. The CLI names the kind from
+  // the text of the error. With another status, that text can be a part of the case.
+  if (error?.status === 402 || (error?.status === 400 && error.kind === "billing_error"))
+    return "billing_refused"
+  // The CLI calls each HTTP 404 `model_not_found`, also that of a wrong address.
+  if (error?.status === 404) return "model_not_found"
+  return undefined
+}
 
 function isRefusal(error: ClaudeError | undefined): boolean {
   return (
@@ -737,6 +801,16 @@ function isRefusal(error: ClaudeError | undefined): boolean {
  */
 function needsWorkspace(error: ClaudeError | undefined): boolean {
   return error?.status === 400 && error.text.includes("anthropic-workspace-id")
+}
+
+/**
+ * Claude Code on Linux does not start with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` when it finds no
+ * bubblewrap. It then prints this line and no event.
+ */
+const NO_BUBBLEWRAP = "Claude Code could not start: bubblewrap is required "
+
+function needsBubblewrap(errorOutput: string | null): boolean {
+  return errorOutput?.split("\n").some((line) => line.startsWith(NO_BUBBLEWRAP)) ?? false
 }
 
 function isRetryEvent(event: z.infer<typeof JsonEventSchema>): boolean {

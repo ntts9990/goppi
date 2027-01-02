@@ -81,6 +81,12 @@ describe("stage reason explanations", () => {
     expect(explanation?.nextAction.length ?? 0).toBeGreaterThan(0)
   })
 
+  it("leaves the limit of a run that its budget stopped to a person", () => {
+    const next = explainStageReason("budget_stop")?.nextAction
+    expect(next).toContain("a person must decide whether to start a new run and which limit it has")
+    expect(next).not.toMatch(/raise|larger|increase/u)
+  })
+
   it("separates a failed disqualifying claim from a failed validity claim", () => {
     // Given
     const disqualifying = withStageReasons("screened", ["disqualifying_claim_failed"])

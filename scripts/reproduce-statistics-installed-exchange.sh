@@ -63,8 +63,13 @@ if (!plan.verifier.argv[1].includes(before)) throw new Error('synthetic verifier
 plan.verifier.argv[1] = plan.verifier.argv[1].replace(before, after)
 fs.writeFileSync(path, JSON.stringify(plan))
 NODE
-  "$goppi_bin" config plan seal --spec .goppi/examples/local/better/native-plan-authoring.json --human > "$artifact_dir/plan.txt"
-  "$goppi_bin" cycle --plan synthetic-local-better-proposal-v1-native-plan --run statistics-missing-1 --json > "$artifact_dir/cycle.json"
+  # The pinned historical CLI predates the gate declaration. Ask the selected CLI for its usage.
+  set --
+  if "$goppi_bin" config --help | grep -q -- '--for-self-improvement-gate'; then
+    set -- --for-self-improvement-gate
+  fi
+  "$goppi_bin" config plan seal --spec .goppi/examples/local/better/native-plan-authoring.json "$@" --human > "$artifact_dir/plan.txt"
+  "$goppi_bin" cycle --plan synthetic-local-better-proposal-v1-native-plan --run statistics-missing-1 "$@" --json > "$artifact_dir/cycle.json"
   "$goppi_bin" run export-paired --run statistics-missing-1 --output "$artifact_dir/exchange" --exchange-format v2 --assignment-salt-output "$artifact_dir/private-salt" --json > "$artifact_dir/export.json"
   "$goppi_bin" run verify-paired --input "$artifact_dir/exchange" --json > "$artifact_dir/verify.json"
 )

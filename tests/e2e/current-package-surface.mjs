@@ -1,6 +1,18 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import {
+  appendFile,
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -8,6 +20,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import ts from "typescript"
 
 import { installConsumerDependencies } from "./consumer-install.mjs"
+import { PI_COMMANDS } from "./installed-surface.mjs"
+import { installedVersionLine, tarballDirHash } from "./package-dir-hash.mjs"
 import { releaseTarballIn } from "./release-tarball.mjs"
 
 const retiredRootRuntimeExports = Object.freeze([
@@ -74,9 +88,10 @@ try {
   await writeFile(join(unrelatedCwd, "package.json"), '{"name":"unrelated","version":"9.9.9"}')
   const version = spawnSync(bin, ["--version"], { cwd: unrelatedCwd, encoding: "utf8" })
   assert.equal(version.status, 0)
-  assert.equal(version.stdout, `${packageJson.name} ${packageJson.version}\n`)
+  assert.equal(version.stdout, await installedVersionLine(packageRoot))
   assert.equal(version.stderr, "")
   assert.deepEqual(await readdir(unrelatedCwd), ["package.json"])
+  await assertVersionCode(consumerRoot, packageTarball)
   const help = spawnSync(bin, ["--help"], { cwd: consumerRoot, encoding: "utf8" })
   assert.equal(help.status, 0)
   assert.match(help.stdout, /goppi <command>/)
@@ -331,14 +346,6 @@ function declarationPathForSpecifier(importer, specifier) {
 async function verifyExtensionHosts(packageRoot, cwd) {
   const module = await import(pathToFileURL(join(packageRoot, "dist/extension.mjs")).href)
   assert.equal(typeof module.default, "function")
-  const expected = [
-    "goppi-init",
-    "goppi-doctor",
-    "goppi-evaluate",
-    "goppi-report",
-    "goppi-runs",
-    "goppi-cancel",
-  ]
   let evaluated
   for (const hostKind of ["pi", "omp-compatible"]) {
     const commands = new Map()
@@ -352,7 +359,7 @@ async function verifyExtensionHosts(packageRoot, cwd) {
         messages.push(message)
       },
     })
-    assert.deepEqual([...commands.keys()], expected, hostKind)
+    assert.deepEqual([...commands.keys()], PI_COMMANDS, hostKind)
     const evaluate = commands.get("goppi-evaluate")
     assert.notEqual(evaluate, undefined)
     const returned = await evaluate.handler("", {
@@ -372,5 +379,63 @@ async function verifyExtensionHosts(packageRoot, cwd) {
     assert.equal(refused.code, "PROJECT_UNTRUSTED")
   }
   assert.notEqual(evaluated, undefined)
-  return { ...evaluated, commands: expected }
+  return { ...evaluated, commands: PI_COMMANDS }
+}
+
+/**
+ * The code number that `goppi --version` prints for the same package in another folder and after its
+ * files changed. Each case starts from a new copy of the installed files.
+ */
+async function assertVersionCode(consumerRoot, tarball) {
+  const code = async (change, { cwd = consumerRoot, shell = '"$0" "$1" --version' } = {}) => {
+    const root = await mkdtemp(join(temporaryRoot, "code-"))
+    const target = join(root, "node_modules/@ntts9990/goppi")
+    await cp(join(consumerRoot, "node_modules"), join(root, "node_modules"), {
+      recursive: true,
+      verbatimSymlinks: true,
+    })
+    await change?.(target)
+    const argv = ["-c", shell, process.execPath, join(target, "dist/cli.mjs")]
+    const run = spawnSync("bash", argv, { cwd, encoding: "utf8" })
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(run.stderr, "")
+    return /^@ntts9990\/goppi \S+ \(code ([0-9a-f]{12}|unknown)\)\n$/u.exec(run.stdout)?.[1]
+  }
+  const installed = (await tarballDirHash(tarball)).slice(0, 12)
+  assert.equal(await code(), installed, "another folder")
+  assert.equal(await code((root) => chmod(join(root, "README.md"), 0o600)), installed, "file mode")
+
+  const changes = {
+    "edited code": (root) => appendFile(join(root, "dist/index.mjs"), "\n"),
+    "edited document": (root) => appendFile(join(root, "README.md"), "\n"),
+    "added file": (root) => writeFile(join(root, "dist/added.mjs"), ""),
+    "deleted file": (root) => rm(join(root, "docs/MCP.md")),
+  }
+  const seen = new Set([installed])
+  for (const [name, change] of Object.entries(changes)) {
+    const changed = await code(change)
+    assert.match(changed ?? "", /^[0-9a-f]{12}$/u, name)
+    assert.equal(seen.has(changed), false, `${name} must change the number`)
+    seen.add(changed)
+  }
+  const unknown = {
+    "source checkout": (root) => mkdir(join(root, "src")),
+    "symbolic link": (root) => symlink("README.md", join(root, "LINK.md")),
+    "no manifest": (root) => rm(join(root, "package.json")),
+    "another version": (root) =>
+      writeFile(
+        join(root, "package.json"),
+        '{"name":"@ntts9990/goppi","version":"9.9.9","type":"module"}',
+      ),
+  }
+  // Root can read a file that has no read permission.
+  if (process.getuid?.() !== 0)
+    unknown["unreadable file"] = (root) => chmod(join(root, "README.md"), 0)
+  for (const [name, change] of Object.entries(unknown))
+    assert.equal(await code(change), "unknown", name)
+
+  const removedDirectory = 'mkdir gone && cd gone && rmdir ../gone && "$0" "$1" --version'
+  assert.equal(await code(undefined, { shell: removedDirectory, cwd: temporaryRoot }), installed)
+  const closedPipe = 'set -o pipefail; "$0" "$1" --version | true && "$0" "$1" --version'
+  assert.equal(await code(undefined, { shell: closedPipe }), installed)
 }

@@ -154,7 +154,7 @@ describe("the advice of a refused submission", () => {
       "Correct the listed options",
     ],
     [
-      "a repo_head artifact",
+      "a repo_head artifact for a case that takes a text",
       file({
         artifact: {
           kind: "repo_head",
@@ -164,9 +164,9 @@ describe("the advice of a refused submission", () => {
         },
       }),
       {},
-      "EXTERNAL_PAIRED_REPO_HEAD_NOT_GRADED",
+      "EXTERNAL_PAIRED_ARTIFACT_KIND_MISMATCH",
       undefined,
-      "You can submit a final_answer or patch artifact for the slot.",
+      "Case one takes a final_answer or patch artifact.",
     ],
   ])(
     "tells what to correct for %s, and then takes the file",

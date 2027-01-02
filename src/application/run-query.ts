@@ -1,9 +1,14 @@
 import type { z } from "zod"
-
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import { LocalAliasSchema } from "../contracts/local-alias.js"
 import { partitionForDevelopmentStage } from "../evalset/stage-partition.js"
 import { loadApprovedEvalset } from "../evalset/storage.js"
+import {
+  assertNotRemovedGoppiDocumentVersion,
+  assertNotRemovedGoppiDocumentWithPolicy,
+  DocumentVersionError,
+  V2_CONTINUE_UNSTATED_LOCK_ADVICE,
+} from "../measurement/document-version.js"
 import { PACKAGE_NAME, PACKAGE_VERSION } from "../package-info.js"
 import {
   ProjectArtifactTooLargeError,
@@ -19,6 +24,7 @@ import { isMissing } from "../project/private-filesystem.js"
 import { loadStoredProposal } from "../proposals/load.js"
 import { PiInstallationError } from "../runtime/pi-installation.js"
 import { type ApplicationCommandResult, sealApplicationCommandResult } from "./command-contracts.js"
+import { localRunViewCauses, unreadableLocalRunViewRefusal } from "./command-presentation.js"
 import { projectExecutionState } from "./execution-state.js"
 import { projectRunAttemptDiagnostics } from "./live-execution/attempt-diagnostics.js"
 import {
@@ -31,17 +37,22 @@ import {
   LocalRunInventoryPresenceError,
   verifyLocalRunInventoryPresence,
 } from "./live-execution/inventory-presence.js"
-import { loadLocalCyclePlan } from "./live-execution/local-plan.js"
+import { isLocalNativeCyclePlan, loadLocalCyclePlan } from "./live-execution/local-plan.js"
 import { NativePiIdentityError } from "./live-execution/native-pi-identity.js"
 import {
   calculateLocalNativeRequiredRuns,
   validateLocalNativePlanResources,
 } from "./live-execution/native-preparation.js"
+import {
+  checkExecutionPolicy,
+  hasReservationGate,
+  PlanPolicyError,
+} from "./live-execution/plan-policy.js"
 import { validateLocalDockerPlanResources } from "./live-execution/preparation.js"
 import { resolveLocalPlanReference } from "./live-execution/references.js"
 import { defaultLocalRunAlias } from "./live-execution/run-alias.js"
 import { projectLocalRunClassification } from "./live-execution/run-classification.js"
-import { loadLocalRunEvidenceContext } from "./live-execution/run-evidence.js"
+import { loadAuthenticatedRunEvidence } from "./live-execution/run-evidence.js"
 import {
   loadLocalRunReservation,
   loadLocalRunResult,
@@ -92,25 +103,43 @@ export async function executeReadQuery(
 ): Promise<ApplicationCommandResult> {
   const query = ReadQueryInputSchema.parse(input)
   const budget: ReadProjectByteBudget = { remainingBytes: QUERY_TOTAL_READ_BYTES }
-  switch (query.action) {
-    case "inspect_project":
-      return result("doctor", await inspectProject(root, budget))
-    case "validate_plan":
-      return result("config", await validatePlan(root, query.plan, budget))
-    case "list_runs":
-      return result("run", await listRuns(root, query, budget))
-    case "get_run":
-      return result(
-        "run",
-        await getRun(root, query.run_alias, budget, query.include_attempts === true),
-      )
-    case "get_execution_state":
-      return result(
-        "run",
-        projectExecutionState(query.run_alias, await getRun(root, query.run_alias, budget)),
-      )
-    case "diagnose_run":
-      return result("run", await diagnoseRun(root, query.run_alias, host, budget))
+  try {
+    switch (query.action) {
+      case "inspect_project":
+        return result("doctor", await inspectProject(root, budget))
+      case "validate_plan":
+        return result("config", await validatePlan(root, query.plan, budget))
+      case "list_runs":
+        return result("run", await listRuns(root, query, budget))
+      case "get_run":
+        try {
+          return result(
+            "run",
+            await getRun(root, query.run_alias, budget, {
+              unreadableView: "refuse",
+              includeAttempts: query.include_attempts === true,
+            }),
+          )
+        } catch (cause) {
+          if (cause instanceof UnreadableLocalRunViewError)
+            return unreadableLocalRunViewRefusal("run", cause.causes)
+          throw cause
+        }
+      case "get_execution_state":
+        return result(
+          "run",
+          projectExecutionState(
+            query.run_alias,
+            await getRun(root, query.run_alias, budget, { unreadableView: "invalid" }),
+          ),
+        )
+      case "diagnose_run":
+        return result("run", await diagnoseRun(root, query.run_alias, host, budget))
+    }
+  } catch (cause) {
+    if (cause instanceof DocumentVersionError || cause instanceof PlanPolicyError)
+      return documentVersionRefusal(query.action === "validate_plan" ? "config" : "run", cause)
+    throw cause
   }
 }
 
@@ -182,6 +211,7 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
     digest = reference.digest
     backend = reference.backend
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) throw cause
     reason = readFailureReason(
       cause,
       isMissing(cause) ? "plan_unavailable" : "plan_reference_invalid",
@@ -194,6 +224,7 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
       maxBytes: QUERY_ARTIFACT_MAX_BYTES,
       budget,
     })
+    await checkExecutionPolicy(root, plan, {}, "validate", { budget })
     checks.push({ code: "plan", status: "pass" })
     let approved: Awaited<ReturnType<typeof loadApprovedEvalset>>
     try {
@@ -239,7 +270,7 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
         ).length,
       0,
     )
-    const native = plan.schema === "goppi.local_native_cycle_plan.v1"
+    const native = isLocalNativeCyclePlan(plan)
     const requiredRuns = native
       ? calculateLocalNativeRequiredRuns(approved.partition.assignments, plan.repeats)
       : assignedCases * 2 * plan.repeats
@@ -259,12 +290,14 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
       )
     try {
       const inventory = native
-        ? await validateLocalNativePlanResources(root, plan, {
-            evalsetMaxBytes: QUERY_ARTIFACT_MAX_BYTES,
-            readBudget: budget,
-            approved,
-            proposal,
-          })
+        ? (
+            await validateLocalNativePlanResources(root, plan, {
+              evalsetMaxBytes: QUERY_ARTIFACT_MAX_BYTES,
+              readBudget: budget,
+              approved,
+              proposal,
+            })
+          ).inventory
         : await validateLocalDockerPlanResources(root, plan, {
             evalsetMaxBytes: QUERY_ARTIFACT_MAX_BYTES,
             readBudget: budget,
@@ -305,8 +338,18 @@ async function validatePlan(root: string, requestedPlan: string, budget: ReadPro
         cause instanceof NativePiIdentityError ? cause : undefined,
       )
     }
-    return planValidationData(requestedPlan, digest, true, "plan_valid", checks, backend)
+    return planValidationData(
+      requestedPlan,
+      digest,
+      true,
+      "plan_valid",
+      checks,
+      backend,
+      undefined,
+      plan.measurement_policy.schema === "goppi.measurement_policy.v3",
+    )
   } catch (cause) {
+    if (cause instanceof DocumentVersionError || cause instanceof PlanPolicyError) throw cause
     checks.push({ code: "plan", status: "fail" })
     reason = readFailureReason(cause, isMissing(cause) ? "plan_unavailable" : "plan_invalid")
     return planValidationData(requestedPlan, digest, false, reason, checks, backend)
@@ -321,6 +364,7 @@ function planValidationData(
   checks: readonly PlanCheck[],
   backend: "native" | "docker" = "docker",
   refusal?: PiInstallationError | NativePiIdentityError,
+  comparison = false,
 ) {
   const piUnusable = refusal instanceof PiInstallationError
   const installPi = piUnusable && refusal.code !== "NATIVE_PI_RUNTIME_CHANGED"
@@ -330,6 +374,7 @@ function planValidationData(
           action: "evaluate" as const,
           arguments: {
             plan: requireValidPlanDigest(digest),
+            ...(comparison ? { for_self_improvement_gate: false as const } : {}),
             run_alias: defaultLocalRunAlias(requireValidPlanDigest(digest)),
           },
         },
@@ -517,14 +562,29 @@ async function runListItem(root: string, alias: string, budget: ReadProjectByteB
     }
   }
   if (!resultExists) {
-    const assessment = await assessResultlessLocalRun(root, reservation, budget)
-    return {
-      run_alias: alias,
-      run_id: reservation.run_id,
-      storage_state: "reserved" as const,
-      assessment_status: resultlessAssessmentStatus(assessment),
-      activity: "unknown" as const,
-      reason_codes: assessment.reason_codes,
+    try {
+      const assessment = await assessResultlessLocalRun(root, reservation, budget)
+      return {
+        run_alias: alias,
+        run_id: reservation.run_id,
+        storage_state: "reserved" as const,
+        assessment_status: resultlessAssessmentStatus(assessment),
+        activity: "unknown" as const,
+        reason_codes: assessment.reason_codes,
+      }
+    } catch (cause) {
+      if (cause instanceof DocumentVersionError) {
+        return {
+          run_alias: alias,
+          run_id: reservation.run_id,
+          storage_state: "invalid" as const,
+          assessment_status: "indeterminate" as const,
+          activity: "unknown" as const,
+          reason_codes: ["VERSION_NOT_READ"] as const,
+          remediation: cause.remediation,
+        }
+      }
+      throw cause
     }
   }
   try {
@@ -538,7 +598,7 @@ async function runListItem(root: string, alias: string, budget: ReadProjectByteB
       resultMaxBytes: QUERY_ARTIFACT_MAX_BYTES,
       readBudget: budget,
     })
-    await loadLocalRunEvidenceContext(root, completed, {
+    const evidenceContext = await loadAuthenticatedRunEvidence(root, completed, key, {
       maxBytes: QUERY_ARTIFACT_MAX_BYTES,
       budget,
     })
@@ -549,10 +609,24 @@ async function runListItem(root: string, alias: string, budget: ReadProjectByteB
       assessment_status: "complete" as const,
       activity: "unknown" as const,
       result_schema: completed.schema,
-      classification: projectLocalRunClassification(completed).classification,
+      classification:
+        evidenceContext.kind === "comparison"
+          ? evidenceContext.comparison.result
+          : projectLocalRunClassification(completed).classification,
       reason_codes: ["run_result_complete"] as const,
     }
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) {
+      return {
+        run_alias: alias,
+        run_id: reservation.run_id,
+        storage_state: "invalid" as const,
+        assessment_status: "indeterminate" as const,
+        activity: "unknown" as const,
+        reason_codes: ["VERSION_NOT_READ"] as const,
+        remediation: cause.remediation,
+      }
+    }
     return {
       run_alias: alias,
       run_id: reservation.run_id,
@@ -564,12 +638,25 @@ async function runListItem(root: string, alias: string, budget: ReadProjectByteB
   }
 }
 
+/** The stored result is authentic, but this version cannot read the view that it made of it. */
+class UnreadableLocalRunViewError extends Error {
+  constructor(readonly causes: readonly string[]) {
+    super("LOCAL_RUN_VIEW_UNREADABLE")
+    this.name = "UnreadableLocalRunViewError"
+  }
+}
+
 async function getRun(
   root: string,
   alias: string,
   budget: ReadProjectByteBudget,
-  includeAttempts = false,
+  options: Readonly<{
+    /** `refuse` throws `UnreadableLocalRunViewError`; `invalid` reports the result as invalid. */
+    unreadableView: "refuse" | "invalid"
+    includeAttempts?: boolean
+  }>,
 ) {
+  const { unreadableView, includeAttempts = false } = options
   let reservation: Awaited<ReturnType<typeof loadLocalRunReservation>>
   try {
     reservation = await loadLocalRunReservation(root, alias, {
@@ -636,6 +723,9 @@ async function getRun(
           ...(assessment.marker === undefined ? [] : [assessment.marker]),
         ].sort(),
         next_actions: resultlessNextActions(assessment, reservation.plan_digest, alias),
+        ...(assessment.reason_codes.includes("gate_lock_missing")
+          ? { remediation: V2_CONTINUE_UNSTATED_LOCK_ADVICE }
+          : {}),
         required_fields: [],
         requires_user_decision: assessment.resumable,
         reservation: summary,
@@ -653,6 +743,9 @@ async function getRun(
       maxArtifactBytes: QUERY_ARTIFACT_MAX_BYTES,
       readBudget: budget,
     })
+    assertNotRemovedGoppiDocumentVersion(view)
+    const causes = localRunViewCauses(view)
+    if (causes !== undefined) throw new UnreadableLocalRunViewError(causes)
     return getRunResult(
       {
         schema: "goppi.run_get_result.v1",
@@ -672,6 +765,8 @@ async function getRun(
       completed,
     )
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) throw cause
+    if (cause instanceof UnreadableLocalRunViewError && unreadableView === "refuse") throw cause
     return getRunResult(
       {
         schema: "goppi.run_get_result.v1",
@@ -712,6 +807,27 @@ function result(command: "doctor" | "config" | "run", data: unknown): Applicatio
     code: "COMMAND_COMPLETED",
     exit_code: 0,
     data,
+    human_review: "required",
+    merge_authorized: false,
+    revert_authorized: false,
+  })
+}
+
+function documentVersionRefusal(
+  command: "config" | "run",
+  cause: DocumentVersionError | PlanPolicyError,
+): ApplicationCommandResult {
+  return sealApplicationCommandResult({
+    schema: "goppi.command_result.v1",
+    command,
+    status: "refused",
+    code: "COMMAND_INPUT_INVALID",
+    exit_code: 3,
+    data: {
+      failure_code: cause.code,
+      message: cause.message,
+      remediation: cause.remediation,
+    },
     human_review: "required",
     merge_authorized: false,
     revert_authorized: false,
@@ -786,17 +902,64 @@ function completedRunFailureReason(cause: unknown): UsabilityReasonCode {
   )
 }
 
+async function isResultlessComparison(
+  root: string,
+  reservation: Awaited<ReturnType<typeof loadLocalRunReservation>>,
+  budget: ReadProjectByteBudget,
+): Promise<boolean | undefined> {
+  const planDir = reservation.backend === "native" ? ".goppi/native-plans" : ".goppi/docker-plans"
+  const relativePath = `${planDir}/${reservation.plan_digest.slice("sha256:".length)}.json`
+  let raw: string
+  try {
+    raw = await readProjectFile(root, relativePath, {
+      maxBytes: QUERY_ARTIFACT_MAX_BYTES,
+      budget,
+    })
+  } catch (cause) {
+    if (isMissing(cause)) return
+    if (isReadBudgetExceeded(cause) || isArtifactTooLarge(cause)) throw cause
+    return
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return
+  }
+  assertNotRemovedGoppiDocumentWithPolicy(parsed)
+  if (
+    reservation.schema === "goppi.local_run_reservation.v3" &&
+    reservation.for_self_improvement_gate !== true
+  ) {
+    const plan = await loadLocalCyclePlan(root, reservation.plan_digest, reservation.backend, {
+      maxBytes: QUERY_ARTIFACT_MAX_BYTES,
+      budget,
+    })
+    if (plan.measurement_policy.schema === "goppi.measurement_policy.v3") {
+      await checkExecutionPolicy(root, plan, {}, "validate", { budget })
+      return true
+    }
+  }
+  return false
+}
+
 async function assessResultlessLocalRun(
   root: string,
   reservation: Awaited<ReturnType<typeof loadLocalRunReservation>>,
   budget: ReadProjectByteBudget,
 ): Promise<
-  | Readonly<{ resumable: true; marker: string; reason_codes: readonly UsabilityReasonCode[] }>
+  | Readonly<{
+      resumable: true
+      comparison: boolean
+      marker: string
+      reason_codes: readonly UsabilityReasonCode[]
+    }>
   | Readonly<{ resumable: false; marker?: string; reason_codes: readonly UsabilityReasonCode[] }>
 > {
-  if (reservation.schema !== "goppi.local_run_reservation.v3")
-    return { resumable: false, reason_codes: RESULTLESS_COVERAGE_REASONS }
   try {
+    const comparison = (await isResultlessComparison(root, reservation, budget)) === true
+    if (reservation.schema !== "goppi.local_run_reservation.v3")
+      return { resumable: false, reason_codes: RESULTLESS_COVERAGE_REASONS }
     const key = await loadLocalIntegrityKey(root, {
       create: false,
       maxBytes: SMALL_ARTIFACT_MAX_BYTES,
@@ -804,6 +967,12 @@ async function assessResultlessLocalRun(
     })
     const presence = await verifyLocalRunInventoryPresence(root, reservation, key, budget)
     const marker = deriveLocalRunInventoryPresencePaths(reservation).marker
+    if (!comparison && !(await hasReservationGate(root, reservation, { budget })))
+      return {
+        resumable: false,
+        marker,
+        reason_codes: ["activity_unknown", "gate_lock_missing", "run_unfinished"],
+      }
     // The resume the cycle would refuse is not offered; the same plan can run under a new alias.
     if (!fixedProgramResumable(recordedFixedProgramVersion(presence, reservation)))
       return {
@@ -811,7 +980,12 @@ async function assessResultlessLocalRun(
         marker,
         reason_codes: ["activity_unknown", "run_fixed_program_changed", "run_unfinished"],
       }
-    return { resumable: true, marker, reason_codes: ["activity_unknown", "run_unfinished"] }
+    return {
+      resumable: true,
+      comparison,
+      marker,
+      reason_codes: ["activity_unknown", "run_unfinished"],
+    }
   } catch (cause) {
     if (
       !isReadBudgetExceeded(cause) &&
@@ -835,12 +1009,13 @@ async function assessResultlessLocalRun(
  * plan is the sole identity-preserving resume input, and the action remains human-gated because
  * this read projection cannot observe process liveness or prior charges.
  */
-function resumeReservedRun(planDigest: string, alias: string) {
+function resumeReservedRun(planDigest: string, alias: string, comparison: boolean) {
   return {
     action: "evaluate" as const,
     arguments: {
       plan: planDigest,
       run_alias: alias,
+      ...(comparison ? { for_self_improvement_gate: false as const } : {}),
     },
   }
 }
@@ -851,7 +1026,7 @@ function resultlessNextActions(
   planDigest: string,
   alias: string,
 ) {
-  if (assessment.resumable) return [resumeReservedRun(planDigest, alias)]
+  if (assessment.resumable) return [resumeReservedRun(planDigest, alias, assessment.comparison)]
   return assessment.reason_codes.includes("run_fixed_program_changed")
     ? [{ action: "edit_input" as const, arguments: { field: "run_alias" as const } }]
     : []
@@ -861,7 +1036,9 @@ function resultlessNextActions(
 function resultlessAssessmentStatus(
   assessment: Awaited<ReturnType<typeof assessResultlessLocalRun>>,
 ) {
-  return assessment.resumable || assessment.reason_codes.includes("run_fixed_program_changed")
+  return assessment.resumable ||
+    assessment.reason_codes.includes("run_fixed_program_changed") ||
+    assessment.reason_codes.includes("gate_lock_missing")
     ? ("unfinished" as const)
     : ("indeterminate" as const)
 }
@@ -968,6 +1145,9 @@ async function diagnoseRun(
         ...(assessment.marker === undefined ? [] : [assessment.marker]),
       ].sort(),
       next_actions: resultlessNextActions(assessment, reservation.plan_digest, alias),
+      ...(assessment.reason_codes.includes("gate_lock_missing")
+        ? { remediation: V2_CONTINUE_UNSTATED_LOCK_ADVICE }
+        : {}),
       requires_user_decision: assessment.resumable,
       storage_state: "reserved",
     })
@@ -983,7 +1163,7 @@ async function diagnoseRun(
       resultMaxBytes: QUERY_ARTIFACT_MAX_BYTES,
       readBudget: budget,
     })
-    await loadLocalRunEvidenceContext(root, completed, {
+    const evidenceContext = await loadAuthenticatedRunEvidence(root, completed, key, {
       maxBytes: QUERY_ARTIFACT_MAX_BYTES,
       budget,
     })
@@ -998,10 +1178,14 @@ async function diagnoseRun(
       storage_state: "complete",
       outcome: {
         result_schema: completed.schema,
-        classification: projectLocalRunClassification(completed).classification,
+        classification:
+          evidenceContext.kind === "comparison"
+            ? evidenceContext.comparison.result
+            : projectLocalRunClassification(completed).classification,
       },
     })
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) throw cause
     return DiagnoseRunResultDataSchema.parse({
       ...base,
       ...project,

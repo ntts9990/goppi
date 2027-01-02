@@ -8,6 +8,7 @@ import {
   PI_NO_THINKING_LEVEL,
   PI_THINKING_LEVELS,
   type PiLaunchThinkingLevel,
+  type PiThinkingLevel,
 } from "./pi-declared-model.js"
 import type { PI_VERSION, PiModel, PiProvider } from "./pi-profile.js"
 import {
@@ -34,7 +35,8 @@ export type NativePiLogicalProfileInput = Readonly<{
   harnessRoot: string
   provider?: string | undefined
   model: PiModel
-  thinkingLevel?: PiLaunchThinkingLevel
+  /** The level that Pi sends, not the one that it starts with. */
+  thinkingLevel?: PiThinkingLevel | PiLaunchThinkingLevel
   maxTokens: number
   systemPrompts: readonly NativePiLogicalResourceInput[]
   extensions: readonly NativePiLogicalResourceInput[]
@@ -59,7 +61,7 @@ export type NativePiLogicalProfileMaterial = Readonly<{
   provider: PiProvider | null
   model: PiModel
   /** `off` when the launch asked the model for no reasoning level. */
-  thinking_level: PiLaunchThinkingLevel
+  thinking_level: PiThinkingLevel | PiLaunchThinkingLevel
   max_tokens: number
   resources: Readonly<{
     system_prompts: readonly NativePiLogicalResource[]

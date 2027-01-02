@@ -228,8 +228,9 @@ starts model calls or replaces the original execution records.
 The command selects this current representation automatically. It can export admitted
 historical or current authenticated source records only when their required approved
 source evidence remains available and valid. Missing, corrupt, or mismatched approval
-evidence is refused without falling back to a weaker export. Existing readers retain
-their documented compatibility with historical exchange schemas; the current CLI has
+evidence is refused without falling back to a weaker export. Each reader accepts only
+the exchange schemas that its document names, and a later `0.0.x` version can accept fewer; see
+[Versions and compatibility](../README.md#versions-and-compatibility). The current CLI has
 no format selector and does not rewrite old artifacts.
 
 A baseline export still contains no candidate or paired effect. The repository's

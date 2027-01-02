@@ -22,7 +22,7 @@ describe("observed change before an interval-bearing stage", () => {
     async (candidateValue, observedChange, estimate) => {
       const root = await mkdtemp(join(tmpdir(), "goppi-observed-change-"))
       try {
-        const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1), {
+        const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1), {
           pauseAfterStage: "same_batch",
           arm: (variant, bundle) =>
             binaryBundle(bundle, variant === "baseline" ? true : candidateValue),

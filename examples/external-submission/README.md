@@ -22,7 +22,7 @@ prevent](#what-the-examples-do-not-prevent).
 | `run-ledger.mjs` | Counts the runs and the usage of a plan. |
 | `support.mjs` | Contains small functions that the other files use. |
 | `make-synthetic-project.mjs` | Makes a small trial plan and a harness repository with two commits. |
-| `repo-head.submission.json` | Shows a synthetic `repo_head` submission. No example makes this kind. |
+| `repo-head.submission.json` | Shows a synthetic `repo_head` submission. The [repository example](../external-repo-head/README.md) makes submissions of this kind. |
 
 ## Before you start
 
@@ -204,13 +204,19 @@ new limit = used tokens + (amount - cost of the earlier runs) / price of one out
 - The amount is for all runs of the plan, not only for the later runs.
 - The used tokens are the `Counted usage` that the example shows. The earlier runs are all runs in the
   ledger, also the runs that failed or that you stopped.
-- In the ledger, `tokens` has the numbers of one run. `input_tokens` includes `cached_input_tokens`,
-  and `output_tokens` includes `reasoning_output_tokens`. The cost of the run is the sum of:
-  - (`input_tokens` - `cached_input_tokens`) × the price of input. If the model has a higher price
-    for cache writes, use that price, because the ledger does not show these tokens apart from the
-    other input.
+- In the ledger, `tokens` has the numbers of one run. `input_tokens` includes `cached_input_tokens`
+  and `cache_write_input_tokens`, and these two do not overlap. `output_tokens` includes
+  `reasoning_output_tokens`. The [cost](https://developers.openai.com/api/docs/guides/prompt-caching)
+  of the run is the sum of:
+  - (`input_tokens` - `cached_input_tokens` - `cache_write_input_tokens`) × the price of input.
+  - `cache_write_input_tokens` × the price of cache writes. If the model has more than one such
+    price and you do not know which one applied, use the highest one. If it has none, use the price of input.
   - `cached_input_tokens` × the price of cached input.
   - `output_tokens` × the price of output.
+- If a run has no `cache_write_input_tokens`, its cache writes are unknown. Then use the price of
+  cache writes for all of `input_tokens` - `cached_input_tokens`. Do the same if the number is 0 in
+  all runs and the model has a price for cache writes, because Codex also writes 0 if the API does not
+  report this number.
 - The tokens that a run can use above its budget are the same as in the first formula. The ledger now
   shows the cached input of the earlier runs. Thus also add the largest `cached_input_tokens` of a
   run × the price of cached input / the price of an output token. If a later case is larger, use a
@@ -227,7 +233,9 @@ amount.
 For example, eight runs of the trial with `gpt-6.1-terra` on 2026-12-22 used 165,841 tokens: 66,760
 input tokens that were not cached, 98,161 cached input tokens, and 920 output tokens. One run used
 16,408 to 33,467 tokens. With the prices of that day for one million tokens (1.25 USD for cache
-writes, 0.05 USD for cached input, and 5 USD for output), the cost was not more than 0.093 USD.
+writes, 0.05 USD for cached input, and 5 USD for output), the cost was not more than 0.093 USD. That
+ledger did not have the cache writes, so this uses the price of a cache write that stays for 30
+minutes for all input that was not cached.
 
 For an amount of 2 USD, the money that remains is the price of 381,400 output tokens. The last run
 can use 143,000 tokens above its budget, as in the first example. For cached input, add 335 tokens:
@@ -341,11 +349,24 @@ nothing and gives its name:
 The options of the CLI also decrease its access:
 
 - Codex: A permission profile gives commands access to the temporary workspace and to the system
-  files that programs need. On Linux, the example first runs `cat` with `codex sandbox` and the same
-  permissions. This uses no model and no key. If the sandbox does not find the program of Codex, the
-  commands can also read that one file. If the sandbox does not operate, nothing starts. Commands have
-  no network and do not get the key. Your configuration and your rules files, web search, and
-  subagents are off. See [Programs that Codex cannot start](#programs-that-codex-cannot-start).
+  files that programs need. Commands cannot read the other files in `/tmp` or in `TMPDIR`. On macOS,
+  commands can read and change files in `/var/tmp`. Do not set `TMPDIR` to a directory in it. On Linux,
+  the example first runs commands with `codex sandbox` and the same permissions. This uses no model and
+  no key. The commands must be able to read a file in the workspace, and must not be able to read a
+  file next to it. If not, nothing starts. So `TMPDIR` cannot be in a system directory such as `/usr`.
+  The rules that an administrator set for Codex on the computer also apply to this check. With
+  `--saved-sign-in`, a company account can also get rules from the cloud, and the check cannot see them.
+  These rules can replace the permissions, so ask your administrator before you start. If the sandbox
+  does not find the program of Codex, the commands can also read that one file. The example first makes
+  sure that the file is the program that your `codex` command starts, and that it is not in the project
+  or in the harness repository. If the sandbox has no `/proc`, for example in some containers, the example cannot do this. Then install Codex
+  in a system directory such as `/usr/local/bin`. A link to a file in your home directory is not
+  sufficient. If the sandbox does not operate, or if it does not answer in 60 seconds, nothing starts.
+  Commands have no network and do not get the key. Your configuration and your rules files, web search,
+  and subagents are off. See [Programs that Codex cannot start](#programs-that-codex-cannot-start).
+  If Codex reports that all commands of a run failed, the example shows a warning and submits the
+  result. A search that found nothing also counts as failed. To look for the cause before the next runs
+  cost money, use `--runs-now 1` for the first run.
 - Claude Code: The CLI has only the tools to read and find files, and to change files for a patch. Its
   settings block reads and writes outside the workspace. Your settings and your MCP servers are off.
   Hooks do not get the key.
@@ -389,6 +410,6 @@ start](#before-you-start).
   and the comparison with eosa.
   - On 2026-12-22, on macOS (arm64) with an API key: Codex CLI 0.179.0 with `gpt-6.1-terra`, and Claude
     Code 2.1.354 with `claude-sonnet-5-6`.
-  - On Linux, the same two versions with a local server in place of the API.
+  - On Linux, the same two versions with a local server in place of the API, also without `TMPDIR`.
 - These were not tested with a real account: Linux, `--artifact patch`, `--saved-sign-in`, and other
   models. A Codex CLI in a system directory such as `/usr` was not tested on Linux.

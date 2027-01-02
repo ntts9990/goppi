@@ -214,12 +214,20 @@ describe("L1: every result is one agent result envelope (R1–R9, AX-1 criteria 
         {
           kind: "mcp_tool",
           tool: "goppi_evaluate_plan",
-          arguments: { plan, run_alias: runAlias },
+          arguments: { plan, run_alias: runAlias, for_self_improvement_gate: true },
           available: false,
         },
         {
           kind: "cli",
-          argv: ["goppi", "cycle", "--docker-plan", plan, "--run", runAlias],
+          argv: [
+            "goppi",
+            "cycle",
+            "--docker-plan",
+            plan,
+            "--run",
+            runAlias,
+            "--for-self-improvement-gate",
+          ],
           cwd: stored,
         },
       ],

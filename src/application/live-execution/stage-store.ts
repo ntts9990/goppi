@@ -193,6 +193,7 @@ export function createLocalStageStore(input: {
   readonly afterBeforePublish?: () => void
   readonly beforeSeal?: () => void
   readonly beforeCommit?: () => void
+  readonly signal?: AbortSignal
   /** Fixture seam: a measurement of another package in place of this process's own. */
   readonly packageMeasurement?: PackageMeasurement
 }): Readonly<{
@@ -205,7 +206,7 @@ export function createLocalStageStore(input: {
   const key = Uint8Array.from(input.key)
   const base = input.baseStore ?? createFileStageArtifactStore(join(input.projectRoot, ".goppi"))
   const measurement = input.packageMeasurement ?? processPackageMeasurement
-  void measurement.start()
+  void measurement.start(input.signal)
 
   const load = async (runId: string, stage: DevelopmentStage, stageInputDigest: string) => {
     let prepared: z.infer<typeof PreparedStageSchema>
@@ -258,7 +259,7 @@ export function createLocalStageStore(input: {
         await input.beforePublish?.()
         input.afterBeforePublish?.()
         const artifact = StageArtifactSchema.parse(value)
-        const producerBuild = await measurement.confirm()
+        const producerBuild = await measurement.confirm(input.signal)
         input.beforeSeal?.()
         const attestation = sealStoredArtifactAttestation(
           {

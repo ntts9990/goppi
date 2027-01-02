@@ -12,6 +12,7 @@ import {
 } from "../../contracts/pi-provider.js"
 import { isNativeEnvironmentName } from "../../runtime/native-contracts.js"
 import { ClaudeAccountRunnerSchema } from "./native-claude-account-contracts.js"
+import { acceptsPlanThinkingLevel, BUILT_IN_LEVEL_MESSAGE } from "./pi-declared-model.js"
 import { PI_THINKING_LEVELS } from "./pi-profile.js"
 import {
   PI_0_84_4_PROFILE_DESCRIPTOR,
@@ -75,10 +76,13 @@ function validateNativePiProviderBinding(
   runner: Readonly<{
     provider?: string | undefined
     endpoint?: string | undefined
+    thinking_level?: string | undefined
     declared_model?: unknown
   }>,
   context: z.RefinementCtx,
 ): void {
+  if (!acceptsPlanThinkingLevel(runner.provider, runner.thinking_level))
+    context.addIssue({ code: "custom", message: BUILT_IN_LEVEL_MESSAGE, path: ["thinking_level"] })
   if ("declared_model" in runner) {
     if (runner.declared_model === undefined)
       context.addIssue({

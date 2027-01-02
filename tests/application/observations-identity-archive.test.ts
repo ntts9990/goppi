@@ -62,6 +62,7 @@ describe("identity-bearing observation archive v2", () => {
       readIdentityBearingObservationArchive(archiveRoot, archive.identity_archive_id),
     ).resolves.toEqual(archive)
     expect((await readdir(join(archiveRoot, ".goppi"))).sort()).toEqual([
+      ".gitignore",
       "identity-observation-archives",
       "observation-archives",
     ])
@@ -85,6 +86,7 @@ describe("identity-bearing observation archive v2", () => {
       workspace_authority_written: false,
     })
     expect((await readdir(join(destination, ".goppi"))).sort()).toEqual([
+      ".gitignore",
       "imported-identities",
       "imported-observations",
     ])

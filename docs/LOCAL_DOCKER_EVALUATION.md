@@ -123,8 +123,8 @@ goppi evalset draft --spec .goppi/examples/local/better/evalset-authoring.json -
 ```sh
 goppi evalset approve --draft synthetic-local-better-v1 --spec .goppi/examples/local/better/evalset-approval.json --human
 goppi propose import --spec .goppi/examples/local/better/proposal-import.json --human
-goppi config docker-plan seal --spec .goppi/examples/local/better/docker-plan-authoring.json --human
-goppi cycle --docker-plan synthetic-local-better-proposal-v1-plan --run demo-1 --human
+goppi config docker-plan seal --spec .goppi/examples/local/better/docker-plan-authoring.json --for-self-improvement-gate --human
+goppi cycle --docker-plan synthetic-local-better-proposal-v1-plan --run demo-1 --for-self-improvement-gate --human
 goppi report --run demo-1 --human
 goppi measure --run demo-1 --human
 goppi gate --run demo-1 --human
@@ -134,6 +134,9 @@ goppi gate --run demo-1 --human
 실행은 총 72회이고, 각 실행 결과는 별도 검증기에서 확인한다. explore를 두 단계에서 사용하므로
 보고서의 36개 stage pair는 고유 사례 36개를 뜻하지 않는다. 이 실행은 제품의 동작 검증용이며 모델 성능이나
 고객 성과의 근거가 아니다.
+
+봉인 출력에는 `Limitation:` 줄이 하나 나온다. 오류가 아니다. held-out 사례가 12개뿐이라서 나오는 알림이고,
+뜻은 [측정 프로필](MEASUREMENT_PROFILES.md#too-few-approved-cases)에 있다.
 
 `better`는 중간 단계의 관측 개선과 `screened` 상태를 보여준다. 기본 confirmation이 비활성화되어 있으므로
 봉인된 cycle 분류는 `indeterminate`다. 실행 view는 이 결과를 `improvement_observed`(개선 관찰됨, 미확정)로
@@ -158,9 +161,9 @@ view의 `comparison_result`는 `better`, `unchanged`, `worse`, `not_available` �
 - `worse`가 아니면서 봉인 분류가 `screened`(중간에 멈춘 실행)나 `confirmed`이면, 관측 차이가 양수여도
   `not_available`이다. 이때는 봉인 분류를 읽는다. 근거가 빠졌거나 단계가 닫힌 실행도 `not_available`이다.
 - 나머지는 `unchanged`다. 좋은 쪽이나 나쁜 쪽으로 관찰됐지만 규칙을 넘지 못한 실행, held-in이 규칙은
-  넘었지만 선별을 통과하지 못한 실행, held-in은 규칙을 넘었는데 held-out의 방향이 반대인 실행이 여기에
-  들어간다. `comparison_result_reason`이 그 이유를 보여 준다. `unchanged`는 차이가 없다는 증명이
-  아니다.
+  넘었지만 선별을 통과하지 못한 실행, held-in은 규칙을 넘었는데 held-out의 방향이 반대인 실행, 짝이
+  계획의 `minimum_pairs`보다 적어서 규칙을 넘을 수 없는 실행이 여기에 들어간다.
+  `comparison_result_reason`이 그 이유를 보여 준다. `unchanged`는 차이가 없다는 증명이 아니다.
 - 봉인 분류 `rejected`는 `worse`가 아니다. 하락 없이 개선 주장만 실패한 후보도 `rejected`가 된다.
 - 이 검사는 Eosa의 하락 확인과 다른 검사다. Eosa는 내보낸 기록에서 자기 방법으로 하락을 확인한다.
 - 필수 조건 실패(hard failure)는 별도 사실이다. view의 `hard_failures`에 들어가고, 사람용 출력에서는
@@ -171,7 +174,11 @@ view의 `comparison_result`는 `better`, `unchanged`, `worse`, `not_available` �
 
 JSON command result의 `success/0`은 명령 완료를 뜻한다. 다만 `cycle`은 실행을 마치고 결과를 저장했어도 두 쪽
 모두 결과가 나온 사례가 하나도 없으면 `refused/3`과 `RUN_MEASURED_NOTHING`으로 끝난다. `gate`의 실제 프로세스 종료 코드는
-`data.quality_exit_code`를 따른다. 실행 view를 읽지 못하면 `gate`는 3으로 끝나고 까닭을 보여 준다.
+`data.quality_exit_code`를 따른다. 실행 view를 읽지 못하면 `gate`, `report`, `measure`, `cycle`, `run show`가 모두
+3으로 끝나고 까닭을 보여 준다. 이때 JSON 출력은 `status: "refused"`와
+`data.failure_code: "LOCAL_RUN_VIEW_UNREADABLE"`이고, 판정이 들어 있지 않다. 저장된 실행은 그대로 두고 goppi의
+결함으로 알려야 한다. 새로 실행해도 똑같이 실패할 수 있고 비용이 들 수 있다. 자세한 내용은
+[Report schema](REPORT_SCHEMA.md#a-run-view-that-goppi-cannot-read)에 있다.
 자동 merge·apply·revert 권한은 발급하지 않는다.
 
 다른 빈 프로젝트에서 `--scenario worse`, `unchanged`, `incomplete`로 각각 회귀, 효과 없음,
@@ -190,7 +197,7 @@ native에서는 SIGKILL로 끝나고, 그 신호가 거부되면 `abort()`의 �
 [첫 실행의 복구 안내](QUICKSTART.md#중단재조회실제-프로젝트로-이동)를 참고한다.
 
 새 선언 방식의 완전한 예제는 `goppi init example --scenario policy-better --human`으로 만든다.
-생성된 docker-plan-authoring.json은 plan v3와 measurement policy v2를 사용한다. 평가셋 승인·proposal
+생성된 docker-plan-authoring.json은 plan v5와 measurement policy v2를 사용한다. 평가셋 승인·proposal
 가져오기·계획 봉인·실행 순서는 위 예제와 같고, 경로와 alias의 `better`를 `policy-better`로 바꾼다.
 
 정책의 `primary_metric`은 현재 독립 verifier의 이진 과제 성공률만 지원한다. `fixed_horizon`에
@@ -203,33 +210,280 @@ held-in에서는 paired score interval의 하한이 선언한 최소 개선폭�
 held-out에서는 하한이 음의 NI margin을 초과하는지 별도로 본다. alpha는 0과 0.5 사이이고,
 컴퓨터에서 신뢰수준을 구분할 수 없는 극단적인 값은 봉인 전에 거부한다. 이는 명목 신뢰구간 규칙이며,
 유한 표본의 오탐률·검정력·평가셋 대표성이나 confirmation을 보증하지 않는다.
-짝이 적으면 실제 차이가 기준에 못 미쳐도 alpha보다 자주 통과할 수 있다. 사례를 한 모집단에서
-무작위로 뽑았다고 보고 계산한 최대 확률이 alpha보다 크면, 계획 봉인 출력과 실행 결과의 `Limitation`
-줄이 짝 수와 함께 알린다. 고정한 사례를 반복해서 실행하면 실제 확률이 이 값보다 높을 수 있다. 이유와
-짝 수를 고르는 방법은 [측정 프로필](MEASUREMENT_PROFILES.md#worst-case-pass-probability)에 있다.
+짝이 적으면 실제 차이가 기준에 못 미쳐도 alpha보다 자주 통과할 수 있다. goppi는 사례를 한
+모집단에서 무작위로 뽑았다고 보고 가장 큰 확률을 계산한다. 이 값이 alpha보다 크면 계획 봉인 출력과
+실행 결과의 `Limitation` 줄이 짝 수와 함께 알린다. 봉인할 때는 몇 짝으로 끝날지 모른다. 그래서
+`minimum_pairs`부터 승인한 held-in 사례 수까지 모두 계산해 가장 큰 값을 알린다. 200짝까지만 계산하고,
+그보다 많으면 계산하지 않았다고 알린다. 고정한 사례를 반복해서 실행하면 실제 확률이 이 값보다 높을 수
+있다. 이유와 짝 수를 고르는 방법은 [측정 프로필](MEASUREMENT_PROFILES.md#worst-case-pass-probability)에
+있다.
+
+봉인 출력은 승인한 사례가 모자랄 때도 알린다. 계획을 막지 않고 종료 코드도 0이다.
+
+- **통과할 수 없는 기준:** 승인한 사례가 `minimum_pairs`보다 적은 기준은 어떤 결과가 나와도 통과하지
+  못한다.
+- **모두 같게 나온 결과:** held-out 짝의 두 결과가 모두 같아도 작은 하락은 배제하지 못한다. alpha 0.05에서
+  허용 폭 0.05, 0.10, 0.20에는 held-out 사례가 각각 52개, 25개, 11개 필요하다.
+
+이 숫자는 goppi의 규칙으로 계산한 값이다. Eosa는 다른 규칙을 쓰므로 필요한 숫자도 다르다. 자세한 설명은
+[Too few approved cases](MEASUREMENT_PROFILES.md#too-few-approved-cases)에 있다.
 
 CLI·보고서는 적용한 metric·개선폭·margin·alpha·method와 policy digest를 표시한다.
 비용과 시간은 관측 집계로 남고, 이 버전에서 1차 판정 지표로 선택할 수 없다.
 
-| 계획 | 정책 | 반복 수 |
-| --- | --- | --- |
-| v1 | 기존 policy v1, mid-p 방향성 screen | 1 |
-| v2 | 기존 policy v1 | 2–100 |
-| v3 | 명시적 policy v2, 최소 개선폭 기준 | 1–100 |
-| v4 | v3 + held-out 노출 영수증 선택 기능 | 1–100 |
+| 계획 | 정책 | 반복 수 | 상태 |
+| --- | --- | --- | --- |
+| v1 | 기존 policy v1, mid-p 방향성 screen | 1 | 제거됨 (`VERSION_NOT_READ`) |
+| v2 | 기존 policy v1 | 2–100 | 제거됨 (`VERSION_NOT_READ`) |
+| v3 | 명시적 policy v2, 고정 순서(baseline 먼저) | 1–100 | 제거됨 (`VERSION_NOT_READ`) |
+| v4 | v3 + held-out 노출 영수증, 고정 순서(baseline 먼저) | 1–100 | 제거됨 (`VERSION_NOT_READ`) |
+| v5 | 관문 전용 policy v2 또는 비교용 policy v3 + 사례별 arm 순서 봉인, held-out 노출 영수증은 선택 | 1–100 | 지원 |
 
-기존 네 예제와 v1/v2 계획은 그대로 유지한다. 새 policy v2를 기존 버전 이름 아래 넣으면 거부한다.
+## 두 arm의 실행 순서 봉인
+
+authoring schema `goppi.local_docker_cycle_plan_authoring.v5`로 봉인한 계획에는 `arm_schedule`
+필드가 있다. 현재 지원하는 모든 Docker 계획(`v5`)과 native 계획(`v2`)에서 `goppi cycle`은 한 사례의
+두 세션(arm마다 runner 세션 하나)을 이어서 실행하고, 봉인된 일정이 먼저 시작하는 arm을 정한다.
+단계(`same_batch`, `held_in`, `held_out`)와 반복마다 사례의 절반은 baseline이 먼저, 절반은
+candidate가 먼저 시작한다. 사례 수가 홀수면 한 arm이 한 사례를 더 먼저 시작하고, 그 단계의 다음
+반복에서는 다른 arm이 그 한 사례를 받는다. 사례의 순서는 바뀌지 않는다. verifier는 그 단계와 반복의
+모든 세션이 끝난 뒤에 실행한다. baseline의 verifier가 먼저, candidate의 verifier가 그다음이다.
+`v5`는 `holdout_exposure`를 선택해서 넣을 수 있다. native 계획은 authoring schema
+`goppi.local_native_cycle_plan_authoring.v2`에서 같은 방식으로 동작한다.
+
+작성자는 순서도 seed도 쓰지 않는다. goppi가 계획의 나머지 내용과 승인된 평가셋의 사례로 일정을
+계산한다. 난수는 쓰지 않는다. 그래서 같은 authoring 파일, 같은 승인 draft, 같은 proposal은 항상 같은
+계획과 같은 계획 digest를 만든다. `arm_schedule`이나 seed를 쓴 authoring 파일은 거부한다.
+
+일반 비교는 Docker v5 계획에 [정책 v3](MEASUREMENT_PROFILES.md#comparison-policy-v3)를 넣어 봉인한다.
+정책 v3는 관문 옵션 없이 봉인하고 예산 확인 뒤 `goppi cycle --docker-plan <alias> --run <run> --human`으로
+실행·재개한다. `goppi run show --run <run> --human`과 `goppi report --run <run> --human`은
+원본을 확인하고 비교 결과·이유와 다음 행동을 표시한다. v4 내보내기는 native 실행만 받는다.
+ 아래 정책 v2 예제는 자기 개선 관문 전용이며
+봉인과 실행 모두 `--for-self-improvement-gate`로 용도를 밝힌다.
+`goppi init example`도 Docker `v5`와 native `v2` authoring 파일을 만든다.
+
+```json
+{
+  "schema": "goppi.local_docker_cycle_plan_authoring.v5"
+}
+```
+
+위 코드는 **schema 필드만** 보여준다.
+
+### 이전 고정 순서 계획은 더 이상 읽지 않는다
+
+고정 순서 계획(`goppi.local_docker_cycle_plan.v1`–`.v4`,
+`goppi.local_docker_cycle_plan_authoring.v1`–`.v4`, `goppi.local_native_cycle_plan.v1`,
+`goppi.local_native_cycle_plan_authoring.v1`)은 제거되어 `VERSION_NOT_READ`(종료 코드 3)로 거부된다.
+옛 실행 기록은 goppi 0.0.6으로 읽고, 새 시험은 Docker `v5`(native `v2`)로 새 계획을 작성해 새 run
+alias로 실행한다.
+
+`goppi aa`와 `goppi baseline`은 이 일정을 쓰지 않는다.
+
+### 순서를 볼 수 있는 곳
+
+- **봉인된 계획.** `.goppi/docker-plans/<64자>.json`(native: `.goppi/native-plans/`)에
+  `arm_schedule`이 있다. 방법 이름, seed, 그리고 단계마다 실행 순서대로의 사례 ID와 반복마다 각
+  사례의 첫 arm이 들어 있다.
+- **봉인 출력.** `goppi config docker-plan seal`은 JSON에 `arm_order`를 넣고, `--human`에서는 아래
+  줄들을 보여 준다.
+- **`goppi run show`와 `goppi report`.** JSON에 `arm_order`를 넣고 사람에게는 아래 줄들을 보여 준다.
+  보고서에서는 `Planned arm order` 절에 있다.
+
+```text
+Planned arm order: the two sessions of a case run one after the other, and the sealed schedule names the arm that starts (balanced_first_arm_per_case_v1, seed sha256:<64 characters>). Half of the cases of each stage and repeat start with each arm; with an odd number one arm starts one case more.
+Planned order, held_in, repeat 0: baseline first in 2 cases ("case-b", "case-c"); candidate first in 2 cases ("case-a", "case-d").
+Stored start times: 4 of 4 session pairs with a stored session started in the planned order; 0 started in the other order; 0 have no two start times to compare. A session pair is one case in one stage and repeat.
+```
+
+이 줄들은 계획에서 읽은 것이라서 "planned"(계획된 순서)라고 쓴다. `Stored start times` 줄은 계획과
+저장된 runner 세션의 시작 시각(`observation.receipt.observed_started_at`)을 비교한다. 세는 단위는
+세션 짝(session pair)이다. 한 사례를 단계와 반복마다 한 번씩 센다. 짝의 두 세션 중 하나가 저장되지
+않았거나, 관측된 시작 시각이 없거나, 두 시작 시각이 같으면 그 짝은 "no two start times"로 센다. "the
+other order"가 0보다 크면 저장된 시각이 계획과 맞지 않는다는 뜻이다. 결과를 쓰기 전에 시도 기록을
+읽는다.
+
+이 출력의 항목 수에는 한도가 있다. `arm_order`는 단계마다 사례 수(`cases`)와 반복 수(`repeats_total`)를
+적고, 처음 반복 3개에서 각 arm으로 시작하는 사례 수를 적는다. 사례 ID는 `same_batch`와
+`held_in`에서만, 사례가 100개 이하일 때만 적는다. `held_out`의 사례 ID는 보여 주지 않는다. candidate를
+고치는 일에 쓰면 안 되기 때문이다. 사람용 글은 한 목록에서 사례 ID를 8개까지 보여 준다. 전체 표는 항상 봉인된
+계획에 있고, 사람용 글은 빠진 것이 있으면 그렇게 알려 준다. 그래서 계획 파일에는 held-out 사례의 ID가
+있다. 승인된 평가셋처럼 비공개로 두고, candidate를 고치는 에이전트에게 주지 않는다.
+
+실행 결과(`goppi.local_run_result.v4`), paired exchange(v1, v2, v3)와 공통 통계 입력은 순서를 저장하지
+않고, 형식도 바뀌지 않았다. 이들은 계획을 digest로 가리킨다. exchange를 읽는 쪽에서 순서가 필요하면
+봉인된 계획을 읽어야 한다. 그 계획에는 held-out 사례의 ID도 있다.
+
+보고서의 `endpoint failures`는 모든 단계와 반복의 합이다. 그래서 느린 사례 하나가 두 번 이상 세어질
+수 있다.
+
+### 이 순서가 고르게 하는 것과 그렇지 않은 것
+
+- 두 사례 사이에서 달라지는 조건은 두 arm에 똑같이 영향을 준다. 한 사례의 두 세션이 바로 이어서
+  실행되기 때문이다.
+- 한 사례 안에서 달라지는 조건이나 한 사례의 두 번째 세션이 받는 이점(첫 세션이 남긴 캐시)은 그
+  사례에서 한 arm에 영향을 준다. 사례의 절반씩이 각 arm으로 시작하므로 두 arm은 같은 수의 사례에서
+  이 영향을 받는다. 사례 전체에서 고르게 나뉠 뿐, 한 사례에서 없어지는 것은 아니다.
+- 사례 수가 홀수면 반복마다 한 arm이 한 사례를 더 먼저 시작한다. 사례가 하나이고 반복이 한 번이면 한
+  arm이 먼저 시작하고, 고르게 나뉘는 것은 없다.
+- verifier는 항상 baseline 것을 먼저 실행한다. verifier는 로컬 프로그램이고 공급자를 부르지 않는다.
+- 고르게 나뉘는 것은 계획한 사례다. 완전한 결과가 없는 짝이 있으면(세션이 transport 수준에서
+  실패했거나, 이어서 실행할 때 저장된 답을 쓸 수 없는 경우) 남은 짝은 한 arm으로 더 자주 시작할 수
+  있다. `arm_schedule`이 있는 계획에 결측이 있으면 run view와 report의 한계(limitations)에 이것을
+  적는다.
+- 느린 공급자가 한 사례의 두 세션을 모두 시간 한도에서 멈출 수 있다. 그 사례는 두 arm 모두 실패다. 어느
+  arm에도 유리하지 않지만 차이도 보여 주지 못한다. 이런 사례가 많으면 진짜 개선을 찾지 못할 수 있다. 이
+  순서는 이것을 고치지 못한다.
+- 이 순서가 사례들을 서로 독립으로 만들지는 않는다. 이웃한 사례의 결과가 함께 움직이면(예: 한 과제의
+  변형들) 어떤 순서에서도 규칙이 `better`나 `worse`를 너무 자주 낼 수 있다.
+- 고르게 나뉘는 것은 사례의 수이고 난이도가 아니다. seed가 낼 수 있는 모든 순서의 평균에서는 어느 arm도
+  유리하지 않다. 그러나 두 번째 세션의 이점이 매우 크고 사례의 난이도가 크게 다르면, 한 가지 순서는 한
+  arm에 유리할 수 있다.
+- 순서의 영향이 얼마나 큰지는 측정하지 않았다. 판정과 구간은 이 영향을 반영하지 않는다.
+- 작성자가 authoring 파일의 자유 필드(예: `plan_id`)를 바꾸고 다시 봉인하면 seed와 순서가 달라진다.
+  그래서 작성자는 여러 순서 중에서 고를 수 있다. 어느 순서든 절반씩이다. 한 arm의 모든 사례를 먼저
+  실행하는 순서는 없다. 그렇다고 이 선택이 해롭지 않은 것은 아니다. 어느 사례가 어려운지 알고 두 번째
+  세션의 이점이 매우 크면, 똑같은 두 버전이 `better`로 나오는 순서를 찾아낼 수 있다. goppi는 이것을 알 수
+  없고 어떤 출력에도 나오지 않는다. 이 선택이 문제가 되는 경우에는 결과가 생기기 전에 계획 digest를
+  기록해 두고, 계획을 여러 번 봉인했다면 이유를 묻는다.
+  계산한 예이고 측정한 값이 아니다. 사례 12개 가운데 6개는 95%, 6개는 5% 통과하고, 두 버전이 똑같고,
+  `goppi.measurement_policy.v2`의 개선 규칙에서 alpha는 0.05, 최소 개선폭은 0.05다. 가장 유리한 순서에서
+  거짓 `better`는 두 번째 세션의 이점이 0.2면 2%, 0.5면 27%, 두 번째 세션이 늘 통과하면 90%다. 100%를
+  넘는 통과율은 100%로 자른다. 사례의 난이도 차이가 더 작으면 뒤의 두 값은 작아진다. 규칙이 바뀌면 이
+  숫자를 다시 계산한다.
+- 한 계획이 봉인할 수 있는 첫 arm 항목은 400,000개까지다(세 단계의 사례 수 × 반복 수). 더 큰 설계는
+  계획을 쓰기 전에 `ARM_SCHEDULE_TOO_LARGE`로 거부한다.
+
+### 중단과 이어서 실행
+
+한 세션이 단계를 멈추면(rollout 예산, 알 수 없는 비용, transport 한도) 그 뒤의 세션은 시작하지 않고
+단계를 닫는다. 이 순서에서는 그때 두 arm 모두 끝나지 않은 상태다. 멈추지 않은 arm의 끝난 세션은
+다른 arm보다 하나 많거나 같다.
+
+그다음 goppi는 두 arm에서 이미 끝난 세션을 채점한다. 채점은 로컬 verifier만 실행한다. 새 세션을
+시작하지 않고, 한 세션을 두 번 채점하지 않는다. run view와 report는 `Stopped stage` 아래에 두 arm의
+수를 보여 주고, 이 수가 비교가 아니라고 적는다. 두 세션이 모두 채점된 사례가 있어도 마찬가지다. 그런
+사례는 계획한 사례의 일부일 뿐이다. gate와 측정은 이 수를 읽지 않으므로 멈춘
+단계는 개선을 내지 않는다. 시작하지 않은 세션은 `stopped_stage_grades`에 행이 없고, view는 그것을
+`missing`으로 센다. Docker의 격리 JSON 증거에서는 끝나지 않은 arm의 끝난 세션을 채점하지 않는다.
+스스로 실패한 세션만 행을 가진다.
+
+goppi는 채점하기 전에 멈춤을 먼저 저장한다. 한 arm을 채점하는 동안 신호나 채점기 오류가 오면 다른 arm의
+채점도 끝난다. 그 뒤로 verifier를 시작하지 않고, 이미 나온 판정은 남기며, `grading_ended_by`에 원인을
+적는다.
+
+모든 세션이 끝난 뒤에 verifier 프로세스가 단계를 멈출 수도 있다. baseline에서 verifier를 띄울 수
+없으면 candidate의 verifier도 시작하지 않으며, candidate의 끝난 세션에는 채점 결과가 없다.
+candidate에서 verifier를 띄울 수 없으면 baseline은 이미 모두 채점된 상태다.
+
+이어서 실행하면 같은 봉인된 순서를 쓴다. 저장된 세션은 다시 시작하지 않는다. 그래서 저장된 세션의
+시작 시각은 그대로이고, `Stored start times` 줄은 여전히 계획과 맞는다. 이어서 실행할 때의 나머지
+규칙은 이전 계획과 같다. 완성된 단계는 그대로 다시 쓴다. 끝나지 않은 단계에서 완료되어 저장된
+세션은 답이 저장되어 있지 않으므로 결측으로 세고, 그런 세션의 수를 실행의 한계로 적는다. 이런
+세션의 짝을 잃으므로 결측 짝에 관한 한계도 함께 적는다. 시간 한도나 출력 한도에서 멈춘 저장된 세션은 그대로
+실패로 남는다. 그런 사례의 두 세션 사이에서 실행이 끊겼다면, 이어서 실행할 때 두 번째 세션이 돌고 그 짝을
+센다. 이 짝은 두 번째로 돈 arm에만 유리할 수 있다. 끊긴 횟수마다 많아야 한 짝이다. 격리 JSON 증거를 쓰는 Docker 계획은 저장해 둔 답을 복원한다.
+
+실행을 시작하기 전에 goppi는 일정의 사례 ID를 승인된 평가셋과 비교한다. 다르면
+`ARM_SCHEDULE_CASES_MISMATCH`로 거부하고 세션을 하나도 시작하지 않는다.
+
+### `balanced_first_arm_per_case_v1`의 정의
+
+나중에 방법을 바꾸면 새 이름을 쓴다. 이 이름의 계획은 이 순서를 유지한다.
+
+`H(parts)`는 parts를 차례로 넣은 SHA-256이다. 각 part는 UTF-8 바이트 수(십진수), 콜론, 그 바이트의
+순서로 쓴다. 결과는 `sha256:`과 소문자 16진수 64자다.
+
+1. **Seed.** `seed = H(["goppi:arm-schedule-seed:v1", J])`. `J`는 봉인된 계획에서 `arm_schedule`과
+   `content_digest`를 뺀 것의 canonical JSON이다. 저장된 계획의 나머지 필드가 모두 들어간다.
+   `approved_draft`와 `proposal`은 해석된 digest이고, 봉인이 넣는 기본값도 포함한다. canonical
+   JSON은 각 객체의 키를 코드 단위 순서로 정렬하고, 공백이 없으며, 숫자와 문자열은
+   `JSON.stringify`가 쓰는 대로 쓴다. 계획 digest가 쓰는 형식과 같다.
+2. **Key.** 단계 `s`, 반복 번호 `r`(십진수, 0부터), 그 단계의 사례 ID `c`마다
+   `key = H(["goppi:arm-schedule-case:v1", seed, s, r, c])`. 사례를 key의 문자열 순서로 놓는다. key가
+   같으면 실행 순서를 유지한다.
+3. **개수.** 사례가 `n`개일 때 `k`개가 baseline으로 시작한다. `n`이 짝수면 `k = n / 2`. `n`이 홀수면
+   `H(["goppi:arm-schedule-odd:v1", seed, s])`의 마지막 16진수 숫자를 `b`라고 한다. `b + r`이 짝수면
+   `k = (n + 1) / 2`, 홀수면 `k = (n - 1) / 2`.
+4. **결과.** key가 가장 작은 `k`개 사례가 baseline으로 시작한다. 나머지는 candidate로 시작한다.
+
+한 단계의 사례 ID와 실행 순서는 승인된 평가셋에서 온다. `same_batch`와 `held_in`은 explore 사례,
+`held_out`은 confirm 사례다.
+
+계획 안의 모양:
+
+```json
+{
+  "arm_schedule": {
+    "schema": "goppi.arm_schedule.v1",
+    "method": "balanced_first_arm_per_case_v1",
+    "seed": "sha256:<64 characters>",
+    "stages": [
+      {
+        "stage": "held_in",
+        "case_ids": ["case-a", "case-b", "case-c", "case-d"],
+        "repeats": [
+          { "repeat_index": 0, "first_arms": ["candidate", "baseline", "baseline", "candidate"] }
+        ]
+      }
+    ]
+  }
+}
+```
+
+실제 계획에는 세 단계가 `same_batch`, `held_in`, `held_out` 순서로 있다. goppi는 계획을 읽을 때
+seed와 표 전체를 다시 계산한다. seed나 표가 다르면, 계획 digest를 다시 계산해 넣었더라도 그 계획을
+거부한다.
+
+### 계산 예
+
+직접 계산해 볼 수 있도록 계획 내용 대신 짧은 글을 쓴 예다. `J`를 `{"example":"arm order"}`(23바이트)
+라고 한다.
+
+```sh
+printf '%s' '26:goppi:arm-schedule-seed:v123:{"example":"arm order"}' | shasum -a 256
+```
+
+seed는 `sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc6`(71자)다.
+`held_in`, 반복 0에서 `case-a`의 key:
+
+```sh
+printf '%s' '26:goppi:arm-schedule-case:v171:sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc67:held_in1:06:case-a' | shasum -a 256
+```
+
+사례가 `case-a`, `case-b`, `case-c`, `case-d`인 `held_in`(짝수: `k = 2`):
+
+| 반복 | `case-a`의 key | `case-b` | `case-c` | `case-d` | baseline 먼저 | 실행 순서대로의 첫 arm |
+| ---: | --- | --- | --- | --- | --- | --- |
+| 0 | `cf9d6afb…` | `76aa8b59…` | `87dc9ed7…` | `aa4e35d9…` | `case-b`, `case-c` | candidate, baseline, baseline, candidate |
+| 1 | `f131bf30…` | `f66df0b6…` | `6d2305b1…` | `cf35acb4…` | `case-c`, `case-d` | candidate, candidate, baseline, baseline |
+
+사례가 `case-e`, `case-f`, `case-g`인 `held_out`(홀수).
+`H(["goppi:arm-schedule-odd:v1", seed, "held_out"])`은 `2`로 끝나므로 `b = 2`다.
+
+```sh
+printf '%s' '25:goppi:arm-schedule-odd:v171:sha256:cf66906248239b85f26bc6494307a2ea509ec924af64b0b8df0cb97a57292bc68:held_out' | shasum -a 256
+```
+
+| 반복 | `b + r` | `k` | `case-e`의 key | `case-f` | `case-g` | baseline 먼저 | 실행 순서대로의 첫 arm |
+| ---: | ---: | ---: | --- | --- | --- | --- | --- |
+| 0 | 2 | 2 | `6abbecf7…` | `6313a39b…` | `3a33ac63…` | `case-g`, `case-f` | candidate, baseline, baseline |
+| 1 | 3 | 1 | `7674f948…` | `8b0a1361…` | `c4af8620…` | `case-e` | baseline, candidate, candidate |
 
 ## 같은 과제를 반복 실행하기
 
-기본 예제와 기존 v1 계획은 한 번 실행한다. 반복 실행은 별도 v2 계획에서 명시한다.
+기본 예제는 한 번 실행한다. 반복 실행은 현재 Docker authoring 형식(`v5`)과
+계획의 `repeats`로 지정한다. 아래는 관문 전용 정책 v2 예제다. 일반 비교에는 정책 v3를 사용한다. 옛 `goppi.local_docker_cycle_plan_authoring.v1`–`.v4`와
+`goppi.measurement_policy.v1`은 제거되어 `VERSION_NOT_READ`로 거부된다.
 기존 authoring JSON의 나머지 필드를 유지하고 다음 값을 함께 변경한 뒤 봉인한다.
 
 ```json
 {
-  "schema": "goppi.local_docker_cycle_plan_authoring.v2",
+  "schema": "goppi.local_docker_cycle_plan_authoring.v5",
   "repeats": 2,
   "measurement_policy": {
+    "schema": "goppi.measurement_policy.v2",
     "expected_repeats": 2
   }
 }
@@ -260,35 +514,20 @@ repeat 0의 누락을 다른 반복으로 대체하지 않는다. 추가 반복�
 
 ## 실행 순서와 그 한계
 
-`goppi cycle`은 단계(same_batch, held_in, held_out)와 반복마다 같은 순서로 실행한다. 먼저 baseline
-arm의 모든 사례를 실행하고, 그다음 candidate arm의 모든 사례를 실행한다. 한 arm 안에서는 모든
-runner가 끝난 뒤에 verifier가 시작한다. 이 순서는 고정이며 계획으로 바꿀 수 없다.
+현재 지원하는 모든 계획은 사례별 arm 순서(`arm_schedule`)를 봉인한다. 자세한 균형과 한계는
+[이 순서가 고르게 하는 것과 그렇지 않은 것](#이-순서가-고르게-하는-것과-그렇지-않은-것)을 본다.
+이전 버전의 고정 순서 계획은 더 이상 읽지 않으며 `VERSION_NOT_READ`로 거부된다.
 
-### 시간에 따른 변화가 candidate의 효과처럼 보일 수 있다
-
-두 arm은 서로 다른 시간에 실행된다. 그래서 실행 중에 달라지는 것은 한 arm에만 영향을 줄 수 있다.
-공급자의 모델 상태, 서버 부하, 캐시, 사용 한도, 이 컴퓨터의 부하가 그런 것이다. goppi는 이 영향과
-candidate의 효과를 구분하지 못한다. 방향은 다음과 같다.
-
-- 실행 중에 성공률이 떨어지면 뒤에 실행되는 candidate가 실제보다 나빠 보인다.
-- 실행 중에 성공률이 회복되면 candidate가 실제보다 좋아 보인다.
-- 같은 사례의 뒤 실행이 유리하면 candidate가 실제보다 좋아 보인다. 예를 들면 앞 실행이 남긴
-  캐시다. 단계와 반복마다 candidate는 같은 사례를 baseline보다 뒤에 실행한다.
-
-이 영향의 크기는 측정하지 않았다. 공급자와 실행 시각에 따라 다르다. 판정, 구간과 `Limitation` 줄은 이
-영향을 반영하지 않는다.
-
-지금 할 수 있는 확인은 세 가지다.
+### 시작 시각 확인과 재실행
 
 - **시작 시각을 본다.** `.goppi/runs/<run id>/docker-observations/`의 시도 기록마다 arm
   (`observation.variant`), 사례(`observation.case_id`)와 시작 시각
-  (`observation.receipt.observed_started_at`)이 있다. 한 arm의 실행이 공급자 장애, 사용 한도, 긴 연결
-  대기와 겹쳤는지 본다. 이 파일은 읽기만 한다. 관측된 시작 시각이 없는 시도는 값이 `null`이다.
+  (`observation.receipt.observed_started_at`)이 있다. 실패가 공급자 장애, 사용 한도, 긴 연결 대기와
+  겹쳤는지 본다. 이 파일은 읽기만 한다. 관측된 시작 시각이 없는 시도는 값이 `null`이다.
   run id는 `goppi run show`와 `goppi report`가 `sha256:`과 64자로 보여 준다. 폴더 이름은 `sha256:`을 뺀
   64자다.
 - **다른 시각에 비교를 다시 실행한다.** 새 run alias를 쓴다. 다시 실행하면 비용이 다시 든다. 두 실행의
-  결론이 다르면 어느 쪽도 개선의 근거로 쓰지 않는다. 결론이 같아도 순서의 영향이 없다는 뜻은 아니다.
-  다시 실행해도 순서는 같기 때문이다.
+  결론이 다르면 어느 쪽도 개선의 근거로 쓰지 않는다.
 - **순서만 다른 A/A 두 번을 비교한다.** [`goppi aa`](LOCAL_AA_PAIR.md)는 같은 하네스를 두 arm으로
   실행하고, 계획의 `arm_order`로 두 순서를 모두 받는다. 순서마다 한 번씩 실행하면 이 환경에서 순서의
   큰 영향을 볼 수 있다. 한 번씩의 실행으로는 작은 영향과 우연을 구분하지 못한다. 이 버전의
@@ -312,7 +551,8 @@ baseline arm에서 이런 실패가 생기면 그 사례의 baseline은 0이다.
 
 candidate는 두 행에서 같다. 다른 값의 정책에서는 숫자가 다르다.
 
-baseline arm은 먼저 실행된다. 그래서 실행 초반에 공급자가 느리면 시간 한도 실패가 baseline에 몰릴 수 있다.
+봉인한 순서에서는 긴 공급자 지연이 두 arm에 나뉘지만, baseline에서 생긴 실패 한 건이 결론을 바꿀 수
+있는 것은 같다.
 
 `goppi report`는 에이전트 실패의 수를 arm별로 보여 준다.
 
@@ -337,12 +577,12 @@ baseline arm은 먼저 실행된다. 그래서 실행 초반에 공급자가 느
 
 ## held-out 노출 영수증 (선택 기능)
 
-plan v4는 v3에 다음 필드만 더해 held-out 노출 영수증을 켠다. 나머지 authoring 필드는 v3와 같다.
-기존 v1–v3 계획은 이 필드를 거부하며 영수증을 읽거나 쓰지 않는다.
+plan `v5`는 다음 필드를 선택적으로 더해 held-out 노출 영수증을 켠다. 이 필드를 생략하면 영수증을
+읽거나 쓰지 않는다. 옛 `v1`–`v4` 계획은 제거되어 `VERSION_NOT_READ`로 거부된다.
 
 ```json
 {
-  "schema": "goppi.local_docker_cycle_plan_authoring.v4",
+  "schema": "goppi.local_docker_cycle_plan_authoring.v5",
   "holdout_exposure": { "mode": "local_receipt_v1" }
 }
 ```
@@ -377,8 +617,8 @@ fingerprint는 로컬 무결성 키로 계산한 HMAC이며, 입력은 private i
 기록한다. 이유가 하나라도 있으면 `scan_incomplete`다. `scan_complete`는 제한된 탐색이 오류 없이 끝났다는
 뜻일 뿐 전체 노출 이력을 뜻하지 않는다. 다른 실행의 손상은 지식을 줄일 뿐 새 실행을 막지 않는다.
 
-완료된 plan-v4 실행은 `goppi.local_run_result.v4`로 영수증을 결속하고, `cycle`·`measure`·`gate`·`report`와
-`goppi run show`, MCP, Pi는 현재 `goppi.local_run_view.v6`을 표시한다. `evidence_scope`는 로컬 결과
+완료된 plan-v5(held-out 노출 영수증 opt-in) 실행은 `goppi.local_run_result.v4`로 영수증을 결속하고, `cycle`·`measure`·`gate`·`report`와
+`goppi run show`, MCP, Pi는 정책 v2에서 `goppi.local_run_view.v6`을, 정책 v3에서 `goppi.local_run_view.v7`을 표시한다. `evidence_scope`는 로컬 결과
 HMAC 확인과 단계별 원본 결속·미확인 범위를 따로 보여준다. 첫 긍정 결속은 비반복 결정적 Docker의
 `same_batch`·`held_in` 격리 JSON 원본에 한정하며, 검증기 정확성이나 독립 생산자 인증을 뜻하지 않는다.
 `holdout_exposure`에는 영수증 digest,
@@ -403,8 +643,8 @@ HMAC 확인과 단계별 원본 결속·미확인 범위를 따로 보여준다.
 
 이 기능은 영구적으로 **best-effort 프로젝트 로컬 기록**이다. 동시·비추적 노출이 빠질 수 있고, 다른 프로젝트나
 복사본, goppi 밖의 노출과 의미상 같은 변형은 보이지 않는다. 영수증은 공개가 **가능했던** 시점을 기록하며
-workload가 실제로 자료를 읽었는지는 측정하지 않는다. freshness와 실행 간 독립성은 확립하지 않는다. 기존
-`selection_validity`는 이 실행의 후보가 사전 선언되었다는 뜻일 뿐이다. 재사용 한도, confirmation, merge·revert
+workload가 실제로 자료를 읽었는지는 측정하지 않는다. freshness와 실행 간 독립성은 확립하지 않는다. 관문의
+`selection_validity`(재지 않음)는 후보의 사전 선언만 읽는다. `catastrophe_absence`(재지 않음)는 기록된 실패만 읽는다. 재사용 한도, confirmation, merge·revert
 권한을 추가하지 않으며, 모든 JSON·사람용 출력·보고서가 이 한계를 함께 표시한다.
 
 fingerprint와 인증 태그는 `.goppi/local-integrity/`의 키에 묶인다. 키를 잃으면 기존 영수증을 검증할 수 없고
@@ -415,7 +655,7 @@ draft해 이전 노출과 맞추려면 `.goppi/authoring/private/candidate-call-
 
 ## Pi에서 사용하기
 
-이전 호스트 검증 대상은 **Pi 1.8.0 / Node 26.14.0**(또는 24.20.0)이었다. 26.14.0은 하한을 올리기 전의 기록이며 지금은 지원하지 않는다. 기존 Pi 0.84.4·1.3.0 기록은 읽을 수 있지만 새 실행이나
+이전 호스트 검증 대상은 **Pi 1.8.0 / Node 26.14.0**(또는 24.20.0)이었다. 26.14.0은 하한을 올리기 전의 기록이며 지금은 지원하지 않는다. 기존 Pi 0.84.4·1.3.0의 기준 실행 기록은 읽을 수 있지만 새 실행이나
 재개에는 사용하지 않는다. goppi 저장소에서 빌드한 뒤, 평가할 프로젝트를
 작업 디렉터리로 하여 확장을 로드한다. 아래 경로는 실제 goppi 저장소의 절대 경로로 바꾼다.
 
@@ -431,7 +671,7 @@ Pi의 프로젝트 신뢰 설정이 적용된다. goppi는 신뢰 여부를 알 
 ```text
 /goppi-init --target harness
 /goppi-doctor
-/goppi-evaluate --docker-plan synthetic-local-policy-better-proposal-v1-plan --run pi-demo-1
+/goppi-evaluate --docker-plan synthetic-local-policy-better-proposal-v1-plan --for-self-improvement-gate --run pi-demo-1
 /goppi-report --run pi-demo-1
 /goppi-runs
 /goppi-cancel --run pi-demo-1
@@ -519,16 +759,23 @@ Pi는 스트리밍 조각마다 약 330바이트를 출력하므로 `output_byte
 [토큰 가격과 추론 수준](BASELINE_DISCOVERY.md#토큰-가격과-추론-수준)에 있다. 기준 실행, native 짝 비교와
 Docker 짝 비교에 같은 규칙을 적용한다.
 
-`thinking_level`은 선택 필드이며 `low`·`high`·`max` 세 값만 받는다. 공급자별 지원 수준은
-선택한 API에서 따로 확인해야 한다. 수준을 보내려면 `reasoning_request_field`도 적는다. 두 칸이 모두 있어야
-요청에 `reasoning_effort`가 들어간다. `thinking_level`이 없으면 Goppi는 추론 수준을 보내지 않고, 보고서에
+`thinking_level`은 선택 필드이며 `none`·`minimal`·`low`·`medium`·`high`·`xhigh`·`max`를 받는다. 공급자별 지원
+수준은 선택한 API에서 따로 확인해야 한다. Chat Completions로 수준을 보내려면 `reasoning_request_field`도 적는다.
+두 칸이 모두 있어야 요청에 `reasoning_effort`가 들어간다. `declared_model`에 `"request_api": "responses"`를 적으면
+Responses API를 쓴다. 이때는 `reasoning_request_field` 없이 `thinking_level`만 적는다. `thinking_level`이 없으면 Goppi는 추론 수준을 보내지 않고, 보고서에
 "not sent"로 적는다. 값은 계획 digest에 묶이므로 실행 도중 바꿀 수 없다.
 
 모델이 출력 한도를 `max_completion_tokens` 칸으로만 받으면 `declared_model`에
 `"output_limit_request_field": "max_completion_tokens"`를 적는다. 이 칸이 없으면 `max_tokens`로 보낸다.
 
+공급자의 문서가 이 모델이 그림을 받는다고 적었으면 `declared_model`에 `"input_types": ["text", "image"]`를
+적는다. 이 칸이 없으면 모델에게 글만 보낸다. native 실행과 같은 Pi 설정을 쓴다. 다만 Docker 실행의
+에이전트는 하네스의 파일만 받고, 하네스에는 글 파일만 넣을 수 있다. 그래서 이 컴퓨터의 그림을 열 수 없다. 자세한 설명은
+[모델에게 그림 보내기](FIRST_OWN_EVALUATION.md#send-images-to-the-model)에 있다.
+
 0.0.5까지의 OpenAI 호환 실행은 `thinking_level`을 적은 계획에서도 추론 수준을 보내지 않았다. OpenRouter가
-아니면 비용은 0으로 저장했다. 지금 보고서는 그 추론 수준을 "not sent"로 보여 준다. 0으로 저장한 비용은
+아니면 비용은 0으로 저장했다. 이 비교 실행은 지금 버전이 거부하므로 0.0.6으로 읽는다. 0.0.6의 보고서는 그
+추론 수준을 "not sent"로 보여 준다. 0으로 저장한 비용은
 "not measured"로 보여 주고, 비용을 모르는 시도의 수(`unknown cost`)를 함께 적는다. 일부 시도의 비용만 알면 그 합을 "at least"로 적는다.
 
 사고 수준은 비교의 교란 변수가 아니라 선언해야 할 동작점이다. 두 비교군이 같은 프로필을 공유하기
@@ -727,14 +974,30 @@ v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름�
   채점할 수 없어 `infra` 결측이 된다. 즉 **재개는 실행을 끝까지 봉인하지만, 중단 전에 완료된 그 단계의
   단위는 결측으로 잃는다**. 잃는 몫은 결과에 따라 다르다. 저장된 timeout·출력 한도는 채점된 `false`로
   남고, 완료된 시도(통과든 실패든)와 단계 한도·비용 초과 중단은 결측이 되므로 재개된 단위는 중립적인
-  표본이 아니다. arm 순서가 baseline→candidate로 고정되고([실행 순서와 그 한계](#실행-순서와-그-한계))
-  각 arm이 모든 runner를 verifier보다 먼저 돌리므로, candidate arm에서 충돌하면 baseline arm 전체가
-  이렇게 다시 기록된다. 그런 단위는 run 결과에
+  표본이 아니다. 각 단계에서 두 arm은 사례마다 번갈아 돌며([실행 순서와 그 한계](#실행-순서와-그-한계))
+  모든 runner가 끝난 뒤에 verifier가 돌므로, 도중에 충돌하면 이미 완료된 세션들이 이렇게 다시 기록된다. 그런 단위는 run 결과에
   `resume_replays`로 봉인되고 run view의 limitation과 요약 표 결측 절이 그 수를 적는다. 중단된 단계에
   완료된 단위가 몇 개 이상이었다면 재개하지 말고 새 run alias로 다시 돌린다. 재개는 시도 수·비용·전송 실패 총수·이미 쓴 대기 시간(도중에 끊긴 대기
   포함)을 저장된 기록에서 다시 세고, 연속 전송 실패 수는 저장된 시도를 처음 실행된 순서대로 지나가며
   다시 쌓는다. 진행 중이던 대기는 이어받지 않는다 — 운영자가 이미 개입했고, 링크가 아직 죽어 있으면 첫 새
   시도가 다시 실패하고 기다린다.
+  단계가 일찍 멈추면(비용 미확인, rollout 예산 소진, 전송 실패 한도, runner 사용 불가 등) 그 단계에서
+  이미 끝난 세션은 채점된다. 이 채점은 로컬 verifier만 실행하고 새 세션을 시작하지 않는다. 단계는 전과
+  같이 닫히고 실행 분류와 종료 코드는 바뀌지 않는다. 채점된 세션이 있거나 채점이 도중에 끝났으면 결과의 선택 필드
+  `stopped_stage_grades`에 세션별 행이 봉인되고, run view의 `stopped_stage`가 멈춘 이유, 다음에 할 일,
+  arm별 수를 보여 준다. 모든 계획이 arm 순서를 봉인(`arm_schedule`)해 두 arm이 번갈아 돌므로, 멈춤이
+  발생하면 두 arm 모두 끝나지 않은 채로 수가 채워질 수 있다. 비교가
+  아니며 gate·측정·report 판정은 이 필드를 읽지 않는다. `goppi run export-paired`도 내보내지 않는다.
+  예외가 있다. Docker isolated JSON 채점에서는 arm을 통째로 채점하고 감사하므로, 멈춘 arm의 끝난 세션은
+  채점하지 않는다. 이때 행에는 이미 끝난 arm의 판정과 멈춘 arm에서 스스로 실패한 세션만 남는다.
+  goppi는 채점을 시작하기 전에 멈춘 단계를 디스크에서 먼저 닫는다. 채점 중에 취소 신호가 오거나, verifier가
+  오류를 내거나, verifier 프로세스를 잃으면 채점만 끝난다. 결과는 그때까지의 판정과 이유
+  (`grading_ended_by`)를 담아 봉인되고, 판정을 받지 못한 세션은 `missing`으로 센다. 신호로 끝난 명령의
+  종료 코드는 결과가 봉인돼도 130이나 143이다. 자격증명 유출이 발견되면 결과 없이 끝난다.
+  행은 결과를 봉인할 때까지 메모리에만 있다. 그 사이에 프로세스가 강제로 종료되면 같은 alias로 다시 부른
+  명령은 새 세션을 시작하지 않고, 이 필드 없이 멈춘 결과를 봉인한다. 0.0.6 이하는 이 필드가 있는 결과를
+  거부한다. `run show`와 `run list`에는 `run_result_invalid`가, `gate`와 `cycle`에는
+  `LOCAL_COMMAND_INPUT_INVALID`가 나온다. 기록이 망가진 것이 아니다. 그 기록은 0.0.7부터 읽는다.
   원문 출력은 저장하지 않으므로, 출력이 사라진 경우 누락이나 불완전 상태가 남을 수 있다.
   이미 인증된 사용량은 유지한다. 유료 시도의 사용량을 확인할 수 없으면 후속 유료 호출을 중단하고
   불완전 상태로 보고하며, 이를 관측된 예산 초과나 비용 0으로 바꾸지 않는다.
@@ -787,9 +1050,10 @@ v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름�
   받지 않고 기존 경로를 탄다.
 
   이 단위는 endpoint 실패가 아니라 **`missing.by_reason.infra`**로 센다. timeout·turn 한도는 시험 대상
-  에이전트가 느리거나 비쌌다는 뜻이라 그 arm의 `false`가 맞지만, 끊긴 링크는 환경이 원인이다. arm은 한
-  쪽씩 차례로 실행되므로 끊긴 시각이 그때 돌던 arm과 겹치고, 이를 `false`로 채점하면 네트워크가 비교에
-  표를 던진다. 결측이므로 complete-case 추론에서 빠지고 기존 missingness sensitivity와
+  에이전트가 느리거나 비쌌다는 뜻이라 그 arm의 `false`가 맞지만, 끊긴 링크는 환경이 원인이다. 세션은
+  하나씩 차례로 실행되므로 끊긴 시각은 그때 돌던 세션의 arm과 겹친다. 봉인된 순서에서도 짧은 장애는 한
+  arm만 맞을 수 있다. 이를 `false`로 채점하면 네트워크가
+  비교에 표를 던진다. 결측이므로 complete-case 추론에서 빠지고 기존 missingness sensitivity와
   `maximum_case_drop_rate`가 다루며, 어느 arm에도 채점되지 않는다. 요약 표의 결측 절은 `infra` 결측 중
   몇 건이 전송 실패였는지 시도 기록의 `unknown_cost`에서 세어 따로 적는다. 이 규칙은 전송 실패만
   다룬다. 공급자가 느려서 생긴 timeout은 그때 실행되던 arm의 `false`로 남는다
@@ -837,10 +1101,22 @@ v5·v6 Pi pod의 `docker create`가 컨테이너 ID 없이 끝나고 그 이름�
   (`exhausted_retries`는 disposition 어휘에만 있고 로컬 Docker 경로에서 생성되지 않는다). 그 단위는
   `infra` 결측으로 남는다. 핫스팟이 끊기면 벽시계 시간과 그 단위 하나를 잃을 뿐, 조용한 0은 아니다.
 
-  스트림이 아예 없거나 해석되지 않아 전송 실패라고도 말할 수 없는 시도는 비용을 알 수 없으므로
-  기존대로 후속 유료 호출을 중단하고 실행을 불완전 상태로 닫는다.
-  사용량 없이 기록된 시도가 있는 실행을 같은 run alias로 복구하면, 그 시도는 비용 미상으로 읽혀 첫
-  새 유료 시도 앞에서 실행이 불완전 상태로 닫힌다. 그런 실행은 새 run alias로 다시 돌린다.
+  계획에 토큰 가격이 적혀 있고 하네스에 Pi 확장(`pi_resources.extension_entrypoints`)이 없는 Pi 실행에서,
+  첫 번째 요청이 열린 채 시간 제한(`timeout`)에 닿으면 goppi는 Pi가 요청 전에 온전히 출력한 메시지의
+  UTF-8 바이트 수 × 가장 비싼 입력 단가 + `max_tokens` × 출력 단가로 최대 비용(`unknown_cost.kind: "open_request"`,
+  `at_most`)을 계산한다. 이 값은 보고된 비용 합계에 더하지 않고 따로 세며, `보고된 비용 + 계산한 최대 비용 합 +
+  다음 세션의 max_cost_usd`가 승인된 예산 안에 들 때만(정확히 같아도 허용) 다음 세션을 시작한다. 예산을 넘으면
+  `cost_unknown`으로 닫는다. 같은 run alias로 재개할 때도 저장된 `open_request`의 `at_most`를 다시 읽어 예산에
+  반영한다. 이 방법에는 두 가지 한계가 있다. 뒤의 세션이 자기 사례의 `max_cost_usd`를 넘게 쓰면 전체 비용이
+  예산을 넘을 수 있고, goppi는 공급자가 `max_tokens`를 지키며 보이지 않는 입력을 크게 더하지 않는다고 본다.
+
+  Claude Code(모든 경우), 계획에 가격이 없는 Pi(OpenRouter), Pi 확장이 있는 하네스, 첫 요청에 이미지 등 텍스트 외
+  콘텐츠가 포함된 경우, 출력 크기 한도(`output_limit`),
+  스트림이 아예 없거나 끊겨 해석되지 않는 시도는 최대 비용을 계산할 수 없으므로 기존대로 곧바로 후속 유료 호출을
+  중단하고 실행을 `cost_unknown`으로 닫는다.
+  사용량과 `open_request` 최대 비용이 모두 없는 시도가 저장된 실행을 같은 run alias로 복구하면(예: 프로세스
+  강제 종료 뒤 복구된 영수증), 그 시도는 비용 미상으로 읽혀 첫 새 유료 시도 앞에서 실행이
+  불완전 상태로 닫힌다. 그런 실행은 새 run alias로 다시 돌린다.
 - `.goppi/local-integrity/`는 로컬 결과 인증용 키와 식별자를 보관한다. 모델 키와 별개다. 키를 잃으면
   기존 결과에 맞춰 새 키를 만들지 않는다. 결과를 보존할 때 해당 private 디렉터리도 함께 백업한다.
 

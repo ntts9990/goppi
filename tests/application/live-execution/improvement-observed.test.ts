@@ -103,15 +103,25 @@ const NO_DIFFERENCE = { same_batch: 0, held_in: 0, held_out: 0 } as const
 
 describe("local execution evidence classification of a better and an unchanged run", () => {
   it.each([
-    { plan: "v1", run: AT_BOUNDARY, classification: "improvement_observed", exitCode: 4 },
-    { plan: "v3", run: AT_BOUNDARY, classification: "improvement_observed", exitCode: 4 },
-    { plan: "v1", run: NO_DIFFERENCE, classification: "indeterminate", exitCode: 2 },
+    {
+      plan: "v5",
+      run: AT_BOUNDARY,
+      sealed: "indeterminate",
+      classification: "improvement_observed",
+      exitCode: 4,
+    },
+    {
+      plan: "v5",
+      run: NO_DIFFERENCE,
+      sealed: "rejected",
+      classification: "rejected",
+      exitCode: 3,
+    },
   ] as const)(
     "gives a $plan plan $classification and exit code $exitCode",
-    async ({ plan: planSchema, run, classification, exitCode }) => {
+    async ({ plan: planSchema, run, sealed, classification, exitCode }) => {
       const { root, result } = await storedRun(planSchema, { arm: differences(run) })
-      // The sealed cycle classification is the same for the two runs. Only the view splits them.
-      expect(result.cycle.classification).toBe("indeterminate")
+      expect(result.cycle.classification).toBe(sealed)
 
       for (const action of ["cycle", "gate", "report"] as const) {
         expect(await localRunView(root, result, action)).toMatchObject({
@@ -131,7 +141,7 @@ describe("local execution evidence classification of a better and an unchanged r
   )
 
   it("tells a person to review an observed improvement and authorizes nothing", async () => {
-    const { root, result } = await storedRun("v1", { arm: differences(AT_BOUNDARY) })
+    const { root, result } = await storedRun("v5", { arm: differences(AT_BOUNDARY) })
     const gate = await localRunView(root, result, "gate")
 
     expect(gate.next_action).toBe(REVIEW_OBSERVED_IMPROVEMENT)
@@ -151,7 +161,7 @@ describe("local execution evidence classification of a better and an unchanged r
 })
 
 describe("comparison result of a local run", () => {
-  it.each(["v1", "v3"] as const)(
+  it.each(["v5"] as const)(
     "exchanges better and worse when the two arms of a %s plan are exchanged, on each side of the pass boundary",
     async (planSchema) => {
       const atBoundary = await comparison(planSchema, AT_BOUNDARY)
@@ -183,7 +193,7 @@ describe("comparison result of a local run", () => {
   )
 
   it("does not call an observed decline worse when the rule is not met with the arms exchanged", async () => {
-    const gate = await comparison("v3", exchanged(BELOW_BOUNDARY))
+    const gate = await comparison("v5", exchanged(BELOW_BOUNDARY))
 
     // With a declared criterion (plan v3), a candidate that does not meet the improvement rule is
     // sealed `rejected`. So `rejected` does not mean worse; the comparison result tells them apart.
@@ -199,8 +209,8 @@ describe("comparison result of a local run", () => {
   })
 
   it("names a worse run and an unchanged run differently when both are sealed rejected", async () => {
-    const worse = await comparison("v3", exchanged(AT_BOUNDARY))
-    const unchanged = await comparison("v3", NO_DIFFERENCE)
+    const worse = await comparison("v5", exchanged(AT_BOUNDARY))
+    const unchanged = await comparison("v5", NO_DIFFERENCE)
 
     expect(worse).toMatchObject({
       classification: "rejected",
@@ -222,13 +232,13 @@ describe("comparison result of a local run", () => {
   })
 
   it("calls a positive difference unchanged when held-in did not meet the rule, and says why", async () => {
-    const { root, result } = await storedRun("v1", { arm: differences(BELOW_BOUNDARY) })
+    const { root, result } = await storedRun("v5", { arm: differences(BELOW_BOUNDARY) })
     const gate = await localRunView(root, result, "gate")
 
     expect(heldInClassification(result)).not.toBe("screened")
     expect(gate).toMatchObject({
-      classification: "indeterminate",
-      quality_exit_code: 2,
+      classification: "rejected",
+      quality_exit_code: 3,
       observed_change: "better",
       comparison_result: "unchanged",
       comparison_result_reason: "observed_better_rule_not_met",
@@ -244,7 +254,7 @@ describe("comparison result of a local run", () => {
   ] as const)(
     "separates held-in that met the rule from held-out with difference $heldOut",
     async ({ heldOut, reason }) => {
-      const { root, result } = await storedRun("v1", {
+      const { root, result } = await storedRun("v5", {
         arm: differences({ same_batch: 4, held_in: 4, held_out: heldOut }),
       })
       const gate = await localRunView(root, result, "gate")
@@ -269,7 +279,7 @@ describe("comparison result of a local run", () => {
     "reads the rule from the held-in counts when the gate policy seals no held-in improvement claim ($reason)",
     async ({ run, result: comparisonResult, reason }) => {
       const { root, result } = await storedRun(
-        "v1",
+        "v5",
         { arm: differences(run) },
         withHeldInClaims("data_completeness"),
       )
@@ -298,7 +308,7 @@ describe("comparison result of a local run", () => {
     async (claim) => {
       // Held-in does not measure the second claim, so the cycle ends there as `indeterminate`.
       const { root, result } = await storedRun(
-        "v1",
+        "v5",
         { arm: differences(AT_BOUNDARY) },
         withHeldInClaims("target_improvement", claim),
       )
@@ -325,7 +335,7 @@ describe("comparison result of a local run", () => {
     "calls a held-in decline worse when held-out has difference %s",
     async (heldOut) => {
       const { root, result } = await storedRun(
-        "v1",
+        "v5",
         { arm: differences({ same_batch: 0, held_in: -4, held_out: heldOut }) },
         withHeldInClaims("data_completeness"),
       )
@@ -347,7 +357,7 @@ describe("comparison result of a local run", () => {
 
   it("calls a paused run worse when held-in declined, and keeps its classification", async () => {
     const { root, result } = await storedRun(
-      "v1",
+      "v5",
       {
         arm: differences({ same_batch: 0, held_in: -4, held_out: 0 }),
         pauseAfterStage: "held_in",
@@ -401,7 +411,7 @@ describe("comparison result of a local run", () => {
     // Held-out has 2 pairs. With this alpha, 2 losses of 2 meet the rule.
     const authoring = withHeldInClaims("data_completeness")
     const { root, result } = await storedRun(
-      "v1",
+      "v5",
       { arm: differences({ same_batch: 0, held_in: heldIn, held_out: -2 }) },
       {
         ...authoring,
@@ -424,7 +434,7 @@ describe("comparison result of a local run", () => {
 
   it("does not call a held-in decline worse one loss below the rule", async () => {
     const { root, result } = await storedRun(
-      "v1",
+      "v5",
       { arm: differences({ same_batch: 0, held_in: -3, held_out: -1 }) },
       withHeldInClaims("data_completeness"),
     )
@@ -438,7 +448,7 @@ describe("comparison result of a local run", () => {
   it.each(["held_in", "held_out"] as const)(
     "gives no comparison result when one %s pair is missing",
     async (stage) => {
-      const { root, result } = await storedRun("v1", {
+      const { root, result } = await storedRun("v5", {
         arm: (variant, bundle) => {
           const armed = differences(AT_BOUNDARY)(variant, bundle)
           return variant === "candidate" && armed.outcomes[0]?.split === stage
@@ -455,7 +465,7 @@ describe("comparison result of a local run", () => {
         observed_change: "incomplete",
         comparison_result: "not_available",
         comparison_result_reason: "evidence_incomplete",
-        accounting: { missing: 1, observed_effect: { stage } },
+        accounting: { missing: 1, observed_effect: { stage: "held_out" } },
       })
       expect(gate.accounting.observed_effect).toHaveProperty("estimate", 1)
     },
@@ -464,9 +474,9 @@ describe("comparison result of a local run", () => {
   it("says that held-in was not evaluated when a better run stops before held-in", async () => {
     // The same-batch screen needs a claim that same-batch does not measure, so the cycle ends
     // there as `indeterminate`.
-    const authoring = fixtureAuthoring("v1", 1)
+    const authoring = fixtureAuthoring("v5", 1)
     const { root, result } = await storedRun(
-      "v1",
+      "v5",
       { arm: differences(AT_BOUNDARY) },
       {
         ...authoring,
@@ -497,11 +507,11 @@ describe("comparison result of a local run", () => {
   it("cannot seal a stage with a policy alpha of 0.5 or more", async () => {
     // With such an alpha, one set of counts could meet the mid-p rule of policy v1 in the two
     // directions. The measurement receipt refuses it, so no comparison result reads such a policy.
-    const authoring = fixtureAuthoring("v1", 1)
+    const authoring = fixtureAuthoring("v5", 1)
     for (const alpha of [0.5, 0.6])
       await expect(
         storedRun(
-          "v1",
+          "v5",
           { arm: differences(NO_DIFFERENCE) },
           {
             ...authoring,
@@ -518,14 +528,14 @@ describe("comparison result of a local run", () => {
     const reasons = Object.values(LOCAL_RUN_COMPARISON_RESULT_REASONS)
     const unchanged = reasons.filter(({ result }) => result === "unchanged")
 
-    expect(unchanged).toHaveLength(7)
+    expect(unchanged).toHaveLength(9)
     for (const { text } of unchanged) expect(text).toContain(NOT_PROOF)
     for (const { result, text } of reasons)
       expect(text.startsWith(`${result.replace("_", " ")} (`)).toBe(true)
   })
 
   it("has no comparison result for a paused or an incomplete run", async () => {
-    const paused = await storedRun("v1", {
+    const paused = await storedRun("v5", {
       arm: differences(AT_BOUNDARY),
       pauseAfterStage: "held_in",
     })
@@ -537,7 +547,7 @@ describe("comparison result of a local run", () => {
       comparison_result_reason: "sealed_classification_applies",
     })
 
-    const partial = await storedRun("v1", {
+    const partial = await storedRun("v5", {
       arm: differences(AT_BOUNDARY),
       stop: { stage: "held_out", limitation: "The held-out stage closed before it was complete." },
     })
@@ -557,7 +567,7 @@ describe("hard failure of a local run", () => {
   it.each(["evalset_access", "budget_exceeded"] as const)(
     "shows the hard failure %s next to the comparison result as a separate fact",
     async (failure) => {
-      const { root, result } = await storedRun("v1", {
+      const { root, result } = await storedRun("v5", {
         arm: differences(AT_BOUNDARY),
         stop: {
           stage: "held_out",
@@ -624,7 +634,7 @@ describe("hard failure of a local run", () => {
   })
 
   it("refuses a v6 view without its comparison result, a matching reason or hard failures", async () => {
-    const { root, result } = await storedRun("v1", { arm: differences(AT_BOUNDARY) })
+    const { root, result } = await storedRun("v5", { arm: differences(AT_BOUNDARY) })
     const gate = await localRunView(root, result, "gate")
     const { comparison_result_reason: _reason, ...withoutReason } = gate
     const { hard_failures: _failures, ...withoutHardFailures } = gate
@@ -677,13 +687,33 @@ describe("exit code of goppi gate for a run view that it cannot read", () => {
     ],
     [
       "a later schema name",
-      (view: Data) => ({ ...view, schema: "goppi.local_run_view.v7" }),
+      (view: Data) => ({ ...view, schema: "goppi.local_run_view.v8" }),
       "schema",
     ],
     ["no schema name", without("schema"), "schema"],
     ["no quality exit code", without("quality_exit_code"), "quality_exit_code"],
+    [
+      "only the mark command_completed",
+      (view: Data) => without("schema")(without("quality_exit_code")(view)),
+      "schema",
+    ],
+    [
+      "only the mark quality_exit_code",
+      (view: Data) => without("schema")(without("command_completed")(view)),
+      "schema",
+    ],
+    [
+      "only the mark schema",
+      (view: Data) => without("quality_exit_code")(without("command_completed")(view)),
+      "quality_exit_code",
+    ],
+    [
+      "a quality exit code of another classification",
+      (view: Data) => ({ ...view, classification: "rejected" }),
+      "quality_exit_code",
+    ],
   ])("exits with 3 for a view with %s", async (_name, change, cause) => {
-    stored ??= storedRun("v1", { arm: differences(AT_BOUNDARY) }).then(({ root, result }) =>
+    stored ??= storedRun("v5", { arm: differences(AT_BOUNDARY) }).then(({ root, result }) =>
       localRunView(root, result, "gate"),
     )
     const view: Data = await stored
@@ -695,10 +725,32 @@ describe("exit code of goppi gate for a run view that it cannot read", () => {
     expect(human.stdout).toMatch(new RegExp(`^Cause: .*${cause}`, "mu"))
     expect(human.stdout).not.toContain("improvement_observed")
 
-    const json = await run(change(view), ["gate", "--run", "split", "--json"])
-    expect(json.exitCode).toBe(3)
-    expect(json.stderr).toContain("the local run view cannot be read")
-    expect(JSON.parse(json.stdout)).toMatchObject({ command: "gate", status: "success" })
+    for (const format of ["--json", "--json-envelope"]) {
+      const json = await run(change(view), ["gate", "--run", "split", format])
+      expect(json.exitCode).toBe(3)
+      expect(json.stderr).toBe(`${human.stdout.trimEnd()}\n`)
+      // A program that reads only stdout gets a refusal, and nothing of the view.
+      const printed = JSON.parse(json.stdout)
+      expect(printed).toMatchObject({
+        command: "gate",
+        status: "refused",
+        code: "COMMAND_FAILED",
+        exit_code: 3,
+      })
+      expect(printed.data).toMatchObject({
+        failure_code: "LOCAL_RUN_VIEW_UNREADABLE",
+        causes: expect.arrayContaining([expect.stringContaining(cause)]),
+        remediation:
+          "Keep the stored run and report this as a goppi defect, with the cause above. A new run can fail in the same way and can cost money.",
+      })
+      expect(json.stdout).not.toMatch(/"(classification|quality_exit_code|comparison_result)"/u)
+      expect(json.stdout).not.toContain("improvement_observed")
+
+      // A view that it can read stays as it is.
+      const good = await run(view, ["gate", "--run", "split", format])
+      expect(good).toMatchObject({ exitCode: 4, stderr: "" })
+      expect(JSON.parse(good.stdout)).toEqual(commandResult(view))
+    }
   })
 
   it("keeps exit code 0 for a successful result that is not a run view", async () => {
@@ -720,14 +772,14 @@ describe("exit code of goppi gate for a run view that it cannot read", () => {
   })
 })
 
-async function comparison(planSchema: "v1" | "v3", run: Differences) {
+async function comparison(planSchema: "v5", run: Differences) {
   const { root, result } = await storedRun(planSchema, { arm: differences(run) })
   return await localRunView(root, result, "gate")
 }
 
 /** The fixture gate policy with only these claims in the held-in screen. */
 function withHeldInClaims(...claims: readonly string[]) {
-  const authoring = fixtureAuthoring("v1", 1)
+  const authoring = fixtureAuthoring("v5", 1)
   return {
     ...authoring,
     gate_policy: {
@@ -746,7 +798,7 @@ function heldInClassification(result: Awaited<ReturnType<typeof loadLocalRunResu
 }
 
 async function storedRun(
-  planSchema: "v1" | "v3",
+  planSchema: "v5",
   options: CycleOptions,
   authoring: unknown = fixtureAuthoring(planSchema, 1),
 ) {

@@ -1,5 +1,9 @@
 import { z } from "zod"
 import { DigestSchema } from "../../contracts/common.js"
+import {
+  assertGateStatement,
+  assertNotRemovedGoppiDocumentWithPolicy,
+} from "../../measurement/document-version.js"
 import { calculateMeasurementPolicyDigest } from "../../measurement/policy.js"
 import {
   NativeResourcesSchema,
@@ -68,10 +72,13 @@ export const LocalAaPairPlanV2Schema = NativeAaPlanPayloadSchema.unwrap()
   })
 export type LocalAaPairPlanV2 = z.infer<typeof LocalAaPairPlanV2Schema>
 export function createNativeAaPairPlan(input: {
+  readonly forSelfImprovementGate?: boolean
   readonly authoring: unknown
   readonly approvedDraftDigest: string
   readonly integrityKey: Uint8Array
 }): LocalAaPairPlanV2 {
+  assertNotRemovedGoppiDocumentWithPolicy(input.authoring)
+  assertGateStatement("lock", input.forSelfImprovementGate)
   const authoring = LocalAaPairPlanAuthoringV2Schema.parse(input.authoring)
   return sealNativeAa(
     LocalAaPairPlanV2Schema,
@@ -87,5 +94,7 @@ export function createNativeAaPairPlan(input: {
     input.integrityKey,
   )
 }
-export const verifyNativeAaPairPlan = (input: unknown, key: Uint8Array) =>
-  verifyNativeAa(LocalAaPairPlanV2Schema, "plan", input, key)
+export const verifyNativeAaPairPlan = (input: unknown, key: Uint8Array) => {
+  assertNotRemovedGoppiDocumentWithPolicy(input)
+  return verifyNativeAa(LocalAaPairPlanV2Schema, "plan", input, key)
+}

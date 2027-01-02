@@ -2,6 +2,7 @@ import { basename, dirname, posix } from "node:path"
 
 import { canonicalJson } from "../content-addressing/canonical-json.js"
 import {
+  ensureIgnoreFile,
   ensurePrivateProjectDirectory,
   projectFileContentEquals,
   resolveProjectArtifactPath,
@@ -50,6 +51,7 @@ export async function writeImmutableProjectText(
       options.parent === "require_existing"
         ? await verifyPrivateDirectory(parent, basename(parent))
         : undefined
+    if (before !== undefined) await ensureIgnoreFile(root, projectRelative)
     const state = await publishPrivateFileNoReplace({
       target,
       artifact: basename(projectRelative),

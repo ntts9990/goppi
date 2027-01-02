@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest"
 import {
   costText,
   summarizeCostCoverage,
+  summarizeUnknownCostBudget,
+  unknownCostBudgetLines,
 } from "../../../src/application/live-execution/cost-coverage.js"
 
 describe("reported cost coverage", () => {
@@ -95,5 +97,42 @@ describe("a cost in human text", () => {
     for (const usd of [Number.MIN_VALUE, 1e-99, 4e-7]) {
       expect(Number(costText(usd).slice(1))).toBe(usd)
     }
+  })
+})
+
+describe("unknown-cost budget summary line", () => {
+  it("omits the line when no session was counted at a calculated maximum", () => {
+    expect(summarizeUnknownCostBudget(1, [{ kind: "transport_error" }])).toBeUndefined()
+    expect(unknownCostBudgetLines(undefined)).toEqual([])
+  })
+
+  it("shows counted sessions with 'at most' and separates them from reported cost", () => {
+    const one = summarizeUnknownCostBudget(1, [
+      { kind: "open_request", at_most: { cost_usd: 0.0357075 } },
+    ])
+    expect(one).toEqual({
+      unknown_cost_sessions: 1,
+      sessions_counted_at_maximum: 1,
+      budget_counted_maximum_usd: 0.0357075,
+    })
+    expect(unknownCostBudgetLines(one)).toEqual([
+      "Unknown-cost sessions: 1 (budget counted at most $0.0357075; not included in reported cost).",
+    ])
+
+    const two = summarizeUnknownCostBudget(2, [
+      { kind: "open_request", at_most: { cost_usd: 0.1 } },
+      { kind: "open_request", at_most: { cost_usd: 0.2 } },
+    ])
+    expect(unknownCostBudgetLines(two)).toEqual([
+      "Unknown-cost sessions: 2 (budget counted at most $0.3; not included in reported cost).",
+    ])
+
+    const mixed = summarizeUnknownCostBudget(3, [
+      { kind: "open_request", at_most: { cost_usd: 0.05 } },
+      { kind: "transport_error" },
+    ])
+    expect(unknownCostBudgetLines(mixed)).toEqual([
+      "Unknown-cost sessions: 3 (1 counted against the budget at most $0.05; 2 without a calculated maximum; not included in reported cost).",
+    ])
   })
 })

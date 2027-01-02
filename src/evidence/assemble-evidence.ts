@@ -12,7 +12,11 @@ import {
   ObservationSummaryV2Schema,
 } from "./evidence-contract.js"
 import { calculateEvidenceBundleV2Digest } from "./evidence-digest.js"
-import { GateClaimPolicySchema, requirementsForStage } from "./gate-claim-policy.js"
+import {
+  ComparisonGateSchema,
+  GateClaimPolicySchema,
+  requirementsForStage,
+} from "./gate-claim-policy.js"
 import { type EvidenceSignal, EvidenceSignalSchema } from "./measurement.js"
 import { validatePairedVerifierEvidence } from "./paired-verifier-evidence.js"
 
@@ -32,8 +36,10 @@ const EvidenceAssemblyInputSchema = z
 
 export type EvidenceAssemblyInput = z.input<typeof EvidenceAssemblyInputSchema>
 
-export function assembleEvidence(input: unknown): EvidenceBundleV2 {
-  const request = parseAssemblyInput(input)
+export function assembleEvidence(input: unknown, comparison = false): EvidenceBundleV2 {
+  const request = comparison
+    ? EvidenceAssemblyInputSchema.unwrap().extend({ policy: ComparisonGateSchema }).parse(input)
+    : parseAssemblyInput(input)
   const pair = validatePairedVerifierEvidence(request.patch, request.baseline, request.candidate)
   validateClaimSet(request.signals, request.policy, pair.stage)
   const payload = EvidenceBundleV2PayloadSchema.parse({

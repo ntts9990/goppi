@@ -1,6 +1,11 @@
 # A/A rate study: file formats, checks and analysis
 
-Status: draft. The values of the study are not frozen. This version has no measurement result.
+시범과 본 측정은 각각 첫 세션 전에 값을 고정했어요. 2026년 12월 28일에 끝난 본 측정에서
+사전 등록한 규칙으로 판정한 150묶음 중 11묶음(7.33%, 95% CI 3.72%–12.74%)에서 거짓 개선 신호가 나왔어요.
+그래서 기본 예산을 정하지 않았어요(`gate_budget.status`는 `not_set`, `reason`은 `rate_above_theory`예요).
+압축한 본 측정 결과 파일과 사전 등록 규칙 보고서는
+[`../aa-campaign-runner/studies/main/`](../aa-campaign-runner/studies/main/)에 함께 들어 있으며,
+아래 [Main measurement result (2026-12-28)](#main-measurement-result-2026-12-28)의 명령으로 같은 숫자를 다시 계산하고 검증할 수 있어요.
 
 An A/A comparison compares one configuration with a second copy of itself. No change exists, so
 an improvement signal is a false improvement. This study measures how often the pass rule of
@@ -10,6 +15,117 @@ It holds no runner. These commands start no agent session and call no model prov
 
 [PREREGISTRATION.md](PREREGISTRATION.md) gives the method, the rules and the analysis of the
 study. This file gives the formats and the commands.
+
+## Main measurement result (2026-12-28)
+
+### Pre-registered frozen-rule result
+
+The main measurement (`aa-rate-main`) completed on 2026-12-28 KST (`runs[0]` UTC
+`2026-12-27T16:42:08.665Z`–`2026-12-27T22:17:00.718Z`) with all 150 planned bundles (3,600
+sessions, 0 `not_available` bundles, 0 clock mismatches, stop reason `completed`) against the
+frozen local model configuration (`qwen4-35b-a3b:q4_k_xl`, Ollama 0.40.21, Pi 1.8.0, goppi
+`094ed76671572b7fe4731565d7b9a37ba8a3fc37`).
+
+- **False improvement:** `11/150` (`0.073333`, `7.33%`), exact 95% Clopper–Pearson CI
+  `0.037175`–`0.127424` (`3.72%–12.74%`), exact one-sided binomial test against the theoretical
+  maximum `0.035485` (`3.5485%`): `p = 0.018527` (`critical_signals = 10`, `excess: true`).
+- **False worsening:** `4/150` (`0.026667`, `2.67%`), exact 95% Clopper–Pearson CI
+  `0.007313`–`0.066868` (`p = 0.782525`, `excess: false`).
+- **Gate budget decision:** `gate_budget.status = "not_set"`, `gate_budget.reason = "rate_above_theory"`
+  (`per_call_charge = "0.0587"`).
+
+Stored compressed files (deterministic `gzip -9n`, ~0.12 MB combined):
+
+| File | Compressed size | Decompressed size | Decompressed SHA-256 |
+| --- | ---: | ---: | --- |
+| [`../aa-campaign-runner/studies/main/result.json.gz`](../aa-campaign-runner/studies/main/result.json.gz) | 115,605 B | 6,246,008 B | `36e0e45ca6cd9d464d74d2a6387358333aa33d4d0e4227c688e0e0cb647cef78` |
+| [`../aa-campaign-runner/studies/main/report.json.gz`](../aa-campaign-runner/studies/main/report.json.gz) | 6,828 B | 208,333 B | `dfcba7a741e7204e769f63da5c8bef102322ab98cfc3da23741d9a187cf36242` |
+
+- Canonical `result_digest`: `sha256:70a6d3f7d1c3c71bf690f9eb0ca8ba1ffe97ab4df9ad0de7aad11f668ab92305`
+- Compressed SHA-256: `result.json.gz` `1334418e69b17be7b42f7c5ba75620cbd1762bc5c58cf2f73bce821051115762`,
+  `report.json.gz` `4881a2d33dcc9e46beb841d3accf85ac7eaa7e8b35bcfea8cb08683bc0a9bfdc`
+
+### Calculated again with the release rule
+
+Per [section 12 of the pre-registration](PREREGISTRATION.md#12-use-of-the-rate-for-a-release),
+`src/measurement` changed after the freeze (from the frozen 32 files,
+`sha256:d525e9a1eba766bd589f9bb5152a2afdafd7d4f785e5c7f44583bc4c1131736d`, to 44 files on the
+0.0.7 branch when this archive was added; inspect the current checkout with
+`node experiments/aa-rate/freeze.mjs --rule-sources`) for later measurement features
+(cost-frontier reports, comparison questions, sealed v3 plans, and v4 exchange contracts). That
+change did not come from the result of this A/A study, and the 12-pair pass rule did not change.
+
+Running `analyze.mjs` on this checkout without `--release-rule` refuses the changed
+`src/measurement` digest as required. Calculated again with the release rule (`--release-rule`),
+the analysis code stays `frozen` and every bundle judgement and summary figure matches the frozen
+report (`11/150`, `0.073333`, 95% CI `0.037175`–`0.127424`, `p = 0.018527`, `excess: true`,
+`false_worsening = 4/150`, same `result_digest`), differing only in `judgement.rule` (`checkout`),
+`judgement.sources`, and `gate_budget.reason` (`not_the_frozen_rule`).
+
+### Reproduce and verify (Linux and macOS)
+
+`validate.mjs` uses Node.js alone. `analyze.mjs` loads `src/measurement` through `tsx`, so on a
+fresh checkout install dependencies first with Node.js from `.nvmrc`
+(`pnpm install --frozen-lockfile --ignore-scripts`).
+
+Run this subshell block from the repository root to decompress both files, verify their
+decompressed SHA-256 hashes, validate `result_digest`, recalculate the analysis report with
+`--release-rule`, and compare it against the stored frozen-rule report (any corruption, hash
+mismatch, or validation failure stops immediately and exits non-zero):
+
+```sh
+(
+  set -eu
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
+  STUDY="experiments/aa-campaign-runner/studies/main"
+  gzip -dc "$STUDY/result.json.gz" > "$WORK/result.json"
+  gzip -dc "$STUDY/report.json.gz" > "$WORK/report.json"
+  node -e '
+  const crypto = require("node:crypto"), fs = require("node:fs");
+  const check = (p, expected) => {
+    const actual = crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+    if (actual !== expected) { console.error(p, actual, "!=", expected); process.exit(1); }
+    console.log("ok", p, actual);
+  };
+  check(process.argv[1], "36e0e45ca6cd9d464d74d2a6387358333aa33d4d0e4227c688e0e0cb647cef78");
+  check(process.argv[2], "dfcba7a741e7204e769f63da5c8bef102322ab98cfc3da23741d9a187cf36242");
+  ' "$WORK/result.json" "$WORK/report.json"
+  node experiments/aa-rate/validate.mjs result "$WORK/result.json" --assignment "$STUDY/assignment.json"
+  node experiments/aa-rate/analyze.mjs \
+    --preregistration "$STUDY/preregistration.json" \
+    --assignment "$STUDY/assignment.json" \
+    --result "$WORK/result.json" \
+    --release-rule > "$WORK/release-report.json"
+  node -e '
+  const fs = require("node:fs");
+  const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+  const summary = (r) => ({
+    result_digest: r.result_digest,
+    judgement_rule: r.judgement.rule,
+    analysis_code: r.analysis.code,
+    judged: r.bundle_counts.judged,
+    not_available: r.bundle_counts.not_available,
+    false_improvement: {
+      signals: r.false_improvement.signals,
+      rate: r.false_improvement.rate,
+      ci95: [r.false_improvement.interval.low, r.false_improvement.interval.high],
+      p_value: r.false_improvement.excess_test.p_value,
+      excess: r.false_improvement.excess_test.excess,
+    },
+    false_worsening_signals: r.false_worsening.signals,
+    gate_budget: r.gate_budget,
+  });
+  console.log(JSON.stringify({
+    frozen_report: summary(read(process.argv[1])),
+    release_rule_report: summary(read(process.argv[2])),
+  }, null, 2));
+  ' "$WORK/report.json" "$WORK/release-report.json"
+  diff_status=0
+  diff -u "$WORK/report.json" "$WORK/release-report.json" || diff_status=$?
+  [ "$diff_status" -le 1 ]
+)
+```
 
 ## Method
 

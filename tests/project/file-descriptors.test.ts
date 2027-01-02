@@ -14,16 +14,47 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { setTimeout as pause } from "node:timers/promises"
+import { dirname, join } from "node:path"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 
 import {
   FileReadLimitError,
   readFileAtMost,
   readStableRegularFile,
 } from "../../src/project/file-descriptors.js"
+import { laterFileTime } from "../support/file-time.js"
+
+const pauses = vi.hoisted(() => [] as (number | undefined)[])
+const onPause = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }))
+const onOpen = vi.hoisted(() => ({ run: undefined as ((handle: FileHandle) => void) | undefined }))
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>()
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args)
+      onOpen.run?.(handle)
+      return handle
+    },
+  }
+})
+
+// Every pause still takes its time; the list shows those that have ended, by the time asked for.
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:timers/promises")>()
+  return {
+    ...actual,
+    setTimeout: (async (...args: Parameters<typeof actual.setTimeout>) => {
+      const pending = actual.setTimeout(...args)
+      onPause.run?.()
+      const value = await pending
+      pauses.push(args[0])
+      return value
+    }) as typeof actual.setTimeout,
+  }
+})
 
 const roots: string[] = []
 
@@ -98,6 +129,37 @@ describe("readStableRegularFile", () => {
     })
   })
 
+  it("aborts a pending retry delay after a hard-link change and closes the file", async () => {
+    const path = await file("interrupted", "abcd")
+    const controller = new AbortController()
+    const completedDelays = pauses.length
+    let reads = 0
+    let opened: FileHandle | undefined
+    onOpen.run = (handle) => {
+      opened = handle
+    }
+    onPause.run = () => controller.abort()
+    try {
+      await expect(
+        readStableRegularFile(path, 4n, {
+          signal: controller.signal,
+          afterRead: async () => {
+            reads += 1
+            if (reads !== 1) return
+            await laterFileTime(dirname(path))
+            await link(path, `${path}.linked`)
+          },
+        }),
+      ).rejects.toMatchObject({ name: "AbortError" })
+      expect(pauses).toHaveLength(completedDelays)
+      expect(reads).toBe(1)
+      expect(opened?.fd).toBe(-1)
+    } finally {
+      onPause.run = undefined
+      onOpen.run = undefined
+    }
+  })
+
   it("refuses a link and a FIFO without following or waiting", async () => {
     const path = await file("target", "x")
     const linked = join(path, "..", "linked")
@@ -127,7 +189,7 @@ describe("readStableRegularFile", () => {
   it("detects a same-size rewrite even when the modification time is restored", async () => {
     const path = await file("restored-time", "before")
     const original = await stat(path)
-    await nextChangeTime()
+    await laterFileTime(dirname(path))
     await expect(
       readStableRegularFile(path, 64n, {
         afterRead: async () => {
@@ -151,7 +213,7 @@ describe("readStableRegularFile", () => {
   ])("reads the file again when a hard link is %s while it is read", async (_label, relink) => {
     const path = await file("package.js", "abcd")
     await link(path, `${path}.earlier`)
-    await nextChangeTime()
+    await laterFileTime(dirname(path))
     let reads = 0
     await expect(
       readStableRegularFile(path, 64n, {
@@ -169,7 +231,7 @@ describe("readStableRegularFile", () => {
       await utimes(path, original.atime, original.mtime)
     }
     await rewrite("change")
-    await nextChangeTime()
+    await laterFileTime(dirname(path))
     let reads = 0
     await expect(
       readStableRegularFile(path, 64n, {
@@ -184,7 +246,7 @@ describe("readStableRegularFile", () => {
     const path = await file("same-content", "before")
     const time = new Date(1_000_000)
     await utimes(path, time, time)
-    await nextChangeTime()
+    await laterFileTime(dirname(path))
     let reads = 0
     await expect(
       readStableRegularFile(path, 64n, {
@@ -222,7 +284,7 @@ describe("readStableRegularFile", () => {
     async (_label, change) => {
       const path = await file("change-time-only", "abcd")
       await chmod(path, 0o644)
-      await nextChangeTime()
+      await laterFileTime(dirname(path))
       let reads = 0
       await expect(
         readStableRegularFile(path, 64n, {
@@ -268,6 +330,7 @@ describe("readStableRegularFile", () => {
   ])("refuses a changed %s together with a new hard link", async (_label, change) => {
     const path = await file("changed", "before")
     await chmod(path, 0o644)
+    await laterFileTime(dirname(path))
     let reads = 0
     await expect(
       readStableRegularFile(path, 64n, {
@@ -286,18 +349,38 @@ describe("readStableRegularFile", () => {
     let reads = 0
     await expect(
       readStableRegularFile(path, 64n, {
-        afterRead: () => link(path, `${path}.${reads++}`),
+        afterRead: async () => {
+          await laterFileTime(dirname(path))
+          await link(path, `${path}.${reads++}`)
+        },
       }),
     ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
     expect(reads).toBe(10)
   })
-})
 
-/**
- * Linux before 6.13 counts change times in ticks of up to 10 ms. A test that looks for a new change
- * time waits this long after its own preparation, so that the change does not fall in the same tick.
- */
-const nextChangeTime = () => pause(25)
+  it("pauses longer before each further read, about a second in all", async () => {
+    // Without the pauses, a busy `pnpm install` uses up every read at once. This looks at the pauses
+    // asked for, not at the time they took, so a busy computer does not change the result.
+    const path = await file("paused", "abcd")
+    await laterFileTime(dirname(path))
+    pauses.length = 0
+    const pausesAtRead: number[] = []
+    await expect(
+      readStableRegularFile(path, 64n, {
+        afterRead: () => {
+          pausesAtRead.push(pauses.length)
+          return link(path, `${path}.${pausesAtRead.length}`)
+        },
+      }),
+    ).rejects.toMatchObject({ code: "STABLE_FILE_CHANGED" })
+    // One pause has ended before every read but the first.
+    expect(pausesAtRead).toEqual(pausesAtRead.map((_, index) => index))
+    const asked = pauses.map(Number)
+    expect(asked).toHaveLength(pausesAtRead.length - 1)
+    for (const [index, ms] of asked.entries()) expect(ms).toBeGreaterThan(asked[index - 1] ?? 0)
+    expect(asked.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(1_000)
+  })
+})
 
 async function file(name: string, content: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "goppi-stable-file-"))

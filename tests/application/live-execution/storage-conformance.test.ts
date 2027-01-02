@@ -26,6 +26,7 @@ import {
   recordLocalTransportWait,
 } from "../../../src/application/live-execution/transport-wait-store.js"
 import { canonicalJson } from "../../../src/content-addressing/canonical-json.js"
+import { GOPPI_IGNORE_FILE } from "../../../src/project/layout.js"
 import { sealDockerProcessReceipt } from "../../../src/runtime/docker-contracts.js"
 import {
   createHistoricalLocalRunReservation,
@@ -386,7 +387,10 @@ describe("local live-execution storage conformance", () => {
 
     await recordLocalTransportWait(root, RESERVATION, first, KEY)
     await expect(loadLocalTransportWaits(root, RUN_ID, KEY)).resolves.toEqual([first])
+    // A project of an earlier version has no ignore file: a later snapshot adds it.
+    await rm(join(root, GOPPI_IGNORE_FILE.path))
     await recordLocalTransportWait(root, RESERVATION, second, KEY)
+    expect(await readFile(join(root, GOPPI_IGNORE_FILE.path), "utf8")).toBe("*\n")
     await expect(loadLocalTransportWaits(root, RUN_ID, KEY)).resolves.toEqual([second])
     await recordLocalTransportWait(root, RESERVATION, final, KEY)
     await expect(loadLocalTransportWaits(root, RUN_ID, KEY)).resolves.toEqual([final])
@@ -637,7 +641,7 @@ describe("local live-execution storage conformance", () => {
 
   it("retries a historical signed local result byte-identically and reloads it", async () => {
     const root = await temporaryRoot("result")
-    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1))
+    const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1))
     const { reservation } = await publishHistoricalLocalRunReservation(
       root,
       createHistoricalLocalRunReservation({
@@ -675,7 +679,7 @@ describe("local live-execution storage conformance", () => {
 
   it("retries a current signed local result byte-identically and reloads it", async () => {
     const root = await temporaryRoot("current-result")
-    const authoring = fixtureAuthoring("v1", 1)
+    const authoring = fixtureAuthoring("v5", 1)
     const pause = { pauseAfterStage: "same_batch" as const }
     const plan = await storeFixturePlan(root, authoring)
     const reservation = createLocalRunReservation({
@@ -796,7 +800,7 @@ async function piRunInput(
   waits: readonly LocalTransportWait[],
   resumeReplays: readonly string[] = [],
 ) {
-  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1))
+  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1))
   const { reservation } = await publishHistoricalLocalRunReservation(
     root,
     createHistoricalLocalRunReservation({

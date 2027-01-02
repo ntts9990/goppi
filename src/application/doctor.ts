@@ -24,6 +24,7 @@ import {
 import { inspectNativeExecutable, NativeMaterialError } from "../runtime/native-material.js"
 import { isSupportedNativePlatform } from "../runtime/native-platform.js"
 import { isSupportedNodeVersion, SUPPORTED_NODE_TEXT } from "../runtime/node-version.js"
+import { gitTrackingChecks } from "./doctor-git-tracking.js"
 
 export const DOCTOR_EXIT = { ready: 0, incomplete: 2, unsafe: 3 } as const
 
@@ -64,7 +65,7 @@ export async function diagnoseProject(context: DoctorContext): Promise<DoctorRep
   if (config !== undefined) {
     await inspectConfiguredProject(context, config, checks)
   }
-  checks.push(...userHandoffChecks(config))
+  checks.push(...(await gitTrackingChecks(context.root)), ...userHandoffChecks(config))
   const status = checks.some((check) => check.status === "fail" && isUnsafe(check.code))
     ? "unsafe"
     : checks.some((check) => check.status === "fail")

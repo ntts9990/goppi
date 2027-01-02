@@ -29,6 +29,7 @@ import { createLocalDockerExecutor } from "../../runtime/docker-executor.js"
 import {
   createDockerAttemptStore,
   type DockerAttemptSnapshot,
+  dockerAttemptLookupChanged,
   hasDockerAttemptState,
   openDockerAttemptReader,
 } from "../../runtime/docker-store.js"
@@ -107,6 +108,7 @@ export class TaskWorldDockerFixtureError extends Error {
     | "fixture_materialize_failed"
     | "fixture_scan_failed"
     | "fixture_attempt_exists"
+    | "fixture_attempt_changed"
     | "fixture_aborted"
   readonly partialWorkspacePath: string | undefined
   readonly underlyingCode: string | undefined
@@ -200,8 +202,10 @@ export async function runTaskWorldDockerFixture(
   let occupied: boolean
   try {
     occupied = await hasDockerAttemptState(projectRoot, input.attempt_id)
-  } catch {
-    throw new TaskWorldDockerFixtureError("fixture_roots_invalid")
+  } catch (cause) {
+    throw new TaskWorldDockerFixtureError(
+      dockerAttemptLookupChanged(cause) ? "fixture_attempt_changed" : "fixture_roots_invalid",
+    )
   }
   if (occupied)
     throw new TaskWorldDockerFixtureError("fixture_attempt_exists", {

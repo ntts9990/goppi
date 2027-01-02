@@ -275,8 +275,9 @@ export type TaskWorldPatchIneligibility = z.infer<typeof TaskWorldPatchIneligibi
 /**
  * Reason codes of one v4 acceptance test run under the verdict rules calibration controls share,
  * the lower-cased Docker executor codes, `apply_no_files` for a patch that left nothing to test,
- * and `evaluation_attempts_exhausted` when no generation's start was observed. An isolated-judge
- * test's exercise that established no observation, so no judge ran, names `exercise_*`.
+ * and `evaluation_attempts_exhausted` when no generation's or judge try's start was observed. An
+ * isolated-judge test's exercise that established no observation, so no judge ran, names
+ * `exercise_*`.
  */
 export const TaskWorldAcceptanceRunReasonSchema = z.enum([
   "verifier_accept",
@@ -325,9 +326,9 @@ export const TaskWorldAcceptanceRunReasonSchema = z.enum([
 export type TaskWorldAcceptanceRunReason = z.infer<typeof TaskWorldAcceptanceRunReasonSchema>
 
 /**
- * A public code: why no seal is possible, how the run ended, that the newest run's start was not
- * observed and another generation remains, that evaluation records cannot be verified, or that the
- * policy's test is under the retired profile and no journaled run of it remains to resume.
+ * A public code: why no seal is possible, how the run ended, that the newest exercise or judge
+ * run's start was not observed, that evaluation records cannot be verified, or that the policy's
+ * test is under the retired profile and no journaled run of it remains to resume.
  */
 export const TaskWorldAttemptEvaluationReasonSchema = z.enum([
   ...TaskWorldPatchIneligibilitySchema.options,

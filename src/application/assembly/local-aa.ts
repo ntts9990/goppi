@@ -1,3 +1,8 @@
+import { privateDataAccessLine } from "../../contracts/private-data-access.js"
+import {
+  DocumentVersionError,
+  type GoppiVersionRefusalCode,
+} from "../../measurement/document-version.js"
 import {
   type LocalExecutionCancellationCode,
   LocalExecutionCancellationError,
@@ -14,10 +19,18 @@ export type LocalAaHostResult =
       status: "complete"
       summary: LocalAaPairSummary
       serialized: string
+      /** The line about private data for a person. */
+      privateDataAccess: string
     }>
   | Readonly<{
       status: "refused"
-      code: LocalAaErrorCode | LocalExecutionCancellationCode | "LOCAL_AA_COMMAND_FAILED"
+      code:
+        | LocalAaErrorCode
+        | LocalExecutionCancellationCode
+        | GoppiVersionRefusalCode
+        | "LOCAL_AA_COMMAND_FAILED"
+      message?: string
+      remediation?: string
     }>
 
 /** The Local A/A host boundary: feature execution, serialization and sanitized refusal codes. */
@@ -36,8 +49,21 @@ export async function executeLocalAaForHost(input: {
       args: input.args,
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     })
-    return { status: "complete", summary, serialized: serializeLocalAaPairSummary(summary) }
+    return {
+      status: "complete",
+      summary,
+      serialized: serializeLocalAaPairSummary(summary),
+      privateDataAccess: privateDataAccessLine(summary.private_data_access, { command: "aa" }),
+    }
   } catch (cause) {
+    if (cause instanceof DocumentVersionError) {
+      return {
+        status: "refused",
+        code: cause.code,
+        message: cause.message,
+        remediation: cause.remediation,
+      }
+    }
     // no-excuse-ok: catch — assembly returns only a stable code, never raw private error material.
     return {
       status: "refused",

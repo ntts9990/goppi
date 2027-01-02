@@ -6,8 +6,17 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isSupportedNodeVersion, supportedNodeText } from "../../scripts/supported-node.mjs"
+import { installedVersionLine } from "./package-dir-hash.mjs"
 import { reservePreviewEvidence } from "./preview-evidence.mjs"
 import { releaseTarballIn } from "./release-tarball.mjs"
+import {
+  assertStoredTryView,
+  assertTryJson,
+  assertTryProgress,
+  assertTryReceipt,
+  assertUncheckedGate,
+  pathWithoutEosa,
+} from "./try-comparison-output.mjs"
 
 assert.equal(
   process.env.GOPPI_DOCKER_TESTS,
@@ -85,9 +94,6 @@ try {
   const dockerGuide = await readFile(join(packagedDocs, "LOCAL_DOCKER_EVALUATION.md"), "utf8")
   assertDocumentedCommands(quickstart, dockerGuide)
   const bin = join(consumer, "node_modules/.bin/goppi")
-  const installedPackage = JSON.parse(
-    await readFile(join(consumer, "node_modules/@ntts9990/goppi/package.json"), "utf8"),
-  )
   const cliEnvironment = {
     ...environment,
     PATH: `${join(consumer, "node_modules/.bin")}:${environment.PATH}`,
@@ -98,7 +104,10 @@ try {
   }
 
   const version = run(bin, ["--version"], project, cliEnvironment, 60_000)
-  assert.equal(version.stdout, `${installedPackage.name} ${installedPackage.version}\n`)
+  assert.equal(
+    version.stdout,
+    await installedVersionLine(join(consumer, "node_modules/@ntts9990/goppi")),
+  )
   assert.equal(version.stderr, "")
   assert.deepEqual(await readdir(project), [], "version lookup must not initialize the project")
 
@@ -157,6 +166,7 @@ try {
       "config",
       "docker-plan",
       "seal",
+      "--for-self-improvement-gate",
       "--spec",
       `${exampleRoot}/docker-plan-authoring.json`,
       "--human",
@@ -169,7 +179,18 @@ try {
   const configBytes = await readFile(configPath)
   await rm(configPath)
   const beforeRefusal = await projectFiles(project)
-  const refusedCycle = cli(["cycle", "--docker-plan", planAlias, "--run", "preview-1", "--json"], 3)
+  const refusedCycle = cli(
+    [
+      "cycle",
+      "--for-self-improvement-gate",
+      "--docker-plan",
+      planAlias,
+      "--run",
+      "preview-1",
+      "--json",
+    ],
+    3,
+  )
   assert.equal(refusedCycle.status, "refused")
   assert.equal(refusedCycle.code, "COMMAND_FAILED")
   assert.equal(refusedCycle.data.failure_code, "PROJECT_CONFIG_MISSING")
@@ -180,7 +201,15 @@ try {
   assert.deepEqual(await readFile(configPath), configBytes)
 
   const cycleText = cli(
-    ["cycle", "--docker-plan", planAlias, "--run", "preview-1", "--human"],
+    [
+      "cycle",
+      "--for-self-improvement-gate",
+      "--docker-plan",
+      planAlias,
+      "--run",
+      "preview-1",
+      "--human",
+    ],
     0,
     cliEnvironment,
     600_000,
@@ -218,7 +247,15 @@ try {
   assert.equal(stored.merge_authorized, false)
   assert.equal(stored.revert_authorized, false)
   const replay = cli(
-    ["cycle", "--docker-plan", planAlias, "--run", "preview-1", "--json"],
+    [
+      "cycle",
+      "--for-self-improvement-gate",
+      "--docker-plan",
+      planAlias,
+      "--run",
+      "preview-1",
+      "--json",
+    ],
     0,
     readOnlyEnvironment,
   )
@@ -250,34 +287,24 @@ try {
   assert.equal(foreign.failure_code, "TRY_DIRECTORY_NOT_OWNED")
   assert.deepEqual(await projectFiles(project), beforeForeignTry)
 
+  const tryEnvironment = {
+    ...cliEnvironment,
+    PATH: pathWithoutEosa(cliEnvironment.PATH, temporaryRoot),
+  }
   const tryStarted = Date.now()
   const tryResult = run(
     bin,
     ["try", "--backend", "docker", "--human"],
     tryWorkspace,
-    cliEnvironment,
+    tryEnvironment,
     600_000,
     0,
   )
   const tryText = tryResult.stdout
   const tryProgress = tryResult.stderr
   const tryWallTimeMs = Date.now() - tryStarted
-  for (const step of [1, 2, 3, 4, 5, 6, 7])
-    assert.match(tryProgress, new RegExp(`^\\[${step}/7\\] `, "mu"))
-  assert.ok(
-    tryText.split("\n").filter((line) => line.length > 0).length <= 12 &&
-      !tryText.includes("# goppi review report"),
-  )
-  assert.match(
-    tryText,
-    /^Result: classification improvement_observed; observed change better; 36 paired \/ 0 missing/mu,
-  )
-  assert.match(
-    tryText,
-    /It is not a human leakage review; real evaluation sets require a human approval\./u,
-  )
-  assert.match(tryText, /^ {2}\S+ \S+ report --run try-1 --human$/mu)
-  assert.doesNotMatch(tryText, /\b(?:PASS|FAIL|HOLD)\b/u)
+  assertTryProgress(tryProgress, "docker")
+  assertTryReceipt(tryText, "docker")
   const tryStored = cli(
     ["run", "show", "--run", "try-1", "--json"],
     0,
@@ -285,26 +312,33 @@ try {
     60_000,
     tryProject,
   )
-  assert.equal(tryStored.data.view.classification, "improvement_observed")
-  assert.equal(tryStored.data.view.accounting.paired, 36)
+  assertStoredTryView(tryStored.data.view, "docker")
+  assertUncheckedGate(
+    cli(["gate", "--run", "try-1", "--human"], 3, tryEnvironment, 60_000, tryProject),
+    "docker",
+  )
 
   const tryReplayStarted = Date.now()
   const tryReplay = cli(
     ["try", "--backend", "docker", "--json"],
     0,
-    cliEnvironment,
+    tryEnvironment,
     120_000,
     tryWorkspace,
   )
   const tryReplayWallTimeMs = Date.now() - tryReplayStarted
-  assert.equal(tryReplay.schema, "goppi.try_result.v1")
-  assert.equal(tryReplay.status, "success")
-  assert.equal(tryReplay.report.data.run_id, tryStored.data.view.run_id)
-  assert.equal(tryReplay.approval.reviewer_id, "goppi-try-synthetic-example")
-  assert.equal(tryReplay.approval.human_leakage_review, false)
-  assert.equal(tryReplay.merge_authorized, false)
-  assert.equal(tryReplay.exit_code, 0)
-  assert.equal(tryReplay.run_clean, true, "the stored example run is a clean completed run")
+  assertTryJson(tryReplay, tryStored.data.view, "docker")
+  const tryReport = cli(
+    ["report", "--run", "try-1", "--human"],
+    0,
+    readOnlyEnvironment,
+    60_000,
+    tryProject,
+  )
+  assert.match(tryReport, /^### Docker container-state duration by stage$/mu)
+  // 12 cases, two versions, one runner and one verifier each: no attempt of a stage is missing.
+  for (const stage of ["same_batch", "held_in", "held_out"])
+    assert.match(tryReport, new RegExp(`^\\| ${stage} \\| 48 \\| \\d+(?:\\.\\d+)? ms \\|$`, "mu"))
   assert.ok(
     !(await readdir(tryProject)).includes(".goppi-try.lock"),
     "a finished try releases its directory lock",
@@ -437,8 +471,8 @@ function assertDocumentedCommands(quickstart, dockerGuide) {
         "goppi try --human",
         "goppi --version",
         ...commonCommands,
-        `goppi config plan seal --spec ${exampleRoot}/native-plan-authoring.json --human`,
-        "goppi cycle --plan synthetic-local-better-proposal-v1-native-plan --run preview-1 --human",
+        `goppi config plan seal --spec ${exampleRoot}/native-plan-authoring.json --for-self-improvement-gate --human`,
+        "goppi cycle --plan synthetic-local-better-proposal-v1-native-plan --run preview-1 --for-self-improvement-gate --human",
         "goppi report --run preview-1 --human",
         "goppi gate --run preview-1 --human",
         "goppi run show --run preview-1 --human",
@@ -449,8 +483,8 @@ function assertDocumentedCommands(quickstart, dockerGuide) {
       document: dockerGuide,
       commands: [
         ...commonCommands,
-        `goppi config docker-plan seal --spec ${exampleRoot}/docker-plan-authoring.json --human`,
-        `goppi cycle --docker-plan ${planAlias} --run demo-1 --human`,
+        `goppi config docker-plan seal --spec ${exampleRoot}/docker-plan-authoring.json --for-self-improvement-gate --human`,
+        `goppi cycle --docker-plan ${planAlias} --run demo-1 --for-self-improvement-gate --human`,
         "goppi report --run demo-1 --human",
         "goppi measure --run demo-1 --human",
         "goppi gate --run demo-1 --human",

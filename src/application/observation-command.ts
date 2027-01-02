@@ -29,6 +29,16 @@ import {
 import { dryRunObservationRootsV2 } from "./observations/root-scan.js"
 import { ObservationStoreError } from "./observations/store.js"
 import { ObservationStoreArchiveError } from "./observations/store-archive.js"
+import {
+  ExternalPairedExchangeError,
+  isExternalPairedExchange,
+  verifyExternalPairedExchange,
+} from "./offline-assessment/external-run/exchange.js"
+import { ExternalStagedExchangeError } from "./offline-assessment/external-run/staged-exchange-contract.js"
+import {
+  isExternalStagedExchange,
+  verifyExternalStagedExchange,
+} from "./offline-assessment/external-run/staged-exchange-verify.js"
 import type { PairedRunExportErrorDetails } from "./paired-run-export.js"
 import {
   exportPairedRun,
@@ -87,10 +97,10 @@ export async function executeObservationCommand(
     })
   }
   if (action === "export-paired") {
-    // v1 is the default and can be named; v2 and v3 come only with their private salt destination.
+    // v1 is the default and can be named; v2 through v4 come only with their private salt destination.
     const formatAt = args.indexOf("--exchange-format")
     const format = formatAt === -1 ? undefined : args[formatAt + 1]
-    const salted = format === "v2" || format === "v3"
+    const salted = format === "v2" || format === "v3" || format === "v4"
     const options = parseRequiredOptions(
       args,
       format === undefined
@@ -115,9 +125,10 @@ export async function executeObservationCommand(
     return exportPairedRun({ ...base, exchangeFormat: format, assignmentSaltOutput })
   }
   if (action === "verify-paired") {
-    const options = parseRequiredOptions(args, ["--input"], "run")
-    const inputRoot = options.get("--input")
+    const inputRoot = parseRequiredOptions(args, ["--input"], "run").get("--input")
     if (inputRoot === undefined || !isAbsolute(inputRoot)) throw usage()
+    if (await isExternalStagedExchange(inputRoot)) return verifyExternalStagedExchange(inputRoot)
+    if (await isExternalPairedExchange(inputRoot)) return verifyExternalPairedExchange(inputRoot)
     return verifyPairedRunExchange({ inputRoot })
   }
   if (action === "statistics-paired") return executeCommonPairedCommand(args)
@@ -173,12 +184,27 @@ function usage() {
 }
 
 /** What a refusal says beside its code. It has only checked model names and fixed text. */
-export function observationFailureDetails(cause: unknown): PairedRunExportErrorDetails | undefined {
+export function observationFailureDetails(
+  cause: unknown,
+): PairedRunExportErrorDetails | Readonly<{ remediation: string }> | undefined {
+  if (cause instanceof CommonPairedInputError && cause.code === "COMMON_PAIRED_RESULT_UNSUPPORTED")
+    return {
+      remediation:
+        "Goppi statistics reports v1 and v3 cannot represent agent_build or unplanned_image. Use eosa statistics-paired with support for common input v2.",
+    }
+  if (
+    cause instanceof ExternalPairedExchangeError ||
+    cause instanceof ExternalStagedExchangeError ||
+    cause instanceof PairedRunVerifyError
+  )
+    return cause.remediation === undefined ? undefined : { remediation: cause.remediation }
   return cause instanceof PairedRunExportError ? cause.details : undefined
 }
 
 /** Only enumerated application errors cross this boundary, never filesystem/provider text. */
 export function observationFailureCode(cause: unknown): string | undefined {
+  if (cause instanceof ExternalStagedExchangeError) return cause.code
+  if (cause instanceof ExternalPairedExchangeError) return cause.code
   const terminalCode = terminalFailureCode(cause)
   if (terminalCode !== undefined) return terminalCode
   if (

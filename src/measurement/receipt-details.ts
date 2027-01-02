@@ -26,6 +26,8 @@ const MissingUnitCountsSchema = z
         verifier_infra: NonnegativeCountSchema,
         exhausted_retries: NonnegativeCountSchema,
         not_started: NonnegativeCountSchema,
+        unplanned_image: z.int().positive().optional(),
+        abstained: z.int().positive().optional(),
       })
       .strict()
       .readonly(),
@@ -34,7 +36,10 @@ const MissingUnitCountsSchema = z
   .readonly()
   .superRefine((counts, context) => {
     const armTotal = counts.baseline + counts.candidate
-    const reasonTotal = Object.values(counts.by_reason).reduce((sum, count) => sum + count, 0)
+    const reasonTotal = Object.values(counts.by_reason).reduce<number>(
+      (sum, count) => sum + (count ?? 0),
+      0,
+    )
     if (counts.total !== armTotal || counts.total !== reasonTotal) {
       context.addIssue({ code: "custom", message: "missing unit counts do not balance" })
     }
@@ -51,6 +56,7 @@ const EndpointFailureCountsSchema = z
         agent_budget: NonnegativeCountSchema,
         // Omitted while zero, so a receipt sealed before the reason existed still parses and
         // keeps its digest; present means at least one unit, so each count has one encoding.
+        agent_build: z.int().positive().optional(),
         agent_answer: z.number().int().positive().optional(),
       })
       .strict()
@@ -63,6 +69,7 @@ const EndpointFailureCountsSchema = z
     const reasonTotal =
       counts.by_reason.agent_timeout +
       counts.by_reason.agent_budget +
+      (counts.by_reason.agent_build ?? 0) +
       (counts.by_reason.agent_answer ?? 0)
     if (counts.total !== armTotal || counts.total !== reasonTotal) {
       context.addIssue({ code: "custom", message: "endpoint failure counts do not balance" })
@@ -127,7 +134,7 @@ export const MissingnessSensitivityReceiptSchema = z
       })
       .strict()
       .readonly(),
-    worst_case_interval: ScoreIntervalSchema,
+    worst_case_interval: ScoreIntervalSchema.nullable(),
     confirmation_eligible: z.boolean(),
     reasons: z
       .array(
@@ -205,7 +212,10 @@ export const MissingnessSensitivityReceiptSchema = z
     if (candidateSuccesses(best) - candidateSuccesses(worst) !== missing.candidate_missing) {
       coherenceIssue(context, "candidate success extremes must match candidate missing count")
     }
-    if (result.worst_case_interval.estimate !== pairedDelta(worst)) {
+    if (result.worst_case_interval === null) {
+      if (result.confirmation_eligible || result.reasons.length !== 0)
+        coherenceIssue(context, "Unmeasured interval cannot support a gate decision")
+    } else if (result.worst_case_interval.estimate !== pairedDelta(worst)) {
       coherenceIssue(context, "worst-case interval estimate must match candidate-worst counts")
     }
   })

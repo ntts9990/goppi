@@ -38,7 +38,10 @@ import type { z } from "zod"
 import type { HumanLocalRunViewSchema } from "../../src/application/command-presentation.js"
 import { recordedProviderError } from "../../src/application/live-execution/attempt-accounting-contracts.js"
 import { summarizeCostCoverage } from "../../src/application/live-execution/cost-coverage.js"
-import type { LocalCyclePlan } from "../../src/application/live-execution/local-plan.js"
+import {
+  isLocalNativeCyclePlan,
+  type LocalCyclePlan,
+} from "../../src/application/live-execution/local-plan.js"
 import {
   type PiModelRunner,
   piThinkingLevelRequest,
@@ -49,6 +52,7 @@ import {
   PI_1_3_0_PROFILE_DESCRIPTOR,
   PI_1_8_0_PROFILE_DESCRIPTOR,
 } from "../../src/application/live-execution/pi-profile-descriptor.js"
+import type { GatePlan } from "../../src/application/live-execution/plan-policy.js"
 import type { LocalRunResult } from "../../src/application/live-execution/run-store.js"
 import type { VerifierEvidenceBundle } from "../../src/binding/types.js"
 import type { PiCostSource } from "../../src/contracts/pi-declared-model.js"
@@ -196,7 +200,7 @@ export type RunSummarySource = Readonly<{
   alias: string
   generatedAt: string
   result: LocalRunResult
-  plan: LocalCyclePlan
+  plan: GatePlan<LocalCyclePlan>
   /**
    * The review report, rendered by the product's own `renderReviewReport` from this run's
    * stored cycle result — the same call `goppi report` makes. Rendering it here is reuse,
@@ -1049,7 +1053,7 @@ function buildDigestRows(source: RunSummarySource): readonly DigestRow[] {
     measuredRow("제안 (proposal)", plan.proposal),
     measuredRow("측정 정책 digest", plan.measurement_policy_digest),
     measuredRow("게이트 정책 digest", plan.gate_policy_digest),
-    ...(plan.schema === "goppi.local_native_cycle_plan.v1"
+    ...(isLocalNativeCyclePlan(plan)
       ? [
           measuredRow("runner 실행 파일 digest", plan.runner.executable.content_digest),
           measuredRow("runner profile identity", plan.runner.profile_identity_digest),
@@ -1126,7 +1130,7 @@ function agentManifestRow(
   }
 }
 
-function buildPolicyRows(plan: LocalCyclePlan): readonly PolicyRow[] {
+function buildPolicyRows(plan: GatePlan<LocalCyclePlan>): readonly PolicyRow[] {
   const policy = plan.measurement_policy
   const rows: PolicyRow[] = [
     { label: "측정 정책 schema", value: measured(policy.schema) },
@@ -1180,7 +1184,7 @@ function buildPolicyRows(plan: LocalCyclePlan): readonly PolicyRow[] {
       ),
     },
     { label: "runner profile", value: measured(plan.runner.profile) },
-    ...(plan.schema === "goppi.local_native_cycle_plan.v1"
+    ...(isLocalNativeCyclePlan(plan)
       ? []
       : [
           { label: "runner network", value: measured(plan.runner.network) },
@@ -1194,7 +1198,7 @@ function buildPolicyRows(plan: LocalCyclePlan): readonly PolicyRow[] {
     {
       label: "자원 상한",
       value: measured(
-        plan.schema === "goppi.local_native_cycle_plan.v1"
+        isLocalNativeCyclePlan(plan)
           ? `termination grace ${plan.resources.termination_grace_ms} ms · stdout ${plan.resources.stdout_bytes} B · stderr ${plan.resources.stderr_bytes} B`
           : `cpu ${plan.resources.cpu_count} · memory ${plan.resources.memory_bytes} B · pids ${plan.resources.pids} · tmpfs ${plan.resources.tmpfs_bytes} B`,
       ),

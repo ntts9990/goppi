@@ -2,7 +2,7 @@ import { z } from "zod"
 
 import { printableText } from "../../project/display-text.js"
 import { isSafeDockerAttemptId } from "../../runtime/docker-contracts.js"
-import { openDockerAttemptReader } from "../../runtime/docker-store.js"
+import { dockerAttemptLookupChanged, openDockerAttemptReader } from "../../runtime/docker-store.js"
 
 const Digest = z.string().regex(/^sha256:[a-f0-9]{64}$/)
 
@@ -82,11 +82,18 @@ export function describeTaskWorldDockerFixtureAttempt(
   return `Docker attempt ${printableText(attempt.attempt_id)}: ${attempt.process_status}${attempt.exit_code === null ? "" : ` (exit ${attempt.exit_code})`}; cleanup ${attempt.cleanup}. Agent/test execution not observed; final result not sealed.`
 }
 
-/** The text for an attempt that is not retained here or cannot be read. */
+/** Why a stored attempt could not be read: its folder changed meanwhile, or its record is bad. */
+export function taskWorldDockerFixtureReadFailure(cause: unknown): "changed" | "read_failed" {
+  return dockerAttemptLookupChanged(cause) ? "changed" : "read_failed"
+}
+
+/** The text for an attempt that is not retained here, changed while it was read, or is unreadable. */
 export function describeTaskWorldDockerFixtureLookupFailure(
   attemptId: string,
-  failure: "not_found" | "read_failed",
+  failure: "not_found" | "changed" | "read_failed",
 ): string {
+  if (failure === "changed")
+    return `The folder of Docker attempt ${printableText(attemptId)} changed while Goppi was looking for it. Run the same command again.`
   return failure === "not_found"
     ? `No task-world Docker probe found for attempt ${printableText(attemptId)}. Start a new probe ID.`
     : `Could not inspect Docker attempt ${printableText(attemptId)}. Preserve its project directory for diagnosis.`

@@ -7,6 +7,8 @@
  * the same goppi try again" only where running it again can get further.
  */
 
+import { z } from "zod"
+
 import {
   LOCAL_EXAMPLE_NODE_REMEDIATION,
   LocalExampleError,
@@ -68,6 +70,10 @@ const BUSY_REMEDIATION =
  */
 const PUBLICATION_WAIT_REMEDIATION =
   "goppi stopped waiting for a write in this directory that another process had not finished, or for a disk that had stopped making progress. Wait for any other goppi command here to finish, then run the same goppi try again."
+
+/** `goppi cycle` replays the stored run, so its view is made again and cannot be read again. */
+const UNREADABLE_VIEW_REMEDIATION =
+  "Running the same goppi try again stops in the same way. The directory and the stored run are kept."
 
 const FRESH_START_CODES = new Set([
   "ATOMIC_WRITE_INTERRUPTED",
@@ -149,7 +155,7 @@ export function toRefusal(cause: unknown, progress: TryProgress): Refusal | unde
  * the end of the Docker preflight, when nothing has been created yet.
  */
 export function interruptedRefusal(
-  signal: "SIGINT" | "SIGTERM",
+  signal: "SIGINT" | "SIGTERM" | "SIGHUP",
   commands: readonly CommandRecord[],
   claimed: boolean,
 ): Refusal {
@@ -196,10 +202,21 @@ export function stepRefusal(invocation: CommandInvocation, next?: string): Refus
           ? PUBLICATION_WAIT_REMEDIATION
           : code === "EXECUTION_RECOVERY_REQUIRED"
             ? RECOVERY_REMEDIATION
-            : STEP_REMEDIATION)
+            : code === "LOCAL_RUN_VIEW_UNREADABLE"
+              ? UNREADABLE_VIEW_REMEDIATION
+              : STEP_REMEDIATION)
+  // The remediation of an unreadable view points to its cause, which a refusal shows nowhere else.
+  const causes =
+    code === "LOCAL_RUN_VIEW_UNREADABLE"
+      ? z.array(z.string()).safeParse(data["causes"]).data
+      : undefined
   return {
     failure_code: code,
-    remediation: typeof remediation === "string" ? `${remediation} ${then}` : then,
+    remediation: [
+      ...(causes === undefined ? [] : [`The local run view cannot be read: ${causes.join("; ")}.`]),
+      ...(typeof remediation === "string" ? [remediation] : []),
+      then,
+    ].join(" "),
     failed_command: { argv: invocation.argv, exit_code: invocation.exitCode },
   }
 }

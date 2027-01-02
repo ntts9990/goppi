@@ -24,8 +24,9 @@ import type { ProcessOutcome } from "./process-executor.js"
 
 // Docker container primitives with one meaning for the v1-v4 executor and the v5 pod owner:
 // the create that never pulls, ownership labels, container inspect/kill/remove, the v1-v4 attached
-// start and its start-event watcher, the attached-start terminal observation and its receipt, and
-// the recovery-lock release. Flow-specific failure handling stays with its owner.
+// start and its start-event watcher, which an isolated program run also uses, the attached-start
+// terminal observation and its receipt, and the recovery-lock release. Flow-specific failure
+// handling stays with its owner.
 
 export type DockerImageIdentity = Readonly<{
   imageId: string
@@ -480,14 +481,14 @@ export type DockerStartWithheld = Readonly<{
 }>
 
 /**
- * The v1-v4 workload from its created container to its observed end. `docker start --attach` does
- * not say when Docker started the container or when its process ended, so both come from Docker's
- * own container events, and this executor, which follows them, both enforces the workload deadline
- * and judges it: the deadline runs from the start event and is a `timeout` only when it fires before
- * the die event and before the caller or output consumer stops the run. A start goes only to a
- * watcher that has replayed the create event and is still open. Without a start event the watcher
- * stays until the end is observed, because Docker reports a start it processes after the last look
- * before the removal's destroy event.
+ * A v1-v4 workload, or an isolated program, from its created container to its observed end.
+ * `docker start --attach` does not say when Docker started the container or when its process
+ * ended, so both come from Docker's own container events, and this executor, which follows them,
+ * both enforces the workload deadline and judges it: the deadline runs from the start event and is
+ * a `timeout` only when it fires before the die event and before the caller or output consumer
+ * stops the run. A start goes only to a watcher that has replayed the create event and is still
+ * open. Without a start event the watcher stays until the end is observed, because Docker reports
+ * a start it processes after the last look before the removal's destroy event.
  */
 export async function runAttachedStart(
   input: Readonly<{
@@ -504,10 +505,15 @@ export async function runAttachedStart(
      * that ends or reports the container meanwhile, or the caller's abort, still keeps it unsent.
      */
     beforeStart: () => Promise<void>
-    stdin: string
+    stdin: NonNullable<DockerCliRequest["stdin"]>
     outputLimitBytes: number
     workloadTimeoutMs: number
     cliTimeoutMs: number
+    /**
+     * How long the attached start may stay without Docker's start event. Without it, the larger of
+     * the two limits above, so a caller with a long workload limit names its own.
+     */
+    startWaitMs?: number
     signal?: AbortSignal
     onStdoutChunk?: DockerCliRequest["onStdoutChunk"]
     /** Publishes the eligible start event before any terminal record. */
@@ -526,7 +532,7 @@ export async function runAttachedStart(
     }>
 > {
   const { executable, containerId, cliTimeoutMs, workloadTimeoutMs } = input
-  const startWaitMs = Math.max(cliTimeoutMs, workloadTimeoutMs)
+  const startWaitMs = input.startWaitMs ?? Math.max(cliTimeoutMs, workloadTimeoutMs)
   // `--until`, by Docker's clock, ends a watcher no executor stops any more: the start wait, the
   // workload limit, the Docker CLI limit of every call around them (the caller's before the
   // start, the handshake, the end's, the wait for the last event and the look for a late OOM
@@ -1123,7 +1129,8 @@ export function reportedExitCode(state: DockerContainerState): number | null {
   return state.running || (!containerStarted(state) && !state.startError) ? null : state.exitCode
 }
 
-function parseDockerTimestamp(value: unknown): string | null {
+/** A time Docker reports, in UTC milliseconds; null for its zero time or for no time. */
+export function parseDockerTimestamp(value: unknown): string | null {
   if (
     typeof value !== "string" ||
     value.startsWith("0001-01-01") ||

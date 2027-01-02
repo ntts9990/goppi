@@ -1,0 +1,182 @@
+{
+  "record": "Check of section 3 of experiments/aa-rate/PREREGISTRATION.md: goppi cycle and the table of the document give the same judgement",
+  "date": "2026-12-22",
+  "goppi_revision": "094ed76671572b7fe4731565d7b9a37ba8a3fc37",
+  "judgement_sources": {
+    "path": "src/measurement",
+    "files": 31,
+    "sha256": "sha256:86d04c0a481ce450e6df54876a1c9ae88790d613b7b802097d823a72e386f615"
+  },
+  "document_revision": "eebac6b40247d81d132be9994d20d4d5ce77560c",
+  "versions": {
+    "node": "26.15.1",
+    "pi": "1.8.0"
+  },
+  "method": {
+    "command": "goppi cycle --pause-after held_in",
+    "stage": "held_in",
+    "pairs": 12,
+    "repeats": 1,
+    "provider": "fake provider, no model",
+    "measurement_policy": {
+      "alpha": "0.05",
+      "minimum_meaningful_improvement": "0.05",
+      "non_inferiority_margin": "0.1",
+      "minimum_pairs": 12
+    },
+    "comparison": "The lower limit is the text of the number that goppi wrote. It is compared without rounding."
+  },
+  "tables": [
+    {
+      "fail_pass": 0,
+      "pass_fail": 0,
+      "pass_pass": 6,
+      "fail_fail": 6,
+      "goppi": {
+        "target_improvement": "fail",
+        "lower_limit": "-0.18398119474747487"
+      },
+      "expected": {
+        "target_improvement": "fail",
+        "lower_limit": "-0.18398119474747487"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 3,
+      "pass_fail": 0,
+      "pass_pass": 5,
+      "fail_fail": 4,
+      "goppi": {
+        "target_improvement": "fail",
+        "lower_limit": "0.02002350656565638"
+      },
+      "expected": {
+        "target_improvement": "fail",
+        "lower_limit": "0.02002350656565638"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 4,
+      "pass_fail": 0,
+      "pass_pass": 4,
+      "fail_fail": 4,
+      "goppi": {
+        "target_improvement": "pass",
+        "lower_limit": "0.08802507367003348"
+      },
+      "expected": {
+        "target_improvement": "pass",
+        "lower_limit": "0.08802507367003348"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 5,
+      "pass_fail": 1,
+      "pass_pass": 3,
+      "fail_fail": 3,
+      "goppi": {
+        "target_improvement": "fail",
+        "lower_limit": "-0.002724697619864232"
+      },
+      "expected": {
+        "target_improvement": "fail",
+        "lower_limit": "-0.002724697619864232"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 6,
+      "pass_fail": 1,
+      "pass_pass": 3,
+      "fail_fail": 2,
+      "goppi": {
+        "target_improvement": "pass",
+        "lower_limit": "0.06033862069673561"
+      },
+      "expected": {
+        "target_improvement": "pass",
+        "lower_limit": "0.06033862069673561"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 7,
+      "pass_fail": 2,
+      "pass_pass": 2,
+      "fail_fail": 1,
+      "goppi": {
+        "target_improvement": "fail",
+        "lower_limit": "0.005676231159428094"
+      },
+      "expected": {
+        "target_improvement": "fail",
+        "lower_limit": "0.005676231159428094"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 8,
+      "pass_fail": 2,
+      "pass_pass": 1,
+      "fail_fail": 1,
+      "goppi": {
+        "target_improvement": "pass",
+        "lower_limit": "0.06944254382223411"
+      },
+      "expected": {
+        "target_improvement": "pass",
+        "lower_limit": "0.06944254382223411"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 9,
+      "pass_fail": 3,
+      "pass_pass": 0,
+      "fail_fail": 0,
+      "goppi": {
+        "target_improvement": "fail",
+        "lower_limit": "0.025323936393504762"
+      },
+      "expected": {
+        "target_improvement": "fail",
+        "lower_limit": "0.025323936393504762"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 12,
+      "pass_fail": 0,
+      "pass_pass": 0,
+      "fail_fail": 0,
+      "goppi": {
+        "target_improvement": "pass",
+        "lower_limit": "0.6320376105050503"
+      },
+      "expected": {
+        "target_improvement": "pass",
+        "lower_limit": "0.6320376105050503"
+      },
+      "same": true
+    },
+    {
+      "fail_pass": 0,
+      "pass_fail": 4,
+      "pass_pass": 4,
+      "fail_fail": 4,
+      "goppi": {
+        "target_improvement": "fail",
+        "lower_limit": "-0.5685083866566503"
+      },
+      "expected": {
+        "target_improvement": "fail",
+        "lower_limit": "-0.5685083866566503"
+      },
+      "same": true
+    }
+  ],
+  "all_same": true
+}

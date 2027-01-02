@@ -43,22 +43,33 @@ export function openNonBlockingNoFollow(path: string | URL): Promise<FileHandle>
 export async function readStableRegularFile(
   path: string,
   maxBytes: bigint,
-  injected: Readonly<{ afterRead?: () => Promise<unknown> | unknown }> = {},
+  {
+    afterRead,
+    signal,
+  }: Readonly<{
+    afterRead?: () => Promise<unknown> | unknown
+    signal?: AbortSignal
+  }> = {},
 ): Promise<Buffer> {
+  signal?.throwIfAborted()
   const handle = await openNonBlockingNoFollow(path)
   try {
+    signal?.throwIfAborted()
     const opened = await handle.stat({ bigint: true })
     if (!opened.isFile() || opened.size > maxBytes)
       throw new StableFileReadError("STABLE_FILE_INVALID")
     let before = opened
     let earlier: Buffer | undefined
     for (let reads = 1; ; reads += 1) {
-      const bytes = await readFromStart(handle, Number(opened.size) + 1)
-      await injected.afterRead?.()
+      const bytes = await readFromStart(handle, Number(opened.size) + 1, signal)
+      signal?.throwIfAborted()
+      await afterRead?.()
+      signal?.throwIfAborted()
       const [after, current] = await Promise.all([
         handle.stat({ bigint: true }),
         lstat(path, { bigint: true }).catch(() => undefined),
       ])
+      signal?.throwIfAborted()
       if (
         bytes.length !== Number(opened.size) ||
         !sameFileState(opened, after) ||
@@ -70,7 +81,8 @@ export async function readStableRegularFile(
       if (before.ctimeNs === after.ctimeNs) return bytes
       if (reads === MAX_STABLE_READS) break
       earlier = bytes
-      await pause(2 ** reads)
+      await pause(2 ** reads, undefined, { signal })
+      signal?.throwIfAborted()
       before = await handle.stat({ bigint: true })
     }
     throw new StableFileReadError("STABLE_FILE_CHANGED")
@@ -80,7 +92,7 @@ export async function readStableRegularFile(
 }
 
 /** All that a stat shows of a file's identity and content but its change time and link count. */
-function sameFileState(left: BigIntStats, right: BigIntStats): boolean {
+export function sameFileState(left: BigIntStats, right: BigIntStats): boolean {
   return (
     left.dev === right.dev &&
     left.ino === right.ino &&
@@ -92,10 +104,16 @@ function sameFileState(left: BigIntStats, right: BigIntStats): boolean {
   )
 }
 
-async function readFromStart(handle: FileHandle, maxBytes: number): Promise<Buffer> {
+async function readFromStart(
+  handle: FileHandle,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<Buffer> {
+  signal?.throwIfAborted()
   const buffer = Buffer.allocUnsafe(maxBytes)
   let length = 0
   while (length < buffer.length) {
+    signal?.throwIfAborted()
     const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
     if (bytesRead === 0) break
     length += bytesRead

@@ -207,9 +207,35 @@ with 500 steps gives 5.6879%. The maximum is 5.6881%.
 - The work has fixed limits: 200 pairs and 1,000 examined parts. A scan of 2,685 designs with alpha
   from 1e-12 to 0.49 examined at most 145 parts for one design.
 - If a search reaches 1,000 parts, the result uses the largest remaining coefficient. It is less
-  precise, but it is still an upper bound.
+  precise, but it is still an upper bound. No design in the scan reaches this limit. Thus, a test
+  gives the search lower limits and checks the bound.
 - One calculation with 200 pairs used approximately 20 ms on the development host. A test limits
   each design from 1 to 200 pairs to 500 ms of processor time.
+- The calculation refuses an alpha that is not between 0 and 0.5, and a threshold that is not between
+  -1 and 1.
+
+### The seal of a plan
+
+`goppi config plan seal` and `goppi config docker-plan seal` calculate the value for each number of
+complete pairs with which the held-in stage can end. The range starts at `minimum_pairs` and ends at
+the approved cases, with a maximum of 200. The value rises and falls with the number of pairs, so the
+seal does not skip a number. The range from 1 to 200 used approximately 1 second of processor time on
+the development host. A test limits a seal with this range to 10 seconds of processor time.
+
+The highest value up to 200 pairs is not a limit for more pairs. For improvement 0.05 and alpha 0.05, a
+separate calculation gives 5.88% for 200 pairs and 7.34% for 231 pairs. Thus, a seal with more approved
+cases says that its value is the highest for at most 200 pairs.
+
+The held-out stage needs only the value for all approved cases, because a missing outcome does not
+increase the pass probability of non-inferiority:
+
+1. The criterion also replaces each missing outcome with the worst value for the candidate. It passes
+   only if the replaced table passes.
+2. The table with the true outcomes is equal to the replaced table or more favorable.
+3. A more favorable result never stops a pass. Thus, the table with the true outcomes also passes.
+
+This is true for each cause of a missing outcome. The improvement criterion does not replace missing
+outcomes, so its value can be higher when fewer pairs are complete.
 
 ## Calculation and verification
 
@@ -237,7 +263,8 @@ optimization to evaluate the score at each threshold, rather than copying the im
 closed-form nuisance estimate and interval inversion. Existing pinned Tango values and the
 80-pair NI boundary vector supply separate compatibility checks. For the worst case, a separate
 search uses the same independent score, sums the trinomial probabilities directly and refines the
-best point of a grid. Other tests check the staircase for every result with 1 to 60, 100, 150 and
+best point of a grid. The highest value over 1 to 200 pairs is compared with the same separate
+calculation. Other tests check the staircase for every result with 1 to 60, 100, 150 and
 200 pairs, and check true differences below the threshold. One test calculates the example with 23
 fixed cases, and a second example where the worst case is below alpha. In both examples, the pass
 probability is above the worst case and above alpha. The result retains explicit false

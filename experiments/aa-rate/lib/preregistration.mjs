@@ -90,7 +90,11 @@ const DOCUMENT_VALUES = Object.freeze({
   },
 })
 
-/** The approved limits of one campaign (maintainer decision, 2026-12-22). */
+/**
+ * The limits of one campaign. The maintainer approved 3,600 sessions or 48 hours for the main
+ * measurement, and 480 sessions or 8 hours for the full pilot (decision of 2026-12-22). The study
+ * design divides the limits of the pilot: 400 sessions and 6 hours are the part of the pilot table.
+ */
 const APPROVED_LIMITS = Object.freeze({
   pilot: { sessions: 400, duration_ms: 21_600_000 },
   main: { sessions: 3_600, duration_ms: 172_800_000 },

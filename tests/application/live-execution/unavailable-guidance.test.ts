@@ -21,6 +21,7 @@ import {
   publishHistoricalLocalRunResult,
 } from "./historical-run-artifacts.js"
 import {
+  defaultFixtureStageCases,
   FIXTURE_KEY,
   fixtureAuthoring,
   reserveFixtureRun,
@@ -204,7 +205,7 @@ describe("stored unavailable execution guidance", () => {
 async function stoppedRun(limitation: string, stage: "same_batch" | "held_in") {
   const root = await mkdtemp(join(tmpdir(), "goppi-unavailable-guidance-"))
   roots.add(root)
-  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1), {
+  const { plan, cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1), {
     stop: { stage, limitation },
   })
   const alias = `stopped-${stage}`
@@ -228,7 +229,7 @@ async function stoppedNativeRun(limitation: string) {
   const root = await mkdtemp(join(tmpdir(), "goppi-native-unavailable-guidance-"))
   roots.add(root)
   const fixture = createFixture(root)
-  const { cycle } = await runFixtureCycle(root, fixtureAuthoring("v1", 1), {
+  const { cycle } = await runFixtureCycle(root, fixtureAuthoring("v5", 1), {
     stop: { stage: "same_batch", limitation },
   })
   const { content_digest: _gateDigest, ...gatePolicy } = fixture.ports.context.gatePolicy
@@ -236,7 +237,7 @@ async function stoppedNativeRun(limitation: string) {
     root,
     createLocalNativeCyclePlan(
       {
-        schema: "goppi.local_native_cycle_plan_authoring.v1",
+        schema: "goppi.local_native_cycle_plan_authoring.v2",
         backend: "native",
         plan_id: "native-unavailable-guidance",
         approved_draft: "approved-cases",
@@ -265,10 +266,13 @@ async function stoppedNativeRun(limitation: string) {
         gate_policy: gatePolicy,
       },
       {
+        forSelfImprovementGate: true,
         approvedDraftDigest: fixture.input.approved_draft_digest,
         proposalDigest: (await writeStoredRunProject(root)).proposal.content_digest,
+        stageCases: defaultFixtureStageCases(),
       },
     ),
+    { forSelfImprovementGate: true },
   )
   const alias = "native-unavailable"
   const { reservation } = await publishHistoricalLocalRunReservation(

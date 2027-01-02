@@ -26,11 +26,13 @@ import { runLocalDockerCycle } from "../../../src/application/live-execution/cyc
 import {
   createLocalDockerCyclePlan,
   loadLocalDockerCyclePlan,
+  storeLocalDockerCyclePlan,
 } from "../../../src/application/live-execution/plan.js"
 import { resolveLocalReference } from "../../../src/application/live-execution/references.js"
 import { executeLocalDockerStage } from "../../../src/application/live-execution/stage.js"
 import { createLocalStageStore } from "../../../src/application/live-execution/stage-store.js"
 import { approveLocalEvalset, authorLocalEvalset } from "../../../src/evalset/local-authoring.js"
+import { developmentStageCaseIds } from "../../../src/evalset/stage-partition.js"
 import type { DockerProcessRequest } from "../../../src/runtime/docker-contracts.js"
 import {
   sealDockerProcessReceipt,
@@ -66,7 +68,7 @@ describe("local execution cancellation", () => {
       execute({
         schema: "goppi.command_request.v1",
         command: "cycle",
-        args: ["--docker-plan", "missing", "--run", "cancelled"],
+        args: ["--docker-plan", "missing", "--for-self-improvement-gate", "--run", "cancelled"],
         format: "json",
         host: { kind: "pi_extension", trusted: true, has_ui: true },
         system: { cwd: root, env: {}, node_version: "24.20.0", platform: process.platform },
@@ -256,7 +258,13 @@ describe("local execution cancellation", () => {
       paths.paths.evalset_approval,
     ])
     await command("propose", ["import", "--spec", paths.paths.proposal_import])
-    await command("config", ["docker-plan", "seal", "--spec", paths.paths.docker_plan_authoring])
+    await command("config", [
+      "docker-plan",
+      "seal",
+      "--for-self-improvement-gate",
+      "--spec",
+      paths.paths.docker_plan_authoring,
+    ])
     await unlink(dockerMarker)
 
     const planDigest = await resolveLocalReference(
@@ -267,6 +275,7 @@ describe("local execution cancellation", () => {
     const plan = await loadLocalDockerCyclePlan(root, planDigest)
     await expect(
       runLocalDockerCycle({
+        forSelfImprovementGate: true,
         projectRoot: root,
         plan,
         runAlias: "cancel-before-stage",
@@ -346,7 +355,7 @@ async function stageFixture() {
   const { content_digest: _policyDigest, ...gatePolicy } = cycle.ports.context.gatePolicy
   const plan = createLocalDockerCyclePlan(
     {
-      schema: "goppi.local_docker_cycle_plan_authoring.v1",
+      schema: "goppi.local_docker_cycle_plan_authoring.v5",
       plan_id: "cancellation-plan-v1",
       approved_draft: "approved",
       proposal: "proposal",
@@ -378,7 +387,12 @@ async function stageFixture() {
       measurement_policy: cycle.ports.context.measurementPolicy,
       gate_policy: gatePolicy,
     },
-    { approvedDraftDigest: authored.draft.content_digest, proposalDigest: DIGEST },
+    {
+      forSelfImprovementGate: true,
+      approvedDraftDigest: authored.draft.content_digest,
+      proposalDigest: DIGEST,
+      stageCases: developmentStageCaseIds(approved.partition),
+    },
   )
   const request: StageExecutionRequest = {
     run_id: DIGEST,
@@ -405,9 +419,11 @@ async function stageFixture() {
       variant === "baseline" ? request.patch.parent.manifest : request.patch.candidate.manifest,
     files: [],
   })
+  await storeLocalDockerCyclePlan(root, plan, { forSelfImprovementGate: true })
   return {
     request,
     context: {
+      forSelfImprovementGate: true,
       projectRoot: root,
       plan,
       snapshots: { baseline: snapshot("baseline"), candidate: snapshot("candidate") },

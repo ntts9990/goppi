@@ -787,6 +787,38 @@ describe("evaluation result text", () => {
     )
     expect(pending.split("\n")[0]).toBe("evaluation=pending verdict=not_run merge_authorized=false")
     expect(pending).toContain("Docker answered ABORTED")
+    expect(pending).toContain("starts the next run, at most three in all")
+    // Both an unobserved judge start and an unrecorded third exercise share in_progress with
+    // evaluation_infrastructure_unobserved: neither claims a container is still running.
+    const unobservedInProgress = describeTaskWorldAttemptEvaluationResult(
+      evaluation({
+        evaluation_attempt_id: ACCEPTANCE,
+        patch_receipt: "sealed",
+        acceptance_run: "in_progress",
+        reason_code: "evaluation_infrastructure_unobserved",
+      }),
+      PROJECT,
+    )
+    expect(unobservedInProgress.split("\n")[0]).toBe(
+      "evaluation=pending verdict=in_progress merge_authorized=false",
+    )
+    expect(unobservedInProgress).toContain("Docker did not observe the latest container's start")
+    expect(unobservedInProgress).toContain("at most three tries, without rerunning a started test")
+    expect(unobservedInProgress).toContain("or records an exhausted run")
+    expect(unobservedInProgress).not.toContain("may still run under its recorded owner")
+    // A genuinely running exercise or judge keeps the recorded-owner sentence without claiming an
+    // infrastructure failure.
+    const genuinelyInProgress = describeTaskWorldAttemptEvaluationResult(
+      evaluation({
+        evaluation_attempt_id: ACCEPTANCE,
+        patch_receipt: "sealed",
+        acceptance_run: "in_progress",
+        reason_code: null,
+      }),
+      PROJECT,
+    )
+    expect(genuinelyInProgress).toContain("It may still run under its recorded owner")
+    expect(genuinelyInProgress).not.toContain("Docker did not observe")
     const sentences = new Set<string>()
     for (const refusal of TaskWorldAttemptEvaluationRefusalSchema.options) {
       const text = describeTaskWorldAttemptEvaluationResult(

@@ -4,6 +4,8 @@ import {
   taskWorldLiveModelCompletionLabel,
   taskWorldLiveModelTurnComplete,
   taskWorldLiveProviderContactLabel,
+  taskWorldLiveProviderError,
+  taskWorldLiveProviderErrorLines,
   taskWorldLiveWorkloadTimeoutReached,
 } from "../../contracts/task-world-live-attempt.js"
 import { printableJson, printableText } from "../../project/display-text.js"
@@ -41,6 +43,8 @@ export type TaskWorldLiveRunReport = Readonly<{
   text: string
   /** Internal display hint; never added to the JSON result. */
   failure_reason?: string
+  /** Internal display hint; never added to the JSON result. */
+  provider_error?: string
 }>
 
 /** The next action of a refusal that consumed nothing: fix the named prerequisite, then rerun. */
@@ -239,6 +243,7 @@ export function taskWorldLiveRunReport(
   const nextLine = step.line
   const { attempt } = result
   const dimensions = liveDimensions(attempt.live)
+  const providerError = taskWorldLiveProviderError(attempt.live)
   if (result.dispatch === "refused") {
     const { refusal } = result
     return {
@@ -262,6 +267,11 @@ export function taskWorldLiveRunReport(
     status,
     stream: "stdout",
     ...(status === 3 ? { failure_reason: taskWorldLiveRunFailureReason(result) } : {}),
+    ...(providerError === null
+      ? {}
+      : {
+          provider_error: `${providerError.kind} (${providerError.status_code === null ? "no status code" : `status code ${providerError.status_code}`})`,
+        }),
     json: printableJson({
       state: "handed_to_owner",
       task_id: result.task_id,
@@ -287,6 +297,7 @@ export function taskWorldLiveRunReport(
     text: [
       `Task ${displayTaskWorldTaskId(result.task_id)}: live attempt ${result.attempt_id ?? "none"} after the claim: gate ${attempt.gate}; outcome ${attempt.outcome ?? "none"}; exit ${attempt.exit_code ?? "none"}; cleanup ${attempt.cleanup}${executorAnswerText(result)}.`,
       `Provider contact: ${taskWorldLiveProviderContactLabel(attempt.live.provider_contact)}. Model completion: ${taskWorldLiveModelCompletionLabel(attempt.live.model_completion)}. Q5 scan: ${attempt.live.q5.state}. Workspace quota: ${attempt.live.workspace_quota.state}. Collection: ${attempt.live.collection.state}.`,
+      ...taskWorldLiveProviderErrorLines(attempt.live),
       ...liveLimitGuidance(attempt.live),
       evidenceText(attempt.live),
       grantText(result),
@@ -553,11 +564,18 @@ export function taskWorldLiveRecoveryReport(
       case "attempt_owner_other_host":
         return `${task} is unfinished and its owner was recorded on another host, so nothing was stopped here. Recover it on that host.`
       case null:
+        if (result.recovery === "refused") {
+          const reason =
+            result.executor_detail === "GATEWAY_NOT_OWNED"
+              ? "A container with the reserved gateway name did not match the attempt's ownership. Goppi left it untouched."
+              : "Goppi could not confirm whether a gateway container holding the API key remains."
+          return `${task}: cleanup ${attempt.cleanup}${executorAnswerText(result)}. ${reason}`
+        }
         return `${task} ${result.recovery === "recovered" ? "recovered" : "was already recorded"}: gate ${attempt.gate}; outcome ${attempt.outcome ?? "none"}; cleanup ${attempt.cleanup}${executorAnswerText(result)}.`
     }
   })()
   return {
-    status: attempt.gate === "attempt_recorded" ? 0 : 3,
+    status: result.recovery !== "refused" && attempt.gate === "attempt_recorded" ? 0 : 3,
     stream: "stdout",
     json: printableJson({
       state: result.recovery,
@@ -580,6 +598,7 @@ export function taskWorldLiveRecoveryReport(
     text: [
       outcome,
       `Provider contact: ${taskWorldLiveProviderContactLabel(live.provider_contact)}. Model completion: ${taskWorldLiveModelCompletionLabel(live.model_completion)}. Q5 scan: ${live.q5.state}. Workspace quota: ${live.workspace_quota.state}. Collection: ${live.collection.state}.`,
+      ...taskWorldLiveProviderErrorLines(live),
       ...liveLimitGuidance(live),
       "Recovery never restarts Pi, the gateway or the relay, never contacts a provider and never makes the grant usable again; an exchange forwarded without a known answer stays contact_unknown_after_forward.",
       view === null ? `Next: ${next}.` : `Next: ${next}. ${view.sentence}`,

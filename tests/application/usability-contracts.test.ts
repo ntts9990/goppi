@@ -8,18 +8,43 @@ import {
 } from "../../src/application/usability-contracts.js"
 
 describe("usability contracts", () => {
-  it("accepts the existing incomplete classification for partial local views", () => {
-    expect(
-      ExistingLocalRunViewSchema.safeParse({
-        schema: "goppi.local_run_view.v1",
-        action: "gate",
-        run_id: `sha256:${"a".repeat(64)}`,
-        run_alias: "partial-run",
-        command_completed: true,
-        classification: "incomplete",
-        quality_exit_code: 2,
-      }).success,
-    ).toBe(true)
+  it("accepts the current v6 local view and refuses removed v1..v5 views", () => {
+    const base = {
+      schema: "goppi.local_run_view.v6",
+      action: "gate",
+      run_id: `sha256:${"a".repeat(64)}`,
+      run_alias: "partial-run",
+      command_completed: true,
+      classification: "incomplete",
+      quality_exit_code: 2,
+      evidence_scope: {
+        schema: "goppi.local_evidence_scope.v1",
+        subject: {
+          run_id: `sha256:${"a".repeat(64)}`,
+          reservation_digest: `sha256:${"a".repeat(64)}`,
+          cycle_digest: `sha256:${"a".repeat(64)}`,
+          result_payload_digest: `sha256:${"a".repeat(64)}`,
+        },
+        result_authentication: "not_checked",
+        stages: [],
+        producer_origin: "not_established",
+        limits: {
+          verifier_validity: "not_established",
+          statistical_independence: "not_established",
+          operator_independence: "not_established",
+          container_identity_separation: "not_compared",
+        },
+      },
+    }
+    expect(ExistingLocalRunViewSchema.safeParse(base).success).toBe(true)
+    for (const version of [1, 2, 3, 4, 5]) {
+      expect(
+        ExistingLocalRunViewSchema.safeParse({
+          ...base,
+          schema: `goppi.local_run_view.v${version}`,
+        }).success,
+      ).toBe(false)
+    }
   })
 
   it("accepts only bounded aliases or digests for plan validation", () => {

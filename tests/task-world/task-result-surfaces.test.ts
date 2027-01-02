@@ -20,7 +20,7 @@ import {
   hasTaskWorldTask,
 } from "../../src/application/task-world/task-service.js"
 import {
-  type SignalSource,
+  type TaskSignalSource,
   taskCommandHoldsTerminalSignals,
 } from "../../src/cli/signal-cancellation.js"
 import { runTaskCli } from "../../src/cli/task.js"
@@ -92,7 +92,7 @@ beforeEach(() => {
   exists.mockResolvedValue(true)
 })
 
-async function cli(argv: readonly string[], signalSource?: SignalSource) {
+async function cli(argv: readonly string[], signalSource?: TaskSignalSource) {
   const stdout: string[] = []
   const stderr: string[] = []
   const code = await runTaskCli(argv, {
@@ -105,7 +105,9 @@ async function cli(argv: readonly string[], signalSource?: SignalSource) {
 }
 
 /** A signal source that delivers `signal` as soon as a command starts holding the signals. */
-function signalAtHold(signal: "SIGINT" | "SIGTERM"): SignalSource & { listeners: () => number } {
+function signalAtHold(
+  signal: "SIGINT" | "SIGTERM",
+): TaskSignalSource & { listeners: () => number } {
   const events = new EventEmitter()
   const source = {
     on: (name: "SIGINT" | "SIGTERM", listener: () => void) => {
@@ -233,6 +235,9 @@ const STATES: readonly TaskWorldTaskResult[] = [
       changed_paths: ["src/held.js", "src/state.js"],
       scope_violations: ["src/held.js"],
     },
+  }),
+  syntheticTaskResult("attempt_recorded", "sealed", "in_progress", {
+    reason_code: "evaluation_infrastructure_unobserved",
   }),
   syntheticTaskResult("attempt_recorded", "sealed", "observed_accept_local_unverified", {
     reason_code: "verifier_accept",
@@ -701,7 +706,7 @@ describe("task evaluate prints the application's result and exits by its status 
     const human = await cli([...argv, "--docker", "/fake/docker", "--human"])
     expect(human.code).toBe(exitCode)
     const summary = exitCode === 0 ? human.stdout : human.stderr
-    expect(summary.trimEnd().split("\n")).toHaveLength(3)
+    expect(summary.trimEnd().split("\n")).toHaveLength(exitCode === 0 ? 3 : 4)
     if (exitCode === 3) expect(summary).toMatch(/^ERROR: /u)
     const record = await compactRecord(human)
     expect(JSON.parse(record.stdout)).toEqual(result)

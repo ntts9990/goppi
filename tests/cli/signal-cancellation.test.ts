@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { ApplicationCommandRequest } from "../../src/application/command-contracts.js"
 import type { LocalCommandOutcome } from "../../src/application/local-command.js"
 import {
+  holdTerminalSignals,
   localCliExitCode,
   withLocalExecutionSignalHandlers,
 } from "../../src/cli/signal-cancellation.js"
@@ -38,17 +39,21 @@ function deferred() {
 }
 
 describe("local execution CLI signals", () => {
-  it("owns terminal signals during assessment execution but not preparation", async () => {
+  it.each([
+    { command: "assessment", execute: ["--assessment", "reviewed-one"], other: "prepare" },
+    {
+      command: "baseline",
+      execute: ["--run", "one", "--authorization", "a.json"],
+      other: "inspect",
+    },
+  ] as const)("owns terminal signals during $command execution but not $other", async (sample) => {
     const source = new EventEmitter()
     const controller = new AbortController()
     const pending = deferred()
     const execute = withLocalExecutionSignalHandlers(() => pending.promise, controller, source)
-    const assessment = {
-      ...request("assessment"),
-      args: ["execute", "--assessment", "reviewed-one"],
-    }
+    const executed = { ...request(sample.command), args: ["execute", ...sample.execute] }
 
-    const running = execute(assessment)
+    const running = execute(executed)
     expect(source.listenerCount("SIGINT")).toBe(1)
     expect(source.listenerCount("SIGTERM")).toBe(1)
     source.emit("SIGTERM")
@@ -58,7 +63,33 @@ describe("local execution CLI signals", () => {
     expect(source.listenerCount("SIGINT")).toBe(0)
     expect(source.listenerCount("SIGTERM")).toBe(0)
 
-    await execute({ ...assessment, args: ["prepare", "--case-spec", "case.json"] })
+    // Checked while the command runs: afterwards the listeners are gone in any case.
+    const other = execute({ ...executed, args: [sample.other] })
+    expect(source.listenerCount("SIGINT")).toBe(0)
+    expect(source.listenerCount("SIGTERM")).toBe(0)
+    await other
+  })
+
+  it("owns terminal signals during paired grading but not during a submission", async () => {
+    const source = new EventEmitter()
+    const controller = new AbortController()
+    const pending = deferred()
+    const execute = withLocalExecutionSignalHandlers(() => pending.promise, controller, source)
+    const assessment = { ...request("assessment"), args: ["paired-grade", "--assessment", "one"] }
+
+    const running = execute(assessment)
+    expect(source.listenerCount("SIGINT")).toBe(1)
+    expect(source.listenerCount("SIGTERM")).toBe(1)
+    source.emit("SIGINT")
+    expect(controller.signal.reason).toBe("SIGINT")
+    expect(localCliExitCode(controller.signal, 3)).toBe(130)
+    pending.resolve(completed)
+    await running
+    expect(source.listenerCount("SIGINT")).toBe(0)
+    expect(source.listenerCount("SIGTERM")).toBe(0)
+
+    // The static read of a submission is synchronous, so a signal there keeps its usual effect.
+    await execute({ ...assessment, args: ["paired-submit", "--assessment", "one"] })
     expect(source.listenerCount("SIGINT")).toBe(0)
     expect(source.listenerCount("SIGTERM")).toBe(0)
   })
@@ -144,5 +175,40 @@ describe("local execution CLI signals", () => {
     controller.abort("SIGTERM")
     expect(localCliExitCode(controller.signal, 3)).toBe(143)
     expect(localCliExitCode(controller.signal, 0)).toBe(143)
+
+    const hangup = new AbortController()
+    hangup.abort("SIGHUP")
+    expect(localCliExitCode(hangup.signal, 3)).toBe(129)
+    expect(localCliExitCode(hangup.signal, 0)).toBe(129)
+  })
+
+  it("owns SIGHUP during gate and cycle so eosa children stop when the terminal closes", async () => {
+    const source = new EventEmitter()
+    const controller = new AbortController()
+    const pending = deferred()
+    const execute = withLocalExecutionSignalHandlers(() => pending.promise, controller, source)
+
+    const running = execute({ ...request("gate"), args: ["--run", "try-1"] })
+    expect(source.listenerCount("SIGINT")).toBe(1)
+    expect(source.listenerCount("SIGTERM")).toBe(1)
+    expect(source.listenerCount("SIGHUP")).toBe(1)
+    source.emit("SIGHUP")
+    expect(controller.signal.aborted).toBe(true)
+    expect(controller.signal.reason).toBe("SIGHUP")
+    expect(localCliExitCode(controller.signal, 3)).toBe(129)
+    pending.resolve(completed)
+    await running
+    expect(source.listenerCount("SIGINT")).toBe(0)
+    expect(source.listenerCount("SIGTERM")).toBe(0)
+    expect(source.listenerCount("SIGHUP")).toBe(0)
+
+    const received: string[] = []
+    const held = holdTerminalSignals((signal) => received.push(signal), source)
+    expect(source.listenerCount("SIGHUP")).toBe(1)
+    source.emit("SIGHUP")
+    expect(held.signal.reason).toBe("SIGHUP")
+    expect(received).toEqual(["SIGHUP"])
+    held.stop()
+    expect(source.listenerCount("SIGHUP")).toBe(0)
   })
 })

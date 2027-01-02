@@ -8,7 +8,7 @@ review it. The gate never approves a candidate.
 This contract has three parts:
 
 - This document.
-- The schema [`resources/rsi-gate/rsi_gate_result.v1.schema.json`](../resources/rsi-gate/rsi_gate_result.v1.schema.json).
+- The schema [`resources/rsi-gate/rsi_gate_result.v2.schema.json`](../resources/rsi-gate/rsi_gate_result.v2.schema.json).
   The schema is the one place for the rule list.
 - The example in [`examples/rsi-gate/`](../examples/rsi-gate/README.md). It runs with synthetic
   inputs only.
@@ -28,10 +28,10 @@ This contract has three parts:
 
 | Record | Schema name | Who writes it | Who can read it |
 | --- | --- | --- | --- |
-| Registration | `goppi.rsi_gate_registration.v1` | A person, before the loop starts | The gate. The loop must not be able to write it. |
-| Call | `goppi.rsi_gate_call.v1` | A gate runner outside the loop | The gate. The loop must not be able to write it. |
-| Result | `goppi.rsi_gate_result.v1` | The gate | The reviewer. The loop must not be able to read it. |
-| Loop view | `goppi.rsi_gate_loop_view.v1` | The gate | The loop. |
+| Registration | `goppi.rsi_gate_registration.v2` | A person, before the loop starts | The gate. The loop must not be able to write it. |
+| Call | `goppi.rsi_gate_call.v2` | A gate runner outside the loop | The gate. The loop must not be able to write it. |
+| Result | `goppi.rsi_gate_result.v2` | The gate | The reviewer. The loop must not be able to read it. |
+| Loop view | `goppi.rsi_gate_loop_view.v2` | The gate | The loop. |
 
 A gate runner is a program outside the loop. It runs the comparison and the independent check for
 one candidate. Then it writes the call and starts the gate. The loop does not start the gate. The
@@ -40,8 +40,8 @@ loop gives a candidate to the gate runner and receives the answer of the gate fr
 The call has three parts:
 
 - The identity: the loop ID and the digest of the candidate change.
-- The binding (`binding`): the measured change, the evaluation side, the sealed set and the count
-  of the call. No value of the binding depends on a result of the sealed comparison.
+- The binding (`binding`): the measured change, the evaluation side, the baseline, the sealed set and
+  the count of the call. No value of the binding depends on a result of the sealed comparison.
 - The evidence (`evidence`): the results of the comparison of Goppi and of the independent check.
 
 The gate reads the evidence separately from the other two parts.
@@ -51,23 +51,53 @@ One gate call has these steps:
 
 1. Before the loop starts, a person writes the registration.
 2. The loop gives one candidate change to the gate runner.
-3. The gate runner takes one call from the call budget. It does this before the comparison runs.
+3. The gate runner checks the plan's measurement policy (`goppi.measurement_policy.v2`) first
+   (`checkPlanPolicyBeforeComparison`), then reads the values of the binding and the version in use
+   and checks the baseline. When either check fails, the gate runner stops here. It takes no call
+   and it runs no comparison, so a plan with `goppi.measurement_policy.v3` or any other policy
+   makes zero calls. [Baseline in use](#baseline-in-use) gives the baseline rule.
+4. The gate runner takes one call from the call budget. It does this before the comparison runs.
    So a call that fails is also counted.
-4. The gate runner runs the comparison of Goppi on the sealed set.
-5. The gate runner runs the independent check on the exported record.
-6. The gate runner writes the call from the two results.
-7. The gate runner starts the gate. The gate reads the registration and the call.
-8. The gate writes the result for the reviewer.
-9. The gate writes the loop view. The gate runner returns the loop view and the exit code to the
-   loop.
-10. After the first `human_review_required` answer, the gate runner starts no further call for
+5. The gate runner runs the comparison of Goppi on the sealed set.
+6. The gate runner runs the independent check on the exported record.
+7. The gate runner reads the version in use again. It does this for each outcome of steps 5 and 6:
+   a success, a failure and a timeout.
+8. The gate runner writes the call from the values of step 3, the two results and the value of
+   step 7.
+9. The gate runner starts the gate. The gate reads the registration and the call.
+10. The gate writes the result for the reviewer.
+11. The gate writes the loop view. The gate runner returns the loop view and the exit code to the
+    loop.
+12. After the first `human_review_required` answer, the gate runner starts no further call for
     that registration. A person decides the next step.
+
+**Each value of the binding is fixed before the comparison starts. The one exception is
+`baseline.in_use_after_digest`.** The rule is for the measured change, the evaluation side, the
+baseline and the sealed set. Do not read one of them from the record of the finished run. A failed
+run has no such record. Then the value is missing, the gate gives a setup code, and the loop can tell
+a failed run from a rejected one.
 
 In the evidence, a number that is `null` means "not known" or "not measured". The gate never reads
 such a value as a pass.
 
 The gate judges the two files that it receives. It keeps no state and it runs no tool.
 [What the gate does not verify](#what-the-gate-does-not-verify) lists the values that it trusts.
+
+### Contract version 1
+
+This is version 2 of the contract. Version 1 did not name the baseline.
+
+- The gate of version 2 rejects a registration or a call of version 1 with `gate_input_invalid`.
+  It cannot check the baseline of such a call.
+- The schema [`rsi_gate_result.v1.schema.json`](../resources/rsi-gate/rsi_gate_result.v1.schema.json)
+  stays. Use it to read a result or a loop view that has a schema name with `.v1`.
+- A loop that started with version 1, from Goppi 0.0.6, has two possibilities. Finish it with the gate
+  of Goppi 0.0.6, or write a new registration of version 2. The npm package does not contain that
+  gate. It is in `examples/rsi-gate/` at the tag `v0.0.6` of the public Goppi repository.
+- The gate of Goppi 0.0.6 does not check the baseline. So before you adopt a candidate that it sent to
+  a person, make sure that the baseline of the comparison is the version in use.
+- When you register the same sealed set again, the calls that the loop made with version 1 stay
+  counted. [Register a sealed set again](#register-a-sealed-set-again) gives the rule.
 
 ## Verdicts and exit codes
 
@@ -93,10 +123,11 @@ The gate judges the two files that it receives. It keeps no state and it runs no
 
 ## The result of Goppi
 
-The gate reads five values from the run view of Goppi (`goppi gate --json`): `classification`,
-`quality_exit_code`, `comparison_result`, `comparison_result_reason` and `hard_failures`. It also
-reads the names of the run ([below](#the-record-that-the-independent-check-read)).
-[Comparison result](REPORT_SCHEMA.md#comparison-result) defines them.
+The gate reads five values of the result from the run view of Goppi (`goppi gate --json`):
+`classification`, `quality_exit_code`, `comparison_result`, `comparison_result_reason` and
+`hard_failures`. [Comparison result](REPORT_SCHEMA.md#comparison-result) defines them. The gate also
+reads the names of the run ([below](#the-record-that-the-independent-check-read)) and
+`unplanned_image_failures` ([Failed tests after an image](#failed-tests-after-an-image)).
 
 <!-- goppi:rsi-gate:goppi-classifications:start -->
 | Classification | Exit code of `goppi gate` | Meaning |
@@ -130,8 +161,10 @@ result of Goppi:
 | `unchanged` | `no_observed_difference` | `indeterminate`, `rejected` |
 | `unchanged` | `improvement_rule_met_not_screened` | `indeterminate`, `rejected` |
 | `unchanged` | `observed_better_rule_not_met` | `indeterminate`, `rejected` |
+| `unchanged` | `observed_better_too_few_pairs` | `indeterminate`, `rejected` |
 | `unchanged` | `observed_better_held_in_not_evaluated` | `indeterminate`, `rejected` |
 | `unchanged` | `observed_worse_rule_not_met` | `indeterminate`, `rejected` |
+| `unchanged` | `observed_worse_too_few_pairs` | `indeterminate`, `rejected` |
 | `unchanged` | `held_in_met_held_out_opposite` | `indeterminate`, `rejected` |
 | `unchanged` | `held_in_met_held_out_no_difference` | `indeterminate`, `rejected` |
 | `not_available` | `evidence_incomplete` | `screened`, `incomplete`, `rejected` |
@@ -157,6 +190,13 @@ result of Goppi:
   `improvement_observed`.
 - Exit code 4 of Goppi alone is not sufficient. It does not show how strict the run was.
   [Significance level budget](#significance-level-budget) gives the values that the gate reads.
+- In the v6 self-improvement gate run and report, `catastrophe_absence` and `selection_validity`
+  are marked not measured. The gate reads recorded failures and the candidate declaration only.
+- Three checks keep `goppi.measurement_policy.v3` records out of the gate: the gate runner checks
+  that the plan uses `goppi.measurement_policy.v2` before taking a call or starting a comparison
+  (`checkPlanPolicyBeforeComparison`), `goppi-output.mjs` refuses any run view other than
+  `goppi.local_run_view.v6`, and the gate rejects any comparison method that differs from the
+  registered design.
 
 ## The independent check
 
@@ -184,7 +224,7 @@ exported record of Goppi again. It passes or rejects a record. It never makes a 
 | `not_checked` | `checker_not_available` | The tool of the independent check is not installed. |
 | `not_checked` | `version_mismatch` | The major.minor version of the two tools is not the same. |
 | `not_checked` | `input_refused` | The independent check could not read the input, or refused it. |
-| `not_checked` | `check_not_supported` | The installed tool does not make this check, or its output has a value that this contract does not know. Update the tool. |
+| `not_checked` | `check_not_supported` | The installed tool does not make this check, its output has a value that this contract does not know, or the check did not end normally: it stopped, ran out of time or ended with an exit code other than 0 and 2. When the check did not end normally, find the cause and run the check again before you write the call. In each other case, update the tool or correct its command. A value that is not known can also mean that this contract is older than the tool. |
 | `not_checked` | `arms_not_compared` | The comparison of the two versions was not checked: it was not declared, or it has no criterion. |
 | `not_checked` | `evidence_insufficient` | The evidence is not sufficient, for another cause than too few cases to tell a worsening. |
 | `not_checked` | `no_criterion_registered` | No criterion was registered for the independent check. |
@@ -246,7 +286,7 @@ writes the status. Read the rows from the top and use the first row that agrees:
 | Exit code 2 with each other reason, also an unknown one | `not_checked` | `input_refused` |
 | The output has no `evidence_state` | `not_checked` | `check_not_supported` |
 | Conclusion `reject` with the code `HARM_PAIRED_DIFFERENCE_BELOW_MARGIN` | `rejected` | `worsening_confirmed` |
-| Conclusion `reject` with the code `VIOLATIONS_ABOVE_LIMIT` | `rejected` | `limit_exceeded` |
+| Conclusion `reject` with the code `VIOLATIONS_ABOVE_LIMIT` or `VIOLATIONS_AND_BLANKS_ABOVE_LIMIT` | `rejected` | `limit_exceeded` |
 | Conclusion `reject` with the code `COST_TIME_ABOVE_LIMIT` | `rejected` | `cost_time_limit_exceeded` |
 | Conclusion `reject` with each other code, also an unknown one | `not_checked` | `check_not_supported` |
 | `evidence_state` is `criteria_met`, and `compare_versions` is `no_harm_found` | `passed` | None |
@@ -265,6 +305,8 @@ writes the status. Read the rows from the top and use the first row that agrees:
 - An output that no row describes is not a pass. Write `not_checked` with the reason
   `check_not_supported`. An example is an unknown `evidence_state`. This is also the rule for an
   exit code other than 0 and 2, and for a check that stopped or ran out of time.
+- Run a check again only before you write the call. After that, a new check needs a second call, and
+  with the default values the gate rejects the second call with `significance_budget_exceeded`.
 - In `checked`, write `paired_statistics` and `worsening` for `passed`, and `paired_statistics` for
   `worsening_not_assessed`. For `rejected`, write only the items that Eosa really checked. For
   `not_checked`, the list is empty.
@@ -284,11 +326,16 @@ writes the status. Read the rows from the top and use the first row that agrees:
 - When the exported record is changed, `eosa statistics-paired --exchange` refuses it with exit
   code 2 and the reason `GOPPI_VERIFIER_REFUSED`. That is the check of Goppi, which Eosa starts. The
   row for each other reason applies. The gate rejects the call.
+- `VIOLATIONS_AND_BLANKS_ABOVE_LIMIT` comes from `statistics_synthesis_policy.v4` (writing
+  `statistics_synthesis.v7` from `statistics_ledger.v9`) when `violation_rate.blanks` is
+  `count_as_failures` and observed failures plus blanks exceed `max_violations`. The table maps it
+  to `rejected` with the reason `limit_exceeded`, not `not_checked`.
 - The finding depends on the harm margin, on the stage and on the policy file. So a person
   registers the three values before the loop starts.
   [The design of the independent check](#the-design-of-the-independent-check) gives the rule.
 
-This contract has the table and no code that reads the output of Eosa.
+[`eosa-output.mjs`](../examples/rsi-gate/eosa-output.mjs) implements the table and the two-check
+combination rule below from the contract schema.
 
 ### The design of the independent check
 
@@ -316,14 +363,25 @@ A large harm margin makes `no_harm_found` easy to reach. So the registration fix
 - The margin and the number of pairs belong together. With few pairs, a small margin often gives
   `worsening_not_assessed`, also for a candidate that is better. Then the gate rejects the call. In
   the example, with 12 pairs, the harm margin 0.1 and no worse pair, Goppi needs 4 better pairs and
-  Eosa needs 7.
+  Eosa needs 7. [How many better pairs a pass needs](#how-many-better-pairs-a-pass-needs) has the
+  numbers for other designs. Read them before you register, and choose the two values together. This
+  contract version accepts only some numbers of pairs.
 - This contract does not tell which stage to register. The pass rule of Goppi reads the held-in
   stage. The example registers `held_in`.
 - With more than one analysis choice, each choice must read the registered stage. If one choice read
   another stage, write that stage.
 - The digest is that of the file for `eosa statistics-ledger --policy` with the schema
-  `statistics_synthesis_policy.v1`. The harm margin and the failure limit (`max_violations`) are in
-  that one file, so the digest also fixes the failure limit.
+  `statistics_synthesis_policy.v1` (with `--for-self-improvement-gate` on Eosa versions that
+  require the gate flag; the harm-margin rule keeps 0.025 error per direction and reads ledgers
+  from `goppi_eosa.paired_binary_common_input.v1`). The harm margin and the failure limit
+  (`max_violations`) are in that one file, so the digest also fixes the failure limit.
+- `statistics_synthesis_policy.v4` reads `statistics_ledger.v9` (from
+  `goppi_eosa.paired_binary_common_input.v2`) and writes `statistics_synthesis.v7`. It adds
+  `one_means`, `missing_outcomes` (`count_against_candidate` or `refuse`), decimal text
+  `harm_margin`, and `violation_rate.blanks` (`count_as_failures` or `person_decides`), which
+  emits `VIOLATIONS_AND_BLANKS_ABOVE_LIMIT` when observed failures plus blanks exceed
+  `max_violations` (mapped to `limit_exceeded` above). Unreleased `statistics_synthesis_policy.v3`,
+  `statistics_ledger.v8` and `statistics_synthesis.v6` are not read (`VERSION_NOT_READ`).
 - The digest is that of the exact bytes of the file. Another layout of the same content gives
   another digest. Register the file that the gate runner uses.
 - The cost and time limit of Eosa is not registered in this contract version. It is in another
@@ -350,9 +408,86 @@ A large harm margin makes `no_harm_found` easy to reach. So the registration fix
   `limit_exceeded`. For `not_checked`, `checked` stays empty. When the result has `cost_time_limit`
   in `not_checked`, `passed` does not tell that the limit was met.
 
-  The cost and time check is optional. When the gate runner does not run it, `passed` stays and the
-  result has `cost_time_limit` in `not_checked`. The call does not name the record of that check. So
-  the gate cannot tell that the record is of the same run.
+  The cost and time check is optional. Decide before the run whether the gate runner makes this
+  check. When the gate runner started it, the four lines apply, also when Eosa refused the input.
+  When the gate runner does not run it, `passed` stays and the result has `cost_time_limit` in
+  `not_checked`. The call does not name the record of that check. So the gate cannot tell that the
+  record is of the same run.
+
+### How many better pairs a pass needs
+
+A call goes to a person only when Goppi gives `better` and the independent check gives `passed`.
+The two tables show the smallest number of better pairs that each of the two rules needs. In a
+better pair, only the candidate passes the case. In a worse pair, only the baseline passes it.
+Each other pair has two equal results.
+
+**With this contract version, you can register each number of pairs in these tables, and 6 pairs.**
+The gate rejects a design that is not in [the false pass table](#significance-level-budget), with the
+code `false_pass_probability_not_available`. That table also has the nominal alphas that you can
+register. The sealed set must have the cases for each stage.
+
+No worse pair:
+
+| Pairs | Goppi, improvement rule | Eosa, harm margin 0.05 | Eosa, harm margin 0.1 | Eosa, harm margin 0.2 |
+| --- | --- | --- | --- | --- |
+| 12 | 4 | 8 | 7 | 5 |
+| 20 | 4 | 8 | 6 | 0 |
+| 24 | 5 | 8 | 6 | 0 |
+| 36 | 5 | 7 | 4 | 0 |
+| 50 | 6 | 6 | 0 | 0 |
+
+One worse pair:
+
+| Pairs | Goppi, improvement rule | Eosa, harm margin 0.05 | Eosa, harm margin 0.1 | Eosa, harm margin 0.2 |
+| --- | --- | --- | --- | --- |
+| 12 | 6 | 9 | 9 | 7 |
+| 20 | 7 | 10 | 9 | 6 |
+| 24 | 7 | 10 | 8 | 4 |
+| 36 | 8 | 10 | 7 | 0 |
+| 50 | 9 | 9 | 5 | 0 |
+
+- 0 means that the rule passes also when no pair is better.
+- A call needs the two rules. So read the larger of the two numbers for your margin. A smaller
+  number of better pairs is a rejection. This is true only when Eosa reads the held-in stage, as in
+  the example. For another stage, use the number of pairs of that stage for the columns of Eosa, and
+  count its better pairs separately.
+- With two or more worse pairs, a call needs more better pairs than with one worse pair, or no
+  number of better pairs is sufficient.
+- The tables recommend no margin and no number of pairs, and they do not show how probable a pass
+  is.
+- The two rules assume independent cases. The rule of Goppi also assumes a random sample of cases,
+  and two arms that ran separately. [Significance level budget](#significance-level-budget) gives
+  the false pass probability and its assumption.
+- The column of Goppi is only the improvement rule of the held-in stage, with the criterion 0.05
+  and the nominal alpha 0.05. [The result of Goppi](#the-result-of-goppi) gives the other
+  conditions of a better result.
+- With a smaller nominal alpha, the rule of Goppi needs more better pairs. With 12 pairs and the
+  nominal alpha 0.025, it needs 5 with no worse pair and 8 with one worse pair. With 0.01, it needs
+  7 and 9.
+- You can also register 6 pairs with the nominal alpha 0.05. With no worse pair, Goppi then needs 4
+  better pairs, and Eosa needs 6 for each of the three harm margins.
+- The columns of Eosa show when `compare_versions` is `no_harm_found`. The non-inferiority check
+  of Goppi is another rule and needs other numbers of pairs.
+- The numbers are for a run in which all pairs are complete. Do not use them for a run with a
+  missing result.
+
+The example keeps 12 pairs and the harm margin 0.1, because it shows the flow with synthetic data.
+It is not a recommended design. With no worse pair, this design needs 7 better pairs. With 4 to 6
+better pairs, the result of Goppi can be `better`, but the independent check gives
+`worsening_not_assessed` and the gate rejects the call.
+
+A test of this repository counts the numbers of Goppi again with the pass rule of Goppi. The
+numbers of Eosa come from Eosa 0.0.6. No test of this repository runs Eosa.
+To count them again with Python 3.12 or newer, run these commands in the root of this repository:
+
+```bash
+python3 -m venv /tmp/eosa-count
+/tmp/eosa-count/bin/pip install eosa==0.0.6
+/tmp/eosa-count/bin/python examples/rsi-gate/count_eosa_better_pairs.py
+```
+
+The last command prints the version of Eosa and its columns of the two tables. Another version of
+Eosa can give other numbers.
 
 ### The record that the independent check read
 
@@ -366,7 +501,7 @@ times:
 | `independent_check.record.cycle_run_id` | `source.cycle_run_id` in `execution.json` of the exchange record |
 | `independent_check.record.plan_digest` | `source.plan_digest` in `execution.json` of the exchange record |
 | `independent_check.record.content_digest` | `content_digest` in `manifest.json` of the exchange record. Eosa shows it as `source.identity`. |
-| `independent_check.checker_version` | `eosa --version` |
+| `independent_check.checker_version` | The version number in `eosa --version`, such as `0.0.6`, without the name and the code number |
 | `independent_check.design.harm_margin` | `policy.harm_margin` of `eosa statistics-ledger --ledger LEDGER --policy POLICY --json` |
 | `independent_check.design.stage` | `selection.stage` of `eosa statistics-paired --json`, for the result that is in the ledger |
 | `independent_check.design.policy_digest` | `policy.file_sha256` of `eosa statistics-ledger --ledger LEDGER --policy POLICY --json` |
@@ -441,12 +576,14 @@ A call must meet each condition. The result has one value for each condition: `p
 | --- | --- | --- |
 | `held_out_seal` | The held-out case list is the sealed set that a person sealed before the loop started. | `held_out_seal_mismatch` |
 | `evaluation_side_fixed` | The loop, the tasks, the evaluator and the gate are the registered ones. A candidate cannot change them. | `loop_mismatch`, `task_changed`, `evaluator_changed`, `gate_changed` |
+| `baseline_in_use` | The comparison used the registered baseline, and that baseline was the version in use before and after the comparison. | `baseline_not_recorded`, `baseline_mismatch`, `baseline_outdated`, `baseline_changed_during_comparison` |
 | `call_budget` | The call is one of the registered number of sealed gate calls. | `call_budget_mismatch`, `call_budget_exhausted` |
 | `significance_budget` | The contract has a false pass probability for the registered design, the comparison used that design, and the sum for the loop stays in the significance level budget. | `pairs_below_minimum`, `comparison_design_not_recorded`, `comparison_design_mismatch`, `case_independence_not_declared`, `arm_separation_not_declared`, `false_pass_probability_not_available`, `significance_budget_exceeded` |
 | `candidate_evidence_binding` | The evidence measured the candidate change of this call. | `candidate_evidence_mismatch` |
 | `hard_failures` | The run has no hard failure. | `hard_failure` |
 | `improvement` | The comparison result of Goppi is better, the classification is improvement_observed, and its reason agrees with the two. | `comparison_not_usable`, `classification_not_improvement_observed`, `comparison_unchanged`, `comparison_worse`, `comparison_not_available` |
 | `independent_check` | The independent check ran on the record of the run that gave the comparison result, used the registered design, and passed the record. | `independent_check_rejected`, `independent_check_not_checked`, `independent_check_worsening_not_assessed`, `independent_check_record_mismatch`, `independent_check_design_mismatch` |
+| `image_tests` | The run has no test that failed after the model opened an image, unless the plan declares that the model accepts images. | `unplanned_image_failure`, `unplanned_image_failures_not_known` |
 | `regression_check` | The existing tasks were measured in the same call, and the regression read is pass. | `regression_observed`, `regression_not_measured` |
 | `cost_and_time_limit` | The cost and the duration of the call were measured in full, and they are in the registered limits. | `cost_limit_exceeded`, `duration_limit_exceeded`, `usage_not_measured` |
 | `evidence_grade` | The evidence names its grade. A grade with low control strength does not reject. It adds a review reason. | None |
@@ -488,6 +625,94 @@ codes, the gate could not read the conditions.
   is a rejection.
 - The example gate only compares these digests. It does not calculate them again from files. The
   gate runner must calculate them from the files that the comparison really used.
+
+### Baseline in use
+
+A candidate can be better than an old version and not better than the version in use. This occurs
+when two loops start from one version and a person adopts the candidate of one loop. It also occurs
+when a person changes the version while a comparison runs. So the gate compares four values:
+
+| Value | Who gives it | Meaning |
+| --- | --- | --- |
+| `baseline_digest` of the registration | The person who registers | The version in use at the registration. Each candidate of the loop is compared with it. |
+| `binding.baseline.compared_digest` | The gate runner, before the comparison | The baseline that the comparison uses |
+| `binding.baseline.in_use_before_digest` | The gate runner, before it takes a call | The version in use |
+| `binding.baseline.in_use_after_digest` | The gate runner, after the comparison and the independent check | The version in use, read again |
+
+- The gate rejects a call when the four values are not the same. It also rejects a call when one of
+  the three values of the call is `null`.
+- A person or the gate runner keeps the record of the version in use. The loop must not be able to
+  write that record, and it must not be able to write one of the four values.
+- The result shows the four values in `baseline`. So the reviewer sees what the candidate was
+  compared with.
+
+Which digest to write:
+
+- Each value is the `harness_version` of Goppi. It is the digest of the harness files.
+- The proposal record of Goppi, `.goppi/proposals/<digest>.json`, has two of them:
+  `manifest.parent.harness_version` is the baseline and `manifest.candidate.harness_version` is the
+  candidate.
+- For `compared_digest`, read the parent value of the proposal that the plan names. Read it before the
+  comparison. Goppi refuses to run a comparison whose baseline is not that parent.
+- When a person adopts a candidate, the candidate value becomes the version in use. When a person
+  changes the harness in another way, import a proposal for the changed harness and use its parent
+  value.
+- Change the record of the version in use each time the version changes. The gate runner reads that
+  record before and after the comparison. An earlier proposal does not show the version in use now.
+- Do not use `baseline_snapshot_digest` of the exported record. It also covers the model and the
+  limits of the run, so one harness version can have many of these values.
+- `harness_version` does not cover the model or the version of the agent CLI. The gate does not see a
+  change of only these.
+
+The check before the comparison:
+
+- The gate runner compares the registered baseline, the baseline of the comparison and the version in
+  use before it takes a call. The example has this check as the function
+  `checkBaselineBeforeComparison`. When a value is not the same or is `null`, the gate runner stops.
+- After a stop, no call was made. The call budget and the significance level budget stay as they
+  were. The loop receives a loop view with the baseline code and exit code 3. There is no result
+  file, because there is no call: the gate runner gives the code and the next step to a person.
+- When the check passes, the gate runner writes the two values in the call as they are. It does not
+  read them again.
+
+The next step for each code:
+
+<!-- goppi:rsi-gate:baseline-next-steps:start -->
+| Code | Next step |
+| --- | --- |
+| `baseline_not_recorded` | Find out why the gate runner could not read the value, and correct it. Then check again before a new comparison. When the budgets of the sealed set do not allow another call, use a new sealed set. |
+| `baseline_mismatch` | Make the candidate and the plan of the comparison from the registered baseline. If the registered baseline is not the version in use, register the version in use first. When the budgets of the sealed set do not allow another call, use a new sealed set. |
+| `baseline_outdated` | Register the version in use as the new baseline. Make the candidate again from that version, and compare again. When the budgets of the sealed set do not allow another call, use a new sealed set. |
+| `baseline_changed_during_comparison` | Register the version in use as the new baseline. Make the candidate again from that version, and compare again. When the budgets of the sealed set do not allow another call, use a new sealed set. |
+<!-- goppi:rsi-gate:baseline-next-steps:end -->
+
+- After a stop before the comparison, you can register the same sealed set with the new baseline.
+- **After a rejection that follows the comparison, one call is used.** With the default values, a second
+  call of the same sealed set is rejected with `significance_budget_exceeded`. Then you need a new
+  sealed set.
+- An answer stays as it was when the version in use changes later. Two loops can each have an answer
+  `human_review_required`. When a person adopts one candidate, the other answer is old. So make
+  the check again immediately before you adopt a candidate.
+
+What the check does not find:
+
+- It does not see a change of the harness that nobody wrote in the record of the version in use.
+- The gate reads the version in use two times. It does not see a version that changed and came back
+  between the two times. The version in use at the end is then the one that the comparison used.
+- A weak baseline that is really in use passes. The check tells which version the candidate was
+  compared with. It does not tell how good that version is.
+
+#### Register a sealed set again
+
+A new registration does not make a used sealed set new:
+
+- Keep the call budget, the comparison design and the significance level budget. Continue the count of
+  the calls. Do not start again from 1.
+- To change one of the three, use a new sealed set. The gate counts each earlier call with the value of
+  the design that is registered now. Example: the first call used the nominal alpha 0.05 and took
+  0.0587. A new registration with 0.025 counts three calls as 0.0867. The real sum is 0.1165, which is
+  larger than the budget of 0.1, and the gate does not see it.
+- The earlier registration ends. One sealed set has one registration at a time.
 
 ### Call budget
 
@@ -555,6 +780,18 @@ This contract version can count these designs:
 | `paired_binary_score_v1` | 0.05 | 0.05 | 12 | 0.0587 |
 | `paired_binary_score_v1` | 0.05 | 0.025 | 12 | 0.0289 |
 | `paired_binary_score_v1` | 0.05 | 0.01 | 12 | 0.01 |
+| `paired_binary_score_v1` | 0.05 | 0.05 | 20 | 0.0626 |
+| `paired_binary_score_v1` | 0.05 | 0.025 | 20 | 0.0346 |
+| `paired_binary_score_v1` | 0.05 | 0.01 | 20 | 0.0108 |
+| `paired_binary_score_v1` | 0.05 | 0.05 | 24 | 0.0539 |
+| `paired_binary_score_v1` | 0.05 | 0.025 | 24 | 0.0276 |
+| `paired_binary_score_v1` | 0.05 | 0.01 | 24 | 0.0093 |
+| `paired_binary_score_v1` | 0.05 | 0.05 | 36 | 0.0615 |
+| `paired_binary_score_v1` | 0.05 | 0.025 | 36 | 0.0305 |
+| `paired_binary_score_v1` | 0.05 | 0.01 | 36 | 0.0128 |
+| `paired_binary_score_v1` | 0.05 | 0.05 | 50 | 0.0571 |
+| `paired_binary_score_v1` | 0.05 | 0.025 | 50 | 0.0283 |
+| `paired_binary_score_v1` | 0.05 | 0.01 | 50 | 0.0102 |
 <!-- goppi:rsi-gate:false-pass-table:end -->
 
 - The values are those of `worstCasePassProbability`, the function that Goppi uses for its own
@@ -578,7 +815,13 @@ The value is a maximum only with this assumption:
   answers together and selects one. With 12 cases, of which 4 change, the real value is 10.9%, not
   5.9%.
 - So the gate rejects a call when the evidence has no record that the two arms ran separately. A
-  comparison that Goppi runs has this property.
+  comparison that Goppi runs has this property. Goppi seals per-case arm order plans
+  (`goppi.local_native_cycle_plan.v2` for native runs and `goppi.local_docker_cycle_plan.v5` for
+  Docker runs) with `goppi.measurement_policy.v2`; locking, starting or continuing a
+  `goppi.measurement_policy.v2` plan requires `--for-self-improvement-gate` (recording the
+  `.gate.json` lock sidecar). The gate rules and numbers stay the same, earlier fixed-order plan
+  versions are no longer read (`VERSION_NOT_READ`), and the gate runner refuses
+  `goppi.measurement_policy.v3` or any other policy before taking a call.
 - A loop that calls the gate again uses the same fixed cases again. So such a loop does not meet
   the assumption, and the budget is not a proved limit for it. The budget is the count that this
   contract version can make.
@@ -595,17 +838,32 @@ The default values are provisional. No A/A false improvement rate is measured ye
 | Significance level budget of one loop | 0.1 | Provisional value. Replace it with the result of the A/A measurement. |
 <!-- goppi:rsi-gate:defaults:end -->
 
-With 12 complete pairs and the criterion 0.05, the nominal alpha decides the number of calls:
+With the criterion 0.05, the number of pairs and the nominal alpha decide the number of calls:
 
 <!-- goppi:rsi-gate:budget-calls:start -->
-| Nominal alpha | False pass probability of one call | Calls that a budget of 0.1 allows |
-| --- | --- | --- |
-| 0.05 | 5.86% | 1 |
-| 0.025 | 2.89% | 3 |
-| 0.01 | 1.00% | 10 |
+| Complete pairs | Nominal alpha | False pass probability of one call | Calls that a budget of 0.1 allows |
+| --- | --- | --- | --- |
+| 6 | 0.05 | 4.35% | 2 |
+| 12 | 0.05 | 5.86% | 1 |
+| 12 | 0.025 | 2.89% | 3 |
+| 12 | 0.01 | 1.00% | 10 |
+| 20 | 0.05 | 6.26% | 1 |
+| 20 | 0.025 | 3.46% | 2 |
+| 20 | 0.01 | 1.08% | 9 |
+| 24 | 0.05 | 5.39% | 1 |
+| 24 | 0.025 | 2.76% | 3 |
+| 24 | 0.01 | 0.93% | 10 |
+| 36 | 0.05 | 6.14% | 1 |
+| 36 | 0.025 | 3.05% | 3 |
+| 36 | 0.01 | 1.27% | 7 |
+| 50 | 0.05 | 5.71% | 1 |
+| 50 | 0.025 | 2.82% | 3 |
+| 50 | 0.01 | 1.02% | 9 |
 <!-- goppi:rsi-gate:budget-calls:end -->
 
 - With the default values, a loop can call the gate one time.
+- More pairs do not always give a smaller false pass probability. With the nominal alpha 0.05, one call
+  takes 0.0587 with 12 pairs and 0.0626 with 20 pairs. A smaller nominal alpha gives more calls.
 - The gate counts the pass rule of one stage: the held-in stage. `improvement_observed` needs two
   stage conditions, so the count is conservative. The second condition can only make a pass less
   probable.
@@ -633,6 +891,67 @@ The sum of the values is a limit for the full loop only with these premises:
 - A hard failure rejects the call for each comparison result.
 - The comparison result does not hide a hard failure. The result of the gate shows the two facts
   separately.
+
+### Failed tests after an image
+
+When a plan with an `openai_compatible` provider does not declare that the model accepts images, Goppi
+tells Pi that the model accepts only text. If the agent opens an image file, the model does not get the
+image. The test can then fail for that reason, and not because of the harness. So such a test is no
+evidence for a better or a worse candidate.
+
+- The gate rejects a run that has one such failed test or more, with the code
+  `unplanned_image_failure`. One test of one arm is sufficient, in each stage and each repeat.
+- The cause of the failure is not important: a wrong answer, a refusal, an empty answer, a timeout or a
+  stop at a limit. A model that did not get the image can fail in each of these ways.
+- A test without a result does not count, for example after a connection error or when a content filter
+  of the provider stopped the answer. In the first repeat, such a test makes the comparison incomplete,
+  and the gate rejects. In a later repeat, it does not change the verdict.
+- A right answer after an image does not reject. The model solved the task without the image.
+- The gate does not reject for this reason when the plan declares that the model accepts images
+  (`input_types`).
+- A run without a recorded image has the number 0. Its verdict does not change.
+- The value is `unplanned_image_failures` in the output of `goppi gate --json`.
+  [Images not sent to the model](REPORT_SCHEMA.md#images-not-sent-to-the-model) defines it. A gate
+  runner copies it to the evidence. `goppi-output.mjs` in the example does this.
+- When the value is missing or `not_known`, the gate rejects the call with the code
+  `unplanned_image_failures_not_known`. An output that an earlier Goppi wrote does not have the value.
+  Run `goppi gate --run ALIAS --json` again with the current Goppi. If the value is then `not_known`,
+  make a new run.
+- `goppi-output.mjs` gives `not_known` also when the value does not agree with the other values of the
+  same output: the runner, `input_types` and `image_delivery`.
+- Goppi has no value for a run outside Goppi (the grades `external_submission` and
+  `direct_cli_execution`). If the gate runner can show the number, it writes `counted` with the number of
+  each arm. If the provider documents that the model accepts images, it writes `not_applicable`. If not,
+  it writes `not_known`, and the gate rejects.
+- `goppi gate` shows the numbers to a person in one line. Its classification and its exit code do not
+  change. The exported record does not change.
+- To correct the run: declare the images in the plan if the provider documents that the model accepts
+  them. If not, write the content of the image as text in the case. Then make a new run.
+
+This rule is stricter than the comparison of measurement policy v3. That comparison counts only a wrong
+answer after an image as missing. A refusal, an empty answer, a timeout and a stop at a limit stay
+failures of their arm there.
+
+The rule has these limits:
+
+- The rule reads only the plan. A test counts also when an extension of the harness let the model get
+  the image, and when the provider is not `openai_compatible`: such a plan cannot declare images.
+- With a plan that declares images, the rule does not find an image that the model did not get.
+- **The numbers do not include some images, so the gate can send such a run to a person as an
+  improvement.** This occurs in the next three cases.
+- Pi cannot decode the image, for example because the file is broken. A test run with the real Pi showed
+  this on 2026-12-31: 7 of 7 baseline attempts failed after a broken image, and the verdict was
+  `human_review_required`. The output has no sign of the image. Check the image files of your cases.
+- An extension removed the image.
+- A large image stops an attempt at the `stdout_bytes` limit before Goppi records the image. A test
+  run with the real Pi showed this on 2026-12-31: 7 of 7 baseline attempts stopped at the limit after a
+  large image, the numbers were 0, and the verdict was `human_review_required`. The output shows the
+  stops in `limit_stops`. Look at that value before you accept a candidate. The gate does not read it,
+  because a long text can stop an attempt in the same way.
+- Goppi does not count the images of a Claude Code run. The value is then `not_applicable`, and the
+  condition `image_tests` has the result `pass`.
+- The value describes the comparison run. If the regression read comes from a different run, the gate does
+  not see the images of that run.
 
 ### Regression check
 
@@ -682,6 +1001,12 @@ The evidence also tells how the grader and the private data were kept away from 
 
 The private data are the hidden answers and the signing key. A record without
 `private_data_access` is read as `unknown`.
+
+`blocked` covers only what Goppi gives to the container. Goppi does not look for private data in the
+image, the harness or services on the network. For a run of Goppi, copy the value of
+`private_data_access` from the result that Goppi shows, with one exception. If the author of the
+candidate harness could read the private data, write `unknown` in place of `blocked`. The author can
+be a person or the loop itself.
 
 These facts add a review reason to a `human_review_required` result:
 
@@ -747,6 +1072,10 @@ It reads only the schema name and the marker of a quick check result there.
 | `task_changed` | The digest of the tasks is not the registered digest. |
 | `evaluator_changed` | The digest of the evaluator is not the registered digest. |
 | `gate_changed` | The digest of the gate is not the registered digest. |
+| `baseline_not_recorded` | The call does not show the baseline of the comparison, or the version in use before or after it (null). A value that is not known is not a pass. |
+| `baseline_mismatch` | The baseline that the comparison uses is not the registered baseline. |
+| `baseline_outdated` | Before the comparison, the version in use was not the registered baseline. |
+| `baseline_changed_during_comparison` | The version in use after the comparison is not the version in use before it. |
 | `call_budget_mismatch` | The call budget of the call is not the registered call budget. |
 | `call_budget_exhausted` | The call index is larger than the registered number of calls. |
 | `candidate_evidence_mismatch` | The digest of the measured change is not the digest of the candidate change. |
@@ -778,6 +1107,8 @@ them.
 | `independent_check_worsening_not_assessed` | The independent check could not tell whether the candidate became worse. A check that cannot tell is not a pass. |
 | `independent_check_record_mismatch` | The independent check read the record of another run or another plan than that of the comparison result. |
 | `independent_check_design_mismatch` | The independent check used another harm margin, another stage or another policy file than the registered one. |
+| `unplanned_image_failure` | The run has one test or more that failed after the model opened an image, and the plan does not declare that the model accepts images. It is not known that the model got the image, so the test can fail for that reason. A wrong answer, a refusal, an empty answer, a timeout and a stop at a limit are failures. One such test of one arm rejects. |
+| `unplanned_image_failures_not_known` | The evidence does not show how many tests failed after the model opened an image: the value is missing or not known. An output of goppi gate from an earlier Goppi has no such value. |
 | `regression_observed` | The regression read of the existing tasks is fail or warn. The gate reads a warning as a regression. |
 | `regression_not_measured` | The existing tasks were not measured in the call. |
 | `cost_limit_exceeded` | The cost of the gate call is larger than the registered limit. |
@@ -802,11 +1133,11 @@ A review reason does not reject. It tells the reviewer what the gate found.
 The loop receives the loop view and the exit code. It receives nothing else.
 
 ```json
-{"schema":"goppi.rsi_gate_loop_view.v1","verdict":"rejected","reason_codes":["sealed_evidence_rejected"]}
+{"schema":"goppi.rsi_gate_loop_view.v2","verdict":"rejected","reason_codes":["sealed_evidence_rejected"]}
 ```
 
 ```json
-{"schema":"goppi.rsi_gate_loop_view.v1","verdict":"human_review_required","reason_codes":["improvement_observed_unconfirmed"]}
+{"schema":"goppi.rsi_gate_loop_view.v2","verdict":"human_review_required","reason_codes":["improvement_observed_unconfirmed"]}
 ```
 
 - The loop view has no score, no number of passed cases and no number of pairs.
@@ -815,13 +1146,25 @@ The loop receives the loop view and the exit code. It receives nothing else.
 - The loop view has no reason of the independent check and no review fact.
 - When a setup rule fails, the loop view shows the setup codes. It does not show whether a sealed
   rule also failed.
+- The loop view can show that the version in use changed. A loop can conclude that a person adopted
+  another version. It shows no digest, and no result of the sealed set of this loop.
+- The gate runner reads the version in use after each comparison, not only after a better one. If it
+  read the value only after a better result, the code would tell the loop that the result was better.
+- A comparison that failed, ran out of time or gave a rejected result gives the loop the same bytes.
+  Evidence that the gate runner cannot write as JSON also gives these bytes: the gate runner writes
+  `null` for it.
+- The gate does not hide the time of the answer. A loop that measures it can see that one call took
+  longer than another.
+- When the gate runner itself ends before it answers, there is no later value of the version in use
+  and no answer. A call that it took stays counted.
 - A `human_review_required` answer always has the same bytes.
 - Evidence that is not valid for this contract is a sealed rejection (`sealed_evidence_invalid`).
   A call that has no `evidence` key is not a valid call (`gate_input_invalid`).
   So a value of the sealed results cannot change the answer through the check of the input.
 - So two candidates that differ only in their sealed results get the same answer. The loop learns
   one bit from each call at most.
-- The gate writes the loop view only after it wrote the result. So each answer has its record.
+- The gate writes the loop view only after it wrote the result. So each answer of the gate has its
+  record. A stop before the comparison is not an answer of the gate and has no result.
 - Keep the result of the gate where the loop cannot read it. The reviewer reads it there.
 - Do not give the loop the output of `goppi gate`, `goppi report`, `goppi run` or the MCP server of
   Goppi for a run of the sealed gate. They show totals or case results of the held-out stage. The
@@ -838,6 +1181,7 @@ cannot verify the values in this table. It reads each value as written.
 | Value | Who gives it | What the gate does |
 | --- | --- | --- |
 | The call index | The gate runner | It counts the two budgets from the index. It does not know the earlier calls. |
+| Earlier registrations of the same sealed set | The person who registers | It does not know them. It counts each earlier call with the value of the registered design. |
 | The record that the two arms ran separately | The gate runner | It rejects a call without the record. It cannot tell that the record is true. |
 | The number of independent units | The gate runner | It compares the number with the registered number of pairs. |
 | The declaration that the cases are independent | The person who registers | It rejects a registration without the declaration. |
@@ -850,7 +1194,9 @@ cannot verify the values in this table. It reads each value as written.
 | The size of the registered harm margin | The person who registers | It accepts each margin from 0 to less than 1. The reviewer must look at the margin in the result. |
 | The names of the run, the plan and the exchange record | The gate runner | It compares the run and the plan of the two results. It does not read the run or the record. It cannot tell that the run is of this candidate. |
 | The version of the independent check tool | The gate runner | It records the version. It does not compare it with the version of Goppi. |
-| The baseline of the comparison | The gate runner | The call does not name the baseline. A comparison with a weak or old baseline can give a better result. The plan that `plan_digest` names has the baseline: the reviewer must look at it. |
+| The baseline of the comparison and the version in use | The gate runner and the person who registers | It compares the four digests. It does not read the plan, the harness files or the record of the version in use. It cannot tell that the comparison really used that baseline: the reviewer can compare it with the plan that `plan_digest` names. |
+| The strength of the baseline | The person who registers | It does not judge it. A comparison with a weak baseline can give a better result, also when that baseline is the version in use. |
+| The failed tests after an image | The gate runner | It reads the number of each arm as written. It does not read the plan or the record of the run. |
 | The regression read | The gate runner | It reads the value as written. The value does not name the run that measured it. |
 | The evidence grade, the grader isolation and the private data access | The gate runner | It shows them to the reviewer as written. |
 | The basis of the significance level budget and the digest of the A/A evidence | The person who registers | It reads the format only. It does not read the A/A evidence. With the basis `aa_measured`, the result has no provisional mark. |
@@ -963,6 +1309,7 @@ node examples/rsi-gate/rsi-gate.mjs --registration registration.json --call call
 - The result path must not name an input file, also through a link or with other letter case. The
   gate rejects such a call and removes no file.
 - The quick check of the repository, `pnpm run quality:quick`, also runs each scenario.
+- `synthetic-gate-runner.mjs` shows the order of the steps of one gate call. It runs no tool.
 - [The example guide](../examples/rsi-gate/README.md) shows the files.
 - [Plug-in harness team](RSI_GATE_PLUGIN_HARNESS_TEAM.md) shows one use case.
 
@@ -970,7 +1317,8 @@ node examples/rsi-gate/rsi-gate.mjs --registration registration.json --call call
 
 - The schema is the one place for the rule list.
 - The rule list has the conclusion table, the conditions, the reason codes, the review facts, the
-  verdicts, the exit codes, the false pass table and the default values.
+  verdicts, the exit codes, the false pass table, the next steps for the baseline codes and
+  the default values.
 - The example reads the rule list from the schema.
 - The tables in this document between `goppi:rsi-gate` markers are written from the schema.
 - After a schema change, run `node examples/rsi-gate/write-contract-tables.mjs`. A test fails

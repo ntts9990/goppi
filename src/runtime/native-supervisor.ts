@@ -4,9 +4,12 @@ import { SUPERVISOR_NOT_CONFIGURED_EXIT_CODE } from "./native-kernel-contracts.j
 import { isSupportedNativePlatform } from "./native-platform.js"
 import { waitForNativeProcessGroupQuiescence } from "./native-process-group.js"
 import {
+  type NativeDurableAttemptReference,
   NativeDurableAttemptReferenceSchema,
   persistNativeSupervisorCleanup,
+  persistNativeSupervisorWorkload,
 } from "./native-supervisor-witness.js"
+import { observeNativeWorkload } from "./native-workload.js"
 
 const configSchema = z
   .object({
@@ -78,6 +81,7 @@ process.on("message", (input: unknown) => {
   configured = true
   const config = parsed.data
   graceMs = config.grace_ms
+  let recorded: Promise<void> = Promise.resolve()
   const conclude = async (code: number | null, signal: NodeJS.Signals | null): Promise<void> => {
     // A live retained child handle owns this group; persisted identities never authorize signals.
     signalGroup("SIGKILL")
@@ -85,6 +89,8 @@ process.on("message", (input: unknown) => {
     if (deadline !== undefined) clearTimeout(deadline)
     if (grace !== undefined) clearTimeout(grace)
     let cleanup = await waitForNativeProcessGroupQuiescence(workload?.pid)
+    // The record ends with the cleanup, so it is not written after it.
+    await recorded
     if (cleanup === "complete" && config.durable_attempt !== undefined) {
       try {
         await persistNativeSupervisorCleanup(config.durable_attempt)
@@ -119,8 +125,24 @@ process.on("message", (input: unknown) => {
   workload.on("error", (cause) => send({ kind: "spawn_error", code: safeCode(cause) }))
   workload.on("close", conclude)
   deadline = setTimeout(() => stop("timeout"), config.timeout_ms)
+  // After the start of the time limit, because on macOS this waits for other programs.
+  if (workload.pid !== undefined && config.durable_attempt !== undefined)
+    recorded = recordWorkload(workload.pid, config.durable_attempt)
   if (!process.connected) stop("aborted")
 })
+async function recordWorkload(
+  pid: number,
+  reference: NativeDurableAttemptReference,
+): Promise<void> {
+  const observed = observeNativeWorkload(pid, reference.run_directory.path)
+  if (observed === undefined) return
+  try {
+    await persistNativeSupervisorWorkload(reference, observed)
+  } catch (cause) {
+    // The run does not need the record. A later run keeps a directory that has none, and says so.
+    if (!(cause instanceof Error)) throw cause
+  }
+}
 function safeCode(cause: unknown): string {
   return typeof cause === "object" &&
     cause !== null &&
